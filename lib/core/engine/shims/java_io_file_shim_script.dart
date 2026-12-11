@@ -62,6 +62,48 @@ class HikerJavaIoFileShimScript {
         return this.path;
       };
 
+      global.java.io.File.prototype.getPath = function() {
+        return this.path;
+      };
+
+      global.java.io.File.prototype.getParent = function() {
+        var p = String(this.path || '').replace(/[\/\\]+$/, '');
+        var idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+        if (idx > 0) {
+          var parent = p.substring(0, idx);
+          return /^[a-zA-Z]:$/.test(parent) ? (parent + '/') : parent;
+        }
+        return idx === 0 ? '/' : null;
+      };
+
+      global.java.io.File.prototype.getParentFile = function() {
+        var parent = this.getParent();
+        return parent ? new global.java.io.File(parent) : null;
+      };
+
+      global.java.io.File.prototype.renameTo = function(dest) {
+        if (typeof global.sendMessage !== 'function') return false;
+        var dstPath = (dest && typeof dest.getAbsolutePath === 'function')
+            ? dest.getAbsolutePath()
+            : _cleanJavaFilePath(dest && dest.path !== undefined ? dest.path : dest);
+        var ok = global.sendMessage('__native_renameFile', JSON.stringify({ src: this.path, dst: dstPath }));
+        if (ok === true || ok === 'true') { this._stat = null; return true; }
+        return false;
+      };
+
+      global.java.io.File.prototype['delete'] = function() {
+        if (typeof global.sendMessage !== 'function') return false;
+        this._stat = null;
+        var res = global.sendMessage('__native_deleteFile', this.path);
+        return Boolean(res === true || res === 'true');
+      };
+
+      global.java.io.File.prototype.createNewFile = function() {
+        if (this.exists()) return false;
+        if (typeof global.sendMessage !== 'function') return false;
+        return Boolean(global.sendMessage('__native_writeFile', JSON.stringify({ path: this.path, content: '' })));
+      };
+
       global.java.io.File.prototype.toPath = function() {
         return this.path;
       };
@@ -159,6 +201,8 @@ class HikerJavaIoFileShimScript {
 
       global.java.io.BufferedReader = function(reader) {
         var raw = (reader && typeof reader._content === 'string') ? reader._content : '';
+        this._raw = raw;
+        this._rawPos = 0;
         this._lines = raw.length === 0 ? [] : raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
         if (this._lines.length > 0 && raw.endsWith('\n')) this._lines.pop();
         this._idx = 0;
@@ -166,7 +210,70 @@ class HikerJavaIoFileShimScript {
       global.java.io.BufferedReader.prototype.readLine = function() {
         return this._idx >= this._lines.length ? null : this._lines[this._idx++];
       };
+      global.java.io.BufferedReader.prototype.read = function(buf, off, len) {
+        if (this._rawPos >= this._raw.length) return -1;
+        if (!buf) return this._raw.charCodeAt(this._rawPos++);
+        var start = Math.max(0, off || 0);
+        var maxLen = Math.max(0, len === undefined ? (buf.length - start) : len);
+        var count = Math.min(maxLen, this._raw.length - this._rawPos);
+        for (var i = 0; i < count; i++) buf[start + i] = this._raw.charCodeAt(this._rawPos++);
+        return count;
+      };
       global.java.io.BufferedReader.prototype.close = function() {};
+
+      global.java.lang = global.java.lang || {};
+      global.java.lang.Character = global.java.lang.Character || {};
+      if (!global.java.lang.Character.TYPE) global.java.lang.Character.TYPE = 'char';
+      if (global.java.lang.StringBuilder && global.java.lang.StringBuilder.prototype) {
+        var _origSbAppend = global.java.lang.StringBuilder.prototype.append;
+        global.java.lang.StringBuilder.prototype.append = function(val, off, len) {
+          if (arguments.length >= 3 && val && typeof val.length === 'number') {
+            var s = '';
+            var start = Math.max(0, off || 0);
+            var end = Math.min(val.length, start + (len || 0));
+            for (var i = start; i < end; i++) s += String.fromCharCode(val[i] & 0xffff);
+            return _origSbAppend.call(this, s);
+          }
+          return _origSbAppend.call(this, val);
+        };
+      }
+
+      global.java.io.FileInputStream = function(fileOrPath) {
+        var p = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
+        var b64 = (typeof global.sendMessage === 'function') ? global.sendMessage('__native_readFileBytes', p) : '';
+        this._buf = b64 ? _zipB64ToInt8(b64) : new Int8Array(0);
+        this._pos = 0;
+      };
+      global.java.io.FileInputStream.prototype.read = function(buf, off, len) {
+        if (this._pos >= this._buf.length) return -1;
+        if (!buf) return this._buf[this._pos++] & 0xff;
+        var start = Math.max(0, off || 0);
+        var maxLen = Math.max(0, len === undefined ? (buf.length - start) : len);
+        var count = Math.min(maxLen, this._buf.length - this._pos);
+        for (var i = 0; i < count; i++) buf[start + i] = this._buf[this._pos++];
+        return count;
+      };
+      global.java.io.FileInputStream.prototype.close = function() {};
+
+      global.java.io.FileOutputStream = function(fileOrPath) {
+        this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
+        this._chunks = [];
+      };
+      global.java.io.FileOutputStream.prototype.write = function(buf, off, len) {
+        if (typeof buf === 'number') { this._chunks.push(buf & 0xff); return; }
+        if (!buf || typeof buf.length !== 'number') return;
+        var start = Math.max(0, off || 0);
+        var count = len === undefined ? (buf.length - start) : Math.min(buf.length - start, Math.max(0, len));
+        for (var i = 0; i < count; i++) this._chunks.push(buf[start + i] & 0xff);
+      };
+      global.java.io.FileOutputStream.prototype.flush = function() {};
+      global.java.io.FileOutputStream.prototype.close = function() {
+        if (!this._path || typeof global.sendMessage !== 'function') return;
+        var hex = '';
+        for (var i = 0; i < this._chunks.length; i++) hex += ('0' + (this._chunks[i] & 0xff).toString(16)).slice(-2);
+        if (hex) global.sendMessage('__native_writeHexFile', JSON.stringify({ path: this._path, hex: hex }));
+        else global.sendMessage('__native_writeFile', JSON.stringify({ path: this._path, content: '' }));
+      };
 
       global.java.io.FileWriter = function(fileOrPath, append) {
         this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');

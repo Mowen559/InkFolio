@@ -111,12 +111,20 @@ class EmbeddedWebviewScripts {
 
       if (!window.__dcEmbeddedSniffHook) {
         window.__dcEmbeddedSniffHook = true;
+        window.__dcEmbeddedSniffed = window.__dcEmbeddedSniffed || {};
+        window.__dcEmbeddedSniffCount = window.__dcEmbeddedSniffCount || 0;
         var streamRe = /(?:\.m3u8|\/m3u8\/|getm3u8|\/hls\/|\.mp4|\.flv|\.mkv|\.webm|\.mpd)(?:$|[?#&])/i;
         var reportStream = function(u) {
           try {
             if (typeof u !== 'string' || u.length < 8) return;
             var abs = u.indexOf('http') === 0 || !window.location ? u : new URL(u, window.location.href).href;
-            if (streamRe.test(abs) && window.flutter_inappwebview) {
+            if (streamRe.test(abs) &&
+                !window.__dcEmbeddedSniffed[abs] &&
+                window.__dcEmbeddedSniffCount < 256 &&
+                window.flutter_inappwebview &&
+                typeof window.flutter_inappwebview.callHandler === 'function') {
+              window.__dcEmbeddedSniffed[abs] = 1;
+              window.__dcEmbeddedSniffCount++;
               window.flutter_inappwebview.callHandler('hikerBridgeSniffMedia', abs);
             }
           } catch(_) {}

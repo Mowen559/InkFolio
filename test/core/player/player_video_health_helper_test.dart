@@ -1,6 +1,7 @@
 import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:deepcloud_mobile/core/player/player_recovery_coordinator.dart';
 import 'package:deepcloud_mobile/core/player/player_tv_sync_helper.dart';
 import 'package:deepcloud_mobile/core/player/player_video_health_helper.dart';
 
@@ -113,6 +114,59 @@ void main() {
         isTrue,
       );
 
+      // 已出画后绝不因过渡 Resize 误触发有声无画面自愈；桌面 4s 阈值内宽限慢热首帧
+      expect(
+        PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
+          isResolving: false,
+          isRecovering: false,
+          hasPlaybackError: false,
+          hasTriedSwDecode: false,
+          hasRenderedFirstFrame: true,
+          minNoDimensionThreshold: const Duration(seconds: 4),
+          isPlaying: true,
+          isBuffering: false,
+          duration: const Duration(minutes: 10),
+          position: const Duration(seconds: 5),
+          width: 1920,
+          height: 1080,
+          isDesktopNativeTexture: true,
+          controllerRect: const Rect.fromLTWH(0, 0, 1, 1),
+        ),
+        isFalse,
+      );
+      expect(
+        PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
+          isResolving: false,
+          isRecovering: false,
+          hasPlaybackError: false,
+          hasTriedSwDecode: false,
+          minNoDimensionThreshold: const Duration(seconds: 4),
+          isPlaying: true,
+          isBuffering: false,
+          duration: const Duration(minutes: 10),
+          position: const Duration(seconds: 3),
+          width: 0,
+          height: 0,
+        ),
+        isFalse,
+      );
+      expect(
+        PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
+          isResolving: false,
+          isRecovering: false,
+          hasPlaybackError: false,
+          hasTriedSwDecode: false,
+          minNoDimensionThreshold: const Duration(seconds: 4),
+          isPlaying: true,
+          isBuffering: false,
+          duration: const Duration(minutes: 10),
+          position: const Duration(seconds: 4),
+          width: 0,
+          height: 0,
+        ),
+        isTrue,
+      );
+
       // 正常出画不误触发
       expect(
         PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
@@ -139,6 +193,80 @@ void main() {
       final nonTv = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: false);
       expect(nonTv['demuxer-lavf-probesize'], equals('1048576'));
       expect(nonTv['demuxer-lavf-analyzeduration'], equals('1.2'));
+    });
+
+    test('断点续播位于 06:14 且首帧未到时不误判有声无画面，仅按真实推进耗时触发一次且不乱切单轨 auto', () {
+      const onlyTrack = VideoTrack('1', 'Main', null, codec: 'h264');
+      final singleTrackList = Tracks(video: [VideoTrack.auto(), VideoTrack.no(), onlyTrack]);
+      expect(
+        PlayerVideoHealthHelper.findPlayableNonAlbumArtVideoTrack(
+          singleTrackList,
+          VideoTrack.auto(),
+          width: 0,
+          height: 0,
+        ),
+        isNull,
+      );
+
+      final tracker = EpisodeRecoveryTracker();
+      final t0 = DateTime(2026, 12, 11, 20, 0, 0);
+      // 续播直接跳至 06:14，首拍锚定为 0s 绝不触发
+      final firstElapsed = tracker.recordNoVideoFrameSample(
+        isEligible: true,
+        position: const Duration(minutes: 6, seconds: 14),
+        now: t0,
+      );
+      expect(firstElapsed, Duration.zero);
+      expect(
+        PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
+          isResolving: false,
+          isRecovering: false,
+          hasPlaybackError: false,
+          hasTriedSwDecode: false,
+          isPlaying: true,
+          isBuffering: false,
+          duration: const Duration(minutes: 21, seconds: 37),
+          position: const Duration(minutes: 6, seconds: 14),
+          noVideoPlaybackElapsed: firstElapsed,
+          minNoDimensionThreshold: const Duration(seconds: 4),
+          width: 0,
+          height: 0,
+        ),
+        isFalse,
+      );
+
+      // 真实推进逐拍累加达到 4s 才允许触发；切兼容软解重载瞬间不应因续播 position 06:14 >= 5s 假出帧消遮罩
+      for (var sec = 1; sec <= 3; sec++) {
+        final stepElapsed = tracker.recordNoVideoFrameSample(
+          isEligible: true,
+          position: Duration(minutes: 6, seconds: 14 + sec),
+          now: t0.add(Duration(seconds: sec)),
+        );
+        expect(stepElapsed, Duration(seconds: sec));
+      }
+      final elapsed4s = tracker.recordNoVideoFrameSample(
+        isEligible: true,
+        position: const Duration(minutes: 6, seconds: 18),
+        now: t0.add(const Duration(seconds: 4)),
+      );
+      expect(elapsed4s, const Duration(seconds: 4));
+
+      tracker.markSwDecodeStarted(t0.add(const Duration(seconds: 4)));
+      expect(
+        PlayerVideoHealthHelper.shouldMarkFirstFrameRendered(
+          isInitialized: true,
+          isResolvingSource: false,
+          hasPlaybackError: false,
+          isBuffering: false,
+          duration: const Duration(minutes: 21, seconds: 37),
+          width: 0,
+          height: 0,
+          position: const Duration(minutes: 6, seconds: 18),
+          noVideoPlaybackElapsed: tracker.swDecodeNoFrameElapsed(t0.add(const Duration(seconds: 5))),
+          hasTriedSwDecode: true,
+        ),
+        isFalse,
+      );
     });
   });
 }

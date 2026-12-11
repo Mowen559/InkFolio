@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../core/auth/oidc_webview_bridge.dart';
 import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/hiker_debug_console.dart';
@@ -295,6 +296,7 @@ class EmbeddedWebviewContentResolver {
     if (uri == null) return NavigationActionPolicy.ALLOW;
     final scheme = uri.scheme.toLowerCase();
     if (scheme == 'http' || scheme == 'https' || scheme == 'about' || scheme == 'data' || scheme == 'file') {
+      OidcWebviewBridge.instance.syncIfAuthorizeUrl(uri, hasActiveWebView: true);
       return NavigationActionPolicy.ALLOW;
     }
     final rawTarget = uri.toString();

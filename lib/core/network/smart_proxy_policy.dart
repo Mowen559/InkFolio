@@ -79,6 +79,14 @@ class SmartProxyPolicy {
     return false;
   }
 
+  /// 判断主机名是否为原始 IPv4 或 IPv6 字面量（常见于国内 IPTV/边缘 CDN 节点，避免被系统代理抢跑）
+  static bool isIpLiteralHost(String host) {
+    final h = host.trim();
+    if (h.isEmpty) return false;
+    final clean = (h.startsWith('[') && h.endsWith(']')) ? h.substring(1, h.length - 1) : h;
+    return InternetAddress.tryParse(clean) != null;
+  }
+
   /// 判定 HTTP 状态码或响应体是否属于需要跨路试探的网络/WAF/地区拦截
   static bool isBlockedStatusOrHtml(int? statusCode, {String? targetUrl, String? body}) {
     if (statusCode == null || statusCode <= 0) return true;

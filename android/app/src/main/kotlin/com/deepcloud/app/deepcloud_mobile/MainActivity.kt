@@ -17,6 +17,7 @@ import android.util.Rational
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
+import com.deepcloud.app.deepcloud_mobile.node.AndroidNodeBridge
 import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import com.deepcloud.app.deepcloud_mobile.tvbox.NativeBytecodeBridge
 import io.flutter.embedding.android.FlutterActivity
@@ -221,6 +222,7 @@ class MainActivity : FlutterActivity() {
         AndroidStoragePermissionBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidApkInstaller.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidJavaBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidNodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

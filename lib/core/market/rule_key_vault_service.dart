@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../network/http_client.dart';
+import '../network/smart_http_executor.dart';
 
 /// 密钥库服务实例实体
 class ServiceSecret {
@@ -66,13 +68,8 @@ class RuleKeyVaultService {
     'https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/keys-index.json',
   ];
 
-  final Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(milliseconds: 2500),
-      receiveTimeout: const Duration(milliseconds: 3500),
-      responseType: ResponseType.plain,
-    ),
-  );
+  @visibleForTesting
+  Future<String?> Function(String url, CancelToken cancelToken)? debugFetchOverride;
 
   /// 内存缓存密钥
   final List<String> _evalPrivateKeys = [
@@ -151,21 +148,38 @@ class RuleKeyVaultService {
     _lastSyncAttempt = now;
 
     final completer = Completer<bool>();
+    final cancelToken = CancelToken();
     var remaining = keyVaultSources.length;
 
     Future<void> probeSource(String base) async {
       final sep = base.contains('?') ? '&' : '?';
       final url = '$base${sep}_t=$now';
       try {
-        final resp = await _dio.get<String>(url);
-        if (resp.statusCode != null &&
-            resp.statusCode! >= 200 &&
-            resp.statusCode! < 300 &&
-            resp.data != null) {
-          final data = jsonDecode(resp.data!);
+        final String? rawBody;
+        if (debugFetchOverride != null) {
+          rawBody = await debugFetchOverride!(url, cancelToken);
+        } else {
+          final resp = await SmartHttpExecutor.sendRequest(
+            url: url,
+            directDio: AppHttpClient.instance.directDio,
+            proxyDio: AppHttpClient.instance.dio,
+            nativeDio: AppHttpClient.instance.nativeDio,
+            cancelToken: cancelToken,
+            options: Options(
+              sendTimeout: const Duration(milliseconds: 2500),
+              receiveTimeout: const Duration(milliseconds: 3500),
+              responseType: ResponseType.plain,
+            ),
+          );
+          final code = resp.statusCode ?? 0;
+          rawBody = (code >= 200 && code < 300) ? resp.data?.toString() : null;
+        }
+        if (rawBody != null && rawBody.isNotEmpty) {
+          final data = jsonDecode(rawBody);
           if (data is Map && !completer.isCompleted) {
             _applyRemoteVaultPayload(data);
             _isSynced = true;
+            if (!cancelToken.isCancelled) cancelToken.cancel('vault_synced');
             debugPrint('[RuleKeyVaultService] 成功从远端密钥库同步最新凭据 (${_services.keys.join(", ")})');
             completer.complete(true);
             return;

@@ -56,6 +56,7 @@ class RuleManagerCard extends StatelessWidget {
   void _showCompactActionsSheet(BuildContext context, String groupLabel) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isTv = DeviceProfile.isTv(context);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -90,7 +91,7 @@ class RuleManagerCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (onEdit != null)
+              if (!isTv && onEdit != null)
                 ListTile(
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   leading: const Icon(Icons.edit_outlined, size: 20),
@@ -119,15 +120,16 @@ class RuleManagerCard extends StatelessWidget {
                   await SecretSpaceService.instance.markRuleSecret(rule.title, next);
                 },
               ),
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                leading: const Icon(Icons.ios_share_rounded, size: 20),
-                title: const Text('分享口令 / 导出 .hkzip 小程序包'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  if (!isCopying) onCopyShortCommand();
-                },
-              ),
+              if (!isTv)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  leading: const Icon(Icons.ios_share_rounded, size: 20),
+                  title: const Text('分享口令 / 导出 .hkzip 小程序包'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    if (!isCopying) onCopyShortCommand();
+                  },
+                ),
               ListTile(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.delete_outline_rounded, size: 20, color: Colors.redAccent),
@@ -323,7 +325,7 @@ class RuleManagerCard extends StatelessWidget {
                   onPressed: () => _showCompactActionsSheet(context, groupLabel),
                 )
               else ...[
-                if (onEdit != null)
+                if (!isTv && onEdit != null)
                   _RuleCardActionButton(
                     tooltip: '编辑规则',
                     icon: Icon(Icons.edit_outlined, size: 17.5, color: theme.hintColor),
@@ -334,13 +336,14 @@ class RuleManagerCard extends StatelessWidget {
                   icon: Icon(Icons.drive_file_move_outlined, size: 18, color: theme.hintColor),
                   onPressed: onChangeGroup,
                 ),
-                _RuleCardActionButton(
-                  tooltip: '分享口令 / 导出 .hkzip 小程序包',
-                  icon: isCopying
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : Icon(Icons.ios_share_rounded, size: 17.5, color: theme.hintColor),
-                  onPressed: isCopying ? null : onCopyShortCommand,
-                ),
+                if (!isTv)
+                  _RuleCardActionButton(
+                    tooltip: '分享口令 / 导出 .hkzip 小程序包',
+                    icon: isCopying
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Icon(Icons.ios_share_rounded, size: 17.5, color: theme.hintColor),
+                    onPressed: isCopying ? null : onCopyShortCommand,
+                  ),
                 _RuleCardActionButton(
                   tooltip: '删除规则',
                   icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),

@@ -59,11 +59,11 @@ jobs:
           for i in 1 2 3; do flutter pub get && break; sleep 5; done
           dart run tool/prepare_mobile_python_site_packages.dart --platform iOS --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
           echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
-          flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
+          flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
           cd ios && pod install && cd ..
 
       - name: Build iOS App (Release, No Codesign)
-        run: flutter build ios --release --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
+        run: flutter build ios --release --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
       - name: Package Payload into IPA
         run: |

@@ -58,4 +58,16 @@ class RuleMergeStrategy {
       sourceJson: effectiveSourceJson,
     );
   }
+
+  /// 判断同 ID 覆盖前后，规则核心代码或展示元数据是否发生实质变更
+  static bool hasDefinitionChanged(HikerRule prev, HikerRule next) =>
+      prev.computeFingerprint() != next.computeFingerprint() ||
+      prev.title != next.title ||
+      prev.author != next.author ||
+      prev.group != next.group ||
+      prev.findRule != next.findRule ||
+      prev.searchUrl != next.searchUrl ||
+      prev.searchFind != next.searchFind ||
+      prev.detailFindRule != next.detailFindRule ||
+      prev.sdetailFindRule != next.sdetailFindRule;
 }

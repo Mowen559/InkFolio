@@ -20,6 +20,7 @@ import '../../core/engine/js_engine.dart';
 import '../../core/history/recent_rules_store.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/market/rule_merge_strategy.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/router/action/page_title_resolver.dart';
@@ -132,7 +133,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     WidgetsBinding.instance.addPostFrameCallback((_) {
       RuleClipboardDetector.instance.startForegroundWatch(
         () => context,
-        canPrompt: () => mounted && AppSettings.instance.hasAcceptedUserAgreement,
+        canPrompt: () => mounted && AppSettings.instance.hasAcceptedUserAgreement && !DeviceProfile.isTv(context),
       );
     });
     _registerHomeAgentHandle();
@@ -182,7 +183,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (AppSettings.instance.hasAcceptedUserAgreement) {
+      if (AppSettings.instance.hasAcceptedUserAgreement && !DeviceProfile.isTv(context)) {
         RuleClipboardDetector.instance.resumeForegroundWatch(context);
       }
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {

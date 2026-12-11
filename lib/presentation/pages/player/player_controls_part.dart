@@ -225,6 +225,12 @@ extension _PlayerControlsPart on _PlayerPageState {
     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
       _setFullscreen(!_isFullscreen);
     } else if (TvRemoteKeyMapper.isBackKey(key)) {
+      if (!widget.embeddedMode &&
+          WindowService.isWindows &&
+          CompactWindowController.instance.isSlackerMini) {
+        unawaited(CompactWindowController.instance.exitSlackerMini());
+        return;
+      }
       if (widget.embeddedMode) {
         if (_showEpisodeDrawer) {
           _closeEpisodeDrawerAndRestoreFocus();
@@ -388,6 +394,12 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   bool _handleBackAction() {
+    if (!widget.embeddedMode &&
+        WindowService.isWindows &&
+        CompactWindowController.instance.isSlackerMini) {
+      unawaited(CompactWindowController.instance.exitSlackerMini());
+      return false;
+    }
     if (_showEpisodeDrawer) {
       _closeEpisodeDrawerAndRestoreFocus();
       return false;

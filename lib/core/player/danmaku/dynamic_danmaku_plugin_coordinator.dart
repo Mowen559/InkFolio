@@ -338,12 +338,12 @@ class DynamicDanmakuPluginCoordinator {
       'candidate': candidate.rawPayload,
     };
     final raw = d.customInvoker != null
-        ? await d.customInvoker!(params).timeout(const Duration(seconds: 15))
+        ? await d.customInvoker!(params).timeout(const Duration(seconds: 18))
         : await _invokeDeepApp(
             plugin.providerId,
             await _pickDeepAppLoadPipeline(plugin, d),
             params,
-          ).timeout(const Duration(seconds: 15));
+          ).timeout(const Duration(seconds: 18));
 
     return DanmakuPluginPayloadNormalizer.normalizeDanmakuPayload(
       raw,

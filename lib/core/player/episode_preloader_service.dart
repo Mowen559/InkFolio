@@ -58,7 +58,9 @@ class EpisodePreloaderService {
     required int currentEpIndex,
     required int totalEpisodes,
     int? rememberedOutroSeconds,
+    bool isLiveStream = false,
   }) {
+    if (isLiveStream) return false;
     if (currentEpIndex < 0 || currentEpIndex + 1 >= totalEpisodes) return false;
     if (duration.inSeconds < 10 || position <= Duration.zero) return false;
     final remaining = (duration - position).inSeconds;
@@ -149,11 +151,13 @@ class EpisodePreloaderService {
       rawUrl: rawUrl,
     );
     _cache.remove(key);
+    _inFlightFutures.remove(key);
     _inFlight.remove(key)?.complete();
   }
 
   void clearAll() {
     _cache.clear();
+    _inFlightFutures.clear();
     for (final c in _inFlight.values) {
       if (!c.isCompleted) c.complete();
     }
@@ -297,9 +301,11 @@ class EpisodePreloaderService {
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
       );
+      if (cancelToken.isCompleted) return null;
       final M3u8Track primary = (resolvedTracks.length > 1 && preferredQ == null)
           ? await VideoFastLoaderService.instance.raceFastestTrack(resolvedTracks, maxTimeoutMs: 1200)
           : PlayerQualityMemory.pickBestOrPreferredTrack(resolvedTracks, preferredQuality: preferredQ);
+      if (cancelToken.isCompleted) return null;
       PlayerQualityMemory.instance.rememberEpisodeTracks(
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
@@ -315,6 +321,7 @@ class EpisodePreloaderService {
         unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(
           primary.url,
           headers: primary.headers.isNotEmpty ? primary.headers : null,
+          cancelled: cancelToken.future,
         ));
       } else if (primary.url.contains('/proxy?') &&
           primary.url.contains('rg=') &&
@@ -322,6 +329,7 @@ class EpisodePreloaderService {
         unawaited(HikerCencProxyHandler.prefetchProxyUrl(primary.url));
       }
 
+      if (cancelToken.isCompleted) return null;
       final entry = PreloadedEpisodeEntry(
         key: key,
         playUrl: primary.url,

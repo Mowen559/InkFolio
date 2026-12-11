@@ -8,6 +8,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
 import '../sync/sync_models.dart';
 import 'cache_and_source_dao.dart';
+import 'database_isolate_guard.dart';
 import 'database_schema_migrator.dart';
 import 'delta_sync_dao.dart';
 import 'download_and_search_dao.dart';
@@ -25,6 +26,10 @@ class AppDatabase {
 
   /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
   static bool get isInitialized => _database != null;
+  static void claimPrimaryIsolate() => DatabaseIsolateGuard.claimPrimaryIsolate();
+  static void markWorkerIsolate() => DatabaseIsolateGuard.markWorkerIsolate();
+  @visibleForTesting
+  static void releasePrimaryIsolateForTesting() => DatabaseIsolateGuard.releasePrimaryIsolateForTesting();
 
   /// 全局数据库操作互斥锁 (解决 Windows FFI 环境下并发访问产生 SQLITE_MISUSE (21))
   final Lock _dbLock = Lock(reentrant: true);
@@ -130,6 +135,7 @@ class AppDatabase {
 
   /// 桌面平台 (Windows / Linux) 确保装配 FFI 数据库驱动引擎
   static void ensureFfiInitialized() {
+    DatabaseIsolateGuard.assertAllowed();
     if (Platform.isWindows || Platform.isLinux) {
       if (!_ffiInitialized) {
         try {
@@ -157,6 +163,7 @@ class AppDatabase {
 
   /// 统一的高阶自愈数据库执行器：全局互斥锁 + SQLITE_MISUSE (21) 自动重连重试（锁外派发变更通知，避免同步器继承锁 Zone）
   Future<T> runWithDb<T>(Future<T> Function(Database db) action) async {
+    if (_database == null) DatabaseIsolateGuard.assertAllowed();
     final result = await _dbLock.synchronized(() async {
       _lockDepth++;
       try {
@@ -201,6 +208,7 @@ class AppDatabase {
 
   Future<Database> get database async {
     if (_database != null && _database!.isOpen) return _database!;
+    DatabaseIsolateGuard.assertAllowed();
     if (_openCompleter != null && !_openCompleter!.isCompleted) {
       return _openCompleter!.future;
     }
@@ -260,11 +268,11 @@ class AppDatabase {
       });
   Future<int> deleteRule(String id) => runWithDb((_) => _ruleDao.deleteRule(id));
   Future<int> deleteRules(Iterable<String> ids) => runWithDb((_) => _ruleDao.deleteRules(ids));
-  Future<void> setActiveRuleId(String ruleId) => _ruleDao.setActiveRuleId(ruleId);
-  Future<String?> getActiveRuleId() => _ruleDao.getActiveRuleId();
+  Future<void> setActiveRuleId(String ruleId) => runWithDb((_) => _ruleDao.setActiveRuleId(ruleId));
+  Future<String?> getActiveRuleId() => runWithDb((_) => _ruleDao.getActiveRuleId());
   Future<int> updateRuleGroup(String ruleId, String newGroup) => runWithDb((_) => _ruleDao.updateRuleGroup(ruleId, newGroup));
-  Future<List<String>> getCustomRuleGroups() => _ruleDao.getCustomRuleGroups();
-  Future<bool> addCustomRuleGroup(String groupName) => _ruleDao.addCustomRuleGroup(groupName);
+  Future<List<String>> getCustomRuleGroups() => runWithDb((_) => _ruleDao.getCustomRuleGroups());
+  Future<bool> addCustomRuleGroup(String groupName) => runWithDb((_) => _ruleDao.addCustomRuleGroup(groupName));
   Future<bool> deleteCustomRuleGroup(String groupName, {bool deleteRules = false}) =>
       runWithDb((_) => _ruleDao.deleteCustomRuleGroup(groupName, deleteRules: deleteRules));
   Future<List<String>> getAllRuleGroups() => runWithDb((_) => _ruleDao.getAllRuleGroups());
@@ -274,8 +282,9 @@ class AppDatabase {
   Future<String?> getVar(String key) => runWithDb((_) => _variableDao.getVar(key));
   Future<void> deleteVar(String key) => clearVar(key);
   Future<void> clearMyVar(String key) => clearVar(key);
-  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) => _variableDao.getRuleConfig(ruleTitle);
-  Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) => _variableDao.saveRuleConfig(ruleTitle, config);
+  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) => runWithDb((_) => _variableDao.getRuleConfig(ruleTitle));
+  Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) =>
+      runWithDb((_) => _variableDao.saveRuleConfig(ruleTitle, config));
   Future<Map<String, String>> getVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.getVarsByPrefix(prefix));
   Future<Map<String, String>> getScopedVars(String ruleTitle, {int maxUnscopedBytes = 65536}) =>
       runWithDb((_) => _variableDao.getScopedVars(ruleTitle, maxUnscopedBytes: maxUnscopedBytes));
@@ -283,11 +292,11 @@ class AppDatabase {
   Future<List<String>> findStorageValuesLike(String pattern, {int limit = 5}) =>
       runWithDb((_) => _variableDao.findStorageValuesLike(pattern, limit: limit));
   Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) =>
-      _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs);
+      runWithDb((_) => _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs));
   Future<int> getAudiobookProgress(String bookId, int chapterIndex) =>
-      _variableDao.getAudiobookProgress(bookId, chapterIndex);
+      runWithDb((_) => _variableDao.getAudiobookProgress(bookId, chapterIndex));
   Future<Map<String, dynamic>?> getLastPlayedAudiobookChapter(String bookId) =>
-      _variableDao.getLastPlayedAudiobookChapter(bookId);
+      runWithDb((_) => _variableDao.getLastPlayedAudiobookChapter(bookId));
   Future<Map<String, String>> getAllVars() => runWithDb((_) => _variableDao.getAllVars());
   Future<void> clearVar(String key) => runWithDb((_) => _variableDao.clearVar(key));
   Future<void> clearVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));

@@ -81,6 +81,9 @@ class DslEpisodePlayResolver {
     return NetdiskShareResolver.detectProvider(cleanUrl) != null;
   }
 
+  static bool isOpaqueNetdiskToken(String rawUrl) =>
+      NetdiskShareResolver.tryDecodeNetdiskToken(rawUrl) != null;
+
   /// 判断当前候选播放串是否需要交由 DSL `resolvePlay` 或网盘直链管线转换（已解析 HTTP 直链不重复解析）
   static bool needsDslResolution(String rawUrl, {Map<String, dynamic>? pageParams}) {
     final hasCtx = hasDslResolveContext(pageParams);
@@ -254,9 +257,15 @@ class DslEpisodePlayResolver {
         }
         expanded.add(entry);
       }
+      if (expanded.isEmpty && isBareNetdiskShareUrl(raw)) {
+        return _resolveBareNetdiskShare(raw, source, pageParams: pageParams, cancelled: cancelled, bypassCache: bypassCache);
+      }
       return expanded;
     } catch (e) {
       debugPrint('[DslEpisodePlayResolver] resolveEntries failed: $e');
+      if (isBareNetdiskShareUrl(raw)) {
+        return _resolveBareNetdiskShare(raw, source, pageParams: pageParams, cancelled: cancelled, bypassCache: bypassCache);
+      }
       return const [];
     }
   }
@@ -268,12 +277,14 @@ class DslEpisodePlayResolver {
     Future<void>? cancelled,
     bool bypassCache = true,
   }) async {
-    final cleanUrl = NetdiskShareResolver.stripPushScheme(
+    final rawClean = NetdiskShareResolver.stripPushScheme(
       HikerActionParser.extractUrlAndHeaders(rawUrl).url,
     );
+    final tokenInfo = NetdiskShareResolver.tryDecodeNetdiskToken(rawClean);
+    final cleanUrl = (tokenInfo != null && tokenInfo.shareUrl.isNotEmpty) ? tokenInfo.shareUrl : rawClean;
     final override = debugBareNetdiskResolverOverride;
     if (override != null) {
-      final data = await override(cleanUrl);
+      final data = await override(rawClean);
       if ('${data['url'] ?? ''}'.trim().isEmpty && '${data['error'] ?? ''}'.trim().isNotEmpty) {
         _lastResolutionError = '${data['error']}'.trim();
       }
@@ -283,11 +294,13 @@ class DslEpisodePlayResolver {
     final trackItem = pageParams?['__dslTrackItem'] is Map
         ? Map<String, dynamic>.from(pageParams!['__dslTrackItem'] as Map)
         : const <String, dynamic>{};
-    final fid = '${trackItem['fid'] ?? ''}'.trim();
-    final shareFidToken = '${trackItem['shareFidToken'] ?? ''}'.trim();
-    final stoken = '${trackItem['stoken'] ?? ''}'.trim();
-    final pdirFid = '${trackItem['pdirFid'] ?? ''}'.trim();
-    final pwd = '${trackItem['pwd'] ?? ''}'.trim();
+    final fid = '${trackItem['fid'] ?? ''}'.trim().isNotEmpty ? '${trackItem['fid']}'.trim() : (tokenInfo?.fid ?? '');
+    final shareFidToken = '${trackItem['shareFidToken'] ?? ''}'.trim().isNotEmpty
+        ? '${trackItem['shareFidToken']}'.trim()
+        : (tokenInfo?.shareFidToken ?? '');
+    final stoken = '${trackItem['stoken'] ?? ''}'.trim().isNotEmpty ? '${trackItem['stoken']}'.trim() : (tokenInfo?.stoken ?? '');
+    final pdirFid = '${trackItem['pdirFid'] ?? ''}'.trim().isNotEmpty ? '${trackItem['pdirFid']}'.trim() : (tokenInfo?.pdirFid ?? '');
+    final pwd = '${trackItem['pwd'] ?? ''}'.trim().isNotEmpty ? '${trackItem['pwd']}'.trim() : (tokenInfo?.pwd ?? '');
 
     final token = CancelToken();
     cancelled?.whenComplete(() {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../engine/series_analyzer.dart';
+import 'episode_token_index.dart';
 import 'line_aggregator_helpers.dart';
 import 'multi_line_tab_extractor.dart';
 
@@ -49,8 +50,15 @@ class FusedEpisodeItem {
   String toFusedPlaybackPayload() {
     if (sources.isEmpty) {
       if (backupSources.isEmpty) return primaryUrl;
-      final urls = [primaryUrl, ...backupSources.map((b) => (b.url ?? '').trim()).where((u) => u.isNotEmpty)];
-      final names = ['默认线路', ...List.generate(backupSources.length, (i) => '线路 ${i + 2}')];
+      final urls = <String>[primaryUrl];
+      final names = <String>['默认线路'];
+      for (int i = 0; i < backupSources.length; i++) {
+        final u = (backupSources[i].url ?? '').trim();
+        if (u.isNotEmpty) {
+          urls.add(u);
+          names.add('线路 ${i + 2}');
+        }
+      }
       return jsonEncode({'urls': urls, 'names': names});
     }
 
@@ -60,10 +68,7 @@ class FusedEpisodeItem {
     final names = <String>[];
     for (final s in sources) {
       final u = s.url.trim();
-      if (u.isNotEmpty && !urls.contains(u)) {
-        urls.add(u);
-        names.add(s.name);
-      }
+      if (u.isNotEmpty && !urls.contains(u)) { urls.add(u); names.add(s.name); }
     }
 
     if (urls.length <= 1) return urls.isNotEmpty ? urls.first : primaryUrl;
@@ -273,6 +278,7 @@ class MultiLineAggregator {
     List<RuleItem> items, {
     bool enabled = true,
     MultiLineTabPayload? multiLineData,
+    EpisodeTokenIndex? tokenIndex,
   }) {
     final hit = peekCachedEpisodes(items, enabled: enabled, multiLineData: multiLineData);
     if (hit != null) return hit;
@@ -283,7 +289,7 @@ class MultiLineAggregator {
     } else if (items.isEmpty) {
       computed = const [];
     } else {
-      computed = _computeAggregateAndCollapseEpisodes(items, enabled: enabled, multiLineData: multiLineData);
+      computed = _computeAggregateAndCollapseEpisodes(items, enabled: enabled, multiLineData: multiLineData, tokenIndex: tokenIndex);
     }
     _aggCache.add((
       items: List<RuleItem>.of(items, growable: false),
@@ -295,33 +301,39 @@ class MultiLineAggregator {
     return List<FusedEpisodeItem>.of(computed);
   }
 
+  /// 为同帧别名列表（如去除 Banner 前后的 `frame.items`）共享同一份收敛缓存，避免二次重聚
+  static void registerCacheAlias(
+    List<RuleItem> aliasItems, {
+    required bool enabled,
+    MultiLineTabPayload? multiLineData,
+    required List<FusedEpisodeItem> result,
+  }) {
+    if (peekCachedEpisodes(aliasItems, enabled: enabled, multiLineData: multiLineData) != null) return;
+    _aggCache.add((
+      items: List<RuleItem>.of(aliasItems, growable: false),
+      enabled: enabled,
+      multiLineData: multiLineData,
+      result: List<FusedEpisodeItem>.unmodifiable(result),
+    ));
+    if (_aggCache.length > 6) _aggCache.removeAt(0);
+  }
+
   static List<FusedEpisodeItem> _computeAggregateAndCollapseEpisodes(
     List<RuleItem> items, {
     required bool enabled,
     MultiLineTabPayload? multiLineData,
+    EpisodeTokenIndex? tokenIndex,
   }) {
-
-    final tabDet = MultiLineTabExtractor.detectTabLineControls(items);
-    final cleanPlayableItems = LineAggregatorHelpers.filterPlayableCleanEpisodes(
-      items,
-      isPlayable: isPlayableEpisode,
-      detectedTabs: tabDet.tabButtons,
-      extraTabNames: multiLineData?.lineNames.toSet() ?? const {},
-    );
+    final idxSnap = tokenIndex ?? EpisodeTokenIndex.build(items, multiLineData: multiLineData);
+    final cleanEntries = idxSnap.entries.where(idxSnap.isCleanPlayableEntry).toList();
+    final cleanPlayableItems = cleanEntries.map((e) => e.item).toList();
     final cleanPlayableSet = cleanPlayableItems.toSet();
 
     // 若用户未启用聚合 (可选项)，直接提取已剥离换线 Tab 后的真实选集独立展示
     if (!enabled) {
-      return List.generate(cleanPlayableItems.length, (idx) {
-        final p = cleanPlayableItems[idx];
-        final norm = extractUniversalEpisodeKey(p.title, idx);
-        return FusedEpisodeItem(
-          episodeIndex: idx,
-          episodeKey: norm.key,
-          displayTitle: SeriesAnalyzer.cleanEpisodeTitle(p.title),
-          primaryUrl: (p.url ?? '').trim(),
-          primaryItem: p,
-        );
+      return List.generate(cleanEntries.length, (idx) {
+        final e = cleanEntries[idx];
+        return FusedEpisodeItem(episodeIndex: idx, episodeKey: e.episodeKey, displayTitle: e.cleanTitle, primaryUrl: (e.item.url ?? '').trim(), primaryItem: e.item);
       });
     }
 
@@ -368,25 +380,19 @@ class MultiLineAggregator {
 
     // 若未通过线路头检测到多线路，但数据流中存在相同集数 Key（纯平铺多线路），亦自动按集数折叠收敛
     final episodeCandidates = <String, List<({RuleItem item, String lineTitle, int score})>>{};
+    final fallbackSecTitle = sections.length == 1 ? sections.first.title : '默认线路';
     for (int i = 0; i < cleanPlayableItems.length; i++) {
       final it = cleanPlayableItems[i];
-      final norm = extractUniversalEpisodeKey(it.title, i);
-      episodeCandidates.putIfAbsent(norm.key, () => []).add((item: it, lineTitle: '默认线路', score: 100));
+      final norm = extractUniversalEpisodeKey(it.title, i, cleanPlayableItems.length);
+      episodeCandidates.putIfAbsent(norm.key, () => []).add((item: it, lineTitle: fallbackSecTitle, score: 100));
     }
 
     final hasDuplicateEpisodeKeys = episodeCandidates.values.any((list) => list.length > 1);
 
     if (sections.length < 2 && !hasDuplicateEpisodeKeys) {
-      return List.generate(cleanPlayableItems.length, (idx) {
-        final p = cleanPlayableItems[idx];
-        final norm = extractUniversalEpisodeKey(p.title, idx);
-        return FusedEpisodeItem(
-          episodeIndex: idx,
-          episodeKey: norm.key,
-          displayTitle: SeriesAnalyzer.cleanEpisodeTitle(p.title),
-          primaryUrl: (p.url ?? '').trim(),
-          primaryItem: p,
-        );
+      return List.generate(cleanEntries.length, (idx) {
+        final e = cleanEntries[idx];
+        return FusedEpisodeItem(episodeIndex: idx, episodeKey: e.episodeKey, displayTitle: e.cleanTitle, primaryUrl: (e.item.url ?? '').trim(), primaryItem: e.item);
       });
     }
 
@@ -420,7 +426,7 @@ class MultiLineAggregator {
         for (int idx = 0; idx < list.length; idx++) {
           entry.candidates.add((
             item: list[idx].item,
-            lineTitle: idx == 0 ? '默认线路' : '线路 ${idx + 1}',
+            lineTitle: idx == 0 ? list[idx].lineTitle : '线路 ${idx + 1}',
             score: 100 - idx * 2,
           ));
         }

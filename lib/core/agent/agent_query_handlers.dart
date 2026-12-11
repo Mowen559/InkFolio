@@ -8,6 +8,8 @@ import '../rules/authoring/authoring_runtime.dart';
 import '../rules/authoring/rule_commit_repository.dart';
 import 'rule_authoring_persistence.dart';
 import '../rules/hiker_rule_draft_runner.dart';
+import '../logging/error_log_mcp_reader.dart';
+import '../logging/error_log_service.dart';
 import 'agent_context_registry.dart';
 import 'agent_fuzzy_matcher.dart';
 import 'agent_models.dart';
@@ -141,14 +143,36 @@ class AgentDataSource {
 class AgentQueryHandlers {
   final AgentContextRegistry registry;
   final AgentDataSource dataSource;
+  final ErrorLogService? errorLogService;
 
   const AgentQueryHandlers({
     required this.registry,
     required this.dataSource,
+    this.errorLogService,
   });
 
   Future<AgentResult> getAppContext() async {
-    return AgentResult.ok(data: registry.toContextSnapshot());
+    final snapshot = registry.toContextSnapshot();
+    snapshot['logs'] = ErrorLogMcpReader.buildPathSummary(
+      errorLogService ?? ErrorLogService.instance,
+    );
+    return AgentResult.ok(data: snapshot);
+  }
+
+  Future<AgentResult> getErrorLogs(Map<String, dynamic> args) async {
+    try {
+      final rawTail = args['tailLines'];
+      final tailLines = rawTail is int ? rawTail : int.tryParse(rawTail?.toString() ?? '');
+      final data = ErrorLogMcpReader.readLogs(
+        service: errorLogService ?? ErrorLogService.instance,
+        date: args['date']?.toString(),
+        tailLines: tailLines,
+        keyword: args['keyword']?.toString(),
+      );
+      return AgentResult.ok(data: data);
+    } on FormatException catch (e) {
+      return AgentResult.error(AgentErrorCode.invalidArgs, e.message);
+    }
   }
 
   Future<AgentResult> listRules(Map<String, dynamic> args) async {

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
@@ -12,6 +11,7 @@ import '../engine/sandbox/hiker_storage_bridge.dart';
 import '../router/hiker_action_parser.dart';
 import 'line_aggregator_helpers.dart';
 import 'multi_line_aggregator.dart';
+import 'multi_line_tab_cache.dart';
 import 'multi_line_tab_fuser.dart';
 
 /// 动态 Tab 换线规则穿透提取到的多线路完整快照载荷（对齐 Electron `multiLineData`）
@@ -148,9 +148,28 @@ class MultiLineTabExtractor {
     return clean;
   }
 
+  /// 0ms 快路径缓存检索（内存 LRU + hk_storage + 带 TTL 快照，绝不阻塞触发 JS 沙箱探测）
+  static Future<MultiLineTabPayload?> extractCachedOnly({
+    required HikerRule rule,
+    required String targetUrl,
+    required List<RuleItem> items,
+    HikerIsolateRunner? existingEngine,
+    TabStorageLookup? storageLookupOverride,
+  }) async {
+    if (!detectTabLineControls(items).hasTabLines) return null;
+    if (existingEngine != null) await HikerIsolateRunner.drainStorageWrites();
+    final cleanUrl = normalizeCleanUrl(targetUrl);
+    final candidates = <String>{if (cleanUrl.isNotEmpty) cleanUrl, if (targetUrl.trim().isNotEmpty) targetUrl.trim()};
+    return MultiLineTabCache.loadCached(
+      ruleTitle: rule.title,
+      candidateUrls: candidates,
+      storageLookupOverride: storageLookupOverride,
+    );
+  }
+
   /// 两级穿透提取动态 Tab 多线路快照：
-  /// Level 1 始终尝试 0ms `hk_storage` md5(cleanUrl) 缓存穿透；
-  /// Level 2 仅在当前规则已开启聚合且缺少缓存快照时执行轻量沙箱探测（优先复用已有热引擎）。
+  /// Level 1 始终尝试 0ms 缓存穿透；
+  /// Level 2 在开启聚合且缺少缓存时异步探测并持久化 TTL 快照。
   static Future<MultiLineTabPayload?> extractIfNeeded({
     required HikerRule rule,
     required String targetUrl,
@@ -160,11 +179,12 @@ class MultiLineTabExtractor {
     String? preloadedHtml,
     HikerIsolateRunner? existingEngine,
     bool forceProbeWhenMissing = false,
+    bool Function()? isCancelled,
     TabStorageLookup? storageLookupOverride,
     TabSandboxProbe? sandboxProbeOverride,
   }) async {
     final detection = detectTabLineControls(items);
-    if (!detection.hasTabLines) return null;
+    if (!detection.hasTabLines || isCancelled?.call() == true) return null;
 
     if (existingEngine != null) {
       await HikerIsolateRunner.drainStorageWrites();
@@ -172,52 +192,46 @@ class MultiLineTabExtractor {
 
     final cleanUrl = normalizeCleanUrl(targetUrl);
     final candidateUrls = <String>{if (cleanUrl.isNotEmpty) cleanUrl, if (targetUrl.trim().isNotEmpty) targetUrl.trim()};
-    for (final candidate in candidateUrls) {
-      final urlMd5 = md5.convert(utf8.encode(candidate)).toString();
-      final level1 = await _tryExtractFromStorage(urlMd5, storageLookupOverride);
-      if (level1 != null && level1.isValid) return level1;
-    }
+    final level1 = await MultiLineTabCache.loadCached(
+      ruleTitle: rule.title,
+      candidateUrls: candidateUrls,
+      storageLookupOverride: storageLookupOverride,
+    );
+    if (level1 != null && level1.isValid) return level1;
 
     final shouldProbe = forceProbeWhenMissing || AppSettings.instance.isAggregationEnabledForRule(rule.title);
     if (!shouldProbe) return null;
 
-    if (sandboxProbeOverride != null) {
-      return sandboxProbeOverride(
-        rule: rule,
-        targetUrl: cleanUrl.isNotEmpty ? cleanUrl : targetUrl,
-        items: items,
-        tabButtons: detection.tabButtons,
-        detailCode: detailCode,
-        pageParams: pageParams,
-        preloadedHtml: preloadedHtml,
-      );
+    final effectiveTarget = cleanUrl.isNotEmpty ? cleanUrl : targetUrl;
+    final probed = sandboxProbeOverride != null
+        ? await sandboxProbeOverride(
+            rule: rule,
+            targetUrl: effectiveTarget,
+            items: items,
+            tabButtons: detection.tabButtons,
+            detailCode: detailCode,
+            pageParams: pageParams,
+            preloadedHtml: preloadedHtml,
+          )
+        : await _defaultSandboxProbe(
+            rule: rule,
+            targetUrl: effectiveTarget,
+            items: items,
+            tabButtons: detection.tabButtons,
+            detailCode: detailCode,
+            pageParams: pageParams,
+            preloadedHtml: preloadedHtml,
+            existingEngine: existingEngine,
+            isCancelled: isCancelled,
+          );
+    if (probed != null && probed.isValid && sandboxProbeOverride == null) {
+      unawaited(MultiLineTabCache.saveCached(
+        ruleTitle: rule.title,
+        candidateUrls: candidateUrls,
+        payload: probed,
+      ));
     }
-    return _defaultSandboxProbe(
-      rule: rule,
-      targetUrl: cleanUrl.isNotEmpty ? cleanUrl : targetUrl,
-      items: items,
-      tabButtons: detection.tabButtons,
-      detailCode: detailCode,
-      pageParams: pageParams,
-      preloadedHtml: preloadedHtml,
-      existingEngine: existingEngine,
-    );
-  }
-
-  static Future<MultiLineTabPayload?> _tryExtractFromStorage(
-    String urlMd5,
-    TabStorageLookup? lookupOverride,
-  ) async {
-    try {
-      final values = lookupOverride != null
-          ? await lookupOverride(urlMd5)
-          : await AppDatabase.instance.findStorageValuesLike(urlMd5, limit: 5);
-      for (final raw in values) {
-        final payload = tryParseStoragePayload(raw);
-        if (payload != null && payload.isValid) return payload;
-      }
-    } catch (_) {}
-    return null;
+    return probed;
   }
 
   /// 解析 `hk_storage` 中的 `{lines, lineNames}` 快照（兼容二次 JSON 字符串编码）
@@ -268,6 +282,7 @@ class MultiLineTabExtractor {
     Map<String, dynamic>? pageParams,
     String? preloadedHtml,
     HikerIsolateRunner? existingEngine,
+    bool Function()? isCancelled,
   }) async {
     final code = (detailCode ?? rule.detailFindRule ?? rule.sdetailFindRule ?? '').trim();
     if (code.isEmpty || tabButtons.length < 2) return null;
@@ -325,7 +340,10 @@ class MultiLineTabExtractor {
         );
       }
       for (int i = 0; i < tabButtons.length && probed < 7; i++) {
-        if (i == activeIdx) continue;
+        if (i == activeIdx || isCancelled?.call() == true) {
+          if (isCancelled?.call() == true) break;
+          continue;
+        }
         final budgetMs = rawLines.length < 2 ? 7500 : 6000;
         if (watch.elapsedMilliseconds > budgetMs) break;
         final tab = tabButtons[i];
@@ -337,8 +355,9 @@ class MultiLineTabExtractor {
             ? 'var input = ${jsonEncode(script.baseUrl)}; '
             : '';
         await engine.executeCode('js:$basePrefix$rawJs', fromAction: true);
-        if (watch.elapsedMilliseconds > 8000 && rawLines.length >= 2) break;
+        if (isCancelled?.call() == true || (watch.elapsedMilliseconds > 8000 && rawLines.length >= 2)) break;
         final nextItems = await engine.executeCode(code);
+        if (isCancelled?.call() == true) break;
         final nextPlayable = extractEpisodesFromTabPage(nextItems, extraTabNames: knownTabNames);
         if (nextPlayable.isNotEmpty) {
           rawLines.add(nextPlayable);
@@ -347,7 +366,7 @@ class MultiLineTabExtractor {
       }
     } catch (_) {
     } finally {
-      if (!ownsEngine && probed > 0 && activeIdx >= 0 && activeIdx < tabButtons.length) {
+      if (!ownsEngine && probed > 0 && activeIdx >= 0 && activeIdx < tabButtons.length && isCancelled?.call() != true) {
         final restoreScript = HikerActionParser.parseScriptAction(tabButtons[activeIdx].url ?? '');
         if (restoreScript != null) {
           try {
@@ -373,12 +392,13 @@ class MultiLineTabExtractor {
         ruleTitle: rule.title,
         snapshot: snapshot,
         touchedKeys: touchedKeys,
+        persistToDb: false,
       );
     }
     return rawLines.length >= 2 ? MultiLineTabPayload(lineNames: names, lines: rawLines) : null;
   }
 
-  /// 仅针对探测期间实际变更过的变量键做精确回滚/清理，避免全量重放 500+ 未变更变量卡住 SQLite 互斥锁
+  /// 仅针对探测期间实际变更过的变量键做精确回滚/清理，实时探测仅还原内存缓存避免阻塞 SQLite 锁
   @visibleForTesting
   static Future<int> restoreTouchedVariables({
     required String ruleTitle,
@@ -386,6 +406,7 @@ class MultiLineTabExtractor {
     required Set<String> touchedKeys,
     Future<void> Function(String key, String value)? putVarOverride,
     Future<void> Function(String key)? clearVarOverride,
+    bool persistToDb = true,
   }) async {
     if (touchedKeys.isEmpty) return 0;
     final expanded = <String>{};
@@ -407,12 +428,16 @@ class MultiLineTabExtractor {
         if (snapshot.containsKey(k)) {
           final restoredVal = snapshot[k]!;
           HikerStorageBridge.updateVarMemoryCache(k, restoredVal, ruleTitle);
-          await (putVarOverride ?? AppDatabase.instance.putVar)(k, restoredVal);
-          writeOps++;
+          if (persistToDb || putVarOverride != null) {
+            await (putVarOverride ?? AppDatabase.instance.putVar)(k, restoredVal);
+            writeOps++;
+          }
         } else {
           HikerStorageBridge.clearVarMemoryCache(k, ruleTitle);
-          await (clearVarOverride ?? AppDatabase.instance.clearVar)(k);
-          writeOps++;
+          if (persistToDb || clearVarOverride != null) {
+            await (clearVarOverride ?? AppDatabase.instance.clearVar)(k);
+            writeOps++;
+          }
         }
       } catch (_) {}
     }

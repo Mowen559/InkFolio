@@ -12,6 +12,7 @@ import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
 import 'dsl_detail_enrichment_service.dart';
+import 'dsl_resource_importer_loader.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_resource_import_service.dart';
 import 'neutral_lan_rpc_bridge.dart';
@@ -31,9 +32,22 @@ class DslToolkitHostActions {
     if (!context.mounted) return false;
     switch (target) {
       case 'toolkitAddResourceSheet':
-        final selected = await DslAddResourceSheet.show(context);
+        final hostAppId = '${params?['appId'] ?? 'biecuile-shell-template'}'.trim();
+        final selected = await DslAddResourceSheet.showForHost(
+          context,
+          hostAppId: hostAppId.isNotEmpty ? hostAppId : 'biecuile-shell-template',
+        );
         if (selected == null || !context.mounted) return false;
-        return handleTarget(context, selected, params: params);
+        final contrib = selected.contributed;
+        if (contrib != null && contrib.pipeline.isNotEmpty) {
+          try {
+            return await DslContributedImporter.executePipelineImporter(context, contrib);
+          } catch (e) {
+            if (context.mounted) _snack(context, '导入失败: $e', isError: true);
+            return false;
+          }
+        }
+        return handleTarget(context, selected.target, params: params);
       case 'toolkitConfigEmby':
         return _promptServerConfig(context, defaultKind: 'emby', title: '连接 Emby 服务器');
       case 'toolkitConfigFnOs':
@@ -78,7 +92,14 @@ class DslToolkitHostActions {
       case 'toolkitImportCatVod':
         return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportCatVodPackage());
       case 'toolkitManageSources':
-        return DslResourceManageSheet.show(context);
+        final isCatvodApp = '${params?['appId'] ?? ''}'.trim() == 'toolkit-catvod-host' ||
+            '${params?['packKind'] ?? ''}'.trim() == 'catvod';
+        return DslResourceManageSheet.show(
+          context,
+          initialPackKind: isCatvodApp ? 'catvod' : '${params?['packKind'] ?? ''}'.trim(),
+          initialPackId: '${params?['packId'] ?? ''}'.trim(),
+          titleOverride: isCatvodApp ? '已导入猫源资源包' : null,
+        );
       case 'toolkitConfigPictureEq':
         await PlayerPictureSheet.show(context);
         return true;

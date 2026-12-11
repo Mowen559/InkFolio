@@ -33,8 +33,10 @@ import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../../core/player/player_lifecycle_guard.dart';
 import '../../core/player/player_eof_and_progress_guard.dart';
+import '../../core/player/player_quality_switch_coordinator.dart';
 import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
@@ -43,6 +45,7 @@ import '../../core/player/player_video_health_helper.dart';
 import '../../core/player/sleep_timer_service.dart';
 import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/video_pip_manager.dart';
+import '../../core/player/warm_player_slot.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/sync/lan_sync_service.dart';
@@ -72,6 +75,7 @@ import 'player/player_skip_settings_section.dart';
 import 'player/player_state_views.dart';
 import 'player/player_track_controller.dart';
 import 'player/player_track_picker_sheet.dart';
+import 'player/player_slacker_mini_overlay.dart';
 part 'player/player_bottom_bar_part.dart';
 part 'player/player_controls_part.dart';
 part 'player/player_drawer_and_sheets_part.dart';
@@ -204,7 +208,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   String? _playbackError;
   String? _resolvedPlayUrl;
   Completer<void>? _episodeRequest;
-  bool _resolvingSource = false, _recoveringPlayback = false, _manualQualityLocked = false, _preloadedNextForCurrent = false;
+  Completer<void>? _qualityPrepareRequest;
+  int _qualitySwitchEpoch = 0;
+  bool _resolvingSource = false, _recoveringPlayback = false, _manualQualityLocked = false, _stallDowngradedThisEpisode = false, _preloadedNextForCurrent = false;
   final EpisodeRecoveryTracker _recoveryTracker = EpisodeRecoveryTracker();
   final PlayerEofAndProgressGuard _progressGuard = PlayerEofAndProgressGuard();
   final PlayerStallWatchdog _stallWatchdog = PlayerStallWatchdog();
@@ -227,32 +233,23 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         duration: _duration,
       );
 
-  void _syncClockForDanmaku() {
-    _clock.updatePosition(
-      _position,
-      totalDuration: _duration,
-      danmakuActive: _isDanmakuRenderReady,
-      controlsVisible: _showControls,
-      canAutoNext: false,
-      force: true,
-    );
-  }
+  void _syncClockForDanmaku() => _clock.updatePosition(
+        _position, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls, canAutoNext: false, force: true,
+      );
 
   final FocusNode _keyboardFocusNode = FocusNode(skipTraversal: true, debugLabel: 'playerKeyboard');
   bool _focusOnControls = false;
-  final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode();
-  final FocusNode _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode();
-  final FocusNode _qualityFocusNode = FocusNode(), _fitFocusNode = FocusNode();
+  final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode(),
+      _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode(), _qualityFocusNode = FocusNode(),
+      _fitFocusNode = FocusNode(), _danmakuFocusNode = FocusNode(), _moreSettingsFocusNode = FocusNode(),
+      _prevEpFocusNode = FocusNode(), _nextEpFocusNode = FocusNode(), _rewindFocusNode = FocusNode(),
+      _fastForwardFocusNode = FocusNode(), _topBackFocusNode = FocusNode(debugLabel: 'topBack'),
+      _topPipFocusNode = FocusNode(debugLabel: 'topPip'), _topCastFocusNode = FocusNode(debugLabel: 'topCast');
   final GlobalKey _qualityButtonKey = GlobalKey();
-  final FocusNode _danmakuFocusNode = FocusNode(), _moreSettingsFocusNode = FocusNode();
-  final FocusNode _prevEpFocusNode = FocusNode(), _nextEpFocusNode = FocusNode();
-  final FocusNode _rewindFocusNode = FocusNode(), _fastForwardFocusNode = FocusNode();
-  final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'topBack');
-  final FocusNode _topPipFocusNode = FocusNode(debugLabel: 'topPip');
-  final FocusNode _topCastFocusNode = FocusNode(debugLabel: 'topCast');
 
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
   bool _isFullscreen = false, _handedOffToPip = false, _inSystemPip = false, _systemPipSupported = false;
+  final _slackerBinder = PlayerSlackerMiniBinder();
   bool _wasBackgroundedBeforeFirstFrame = false, _desiredPlayingBeforeBackground = false, _retriedAfterBackgroundStall = false;
   bool _lastMobileLandscapeImmersive = false;
   bool _isPhoneOnExit = true;
@@ -304,7 +301,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!PlayerVideoHealthHelper.shouldMarkFirstFrameRendered(
       isInitialized: _isInitialized, isResolvingSource: _resolvingSource, hasPlaybackError: _playbackError != null,
       isBuffering: _isBuffering, duration: _duration, width: _player.state.width, height: _player.state.height,
-      position: pos, hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode,
+      position: pos, noVideoPlaybackElapsed: _recoveryTracker.swDecodeNoFrameElapsed(), hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode, isLiveStream: _stallWatchdog.isLiveStream,
     )) return;
     setState(() => _hasRenderedFirstFrame = true);
     if (_playbackError == null) { _syncClockForDanmaku(); _checkAndApplyResumeIfReady(pos); }
@@ -317,22 +314,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _currentEpIndex = widget.initialEpisodeIndex;
 
     if (!widget.embeddedMode) {
-      WidgetsBinding.instance.addObserver(this);
       SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp]);
-      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-        SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
-      }
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       VideoPipManager.instance.ensureChannelInitialized();
-      VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
-      VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
       _inSystemPip = VideoPipManager.instance.isInSystemPip.value;
       VideoPipManager.instance.setAutoPipOnLeave(false, force: true);
-      VideoPipManager.instance.isSystemPipSupported().then((supported) {
-        if (mounted) setState(() => _systemPipSupported = supported);
-      });
-      if (!kIsWeb && Platform.isAndroid) {
-        _windowChannel.invokeMethod<double>('getBrightness').then((val) { if (val != null && val >= 0.01 && mounted) setState(() => _brightness = val.clamp(0.01, 1.0)); }).catchError((_) {});
-      }
     }
 
     final restored = widget.restoredSession;
@@ -353,11 +339,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _startHideTimer();
     } else {
       unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
-      _player = Player(configuration: buildDeepCloudPlayerConfiguration(title: _effectiveTitle.isNotEmpty ? _effectiveTitle : 'DeepCloud Player'));
-      _controller = VideoController(_player);
+      final warm = widget.embeddedMode ? null : WarmPlayerSlot.instance.takeWarm();
+      _player = warm?.player ?? Player(configuration: buildDeepCloudPlayerConfiguration(title: _effectiveTitle.isNotEmpty ? _effectiveTitle : 'DeepCloud Player'));
+      _controller = warm?.controller ?? VideoController(_player);
       _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);
     }
+    _attachNonEmbeddedObserversAndMini();
     _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
       onPause: () async { if (mounted && _isPlaying) await _player.pause(); }, isHandoff: restored != null,
     );
@@ -367,6 +355,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     unawaited(_loadSeriesSkipRule());
     if (widget.initialFullscreen && !widget.embeddedMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(_setFullscreen(true, showOsd: false)); });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.episodes != null && widget.episodes!.isNotEmpty && !identical(widget.episodes, oldWidget.episodes)) {
+      setState(() => _episodesOverride = widget.episodes);
     }
   }
 
@@ -388,11 +384,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     _isPageDisposed = true;
+    _qualitySwitchEpoch++;
+    if (!(_qualityPrepareRequest?.isCompleted ?? true)) _qualityPrepareRequest?.complete();
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
     _unregisterPlayerAgentHandle();
     if (!widget.embeddedMode) {
+      _slackerBinder.dispose();
       WidgetsBinding.instance.removeObserver(this);
       VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
       VideoPipManager.instance.systemPipDismissedTick.removeListener(_onSystemPipDismissed);
@@ -431,6 +430,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
       disposePlayerSafely(_player);
+      if (!widget.embeddedMode) WarmPlayerSlot.instance.scheduleWarmUp();
       unawaited(MagnetStreamingManager.instance.stopStreamForUrl(widget.videoUrl).catchError((_) => false));
     }
     super.dispose();

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../engine/bridge/engine_filesystem_bridge.dart';
 
@@ -31,8 +32,10 @@ class NeutralSandboxFileBridge {
       final file = File(p.join(dirPath, fileName));
       if (!await file.exists()) return '';
       final text = await file.readAsString();
-      final maxChars = int.tryParse('${step['maxChars'] ?? 8192}') ?? 8192;
-      return text.length > maxChars ? text.substring(0, maxChars) : text;
+      final maxChars = int.tryParse('${step['maxChars'] ?? 131072}') ?? 131072;
+      if (text.length <= maxChars) return text;
+      final half = maxChars ~/ 2;
+      return '${text.substring(0, half)}\n${text.substring(text.length - (maxChars - half))}';
     }
 
     final dirName = _sanitizeDirName('${step['dirName'] ?? 'sandbox_files'}');
@@ -65,26 +68,44 @@ class NeutralSandboxFileBridge {
     final expectedMd5 = '${step['expectedMd5'] ?? ''}'.trim().toLowerCase();
     final optional = step['optional'] == true;
 
+    bool matchesMd5(List<int>? raw, List<int>? out) {
+      if (expectedMd5.isEmpty) return true;
+      final outHex = out != null ? md5.convert(out).toString().toLowerCase() : '';
+      final rawHex = raw != null ? md5.convert(raw).toString().toLowerCase() : '';
+      return outHex == expectedMd5 || rawHex == expectedMd5;
+    }
+
     List<int>? rawBytes = url.isNotEmpty ? await _download(dio, url) : null;
     List<int>? outBytes;
     if (rawBytes != null && rawBytes.isNotEmpty) {
-      outBytes = gunzip ? _tryGunzip(rawBytes) : rawBytes;
+      final decoded = gunzip ? _tryGunzip(rawBytes) : rawBytes;
+      if (!_looksLikeHtmlErrorPage(decoded)) {
+        outBytes = decoded;
+      }
     }
-    if ((outBytes == null || outBytes.isEmpty) && fallbackUrl.isNotEmpty) {
-      rawBytes = await _download(dio, fallbackUrl);
-      outBytes = rawBytes;
+    if ((outBytes == null || outBytes.isEmpty || !matchesMd5(rawBytes, outBytes)) &&
+        fallbackUrl.isNotEmpty) {
+      final fbRaw = await _download(dio, fallbackUrl);
+      if (fbRaw != null && fbRaw.isNotEmpty) {
+        final fbDecoded = gunzip ? _tryGunzip(fbRaw) : fbRaw;
+        if (!_looksLikeHtmlErrorPage(fbDecoded)) {
+          if (outBytes == null || outBytes.isEmpty || matchesMd5(fbRaw, fbDecoded)) {
+            rawBytes = fbRaw;
+            outBytes = fbDecoded;
+          }
+        }
+      }
     }
     if (outBytes == null || outBytes.isEmpty) {
       if (optional) return {'dirPath': targetDir.path, 'skipped': true};
-      throw StateError('无法下载文件: ${url.isNotEmpty ? url : fallbackUrl}');
+      throw StateError('无法下载文件或返回内容无效: ${url.isNotEmpty ? url : fallbackUrl}');
     }
 
-    if (expectedMd5.isNotEmpty) {
-      final outHex = md5.convert(outBytes).toString().toLowerCase();
-      final rawHex = rawBytes != null ? md5.convert(rawBytes).toString().toLowerCase() : '';
-      if (outHex != expectedMd5 && rawHex != expectedMd5) {
-        throw StateError('文件 MD5 校验失败（期望 $expectedMd5）');
-      }
+    final md5Matched = matchesMd5(rawBytes, outBytes);
+    if (!md5Matched) {
+      debugPrint(
+        '[NeutralSandboxFileBridge] 文件 MD5 与远端 .md5 清单不一致（期望 $expectedMd5），已保留有效内容继续加载: $fileName',
+      );
     }
 
     final outFile = File(p.join(targetDir.path, fileName));
@@ -94,7 +115,17 @@ class NeutralSandboxFileBridge {
       'filePath': outFile.path,
       'bytes': outBytes.length,
       'md5': md5.convert(outBytes).toString().toLowerCase(),
+      if (expectedMd5.isNotEmpty && !md5Matched) 'md5Mismatch': true,
     };
+  }
+
+  static bool _looksLikeHtmlErrorPage(List<int> bytes) {
+    if (bytes.isEmpty) return false;
+    final head = utf8
+        .decode(bytes.take(256).toList(), allowMalformed: true)
+        .trimLeft()
+        .toLowerCase();
+    return head.startsWith('<!doctype html') || head.startsWith('<html');
   }
 
   static List<int> _tryGunzip(List<int> bytes) {

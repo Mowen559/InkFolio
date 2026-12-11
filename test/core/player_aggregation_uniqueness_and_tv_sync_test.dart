@@ -197,6 +197,11 @@ void main() {
       expect(tvAv['autosync'], '10');
       expect(tvAv['mc'], '0.05');
       expect(tvAv['audio-delay'], '0.15');
+      expect(tvAv['framedrop'], 'decoder+vo');
+
+      final phoneAv = PlayerTvSyncHelper.buildAvSyncProperties(isTv: false, rate: 1.0);
+      expect(phoneAv['framedrop'], 'decoder+vo');
+      expect(phoneAv['speed'], '1.00');
     });
   });
 }

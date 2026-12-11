@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'local_media_proxy_redirect_helper.dart';
+
+typedef _RangeMeta = ({int totalBytes, String? contentType, DateTime expiresAt});
 
 typedef FastChunkOpener = Future<HttpClientResponse> Function(String rangeHeader);
 
@@ -23,6 +26,38 @@ class LocalMediaProxyFastRangeHelper {
   static const int maxThreads = 12;
   static const int defaultChunkBytes = 512 * 1024;
   static const int minParallelTotalBytes = 1024 * 1024;
+  static const int _maxMetaCacheEntries = 64;
+  static const Duration _metaCacheTtl = Duration(minutes: 5);
+  static final LinkedHashMap<String, _RangeMeta> _rangeMetaCache = LinkedHashMap();
+
+  @visibleForTesting
+  static void clearMetadataCacheForTesting() => _rangeMetaCache.clear();
+
+  static _RangeMeta? _peekRangeMeta(String key, [DateTime? now]) {
+    if (key.isEmpty) return null;
+    final hit = _rangeMetaCache[key];
+    if (hit == null) return null;
+    if ((now ?? DateTime.now()).isAfter(hit.expiresAt)) {
+      _rangeMetaCache.remove(key);
+      return null;
+    }
+    _rangeMetaCache.remove(key);
+    _rangeMetaCache[key] = hit;
+    return hit;
+  }
+
+  static void _rememberRangeMeta(String key, int totalBytes, String? contentType, [DateTime? now]) {
+    if (key.isEmpty || totalBytes < minParallelTotalBytes) return;
+    _rangeMetaCache.remove(key);
+    _rangeMetaCache[key] = (
+      totalBytes: totalBytes,
+      contentType: contentType,
+      expiresAt: (now ?? DateTime.now()).add(_metaCacheTtl),
+    );
+    while (_rangeMetaCache.length > _maxMetaCacheEntries) {
+      _rangeMetaCache.remove(_rangeMetaCache.keys.first);
+    }
+  }
 
   /// 解析海阔 `#fastPlayMode#` / `#threads=N#` 并发线程数；未声明时返回 null
   static int? parseFastPlayThreads(String rawUrl) {
@@ -80,8 +115,150 @@ class LocalMediaProxyFastRangeHelper {
     final requestedSpan = reqEnd != null ? (reqEnd - reqStart + 1) : null;
     final firstSpan = resolveChunkBytes(chunkBytes: chunkBytes, requestedSpan: requestedSpan);
     final probeEnd = reqStart + firstSpan - 1;
+    final cacheKey = (clientReq.uri.queryParameters['url'] ?? '').trim();
+    final cachedMeta = (hasExplicitRange && reqStart > 0 && cacheKey.isNotEmpty)
+        ? _peekRangeMeta(cacheKey)
+        : null;
 
-    final firstRes = await openChunk('bytes=$reqStart-$probeEnd');
+    var aborted = false;
+    final activeSubs = <StreamSubscription<List<int>>>{};
+    final bufferedChunks = <int, Uint8List>{};
+    var nextToDispatch = 0;
+    var nextToFlush = 0;
+    final readyNotify = ValueNotifier<int>(0);
+    final flushNotify = ValueNotifier<int>(0);
+    var notifyDisposed = false;
+    void notifyReady() {
+      if (!notifyDisposed) readyNotify.value++;
+    }
+    void notifyFlush() {
+      if (!notifyDisposed) flushNotify.value++;
+    }
+    void disposeNotifiers() {
+      if (notifyDisposed) return;
+      notifyDisposed = true;
+      readyNotify.dispose();
+      flushNotify.dispose();
+    }
+    Object? fatalErr;
+
+    List<({int start, int end})> buildChunks(int startOffset, int endOffset) {
+      final list = <({int start, int end})>[];
+      var c = startOffset;
+      while (c <= endOffset) {
+        final ce = (c + chunkBytes - 1) <= endOffset ? (c + chunkBytes - 1) : endOffset;
+        list.add((start: c, end: ce));
+        c = ce + 1;
+      }
+      return list;
+    }
+
+    Future<void> waitForWindowAdvance() async {
+      final gate = Completer<void>();
+      void onFlush() {
+        if (aborted || fatalErr != null || (nextToDispatch - nextToFlush < workerCount * 2)) {
+          if (!gate.isCompleted) gate.complete();
+        }
+      }
+      flushNotify.addListener(onFlush);
+      onFlush();
+      try {
+        await gate.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+      } finally {
+        flushNotify.removeListener(onFlush);
+      }
+    }
+
+    Future<Uint8List> readChunkBytes(HttpClientResponse r) async {
+      final builder = BytesBuilder(copy: false);
+      final done = Completer<void>();
+      late final StreamSubscription<List<int>> sub;
+      Timer? timeoutTimer;
+      sub = r.listen(
+        (d) {
+          if (builder.length + d.length > chunkBytes * 4) {
+            if (!done.isCompleted) done.completeError(StateError('FastRange chunk exceeded limit'));
+            return;
+          }
+          builder.add(d);
+        },
+        onError: (Object e, StackTrace st) {
+          if (!done.isCompleted) done.completeError(e, st);
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+        cancelOnError: true,
+      );
+      timeoutTimer = Timer(const Duration(seconds: 15), () {
+        if (!done.isCompleted) {
+          done.completeError(TimeoutException('FastRange chunk read timeout'));
+        }
+      });
+      activeSubs.add(sub);
+      try {
+        await done.future;
+        return builder.takeBytes();
+      } finally {
+        timeoutTimer.cancel();
+        activeSubs.remove(sub);
+        unawaited(sub.cancel().catchError((_) {}));
+      }
+    }
+
+    Future<void> runWorkersFor(List<({int start, int end})> targetChunks) async {
+      Future<void> runOne() async {
+        while (!aborted && fatalErr == null) {
+          if (nextToDispatch >= targetChunks.length) return;
+          if (nextToDispatch - nextToFlush >= workerCount * 2) {
+            await waitForWindowAdvance();
+            continue;
+          }
+          final idx = nextToDispatch++;
+          final seg = targetChunks[idx];
+          Uint8List? data;
+          for (var attempt = 0; attempt < 2 && !aborted; attempt++) {
+            HttpClientResponse? segRes;
+            try {
+              segRes = await openChunk('bytes=${seg.start}-${seg.end}');
+              if (aborted) {
+                unawaited(segRes.drain<void>().catchError((_) {}));
+                return;
+              }
+              if (segRes.statusCode != HttpStatus.partialContent && segRes.statusCode != HttpStatus.ok) {
+                throw HttpException('Unexpected Range status ${segRes.statusCode}');
+              }
+              data = await readChunkBytes(segRes);
+              break;
+            } catch (e) {
+              unawaited(segRes?.drain<void>().catchError((_) {}));
+              if (attempt == 1) fatalErr ??= e;
+            }
+          }
+          if (data != null && !aborted) {
+            bufferedChunks[idx] = data;
+            notifyReady();
+          }
+        }
+      }
+      final count = workerCount < targetChunks.length ? workerCount : targetChunks.length;
+      await Future.wait(List.generate(count, (_) => runOne()));
+    }
+
+    List<({int start, int end})>? specChunks;
+    Future<void>? specWorkersFuture;
+    final firstFuture = openChunk('bytes=$reqStart-$probeEnd');
+    if (cachedMeta != null && cachedMeta.totalBytes >= minParallelTotalBytes) {
+      final specEnd = (reqEnd != null && reqEnd < cachedMeta.totalBytes)
+          ? reqEnd
+          : (cachedMeta.totalBytes - 1);
+      if (specEnd > probeEnd) {
+        specChunks = buildChunks(probeEnd + 1, specEnd);
+        specWorkersFuture = runWorkersFor(specChunks);
+      }
+    }
+
+    final firstRes = await firstFuture;
     final firstContentType = firstRes.headers.contentType?.toString().toLowerCase() ?? '';
     final parsedCr = parseContentRangeHeader(firstRes.headers.value(HttpHeaders.contentRangeHeader));
     final totalBytes = parsedCr?.total;
@@ -97,6 +274,13 @@ class LocalMediaProxyFastRangeHelper {
         totalBytes < minParallelTotalBytes ||
         parsedCr == null ||
         parsedCr.start != reqStart) {
+      if (specWorkersFuture != null) {
+        aborted = true;
+        notifyFlush();
+        unawaited(specWorkersFuture.catchError((_) {}));
+      }
+      _rangeMetaCache.remove(cacheKey);
+      disposeNotifiers();
       if (firstRes.statusCode >= 400 || isNonMediaText) {
         final cdnErr = firstRes.headers.value('x-tengine-error') ?? '';
         debugPrint(
@@ -111,9 +295,18 @@ class LocalMediaProxyFastRangeHelper {
       return;
     }
 
+    final rawCt = firstRes.headers.value(HttpHeaders.contentTypeHeader);
+    _rememberRangeMeta(cacheKey, totalBytes, rawCt);
+
     final effectiveEnd = (reqEnd != null && reqEnd < totalBytes) ? reqEnd : (totalBytes - 1);
     final totalOutLen = effectiveEnd - reqStart + 1;
     if (effectiveEnd <= parsedCr.end || totalOutLen <= firstSpan) {
+      if (specWorkersFuture != null) {
+        aborted = true;
+        notifyFlush();
+        unawaited(specWorkersFuture.catchError((_) {}));
+      }
+      disposeNotifiers();
       await _writeSinglePartialOrFullResponse(
         clientReq: clientReq,
         firstRes: firstRes,
@@ -133,109 +326,85 @@ class LocalMediaProxyFastRangeHelper {
     }
     res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
     res.headers.set(HttpHeaders.contentLengthHeader, totalOutLen.toString());
-    final rawCt = firstRes.headers.value(HttpHeaders.contentTypeHeader);
     if (rawCt != null && rawCt.isNotEmpty) res.headers.set(HttpHeaders.contentTypeHeader, rawCt);
     res.headers.set('Access-Control-Allow-Origin', '*');
     res.headers.set('Access-Control-Allow-Headers', '*');
 
-    var aborted = false;
-    final activeSubs = <StreamSubscription<List<int>>>{};
+    void Function()? abortPendingStep;
     unawaited(res.done.then((_) {
       aborted = true;
+      abortPendingStep?.call();
+      notifyFlush();
+      notifyReady();
       for (final sub in List<StreamSubscription<List<int>>>.of(activeSubs)) {
         unawaited(sub.cancel().catchError((_) {}));
       }
       activeSubs.clear();
     }, onError: (_) {
       aborted = true;
+      abortPendingStep?.call();
+      notifyFlush();
+      notifyReady();
     }));
 
-    final chunks = <({int start, int end})>[];
-    var cursor = parsedCr.end + 1;
-    while (cursor <= effectiveEnd) {
-      final cEnd = (cursor + chunkBytes - 1) <= effectiveEnd ? (cursor + chunkBytes - 1) : effectiveEnd;
-      chunks.add((start: cursor, end: cEnd));
-      cursor = cEnd + 1;
-    }
-
-    final bufferedChunks = <int, Uint8List>{};
-    var nextToDispatch = 0;
-    var nextToFlush = 0;
-    final readyNotify = ValueNotifier<int>(0);
-    Object? fatalErr;
-
-    Future<Uint8List> readChunkBytes(HttpClientResponse r) async {
-      final builder = BytesBuilder(copy: false);
-      final done = Completer<void>();
-      late final StreamSubscription<List<int>> sub;
-      sub = r.listen(
-        (d) => builder.add(d),
-        onError: (Object e, StackTrace st) {
-          if (!done.isCompleted) done.completeError(e, st);
-        },
-        onDone: () {
-          if (!done.isCompleted) done.complete();
-        },
-        cancelOnError: true,
-      );
-      activeSubs.add(sub);
-      try {
-        await done.future;
-        return builder.takeBytes();
-      } finally {
-        activeSubs.remove(sub);
-        unawaited(sub.cancel().catchError((_) {}));
+    late final List<({int start, int end})> chunks;
+    late final Future<void> workersFuture;
+    final canReuseSpec = specWorkersFuture != null &&
+        specChunks != null &&
+        cachedMeta?.totalBytes == totalBytes &&
+        parsedCr.end == probeEnd;
+    if (canReuseSpec) {
+      chunks = specChunks;
+      workersFuture = specWorkersFuture;
+    } else {
+      if (specWorkersFuture != null) {
+        aborted = true;
+        notifyFlush();
+        await specWorkersFuture.catchError((_) {});
+        aborted = false;
+        bufferedChunks.clear();
+        nextToDispatch = 0;
+        nextToFlush = 0;
+        fatalErr = null;
       }
+      chunks = buildChunks(parsedCr.end + 1, effectiveEnd);
+      workersFuture = runWorkersFor(chunks);
     }
-
-    Future<void> runWorker() async {
-      while (!aborted && fatalErr == null) {
-        if (nextToDispatch >= chunks.length) return;
-        // 滑动窗口防内存堆积：超前于当前写入位超过 workerCount * 2 时等待写入追赶
-        if (nextToDispatch - nextToFlush >= workerCount * 2) {
-          await Future<void>.delayed(const Duration(milliseconds: 25));
-          continue;
-        }
-        final idx = nextToDispatch++;
-        final seg = chunks[idx];
-        Uint8List? data;
-        for (var attempt = 0; attempt < 2 && !aborted; attempt++) {
-          HttpClientResponse? segRes;
-          try {
-            segRes = await openChunk('bytes=${seg.start}-${seg.end}');
-            if (aborted) {
-              unawaited(segRes.drain<void>().catchError((_) {}));
-              return;
-            }
-            if (segRes.statusCode != HttpStatus.partialContent && segRes.statusCode != HttpStatus.ok) {
-              throw HttpException('Unexpected Range status ${segRes.statusCode}');
-            }
-            data = await readChunkBytes(segRes);
-            break;
-          } catch (e) {
-            unawaited(segRes?.drain<void>().catchError((_) {}));
-            if (attempt == 1) fatalErr ??= e;
-          }
-        }
-        if (data != null && !aborted) {
-          bufferedChunks[idx] = data;
-          readyNotify.value++;
-        }
-      }
-    }
-
-    // 在首个字节段流式输出前就拉起并发预读工人
-    final workersFuture = Future.wait(
-      List.generate(workerCount < chunks.length ? workerCount : chunks.length, (_) => runWorker()),
-    );
 
     try {
-      // 1. 直接流式写出 chunk 0 (firstRes)
+      // 1. 直接流式写出 chunk 0 (firstRes) 并按 64KB 周期冲刷
       final firstDone = Completer<void>();
+      abortPendingStep = () {
+        if (!firstDone.isCompleted) firstDone.complete();
+      };
+      var firstUnflushed = 0;
+      var firstFlushedOnce = false;
+      var firstFlushing = false;
       late final StreamSubscription<List<int>> firstSub;
       firstSub = firstRes.listen(
         (data) {
-          if (!aborted) res.add(data);
+          if (aborted) return;
+          try {
+            res.add(data);
+          } catch (_) {
+            aborted = true;
+            if (!firstDone.isCompleted) firstDone.complete();
+            return;
+          }
+          firstUnflushed += data.length;
+          if (!firstFlushing && (!firstFlushedOnce || firstUnflushed >= 65536)) {
+            firstFlushing = true;
+            firstFlushedOnce = true;
+            firstUnflushed = 0;
+            firstSub.pause();
+            res.flush().then((_) {
+              firstFlushing = false;
+              if (!aborted) firstSub.resume();
+            }, onError: (_) {
+              aborted = true;
+              if (!firstDone.isCompleted) firstDone.complete();
+            });
+          }
         },
         onError: (Object e, StackTrace st) {
           if (!firstDone.isCompleted) firstDone.completeError(e, st);
@@ -249,15 +418,21 @@ class LocalMediaProxyFastRangeHelper {
       try {
         await firstDone.future;
       } finally {
+        abortPendingStep = null;
         activeSubs.remove(firstSub);
         unawaited(firstSub.cancel().catchError((_) {}));
       }
       if (!aborted) await res.flush();
 
       // 2. 按顺序吐出并发预取到的分片 [0 .. chunks.length - 1]
+      var emptyWaitTicks = 0;
       while (nextToFlush < chunks.length && !aborted && fatalErr == null) {
         final readyBytes = bufferedChunks.remove(nextToFlush);
         if (readyBytes == null) {
+          if (++emptyWaitTicks > 2) {
+            fatalErr ??= TimeoutException('FastRange next chunk stall timeout');
+            break;
+          }
           final waitCompleter = Completer<void>();
           void listener() {
             if (aborted || fatalErr != null || bufferedChunks.containsKey(nextToFlush)) {
@@ -268,21 +443,25 @@ class LocalMediaProxyFastRangeHelper {
           if (bufferedChunks.containsKey(nextToFlush) || aborted || fatalErr != null) {
             if (!waitCompleter.isCompleted) waitCompleter.complete();
           }
-          await waitCompleter.future.timeout(const Duration(seconds: 30), onTimeout: () {});
+          await waitCompleter.future.timeout(const Duration(seconds: 20), onTimeout: () {});
           readyNotify.removeListener(listener);
           continue;
         }
+        emptyWaitTicks = 0;
         res.add(readyBytes);
         await res.flush();
         nextToFlush++;
+        notifyFlush();
       }
       if (fatalErr != null && !aborted) {
         debugPrint('[LocalMediaProxyFastRange] 并发分片拉取中止: $fatalErr');
       }
     } finally {
+      abortPendingStep = null;
       aborted = true;
-      readyNotify.dispose();
-      unawaited(workersFuture.catchError((_) => const <void>[]));
+      notifyFlush();
+      disposeNotifiers();
+      unawaited(workersFuture.catchError((_) {}));
       try {
         await res.close();
       } catch (_) {}

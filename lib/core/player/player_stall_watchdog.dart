@@ -1,3 +1,5 @@
+import 'dart:collection';
+import 'package:flutter/foundation.dart';
 import '../router/hiker_action_parser.dart';
 import 'm3u8_quality_service.dart';
 
@@ -22,15 +24,24 @@ class PlayerStallWatchdog {
   final Duration cloudStartupTimeout;
   final Duration p2pStartupTimeout;
   final Duration p2pHardStallThreshold;
+  final Duration liveStartupTimeout;
+  final Duration liveHardStallThreshold;
+  final Duration liveThrashWindow;
+  final int liveThrashCountThreshold;
+
+  static const int _maxConfirmedLiveUrls = 64;
+  static final LinkedHashSet<String> _confirmedLiveUrls = LinkedHashSet<String>();
 
   bool _isP2pStream = false;
   bool _isCloudStream = false;
+  bool _isLiveStream = false;
   DateTime? _bufferingStartedAt;
   DateTime? _startupStallStartedAt;
   Duration _positionAtBufferStart = Duration.zero;
   Duration _positionAtStartupStart = Duration.zero;
   final List<DateTime> _recentStallOnsets = [];
   DateTime? _episodeStartedAt;
+  DateTime? _firstFrameRenderedAt;
   DateTime? _lastRecoveryAt;
   bool _wasBuffering = false;
 
@@ -43,7 +54,69 @@ class PlayerStallWatchdog {
     this.cloudStartupTimeout = const Duration(seconds: 45),
     this.p2pStartupTimeout = const Duration(seconds: 90),
     this.p2pHardStallThreshold = const Duration(seconds: 30),
+    this.liveStartupTimeout = const Duration(seconds: 22),
+    this.liveHardStallThreshold = const Duration(seconds: 12),
+    this.liveThrashWindow = const Duration(seconds: 35),
+    this.liveThrashCountThreshold = 5,
   });
+
+  static String _normalizeLiveKey(String rawUrl) {
+    final clean = HikerActionParser.extractUrlAndHeaders(rawUrl).url.trim();
+    final uri = Uri.tryParse(clean);
+    if (uri != null &&
+        (uri.host == '127.0.0.1' || uri.host == 'localhost') &&
+        uri.path == '/proxy') {
+      final inner = uri.queryParameters['url']?.trim();
+      if (inner != null && inner.isNotEmpty) return inner;
+    }
+    return clean;
+  }
+
+  /// 登记经由代理/解复用确认的直播流（如无 #EXT-X-ENDLIST 的 M3U8）
+  static void markConfirmedLiveUrl(String rawUrl) {
+    final key = _normalizeLiveKey(rawUrl);
+    if (key.isEmpty) return;
+    _confirmedLiveUrls.remove(key);
+    _confirmedLiveUrls.add(key);
+    while (_confirmedLiveUrls.length > _maxConfirmedLiveUrls) {
+      _confirmedLiveUrls.remove(_confirmedLiveUrls.first);
+    }
+  }
+
+  static bool isConfirmedLiveUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return false;
+    return _confirmedLiveUrls.contains(_normalizeLiveKey(rawUrl));
+  }
+
+  @visibleForTesting
+  static void clearConfirmedLiveUrlsForTesting() => _confirmedLiveUrls.clear();
+
+  /// 基于通用协议与路径特征识别直播流（不绑定任何特定规则名称）
+  static bool isLikelyLiveUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return false;
+    if (isConfirmedLiveUrl(rawUrl)) return true;
+    final clean = _normalizeLiveKey(rawUrl).toLowerCase();
+    if (clean.startsWith('rtmp://') ||
+        clean.startsWith('rtsp://') ||
+        clean.startsWith('udp://') ||
+        clean.startsWith('rtp://') ||
+        clean.startsWith('srt://') ||
+        clean.startsWith('mms://')) {
+      return true;
+    }
+    if (clean.contains('#live#')) return true;
+    final uri = Uri.tryParse(clean);
+    final path = uri?.path.toLowerCase() ?? clean;
+    final query = uri?.query.toLowerCase() ?? '';
+    if (path.contains('/live/') ||
+        path.contains('/pltv/') ||
+        path.contains('/tvod/') ||
+        query.contains('live=1') ||
+        query.contains('is_live=1')) {
+      return true;
+    }
+    return false;
+  }
 
   /// 识别本地 Torrest / rqbit P2P 边下边播流，放宽首帧与中途分片拉取等待阈值
   static bool isLocalTorrentStreamUrl(String rawUrl) {
@@ -59,23 +132,43 @@ class PlayerStallWatchdog {
     return isLocalHost && path.contains('/torrents/') && (path.contains('/serve') || path.contains('/stream'));
   }
 
-  void setStreamMode({required bool isP2pStream, bool isCloudStream = false}) {
+  bool get isLiveStream => _isLiveStream;
+
+  void setStreamMode({
+    required bool isP2pStream,
+    bool isCloudStream = false,
+    bool isLiveStream = false,
+  }) {
     _isP2pStream = isP2pStream;
     _isCloudStream = isCloudStream;
+    _isLiveStream = isLiveStream;
   }
 
-  Duration get _effectiveStartupTimeout =>
-      _isP2pStream ? p2pStartupTimeout : (_isCloudStream ? cloudStartupTimeout : startupTimeout);
-  Duration get _effectiveHardStallThreshold =>
-      _isP2pStream ? p2pHardStallThreshold : (_isCloudStream ? const Duration(seconds: 15) : hardStallThreshold);
+  void markLiveStream([bool isLive = true]) => _isLiveStream = isLive;
+
+  Duration get _effectiveStartupTimeout => _isP2pStream
+      ? p2pStartupTimeout
+      : (_isCloudStream ? cloudStartupTimeout : (_isLiveStream ? liveStartupTimeout : startupTimeout));
+  Duration get _effectiveHardStallThreshold => _isP2pStream
+      ? p2pHardStallThreshold
+      : (_isCloudStream
+          ? const Duration(seconds: 15)
+          : (_isLiveStream ? liveHardStallThreshold : hardStallThreshold));
+  Duration get _effectiveThrashWindow => _isLiveStream ? liveThrashWindow : thrashWindow;
+  int get _effectiveThrashCountThreshold =>
+      _isLiveStream ? liveThrashCountThreshold : thrashCountThreshold;
 
   void resetForNewEpisode([DateTime? now]) {
+    _isP2pStream = false;
+    _isCloudStream = false;
+    _isLiveStream = false;
     _bufferingStartedAt = null;
     _startupStallStartedAt = null;
     _positionAtBufferStart = Duration.zero;
     _positionAtStartupStart = Duration.zero;
     _recentStallOnsets.clear();
     _episodeStartedAt = now ?? DateTime.now();
+    _firstFrameRenderedAt = null;
     _lastRecoveryAt = null;
     _wasBuffering = false;
   }
@@ -98,13 +191,16 @@ class PlayerStallWatchdog {
     required bool isRecovering,
     required bool isSeeking,
     required Duration position,
+    bool? isLiveStream,
     DateTime? now,
   }) {
+    if (isLiveStream == true) _isLiveStream = true;
     final ts = now ?? DateTime.now();
     _episodeStartedAt ??= ts;
 
     if (hasRenderedFirstFrame) {
       _startupStallStartedAt = null;
+      _firstFrameRenderedAt ??= ts;
     }
 
     if (_lastRecoveryAt != null && ts.difference(_lastRecoveryAt!) < switchCooldown) {
@@ -149,10 +245,12 @@ class PlayerStallWatchdog {
       _positionAtBufferStart = position;
 
       // 首帧解码满 3s 后的中途再缓冲计入抽搐窗口
-      if (hasRenderedFirstFrame && ts.difference(_episodeStartedAt!) >= const Duration(seconds: 3)) {
-        _recentStallOnsets.removeWhere((t) => ts.difference(t) > thrashWindow);
+      final firstFrameAnchor = _firstFrameRenderedAt ?? _episodeStartedAt!;
+      if (hasRenderedFirstFrame && ts.difference(firstFrameAnchor) >= const Duration(seconds: 3)) {
+        final window = _effectiveThrashWindow;
+        _recentStallOnsets.removeWhere((t) => ts.difference(t) > window);
         _recentStallOnsets.add(ts);
-        if (_recentStallOnsets.length >= thrashCountThreshold) {
+        if (_recentStallOnsets.length >= _effectiveThrashCountThreshold) {
           return StallRecoveryAction.thrashFailover;
         }
       }

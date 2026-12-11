@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../engine/isolate/isolate_warm_pool.dart';
 import '../../domain/models/rule.dart';
 import 'market_index_cache.dart';
 import 'market_rule_item.dart';
@@ -363,6 +364,7 @@ class MarketService {
     finalRule = finalRule.copyWith(group: resolvedGroup);
 
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
+    HikerIsolateWarmPool.instance.invalidateRule(finalRule.title);
     await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
     if (setActive) {
       await AppDatabase.instance.setActiveRuleId(finalRule.id);

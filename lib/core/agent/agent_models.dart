@@ -142,9 +142,22 @@ class AgentToolCatalog {
   static final List<AgentToolDescriptor> tools = [
     const AgentToolDescriptor(
       name: 'get_app_context',
-      description: '读取客户端当前页面路由、活跃小程序、当前剧集与播放状态（只读无头）',
+      description: '读取客户端当前页面路由、活跃小程序、当前剧集、播放状态及错误日志路径元数据（只读无头）',
       category: AgentToolCategory.query,
       inputSchema: {'type': 'object', 'properties': {}},
+    ),
+    const AgentToolDescriptor(
+      name: 'get_error_logs',
+      description: '读取客户端磁盘错误日志目录路径与近期错误日志切片（只读、已脱敏），用于排查 FlutterError、播放器及未捕获异常',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'date': {'type': 'string', 'description': '可选日期 (YYYY-MM-DD)，默认当天'},
+          'tailLines': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'description': '返回尾部行数，默认 100，最大 500'},
+          'keyword': {'type': 'string', 'description': '可选关键字过滤（不区分大小写）'},
+        },
+      },
     ),
     const AgentToolDescriptor(
       name: 'list_rules',

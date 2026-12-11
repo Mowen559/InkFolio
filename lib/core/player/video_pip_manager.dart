@@ -12,6 +12,7 @@ import 'active_media_coordinator.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
 import 'player_lifecycle_guard.dart';
+import 'player_stall_watchdog.dart';
 
 /// 移交至应用内悬浮小窗的完整播放会话（支持零卡顿还原回全屏播放器）
 class VideoPipSession {
@@ -165,6 +166,7 @@ class VideoPipManager extends ChangeNotifier {
   static const MethodChannel _pipChannel = MethodChannel('deepcloud/pip');
 
   VideoPipSession? _session;
+  int? _pipVideoSlotToken;
   bool _channelInitialized = false;
   bool? _lastAutoPipEnabled;
   final ValueNotifier<bool> isInSystemPip = ValueNotifier<bool>(false);
@@ -200,7 +202,7 @@ class VideoPipManager extends ChangeNotifier {
       disposePlayerSafely(previous.player);
     }
     _session = session;
-    ActiveMediaCoordinator.instance.claimVideoSlot(
+    _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
       onPause: () => closePip(),
       isHandoff: true,
     );
@@ -212,6 +214,7 @@ class VideoPipManager extends ChangeNotifier {
     final s = _session;
     if (s == null) return null;
     _session = null;
+    _pipVideoSlotToken = null;
     notifyListeners();
     return s;
   }
@@ -220,18 +223,18 @@ class VideoPipManager extends ChangeNotifier {
   Future<void> closePip() async {
     final s = _session;
     if (s == null) return;
+    final token = _pipVideoSlotToken;
     _session = null;
+    _pipVideoSlotToken = null;
     notifyListeners();
     try {
+      final isLive = PlayerStallWatchdog.isLikelyLiveUrl(s.resolvedPlayUrl ?? s.videoUrl);
       final pos = s.player.state.position.inSeconds;
       final dur = s.player.state.duration.inSeconds;
-      if (pos > 3 && s.detailUrl != null && s.detailUrl!.isNotEmpty) {
-        final rawEp = s.episodes != null && s.currentEpIndex < s.episodes!.length
-            ? s.episodes![s.currentEpIndex]['title']
-            : null;
-        final epSourceUrl = s.episodes != null && s.currentEpIndex < s.episodes!.length
-            ? (s.episodes![s.currentEpIndex]['url'] ?? '')
-            : (s.sourceUrl ?? '');
+      if (!isLive && pos > 3 && s.detailUrl != null && s.detailUrl!.isNotEmpty) {
+        final hasValidEp = s.episodes != null && s.currentEpIndex >= 0 && s.currentEpIndex < s.episodes!.length;
+        final rawEp = hasValidEp ? s.episodes![s.currentEpIndex]['title'] : null;
+        final epSourceUrl = hasValidEp ? (s.episodes![s.currentEpIndex]['url'] ?? '') : (s.sourceUrl ?? '');
         final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
           rawTitle: s.title,
           explicitSeriesTitle: s.seriesTitle,
@@ -258,8 +261,11 @@ class VideoPipManager extends ChangeNotifier {
           duration: dur,
         ));
       }
+    } catch (_) {
+    } finally {
+      ActiveMediaCoordinator.instance.releaseVideoSlot(token);
       disposePlayerSafely(s.player);
-    } catch (_) {}
+    }
   }
 
   /// 小窗内快速播放/暂停
@@ -316,9 +322,9 @@ class VideoPipManager extends ChangeNotifier {
     if (kIsWeb || !Platform.isAndroid) return;
     ensureChannelInitialized();
     if (!force && _lastAutoPipEnabled == enabled) return;
-    _lastAutoPipEnabled = enabled;
     try {
       await _pipChannel.invokeMethod('setAutoPipOnLeave', {'enabled': enabled});
+      _lastAutoPipEnabled = enabled;
     } catch (_) {}
   }
 

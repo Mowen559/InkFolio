@@ -50,6 +50,10 @@ class EngineFileSystemBridge {
   static String resolveAbsolutePath(String rawPath, {String? ruleFilesDirectory}) =>
       FilesystemPathResolver.resolveAbsolutePath(rawPath, ruleFilesDirectory: ruleFilesDirectory);
 
+  /// 净化文件名中的控制字符（如 `\t`）及 Windows 非法字符
+  static String sanitizeBasenameForOs(String fullPath) =>
+      FilesystemPathResolver.sanitizeBasenameForOs(fullPath);
+
   /// 查询可读文件/目录的精确状态（供 JS java.io.File 垫片与测试用例复用）
   static Map<String, dynamic> inspectPathStat(String rawPath, {String? ruleFilesDirectory}) =>
       FilesystemDirScanner.inspectPathStat(rawPath, ruleFilesDirectory: ruleFilesDirectory);
@@ -128,8 +132,14 @@ class EngineFileSystemBridge {
     });
     jsRuntime.onMessage('__native_getPath', (dynamic args) {
       if (isDisposed()) return '';
-      final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
-      return target != null ? Uri.file(target.path).toString() : '';
+      final raw = args?.toString() ?? '';
+      final target = resolveHikerFile(raw, ruleFilesDirectory: ruleFilesDirectory);
+      if (target == null) return '';
+      var uriStr = Uri.file(target.path).toString();
+      if ((raw.endsWith('/') || raw.endsWith('\\')) && !uriStr.endsWith('/')) {
+        uriStr = '$uriStr/';
+      }
+      return uriStr;
     });
 
     jsRuntime.onMessage('__native_writeFile', (dynamic args) {
@@ -237,6 +247,31 @@ class EngineFileSystemBridge {
         invalidateDirCache(target.parent.path, ruleFilesDirectory);
       }
       return true;
+    });
+
+    jsRuntime.onMessage('__native_renameFile', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final src = map?['src']?.toString() ?? '';
+        final dst = map?['dst']?.toString() ?? '';
+        final srcFile = resolveHikerFile(src, ruleFilesDirectory: ruleFilesDirectory);
+        final sanitizedDst = FilesystemPathResolver.sanitizeBasenameForOs(dst);
+        final dstFile = resolveHikerFile(sanitizedDst, ruleFilesDirectory: ruleFilesDirectory);
+        if (srcFile == null || dstFile == null || !srcFile.existsSync()) return false;
+        dstFile.parent.createSync(recursive: true);
+        if (dstFile.existsSync()) {
+          try { dstFile.deleteSync(); } catch (_) {}
+        }
+        srcFile.renameSync(dstFile.path);
+        _invalidateReadCache(srcFile.path);
+        _invalidateReadCache(dstFile.path);
+        invalidateDirCache(srcFile.parent.path, ruleFilesDirectory);
+        invalidateDirCache(dstFile.parent.path, ruleFilesDirectory);
+        return true;
+      } catch (_) {
+        return false;
+      }
     });
 
     jsRuntime.onMessage('__native_mkdirs', (dynamic args) {

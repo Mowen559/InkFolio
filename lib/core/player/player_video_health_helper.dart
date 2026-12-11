@@ -12,7 +12,7 @@ class PlayerVideoHealthHelper {
       (width ?? 0) > 0 && (height ?? 0) > 0;
 
   /// 判断当前是否满足「首帧已就绪」：
-  /// 只有当视频宽高 > 0 且非缓冲态、已知总时长时才判定出画；
+  /// 只有当视频宽高 > 0 且非缓冲态时才判定出画（直播流即使 duration == 0，只要已出非零宽高且非缓冲即可放行）；
   /// 若始终无视频尺寸（如硬件解码黑屏或纯音频流），须等兼容软解/扩大探测窗口自愈尝试后（且进度 >= 5s）再兜底释放遮罩。
   static bool shouldMarkFirstFrameRendered({
     required bool isInitialized,
@@ -23,17 +23,23 @@ class PlayerVideoHealthHelper {
     required int? width,
     required int? height,
     Duration? position,
+    Duration? noVideoPlaybackElapsed,
     bool hasTriedSwDecode = false,
+    bool isLiveStream = false,
   }) {
     if (hasPlaybackError) return true;
-    if (!isInitialized || isResolvingSource) return false;
-    if (duration <= Duration.zero || isBuffering) return false;
+    if (!isInitialized || isResolvingSource || isBuffering) return false;
 
-    if (hasValidVideoDimensions(width: width, height: height)) {
+    final hasLiveOrProgress =
+        isLiveStream || (position ?? Duration.zero) > Duration.zero;
+    if (hasValidVideoDimensions(width: width, height: height) &&
+        (duration > Duration.zero || hasLiveOrProgress)) {
       return true;
     }
+    if (duration <= Duration.zero && !isLiveStream) return false;
 
-    if (hasTriedSwDecode && (position ?? Duration.zero).inSeconds >= 5) {
+    final elapsedSinceSw = noVideoPlaybackElapsed ?? position ?? Duration.zero;
+    if (hasTriedSwDecode && elapsedSinceSw.inSeconds >= 5) {
       return true;
     }
     return false;
@@ -62,6 +68,10 @@ class PlayerVideoHealthHelper {
     }
 
     if (!hasValidVideoDimensions(width: width, height: height)) {
+      if (realTracks.length <= 1 &&
+          (active.id == 'auto' || active.id == realTracks.first.id)) {
+        return null;
+      }
       for (final t in realTracks) {
         if (t.id != active.id) return t;
       }
@@ -69,7 +79,7 @@ class PlayerVideoHealthHelper {
     return null;
   }
 
-  /// 检测是否处于「有声音在播放，但视频未出画」的无报错异常状态
+  /// 检测是否处于「有声音在播放，但视频未出画」的无报错异常状态（优先以真实连续无画面播放推进时长为准）
   static bool shouldTriggerAudioOnlyVideoRecovery({
     required bool isResolving,
     required bool isRecovering,
@@ -81,6 +91,10 @@ class PlayerVideoHealthHelper {
     required Duration position,
     required int? width,
     required int? height,
+    bool hasRenderedFirstFrame = false,
+    bool isSeeking = false,
+    Duration? noVideoPlaybackElapsed,
+    Duration minNoDimensionThreshold = const Duration(seconds: 2),
     bool isDesktopNativeTexture = false,
     Rect? controllerRect,
   }) {
@@ -88,18 +102,24 @@ class PlayerVideoHealthHelper {
         isRecovering ||
         hasPlaybackError ||
         hasTriedSwDecode ||
+        hasRenderedFirstFrame ||
         !isPlaying ||
         isBuffering ||
+        isSeeking ||
         duration <= Duration.zero) {
       return false;
     }
-    if (position < const Duration(seconds: 2)) return false;
+    final observedElapsed = noVideoPlaybackElapsed ?? position;
+    if (observedElapsed < minNoDimensionThreshold) return false;
 
     if (!hasValidVideoDimensions(width: width, height: height)) {
       return true;
     }
+    final rectThreshold = minNoDimensionThreshold > const Duration(seconds: 3)
+        ? minNoDimensionThreshold
+        : const Duration(seconds: 3);
     if (isDesktopNativeTexture &&
-        position >= const Duration(seconds: 3) &&
+        observedElapsed >= rectThreshold &&
         controllerRect != null &&
         (controllerRect.width <= 1.0 || controllerRect.height <= 1.0)) {
       return true;

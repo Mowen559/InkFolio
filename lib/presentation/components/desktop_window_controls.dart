@@ -90,7 +90,7 @@ class _DesktopWindowControlsState extends State<DesktopWindowControls> {
       return const SizedBox.shrink();
     }
     final compactCtrl = CompactWindowController.instance;
-    final isCompactWin = compactCtrl.isCompact;
+    final isCompactWin = compactCtrl.isCompact || compactCtrl.isSlackerMini;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -101,7 +101,7 @@ class _DesktopWindowControlsState extends State<DesktopWindowControls> {
           tooltip: isCompactWin ? '还原常规窗口' : '置顶小窗',
           lightForeground: widget.lightForeground,
           compact: widget.compact,
-          onTap: () => compactCtrl.toggleCompactMode(),
+          onTap: () => compactCtrl.toggleSmartCompactMode(),
         ),
         _CaptionBtn(
           icon: Icons.remove_rounded,

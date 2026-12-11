@@ -41,7 +41,7 @@ class PlayerTvSyncHelper {
       return <String, String>{
         'hwdec': hwdec,
         'cache-pause-initial': 'no',
-        'cache-pause-wait': '2.5',
+        'cache-pause-wait': '1.0',
         'demuxer-lavf-probesize': '1048576',
         'demuxer-lavf-analyzeduration': '1.2',
       };
@@ -61,7 +61,7 @@ class PlayerTvSyncHelper {
     double? audioDelaySeconds,
   }) {
     final safeRate = (rate.isFinite && rate > 0) ? rate : 1.0;
-    final framedropMode = safeRate > 1.05 ? 'decoder+vo' : 'vo';
+    const framedropMode = 'decoder+vo';
     final delay = (audioDelaySeconds ?? AppSettings.instance.playerAudioDelaySeconds).clamp(-2.0, 2.0);
     return <String, String>{
       'video-sync': 'audio',
@@ -72,6 +72,7 @@ class PlayerTvSyncHelper {
       'audio-pitch-correction': 'yes',
       'mc': isTv ? '0.05' : '0.2',
       'audio-delay': delay.toStringAsFixed(2),
+      'speed': safeRate.toStringAsFixed(2),
     };
   }
 }

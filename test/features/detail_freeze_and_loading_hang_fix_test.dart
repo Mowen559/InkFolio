@@ -352,13 +352,14 @@ void main() {
         isLoading: true,
       );
 
+      // 首线可播剧集就绪后（哪怕正在后台探测 Tab 或仍在加载尾部），不得继续锁死转圈门禁
       expect(
         HomeDetailAggregationHelper.shouldHoldDetailLoadingForAggregation(
           rule: rule,
           frame: pendingFrame,
           isFullscreenWebview: false,
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         HomeDetailAggregationHelper.shouldHoldPortalGridForAggregation(
@@ -368,19 +369,21 @@ void main() {
           isFullscreenWebview: false,
           hasActiveInlinePlayer: false,
           effectiveLoading: true,
-          isTabProbing: false,
+          isTabProbing: true,
         ),
-        isTrue,
+        isFalse,
       );
+      // 尚未获得首线剧集（空列表或仅简介无剧集）时，仍保持加载门禁
+      final emptyLoadingFrame = pendingFrame.copyWith(items: const []);
       expect(
         HomeDetailAggregationHelper.shouldHoldPortalGridForAggregation(
           rule: rule,
-          frame: pendingFrame.copyWith(isLoading: false),
+          frame: emptyLoadingFrame,
           canPopStack: true,
           isFullscreenWebview: false,
           hasActiveInlinePlayer: false,
-          effectiveLoading: false,
-          isTabProbing: true,
+          effectiveLoading: true,
+          isTabProbing: false,
         ),
         isTrue,
       );

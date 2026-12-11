@@ -160,7 +160,7 @@ class DetailRuleLoader {
     if (!isMounted()) return;
     final (clustered, eps, maxLines) = _buildClusteredEpisodes(items, fallbackDirect: false);
     final holdAgg = AppSettings.instance.isAggregationEnabledForRule(rule.title) &&
-        !isNovel && !isComic && !isAudio && (_isExecutingLoad || _isProbingAsyncTabs);
+        !isNovel && !isComic && !isAudio && _isExecutingLoad && !items.any(EpisodeCluster.isPlayableEpisode);
     setState(() {
       detailItems = items;
       if (eps.isNotEmpty) {
@@ -252,13 +252,10 @@ class DetailRuleLoader {
           ? List<RuleItem>.from(detailItems)
           : (items.isNotEmpty ? items : List<RuleItem>.from(detailItems));
 
-      multiLineData = await MultiLineTabExtractor.extractIfNeeded(
+      multiLineData = await MultiLineTabExtractor.extractCachedOnly(
         rule: rule,
         targetUrl: cleanTargetUrl,
         items: effectiveItems,
-        detailCode: code,
-        pageParams: pageParams,
-        preloadedHtml: engine.preloadedHtml,
         existingEngine: engine,
       );
 
@@ -293,6 +290,7 @@ class DetailRuleLoader {
           episodes: eps, episodeIndex: 0, ruleTitle: rule.title, detailUrl: cleanTargetUrl, pageParams: _lastPageParams,
         );
       }
+      if (multiLineData == null) _scheduleAsyncTabProbeIfNeeded(effectiveItems);
     } catch (e) {
       if (!isMounted() || jsEngine != engine) return;
       final savedEps = fallbackEpisodes;

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import '../../../domain/dsl/deep_page_models.dart';
 import '../../../domain/models/rule.dart';
@@ -76,7 +77,7 @@ class RuleTextResolver {
       return (rules: const <HikerRule>[], errors: const ['输入内容为空']);
     }
 
-    if (depth == 0 && RuleLargeJsonIsolateHelper.isCandidateLargeJson(current)) {
+    if (RuleLargeJsonIsolateHelper.isCandidateLargeJson(current)) {
       final bgRules = await RuleLargeJsonIsolateHelper.tryParseInBackground(current);
       if (bgRules != null && bgRules.isNotEmpty) {
         return (rules: bgRules, errors: const <String>[]);
@@ -207,7 +208,9 @@ class RuleTextResolver {
     if (b64PrefixMatch != null) {
       final b64Clean = RuleTokenScanner.extractBase64Body(current, b64PrefixMatch.end);
       if (b64Clean.isNotEmpty) {
-        final decodedText = safeDecodeBase64(b64Clean);
+        final decodedText = b64Clean.length >= 65536
+            ? await Isolate.run(() => safeDecodeBase64(b64Clean))
+            : safeDecodeBase64(b64Clean);
         if (decodedText != null && decodedText.isNotEmpty) {
           return await resolveRulesFromText(decodedText, depth: depth + 1);
         }
@@ -231,17 +234,27 @@ class RuleTextResolver {
 
     final jsonSlice = RuleTokenScanner.extractOuterJsonSlice(current);
     if (jsonSlice != null) {
-      final rules = tryParseJsonToRules(jsonSlice);
+      final rules = jsonSlice.length >= 65536
+          ? await Isolate.run(() => tryParseJsonToRules(jsonSlice))
+          : tryParseJsonToRules(jsonSlice);
       if (rules != null && rules.isNotEmpty) return rules;
     }
 
     if (current.length > 30) {
       final wholeB64 = RuleTokenScanner.extractBase64IfWhole(current);
       if (wholeB64 != null) {
-        final decoded = safeDecodeBase64(wholeB64);
-        if (decoded != null && decoded.isNotEmpty) {
-          final rules = tryParseJsonToRules(decoded);
+        if (wholeB64.length >= 65536) {
+          final rules = await Isolate.run(() {
+            final decoded = safeDecodeBase64(wholeB64);
+            return (decoded != null && decoded.isNotEmpty) ? tryParseJsonToRules(decoded) : null;
+          });
           if (rules != null && rules.isNotEmpty) return rules;
+        } else {
+          final decoded = safeDecodeBase64(wholeB64);
+          if (decoded != null && decoded.isNotEmpty) {
+            final rules = tryParseJsonToRules(decoded);
+            if (rules != null && rules.isNotEmpty) return rules;
+          }
         }
       }
     }

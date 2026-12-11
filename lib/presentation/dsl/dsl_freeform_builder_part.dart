@@ -7,6 +7,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
     Map<String, dynamic> props,
     dynamic bound, {
     FocusNode? stageFocusNode,
+    bool boundedViewport = false,
     Map<String, dynamic>? item,
     int? index,
     List<Map<String, dynamic>>? siblingItems,
@@ -61,7 +62,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         }
         return KeyedSubtree(
           key: ValueKey('view_switch_${node.id}_${matched.id}'),
-          child: _buildBoxWidget(context, matched, item: item, index: index),
+          child: _buildBoxWidget(context, matched, boundedViewport: boundedViewport, item: item, index: index),
         );
 
       case 'SplitRow':
@@ -193,7 +194,15 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
 
       case 'Input':
-        return DslFormInput.fromProps(nodeId: node.id, props: props, form: widget.form, onFormChanged: widget.onFormChanged);
+        return DslFormInput.fromProps(
+          nodeId: node.id,
+          props: props,
+          form: widget.form,
+          onFormChanged: widget.onFormChanged,
+          onSubmitted: node.onSubmit.isEmpty
+              ? null
+              : (v) => widget.onTriggerActions(node.onSubmit, item: item, index: index, event: {'value': v, 'keyword': v}),
+        );
 
       case 'SourceCard':
         return DslSourceCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: widget.onTriggerActions);
@@ -436,53 +445,26 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
                   final subText = pickText('subtitle', ['subtitle', 'desc']);
                   final badgeText = pickText('badge', ['badge']);
                   final trailingText = pickText('trailing', ['trailing']);
-                  final numAvatar = CircleAvatar(
-                    radius: 12,
-                    backgroundColor: theme.colorScheme.primary.withOpacity(0.16),
-                    child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
-                  );
+                  final numAvatar = CircleAvatar(radius: 12, backgroundColor: theme.colorScheme.primary.withOpacity(0.16), child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)));
                   final leadingWidget = coverUrl.startsWith('http')
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(
-                            coverUrl,
-                            width: 42,
-                            height: 54,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => numAvatar,
-                          ),
-                        )
+                      ? ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(coverUrl, width: 42, height: 54, fit: BoxFit.cover, errorBuilder: (_, __, ___) => numAvatar))
                       : numAvatar;
                   return ListTile(
                     dense: variant == 'compact' && !coverUrl.startsWith('http'),
                     leading: leadingWidget,
-                    title: Text(
-                      titleText,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: subText.isNotEmpty
-                        ? Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor))
-                        : null,
+                    title: Text(titleText, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    subtitle: subText.isNotEmpty ? Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)) : null,
                     trailing: (trailingText.isNotEmpty || badgeText.isNotEmpty)
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (trailingText.isNotEmpty)
-                                Text(trailingText, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
-                              if (trailingText.isNotEmpty && badgeText.isNotEmpty) const SizedBox(width: 8),
-                              if (badgeText.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primary.withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
-                                ),
-                            ],
-                          )
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (trailingText.isNotEmpty) Text(trailingText, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                            if (trailingText.isNotEmpty && badgeText.isNotEmpty) const SizedBox(width: 8),
+                            if (badgeText.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: theme.colorScheme.primary.withOpacity(0.1), borderRadius: BorderRadius.circular(999)),
+                                child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                              ),
+                          ])
                         : null,
                   );
                 },

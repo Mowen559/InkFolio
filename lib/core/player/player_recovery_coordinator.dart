@@ -7,7 +7,9 @@ import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_service.dart';
+import 'm3u8_cleaner_service.dart';
 import 'm3u8_quality_service.dart';
+import 'player_stall_watchdog.dart';
 
 enum RecoveryStep {
   ignore,
@@ -29,6 +31,10 @@ class EpisodeRecoveryTracker {
   bool hasTriedProxyFallback = false;
   int lazyRefreshAttempts = 0;
   DateTime? _lastLazyRefreshAt;
+  DateTime? _audioOnlyTrackingSince;
+  Duration? _audioOnlyAnchorPosition;
+  Duration _audioOnlyAdvanceElapsed = Duration.zero;
+  DateTime? _swDecodeOpenedAt;
 
   bool canRetryLazyRefresh([DateTime? now]) {
     if (lazyRefreshAttempts >= maxLazyRefreshAttempts) return false;
@@ -42,12 +48,63 @@ class EpisodeRecoveryTracker {
     _lastLazyRefreshAt = now ?? DateTime.now();
   }
 
+  /// 重置无画面播放耗时跟踪状态（起播/切集/重载/Seek 后重新起算）
+  void resetAudioOnlyHealth() {
+    _audioOnlyTrackingSince = null;
+    _audioOnlyAnchorPosition = null;
+    _audioOnlyAdvanceElapsed = Duration.zero;
+  }
+
+  /// 标记已切换兼容软解并记录开始等待首帧的真实墙钟时刻
+  void markSwDecodeStarted([DateTime? now]) {
+    hasTriedSwDecode = true;
+    _swDecodeOpenedAt = now ?? DateTime.now();
+    resetAudioOnlyHealth();
+  }
+
+  /// 软解重载后已经历的无首帧等待时长
+  Duration swDecodeNoFrameElapsed([DateTime? now]) {
+    final startedAt = _swDecodeOpenedAt;
+    if (!hasTriedSwDecode || startedAt == null) return Duration.zero;
+    final delta = (now ?? DateTime.now()).difference(startedAt);
+    return delta.isNegative ? Duration.zero : delta;
+  }
+
+  /// 累计真实连续无画面播放推进时长，忽略续播/Seek 带来的媒体时间戳跳变
+  Duration recordNoVideoFrameSample({
+    required bool isEligible,
+    required Duration position,
+    DateTime? now,
+  }) {
+    if (!isEligible) {
+      resetAudioOnlyHealth();
+      return Duration.zero;
+    }
+    final current = now ?? DateTime.now();
+    final anchor = _audioOnlyAnchorPosition;
+    final since = _audioOnlyTrackingSince;
+    if (anchor == null || since == null || (position - anchor).abs() > const Duration(milliseconds: 2500)) {
+      _audioOnlyTrackingSince = current;
+      _audioOnlyAnchorPosition = position;
+      _audioOnlyAdvanceElapsed = Duration.zero;
+      return Duration.zero;
+    }
+    if (position > anchor) {
+      final delta = current.difference(since);
+      _audioOnlyAdvanceElapsed = delta.isNegative ? Duration.zero : delta;
+      _audioOnlyAnchorPosition = position;
+    }
+    return _audioOnlyAdvanceElapsed;
+  }
+
   void reset() {
     hasTriedSwDecode = false;
     hasTriedSniffFallback = false;
     hasTriedProxyFallback = false;
     lazyRefreshAttempts = 0;
     _lastLazyRefreshAt = null;
+    _swDecodeOpenedAt = null;
+    resetAudioOnlyHealth();
   }
 }
 
@@ -110,16 +167,27 @@ class PlayerRecoveryCoordinator {
     required bool isBuffering,
     required Duration duration,
     required DateTime? lastPositionAdvanceAt,
+    bool isLiveStream = false,
+    int? videoWidth,
+    int? videoHeight,
     DateTime? now,
   }) {
+    final hasValidDurationOrLive = duration > Duration.zero ||
+        isLiveStream ||
+        ((videoWidth ?? 0) > 0 && (videoHeight ?? 0) > 0);
     if (isExternalAudioLoadError(errorText) &&
-        (hasRenderedFirstFrame || (isPlaying && duration > Duration.zero))) {
+        (hasRenderedFirstFrame || (isPlaying && hasValidDurationOrLive))) {
       return true;
     }
-    if (!hasRenderedFirstFrame || !isPlaying || isBuffering || duration <= Duration.zero || lastPositionAdvanceAt == null) {
+    if (!hasRenderedFirstFrame ||
+        !isPlaying ||
+        isBuffering ||
+        !hasValidDurationOrLive ||
+        lastPositionAdvanceAt == null) {
       return false;
     }
-    return (now ?? DateTime.now()).difference(lastPositionAdvanceAt) < const Duration(seconds: 3);
+    final window = isLiveStream ? const Duration(seconds: 6) : const Duration(seconds: 3);
+    return (now ?? DateTime.now()).difference(lastPositionAdvanceAt) < window;
   }
 
   static bool isHardwareDecodeError(String errorText) =>
@@ -259,28 +327,48 @@ class PlayerRecoveryCoordinator {
     );
     if (isLoopbackProxyUrl(cleanUrl)) {
       var targetUrl = cleanUrl;
+      var ready = true;
       final parsed = Uri.tryParse(cleanUrl);
       if (parsed != null && parsed.path == '/proxy') {
         var activePort = LocalMediaProxyService.instance.port;
         if (activePort <= 0) {
           try {
             activePort = await LocalMediaProxyService.instance.start();
-          } catch (_) {}
+          } catch (_) {
+            ready = false;
+          }
         }
         if (activePort > 0 && parsed.port != activePort) {
           targetUrl = parsed.replace(port: activePort).toString();
+        } else if (activePort <= 0) {
+          ready = false;
         }
       }
-      return (url: targetUrl, headers: enrichedHeaders, proxied: true);
+      return (url: targetUrl, headers: enrichedHeaders, proxied: ready);
     }
     if (!isHttpUrl(cleanUrl)) {
       return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
     }
 
     final matchedRule = HikerWebProxyService.instance.matchUrl(cleanUrl);
+    final parsedClean = Uri.tryParse(cleanUrl);
+    final hasCustomAuthHeaders = enrichedHeaders.keys.any((k) {
+      final lower = k.toLowerCase();
+      return lower == 'cookie' ||
+          lower == 'referer' ||
+          lower == 'authorization' ||
+          lower == 'origin';
+    });
+    final canBypassLiveProxy = !forceProxy &&
+        parsedClean?.scheme == 'http' &&
+        !hasCustomAuthHeaders &&
+        M3u8CleanerService.instance.userAdRules.isEmpty &&
+        (PlayerStallWatchdog.isLikelyLiveUrl(cleanUrl) ||
+            SmartProxyPolicy.isIpLiteralHost(parsedClean?.host ?? ''));
     final isRemoteHls = autoCleanM3u8 &&
         M3u8QualityService.instance.isM3u8(cleanUrl) &&
-        !cleanUrl.contains('/download-live/');
+        !cleanUrl.contains('/download-live/') &&
+        !canBypassLiveProxy;
     final isCloudStream = needsCloudProxyForUrl(cleanUrl);
     final fastThreads = explicitFastThreads ?? (isCloudStream && !isRemoteHls ? 8 : null);
     final needsRuleProxy = (matchedRule != null &&

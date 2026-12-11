@@ -376,40 +376,42 @@ class ColTypeSliverBuilder {
             },
           );
         }
-        return SingleChildScrollView(
-          key: _scopedScrollKey(scrollKey, 'single'),
-          controller: controller,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.only(top: immersiveHero != null ? 0.0 : verticalPadding, bottom: bottomPadding),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (immersiveHero != null) immersiveHero,
-              if (header != null)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(horizontalPadding, immersiveHero != null ? 8.0 : 0.0, horizontalPadding, mainAxisSpacing),
-                  child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: header)),
-                ),
-              ..._buildFlowSegments(
-                context: ctx,
-                items: items,
-                horizontalPadding: horizontalPadding,
-                topGapAfterHero: immersiveHero != null && header == null ? 8.0 : 0.0,
-                maxWidth: maxWidth,
-                mainAxisSpacing: mainAxisSpacing,
-                crossAxisSpacing: crossAxisSpacing,
-                onItemTap: onItemTap,
-                onPlayMedia: onPlayMedia,
-                onLongPress: onLongPress,
-                activePlaybackUrl: activePlaybackUrl,
+        final isDominantWebview = MediaWebviewTile.hasDominantFullViewportWebview(items);
+        return LayoutBuilder(
+          builder: (flowCtx, box) {
+            final boundedH = box.hasBoundedHeight ? box.maxHeight : null;
+            final padBottom = isDominantWebview && immersiveHero == null ? 0.0 : bottomPadding;
+            return SingleChildScrollView(
+              key: _scopedScrollKey(scrollKey, 'single'),
+              controller: controller,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.only(top: immersiveHero != null ? 0.0 : (isDominantWebview ? 0.0 : verticalPadding), bottom: padBottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (immersiveHero != null) immersiveHero,
+                  if (header != null)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(horizontalPadding, immersiveHero != null ? 8.0 : 0.0, horizontalPadding, mainAxisSpacing),
+                      child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: header)),
+                    ),
+                  ..._buildFlowSegments(
+                    context: flowCtx, items: items, horizontalPadding: horizontalPadding,
+                    topGapAfterHero: immersiveHero != null && header == null ? 8.0 : 0.0,
+                    maxWidth: maxWidth, mainAxisSpacing: mainAxisSpacing, crossAxisSpacing: crossAxisSpacing,
+                    onItemTap: onItemTap, onPlayMedia: onPlayMedia, onLongPress: onLongPress,
+                    activePlaybackUrl: activePlaybackUrl,
+                    fullBleedDesktop: isDominantWebview, fullViewportHeight: isDominantWebview ? boundedH : null,
+                  ),
+                  if (footer != null)
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                      child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: footer)),
+                    ),
+                ],
               ),
-              if (footer != null)
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-                  child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: footer)),
-                ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -427,6 +429,8 @@ class ColTypeSliverBuilder {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onLongPress,
     String? activePlaybackUrl,
+    bool fullBleedDesktop = false,
+    double? fullViewportHeight,
   }) {
     final widgets = <Widget>[];
     final buffer = <RuleItem>[];
@@ -474,17 +478,12 @@ class ColTypeSliverBuilder {
       if (MediaWebviewTile.isFullBleedWebviewItem(item)) {
         flushGrid();
         if (!isFirstSegment) widgets.add(SizedBox(height: mainAxisSpacing));
-        widgets.add(
-          SizedBox(
-            width: double.infinity,
-            child: MediaWebviewTile.buildEmbeddedWebviewItem(
-              context,
-              item,
-              onPlayMedia,
-              onItemTap: onItemTap,
-            ),
-          ),
-        );
+        widgets.add(MediaWebviewTile.buildEmbeddedWebviewItem(
+          context, item, onPlayMedia,
+          onItemTap: onItemTap,
+          availableViewportHeight: fullViewportHeight,
+          fullBleedDesktop: fullBleedDesktop,
+        ));
         isFirstSegment = false;
       } else {
         buffer.add(item);

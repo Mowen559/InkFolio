@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/device/device_profile.dart';
 
 /// 暂无小程序规则时的空态引导视图
 class RuleEmptyStateView extends StatelessWidget {
@@ -18,6 +19,7 @@ class RuleEmptyStateView extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
+    final isTv = DeviceProfile.isTv(context);
 
     return Center(
       child: SingleChildScrollView(
@@ -51,7 +53,9 @@ class RuleEmptyStateView extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                '您可以从规则仓库一键导入，或粘贴规则口令快速开始',
+                isTv
+                    ? '可从规则仓库一键导入，或通过局域网推送 / 规则云空间同步'
+                    : '您可以从规则仓库一键导入，或粘贴规则口令快速开始',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13.5, height: 1.5, color: theme.hintColor),
               ),
@@ -80,12 +84,12 @@ class RuleEmptyStateView extends StatelessWidget {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
                         ),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('导入口令', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                        icon: Icon(isTv ? Icons.wifi_tethering_rounded : Icons.add_rounded, size: 18),
+                        label: Text(isTv ? '局域网 / 云导入' : '导入口令', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                       ),
                     ),
                   ),
-                  if (onCreateRule != null) ...[
+                  if (!isTv && onCreateRule != null) ...[
                     const SizedBox(width: 10),
                     Expanded(
                       child: SizedBox(
@@ -120,7 +124,9 @@ class RuleEmptyStateView extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '支持海阔视界口令、云剪贴板、DeepPage DSL 及本地规则包导入',
+                        isTv
+                            ? 'TV 端推荐通过规则仓库、局域网互传或规则云空间获取规则'
+                            : '支持海阔视界口令、云剪贴板、DeepPage DSL 及本地规则包导入',
                         style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.hintColor),
                       ),
                     ),

@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/database/app_database.dart';
-import '../../core/device/tv_remote_key_mapper.dart';
 import '../../core/engine/hiker_network_bridge.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
@@ -33,6 +32,7 @@ typedef EmbeddedWebview = HikerEmbeddedWebview;
 class HikerEmbeddedWebview extends StatefulWidget {
   final String url;
   final double? height;
+  final bool flushEdge;
   final String? ruleTitle;
   final Map<String, dynamic>? extra;
   final Function(String streamUrl)? onMediaDetected;
@@ -45,6 +45,7 @@ class HikerEmbeddedWebview extends StatefulWidget {
     super.key,
     required this.url,
     this.height,
+    this.flushEdge = false,
     this.ruleTitle,
     this.extra,
     this.onMediaDetected,
@@ -78,6 +79,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   Timer? _cookieSyncTimer;
   StreamSubscription<HikerX5Event>? _x5Sub;
   double? _dynamicHeight;
+  final EmbeddedWebviewFullscreenHelper _fullscreenHelper = EmbeddedWebviewFullscreenHelper();
 
   @override
   void initState() {
@@ -102,8 +104,10 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
 
   @override
   void dispose() {
+    _webViewController = null;
     _x5Sub?.cancel();
     _cookieSyncTimer?.cancel();
+    _fullscreenHelper.restoreOnDispose();
     super.dispose();
   }
 
@@ -161,17 +165,19 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   }
 
   Future<void> _syncNativeCookies([WebUri? uri, bool showFeedback = false]) async {
-    if (_webViewController == null) return;
+    final controller = _webViewController;
+    if (controller == null || !mounted) return;
     try {
-      final targetUri = uri ?? await _webViewController!.getUrl();
-      if (targetUri == null) return;
+      final targetUri = uri ?? await controller.getUrl();
+      if (targetUri == null || !mounted) return;
       final parsed = Uri.tryParse(targetUri.toString());
       if (parsed == null || parsed.host.isEmpty) return;
 
       String domCookie = '';
       try {
-        domCookie = (await _webViewController!.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
+        domCookie = (await controller.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
       } catch (_) {}
+      if (!mounted) return;
 
       final cookieStr = await HybridCookieBridge.instance.syncFromWebview(
         parsed,
@@ -180,13 +186,15 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         hasActiveWebView: true,
         domCookieFallback: domCookie,
       );
+      if (!mounted) return;
       if (cookieStr.isNotEmpty) {
         HikerNetworkBridge.resetHostFailure(parsed.host);
         try {
-          await _webViewController!.evaluateJavascript(
+          await controller.evaluateJavascript(
             source: 'window.__dcNativeCookie = ${jsonEncode(cookieStr)};',
           );
         } catch (_) {}
+        if (!mounted) return;
         await AppDatabase.instance.putVar('cookie', cookieStr);
         await _bridge.persistCookieSnapshot(host: parsed.host, cookieStr: cookieStr, force: showFeedback);
         if (mounted && !_hasSyncedCookie) {
@@ -214,13 +222,16 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   }
 
   Future<void> _injectBridge(InAppWebViewController controller) async {
+    if (!mounted) return;
     try {
       await controller.evaluateJavascript(
         source: HikerX5BridgeScript.buildBridgeEnvironmentScript(widget.url),
       );
+      if (!mounted) return;
       final isCompact = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
       if (EmbeddedWebviewScrollSupport.shouldInjectDesktopTouchDrag(isCompactCard: isCompact)) {
         await controller.evaluateJavascript(source: EmbeddedWebviewScrollSupport.desktopTouchDragScript);
+        if (!mounted) return;
       }
       await EmbeddedWebviewBridge.injectInto(controller);
     } catch (_) {}
@@ -260,6 +271,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     if (!mounted) return;
     final canBack = await controller.canGoBack();
     final canForward = await controller.canGoForward();
+    if (!mounted) return;
     setState(() {
       _loadProgress = 1.0;
       _canGoBack = canBack;
@@ -268,15 +280,18 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     });
 
     await _injectBridge(controller);
+    if (!mounted) return;
 
     try {
       final isCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
       await controller.evaluateJavascript(source: HikerX5BridgeScript.onLoadStopSetupScript(isCard));
+      if (!mounted) return;
       final hasExplicitFixedHeight = widget.height != null && widget.height! > 0;
       if (isCard && !hasExplicitFixedHeight) {
         final dynamic actualHeight = await controller.evaluateJavascript(
           source: HikerX5BridgeScript.scrollHeightProbeScript,
         );
+        if (!mounted) return;
         if (actualHeight is num && actualHeight > 0) {
           final targetHeight = actualHeight.toDouble();
           final curHeight = _dynamicHeight ?? widget.height ?? 0;
@@ -287,7 +302,9 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       }
     } catch (_) {}
 
+    if (!mounted) return;
     if (uri != null) await _syncNativeCookies(uri);
+    if (!mounted) return;
 
     final extraJs = widget.extra?['js']?.toString();
     if (extraJs != null && extraJs.isNotEmpty) {
@@ -365,6 +382,12 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (mounted && title != null && title.isNotEmpty) setState(() => _pageTitle = title);
           },
           onLoadStop: _handleOnLoadStop,
+          onEnterFullscreen: (_) => _fullscreenHelper.handleEnterFullscreen(() {
+            if (mounted) setState(() {});
+          }),
+          onExitFullscreen: (_) => _fullscreenHelper.handleExitFullscreen(() {
+            if (mounted) setState(() {});
+          }),
           shouldOverrideUrlLoading: (_, navAction) async =>
               EmbeddedWebviewContentResolver.handleOverrideUrlLoading(
             navAction.request.url,
@@ -449,7 +472,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       onSyncCookie: () => _syncNativeCookies(null, true),
     );
 
-    final shouldShowToolbar = _config.showToolbar;
+    final shouldShowToolbar = _config.showToolbar && !_fullscreenHelper.isHtmlFullscreen;
     final layeredWeb = ImmersiveBackButton.wrapWithFloatingBack(
       enabled: !shouldShowToolbar && effectiveHeight == null && widget.onBack != null,
       onTap: widget.onBack,
@@ -459,28 +482,17 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         ? Column(children: [toolbar, Expanded(child: layeredWeb)])
         : layeredWeb;
 
-    if (effectiveHeight != null) {
+    if (effectiveHeight != null && !_fullscreenHelper.isHtmlFullscreen) {
       if (effectiveHeight <= 0) return const SizedBox.shrink();
-      return EmbeddedWebviewCardFrame(height: effectiveHeight, child: content);
+      return EmbeddedWebviewCardFrame(
+        height: effectiveHeight,
+        flushEdge: widget.flushEdge,
+        child: content,
+      );
     }
-    return Focus(
-      onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        final key = event.logicalKey;
-        if (TvRemoteKeyMapper.isPreviousEpisodeKey(key) || key == LogicalKeyboardKey.pageUp) {
-          _webViewController?.scrollBy(x: 0, y: -320, animated: true);
-          return KeyEventResult.handled;
-        }
-        if (TvRemoteKeyMapper.isNextEpisodeKey(key) || key == LogicalKeyboardKey.pageDown) {
-          _webViewController?.scrollBy(x: 0, y: 320, animated: true);
-          return KeyEventResult.handled;
-        }
-        if (TvRemoteKeyMapper.isBackKey(key) && _canGoBack) {
-          _webViewController?.goBack();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
+    return EmbeddedWebviewFullscreenHelper.wrapStandaloneFocus(
+      controller: _webViewController,
+      canGoBack: _canGoBack,
       child: content,
     );
   }

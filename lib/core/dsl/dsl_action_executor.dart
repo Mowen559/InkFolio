@@ -21,12 +21,14 @@ import 'dsl_isolate_executor.dart';
 import 'dsl_modal_dialog_helper.dart';
 import 'dsl_protocol_router_helper.dart';
 import 'dsl_v2_action_helper.dart';
+import 'dsl_web_embed_controller.dart';
 
 class DslActionExecutor {
   final DslIsolateExecutor pipelineExecutor;
   final bool Function(Map<String, dynamic> playbackArgs)? onPlayInlineVideo;
+  final DslWebEmbedRegistry? webRegistry;
 
-  const DslActionExecutor({required this.pipelineExecutor, this.onPlayInlineVideo});
+  const DslActionExecutor({required this.pipelineExecutor, this.onPlayInlineVideo, this.webRegistry});
 
   static List<dynamic> mergeUniqueRecords(dynamic existing, List<dynamic> incoming) =>
       DslStateHelpers.mergeUniqueRecords(existing, incoming);
@@ -58,6 +60,7 @@ class DslActionExecutor {
     Future<bool> Function(String url, String ua)? onAuthChallenge,
     VoidCallback? onOpenRuleDrawer,
     VoidCallback? onSourcesChanged,
+    DslWebEmbedRegistry? webRegistry,
     BuildContext? uiContext,
   }) async {
     var workingState = Map<String, dynamic>.from(state);
@@ -104,6 +107,7 @@ class DslActionExecutor {
         onAuthChallenge: onAuthChallenge,
         onOpenRuleDrawer: onOpenRuleDrawer,
         onSourcesChanged: onSourcesChanged,
+        webRegistry: webRegistry,
         uiContext: uiContext,
       );
       return nestedState;
@@ -269,6 +273,19 @@ class DslActionExecutor {
         if (msg.isNotEmpty) {
           ScaffoldMessenger.of(uiContext).showSnackBar(SnackBar(content: Text(msg)));
         }
+      } else if (type == 'webCommand') {
+        final reg = webRegistry ?? this.webRegistry;
+        if (reg != null) {
+          final res = await reg.dispatchCommand(act);
+          if (!res.ok) {
+            final onErr = rawAct['onError'];
+            if (onErr is List && onErr.isNotEmpty) {
+              await runSub(onErr.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(), extraEvent: {'error': res.error ?? 'webCommand failed'});
+            } else if (res.error != null && uiContext != null && uiContext.mounted) {
+              ScaffoldMessenger.of(uiContext).showSnackBar(SnackBar(content: Text(res.error!)));
+            }
+          }
+        }
       }
     }
   }
@@ -393,7 +410,7 @@ class DslActionExecutor {
         final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl, fallbackHeaders: actionHeaders);
         if (playPayload.isEmpty || !context.mounted) return;
 
-        final isAudio = act['mediaType']?.toString() == 'audio';
+        final isAudio = DslAudioQueueBuilder.isAudioPlayback(act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
         final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
         final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
         final fullTitle = '$seriesTitle $epTitle'.trim();

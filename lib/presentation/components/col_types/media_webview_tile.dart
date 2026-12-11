@@ -131,8 +131,14 @@ class MediaWebviewTile {
 
   /// 解析海阔视界内嵌网页 (x5_webview_single) 的动态自适应高度
   /// 支持 screen, screen-xxx (如 screen-150), 100%, float, 以及显式数字高度与 extra.height
-  static double resolveWebviewItemHeight(BuildContext context, RuleItem item) {
+  static double resolveWebviewItemHeight(
+    BuildContext context,
+    RuleItem item, {
+    double? availableViewportHeight,
+    bool preferFullViewport = false,
+  }) {
     final screenHeight = MediaQuery.of(context).size.height;
+    final topPad = MediaQuery.paddingOf(context).top;
     final isDesktopOrLarge = screenHeight >= 700;
 
     // 1. 优先检查 extra.height
@@ -146,6 +152,7 @@ class MediaWebviewTile {
     // 2. 解析 desc 表达式
     if (item.desc != null && item.desc!.isNotEmpty) {
       final parts = item.desc!.split('&&');
+      final isListCard = item.desc!.contains('list&&');
 
       // 2.1 优先解析 screen / screen-xxx 视口表达式
       final screenRegex = RegExp(r'^screen(?:-(\d+))?$', caseSensitive: false);
@@ -153,8 +160,13 @@ class MediaWebviewTile {
         final match = screenRegex.firstMatch(part.trim());
         if (match != null) {
           final offset = match.group(1) != null ? (double.tryParse(match.group(1)!) ?? 0.0) : 0.0;
-          final deduction = offset > 0 ? offset : (isDesktopOrLarge ? 90.0 : 60.0);
-          final computed = screenHeight - deduction - 24.0;
+          if (offset == 0 && !isListCard && availableViewportHeight != null && availableViewportHeight >= 240.0) {
+            return availableViewportHeight;
+          }
+          final deduction = offset > 0
+              ? offset
+              : (isDesktopOrLarge ? (topPad > 0 ? topPad + 48.0 : 52.0) : (topPad + 56.0));
+          final computed = screenHeight - deduction - (offset > 0 ? 24.0 : 0.0);
           final minBound = isDesktopOrLarge
               ? math.min(680.0, screenHeight - 60.0)
               : math.min(480.0, screenHeight - 40.0);
@@ -174,8 +186,13 @@ class MediaWebviewTile {
       for (final part in parts) {
         final p = part.trim().toLowerCase();
         if (p == '100%' || p == 'float' || p == 'full' || p == 'flex' || p == '-1' || p == 'fill') {
-          final deduction = isDesktopOrLarge ? 90.0 : 60.0;
-          final computed = screenHeight - deduction - 20.0;
+          if (!isListCard && availableViewportHeight != null && availableViewportHeight >= 240.0) {
+            return availableViewportHeight;
+          }
+          final deduction = isDesktopOrLarge
+              ? (topPad > 0 ? topPad + 48.0 : 52.0)
+              : (topPad + 56.0);
+          final computed = screenHeight - deduction;
           final minBound = isDesktopOrLarge
               ? math.min(680.0, screenHeight - 60.0)
               : math.min(500.0, screenHeight - 40.0);
@@ -211,8 +228,12 @@ class MediaWebviewTile {
       return isDesktopOrLarge ? 56.0 : 48.0;
     }
 
+    if (preferFullViewport && availableViewportHeight != null && availableViewportHeight >= 240.0) {
+      return availableViewportHeight;
+    }
+
     return isDesktopOrLarge
-        ? math.min(680.0, screenHeight - 60.0)
+        ? math.max(math.min(680.0, screenHeight - 60.0), screenHeight - 68.0)
         : math.min(480.0, screenHeight - 40.0);
   }
 
@@ -246,18 +267,142 @@ class MediaWebviewTile {
     return rawUrl.isNotEmpty || hasHtmlOrJs;
   }
 
+  /// 判断列表是否以全视口 WebView 为主导（无普通图文/影视卡片混排，或显式全视口语义）
+  static bool hasDominantFullViewportWebview(List<RuleItem> items) {
+    final webs = items.where(isFullBleedWebviewItem).toList();
+    if (webs.isEmpty) return false;
+    if (webs.any(isFullViewportWebviewItem)) return true;
+    return items.every((it) =>
+        it.colType == ArticleColType.x5WebviewSingle ||
+        it.colType == ArticleColType.scrollButton ||
+        it.colType == ArticleColType.flexButton ||
+        it.colType == ArticleColType.input ||
+        it.colType == ArticleColType.line ||
+        it.colType == ArticleColType.lineBlank ||
+        it.colType == ArticleColType.blankBlock ||
+        it.colType == ArticleColType.bigBlankBlock ||
+        it.colType == ArticleColType.bigBigBlankBlock);
+  }
+
+  /// 判定条目前置是否为全屏/全视口型 WebView（screen/100%/float/full/flex/fill/-1 且非显式紧凑像素或 list&& 卡片）
+  static bool isFullViewportWebviewItem(RuleItem item) {
+    if (!isFullBleedWebviewItem(item)) return false;
+    final desc = (item.desc ?? '').trim();
+    if (desc.contains('list&&')) return false;
+    if (item.extra['height'] != null) {
+      final eh = double.tryParse(item.extra['height'].toString().replaceAll('px', '').replaceAll('dp', ''));
+      if (eh != null && eh > 0 && eh <= 550) return false;
+    }
+    if (desc.isEmpty) return false;
+    final parts = desc.split('&&');
+    for (final part in parts) {
+      final parsed = double.tryParse(part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', ''));
+      if (parsed != null && parsed >= 10 && parsed <= 550) return false;
+    }
+    final screenRegex = RegExp(r'^screen(?:-(\d+))?$', caseSensitive: false);
+    return parts.any((part) {
+      final p = part.trim().toLowerCase();
+      return screenRegex.hasMatch(p) ||
+          p == '100%' ||
+          p == 'float' ||
+          p == 'full' ||
+          p == 'flex' ||
+          p == '-1' ||
+          p == 'fill';
+    });
+  }
+
+  /// 识别独立占满视口的内嵌 WebView（允许夹带分隔占位符与 0 高度隐藏项）
+  static RuleItem? resolveStandaloneWebviewItem(
+    List<RuleItem> displayItems, {
+    bool isImmersiveSubpage = false,
+  }) {
+    if (displayItems.isEmpty) return null;
+    final meaningful = displayItems.where((it) {
+      if (it.colType == ArticleColType.line ||
+          it.colType == ArticleColType.lineBlank ||
+          it.colType == ArticleColType.blankBlock ||
+          it.colType == ArticleColType.bigBlankBlock ||
+          it.colType == ArticleColType.bigBigBlankBlock) {
+        return false;
+      }
+      if (it.colType == ArticleColType.x5WebviewSingle) {
+        final rawDesc = (it.desc ?? '').trim();
+        return rawDesc != '0' && it.extra['height'] != '0' && it.extra['height'] != 0;
+      }
+      return true;
+    }).toList();
+    if (meaningful.isEmpty) return null;
+
+    final visibleWebs = <RuleItem>[];
+    for (final it in meaningful) {
+      if (it.colType != ArticleColType.x5WebviewSingle) continue;
+      final url = (it.url ?? '').trim();
+      final hasSource = url.isNotEmpty ||
+          (it.extra['html'] != null && it.extra['html'].toString().trim().isNotEmpty) ||
+          (it.extra['js'] != null && it.extra['js'].toString().trim().isNotEmpty);
+      if (hasSource) visibleWebs.add(it);
+    }
+    if (visibleWebs.isEmpty) return null;
+
+    bool isBanner(RuleItem it) {
+      final url = (it.url ?? '').trim();
+      return (it.desc?.contains('list&&') ?? false) ||
+          url.contains('SlideX.html') ||
+          it.extra['slides'] is List ||
+          (_isPosterBanner(it, url) && HeroPosterBannerTile.extractPosterItemFromWebUrl(it, url) != null) ||
+          isMissingLocalHtmlWidget(it);
+    }
+
+    final hasOtherNonSpacer = meaningful.any((it) => it.colType != ArticleColType.x5WebviewSingle);
+    if (!hasOtherNonSpacer && visibleWebs.length == 1 && !isBanner(visibleWebs.first)) {
+      return visibleWebs.first;
+    }
+
+    final hasContentItems = meaningful.any((it) =>
+        it.colType != ArticleColType.x5WebviewSingle &&
+        it.colType != ArticleColType.scrollButton &&
+        it.colType != ArticleColType.flexButton &&
+        it.colType != ArticleColType.input);
+    if (hasContentItems) return null;
+
+    final floatWeb = visibleWebs.cast<RuleItem?>().firstWhere(
+          (it) =>
+              it != null &&
+              it.desc != null &&
+              !isBanner(it) &&
+              (it.desc!.contains('float') ||
+                  it.desc!.contains('100%') ||
+                  it.desc!.contains('screen') ||
+                  it.desc!.contains('flex') ||
+                  it.desc!.contains('full')),
+          orElse: () => null,
+        );
+    if (floatWeb != null) return floatWeb;
+    if (isImmersiveSubpage && !isBanner(visibleWebs.first)) return visibleWebs.first;
+    return null;
+  }
+
   /// 构建内嵌 X5 WebView 容器
   static Widget buildEmbeddedWebviewItem(
     BuildContext context,
     RuleItem item,
     Function(String streamUrl)? onPlayMedia, {
     void Function(RuleItem item)? onItemTap,
+    double? availableViewportHeight,
+    bool fullBleedDesktop = false,
   }) {
     final rawDesc = (item.desc ?? '').trim();
     if (rawDesc == '0' || item.extra['height'] == '0' || item.extra['height'] == 0) {
       return const SizedBox.shrink();
     }
-    final itemHeight = resolveWebviewItemHeight(context, item);
+    final isFullViewport = fullBleedDesktop || isFullViewportWebviewItem(item);
+    final itemHeight = resolveWebviewItemHeight(
+      context,
+      item,
+      availableViewportHeight: availableViewportHeight,
+      preferFullViewport: isFullViewport,
+    );
 
     final rawUrl = (item.url ?? '').trim();
     if (rawUrl.contains('SlideX.html') || item.extra['slides'] is List) {
@@ -292,24 +437,34 @@ class MediaWebviewTile {
     }
 
     final isWideScreen = MediaQuery.of(context).size.width >= 600;
+    final flushEdge = isFullViewport;
     Widget webviewWidget = debugWebviewBuilderOverride != null
-        ? EmbeddedWebviewCardFrame(height: itemHeight, child: debugWebviewBuilderOverride!(context, item, itemHeight))
+        ? EmbeddedWebviewCardFrame(
+            height: itemHeight,
+            flushEdge: flushEdge,
+            child: debugWebviewBuilderOverride!(context, item, itemHeight),
+          )
         : HikerEmbeddedWebview(
             url: rawUrl,
             height: itemHeight,
+            flushEdge: flushEdge,
             ruleTitle: item.title,
             extra: item.extra,
             onMediaDetected: onPlayMedia,
             showToolbar: false,
           );
 
-    if (isWideScreen) {
+    if (isWideScreen && !flushEdge) {
       webviewWidget = Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1200),
           child: webviewWidget,
         ),
       );
+    }
+
+    if (flushEdge) {
+      return SizedBox(width: double.infinity, child: webviewWidget);
     }
 
     return Padding(

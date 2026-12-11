@@ -1,3 +1,5 @@
+import '../logging/error_log_mcp_reader.dart';
+import '../logging/error_log_service.dart';
 import '../ui_assets/ui_asset_guide.dart';
 import 'dart:convert';
 import '../rules/deep_app_dev_examples.dart';
@@ -19,6 +21,7 @@ class McpRuleDevResources {
   static const String uiComponentsKitUri = 'deepcloud://docs/ui-components-kit';
   static const String hostCapabilitiesUri =
       'deepcloud://docs/host-capabilities';
+  static const String errorLogTodayUri = 'deepcloud://logs/error/today';
 
   static const List<Map<String, dynamic>> descriptors = [
     {
@@ -58,9 +61,15 @@ class McpRuleDevResources {
           '汇总海阔宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
       'mimeType': 'text/markdown',
     },
+    {
+      'uri': errorLogTodayUri,
+      'name': '客户端当日错误日志（只读脱敏）',
+      'description': '提供客户端磁盘错误日志目录、当日路径与最近 100 行脱敏错误切片',
+      'mimeType': 'text/markdown',
+    },
   ];
 
-  static String? readMarkdown(String uri) {
+  static String? readMarkdown(String uri, {ErrorLogService? errorLogService}) {
     switch (uri.trim()) {
       case uiAssetCatalogUri:
         return UiAssetGuide.markdown;
@@ -74,6 +83,8 @@ class McpRuleDevResources {
         return HostCapabilityCatalog.buildMarkdownForUiKit();
       case hostCapabilitiesUri:
         return HostCapabilityCatalog.buildMarkdownForHostCapabilities();
+      case errorLogTodayUri:
+        return ErrorLogMcpReader.buildTodayMarkdown(errorLogService ?? ErrorLogService.instance);
       default:
         return null;
     }

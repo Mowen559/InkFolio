@@ -9,6 +9,8 @@ typedef DslCapabilityPrompt = Future<bool> Function(String appId, String capabil
 class DslCapabilityPolicy {
   final DslCapabilityPrompt? prompt;
   final Set<String> _knownPrincipals = {};
+  final Map<String, Future<void>> _inFlightGrants = {};
+  Future<void> _writeQueue = Future.value();
   final Future<List<Map<String, dynamic>>> Function(String)? read;
   final Future<void> Function(String, List<Map<String, dynamic>>)? write;
   static const _scopeKey = #dslCapabilityScope;
@@ -69,6 +71,26 @@ class DslCapabilityPolicy {
     }
   }
 
+  static bool _grantMatches(Map<String, dynamic> grant, String capability, String resource) {
+    if (grant['capability'] != capability) return false;
+    final grantedRes = '${grant['resource'] ?? ''}';
+    if (grantedRes == '*') return true;
+    return capability == 'network'
+        ? Uri.tryParse(grantedRes)?.origin == Uri.tryParse(resource)?.origin
+        : grantedRes == resource;
+  }
+
+  Future<void> _appendGrantSerialized(String app, String capability) {
+    final next = _writeQueue.catchError((_) {}).then((_) async {
+      final latest = await _read(app);
+      if (latest.any((g) => g['capability'] == capability && g['resource'] == '*')) return;
+      final filtered = latest.where((g) => g['capability'] != capability).toList();
+      await _write(app, [...filtered, {'capability': capability, 'resource': '*'}]);
+    });
+    _writeQueue = next;
+    return next;
+  }
+
   static Future<void> require(String capability, String resource) async {
     final scope = Zone.current[_scopeKey] as _CapabilityScope?;
     if (scope == null) throw StateError('CAPABILITY_DENIED: $capability');
@@ -80,23 +102,57 @@ class DslCapabilityPolicy {
     }
     for (final app in scope.apps.toSet()) {
       final grants = await scope.policy._read(app);
-      final allowed = grants.any((grant) => grant['capability'] == capability &&
-          (capability == 'network'
-              ? Uri.tryParse('${grant['resource']}')?.origin == Uri.tryParse(resource)?.origin
-              : grant['resource'] == resource));
-      if (allowed) continue;
-      if (scope.policy.prompt == null || !await scope.policy.prompt!(app, capability, resource)) {
-        throw StateError('CAPABILITY_DENIED: $capability');
+      if (grants.any((grant) => _grantMatches(grant, capability, resource))) continue;
+
+      final inFlightKey = '$app::$capability';
+      final pending = scope.policy._inFlightGrants[inFlightKey];
+      if (pending != null) {
+        await pending;
+        if (scope.token?.isCancelled == true) throw StateError('ABORT_ERR');
+        final refreshed = await scope.policy._read(app);
+        if (refreshed.any((grant) => _grantMatches(grant, capability, resource))) continue;
       }
-      if (scope.token?.isCancelled == true) throw StateError('ABORT_ERR');
-      await scope.policy._write(app, [...grants, {'capability': capability, 'resource': resource}]);
+
+      final completer = Completer<void>();
+      completer.future.ignore();
+      scope.policy._inFlightGrants[inFlightKey] = completer.future;
+      try {
+        final latest = await scope.policy._read(app);
+        if (!latest.any((grant) => _grantMatches(grant, capability, resource))) {
+          if (scope.policy.prompt == null || !await scope.policy.prompt!(app, capability, resource)) {
+            throw StateError('CAPABILITY_DENIED: $capability');
+          }
+          if (scope.token?.isCancelled == true) throw StateError('ABORT_ERR');
+          await scope.policy._appendGrantSerialized(app, capability);
+        }
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+        rethrow;
+      } finally {
+        scope.policy._inFlightGrants.remove(inFlightKey);
+      }
     }
   }
 
   static Future<void> requireStep(Map<String, dynamic> step) async {
     final op = '${step['op'] ?? ''}';
     final target = '${step['target'] ?? ''}';
-    if (op == 'hostQuery' && !{'static', 'hostCapabilities', 'listProviders', 'capabilityStatus'}.contains(target)) {
+    final isReadOnlyEnvProbe = target == 'toolkit' &&
+        step['toolkit'] == 'envDetector' &&
+        const {
+          'probeAll',
+          'probePython',
+          'probeNode',
+          'probeJava',
+          'probeJar',
+          'probeMagnet',
+          'probeRuntime',
+          'getTrackers',
+        }.contains('${step['action'] ?? ''}');
+    if (op == 'hostQuery' &&
+        !{'static', 'hostCapabilities', 'listProviders', 'capabilityStatus'}.contains(target) &&
+        !isReadOnlyEnvProbe) {
       final capability = target == 'localVault' ? 'credential' : 'host';
       final resource = target == 'localVault'
           ? '${step['namespace'] ?? 'netdisk'}:${step['action'] ?? 'get'}'

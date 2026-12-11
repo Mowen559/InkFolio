@@ -7,8 +7,21 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../../config/app_directory_resolver.dart';
 import '../../workbench/code_environment_config.dart';
+import 'catvod_android_node_bridge.dart';
 import 'catvod_credential_sync_helper.dart';
 import 'catvod_host_source.dart';
+
+class CatVodHostEvent {
+  final String sourceId;
+  final String action;
+  final Map<String, dynamic> payload;
+
+  const CatVodHostEvent({
+    required this.sourceId,
+    required this.action,
+    required this.payload,
+  });
+}
 
 /// 桌面端 CatVod / 猫源 Node Worker 宿主客户端
 ///
@@ -19,15 +32,59 @@ class CatVodNodeHostClient {
   static final CatVodNodeHostClient instance = CatVodNodeHostClient._();
 
   Process? _proc;
+  HttpServer? _msgServer;
   int? _controlPort;
+  int? _msgPort;
   String? _token;
+  bool _isAndroidNativeHost = false;
+  String? _lastStartError;
   Completer<int?>? _starting;
   final Map<String, int> _loadedPorts = {};
   final Map<String, String> _lastCredDigestByDir = {};
+  final StreamController<CatVodHostEvent> _hostEventsCtrl = StreamController<CatVodHostEvent>.broadcast();
   String? debugWorkingDirOverride;
+  @visibleForTesting
+  bool? debugIsAndroidOverride;
+
+  static Future<void> Function(CatVodHostEvent event)? hostEventDispatcher;
+
+  Stream<CatVodHostEvent> get hostEvents => _hostEventsCtrl.stream;
+  int? get messagePort => _msgPort;
+
+  String? workerBaseUrl(String dirPath) {
+    final clean = dirPath.trim();
+    if (clean.isEmpty) return null;
+    final port = _loadedPorts[p.normalize(clean)];
+    return (port != null && port > 0) ? 'http://127.0.0.1:$port' : null;
+  }
+
+  static String normalizePlayUrl(String rawUrl, {String? workerBaseUrl}) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('/') && workerBaseUrl != null && workerBaseUrl.trim().isNotEmpty) {
+      final base = workerBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      return '$base$trimmed';
+    }
+    return trimmed;
+  }
 
   bool get isSupportedPlatform =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      !kIsWeb &&
+      (Platform.isWindows ||
+          Platform.isMacOS ||
+          Platform.isLinux ||
+          Platform.isAndroid ||
+          debugIsAndroidOverride == true);
+
+  bool get _useAndroidNativeHost =>
+      !kIsWeb && (Platform.isAndroid || debugIsAndroidOverride == true);
+
+  @visibleForTesting
+  Future<void> debugResetForTest() async {
+    _isAndroidNativeHost = false;
+    _lastStartError = null;
+    await dispose();
+  }
 
   Future<String?> _findNodeBinary() async {
     String customNode = '';
@@ -52,18 +109,60 @@ class CatVodNodeHostClient {
     return null;
   }
 
+  Future<bool> _waitForHttpPing(int ctrlPort, String tok) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 6));
+    final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 500);
+    try {
+      while (DateTime.now().isBefore(deadline)) {
+        try {
+          final req = await client.getUrl(Uri.parse('http://127.0.0.1:$ctrlPort/ping'));
+          req.headers.set('x-token', tok);
+          final resp = await req.close();
+          await resp.drain<void>();
+          if (resp.statusCode == 200) return true;
+        } catch (_) {}
+        await Future.delayed(const Duration(milliseconds: 80));
+      }
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<int?> _ensureStarted({String? workingDirOverride}) async {
     if (!isSupportedPlatform) return null;
     if (_proc != null && _controlPort != null) return _controlPort;
+    if (_isAndroidNativeHost && _controlPort != null && _token != null) {
+      if (await _waitForHttpPing(_controlPort!, _token!)) return _controlPort;
+    }
     if (_starting != null) return _starting!.future;
 
     final comp = Completer<int?>();
     _starting = comp;
+    _lastStartError = null;
     try {
-      final nodeBin = await _findNodeBinary();
-      if (nodeBin == null) {
-        comp.complete(null);
-        return null;
+      final isAndroidHost = _useAndroidNativeHost;
+      String? nodeBin;
+      Map<String, dynamic>? androidProbe;
+      if (isAndroidHost) {
+        var customNode = '';
+        try {
+          customNode = (await CodeEnvironmentConfig.load()).nodePath.trim();
+        } catch (_) {}
+        androidProbe = await CatVodAndroidNodeBridge.probeNode(customPath: customNode);
+        if (androidProbe['loadable'] != true) {
+          _lastStartError = CatVodAndroidNodeBridge.formatLoadFailure(androidProbe);
+          comp.complete(null);
+          return null;
+        }
+        nodeBin = '${androidProbe['path'] ?? ''}'.trim();
+      } else {
+        nodeBin = await _findNodeBinary();
+        if (nodeBin == null) {
+          _lastStartError = '未检测到 Node.js 环境（运行 CatVod 猫源需 Node 18+）';
+          comp.complete(null);
+          return null;
+        }
       }
 
       String baseDir;
@@ -89,9 +188,79 @@ class CatVodNodeHostClient {
       await probeSocket.close();
 
       final tok = List.generate(24, (_) => Random.secure().nextInt(36).toRadixString(36)).join();
+      final msgServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final msgPort = msgServer.port;
+      _msgServer = msgServer;
+      _msgPort = msgPort;
+      msgServer.listen((HttpRequest req) async {
+        try {
+          if (req.method != 'POST' || req.uri.path != '/msg' || req.headers.value('x-token') != tok) {
+            req.response.statusCode = HttpStatus.forbidden;
+            await req.response.close();
+            return;
+          }
+          final bodyBytes = await req.fold<List<int>>(<int>[], (acc, chunk) {
+            if (acc.length + chunk.length > 1048576) {
+              throw const FormatException('payload too large');
+            }
+            return acc..addAll(chunk);
+          });
+          final decoded = jsonDecode(utf8.decode(bodyBytes));
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            final evt = CatVodHostEvent(
+              sourceId: '${map['id'] ?? ''}',
+              action: '${map['action'] ?? ''}',
+              payload: map,
+            );
+            _hostEventsCtrl.add(evt);
+            final dispatcher = hostEventDispatcher;
+            if (dispatcher != null) unawaited(dispatcher(evt));
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write('null');
+          await req.response.close();
+        } catch (_) {
+          try {
+            req.response.statusCode = HttpStatus.badRequest;
+            await req.response.close();
+          } catch (_) {}
+        }
+      });
+
+      if (isAndroidHost) {
+        final started = await CatVodAndroidNodeBridge.startHost(
+          customPath: nodeBin,
+          args: ['node', hostFile.path, '$ctrlPort', tok, rtDir.path, 'none', '$msgPort'],
+        );
+        if (started['ok'] != true) {
+          _lastStartError = CatVodAndroidNodeBridge.formatLoadFailure(started);
+          await msgServer.close(force: true);
+          _msgServer = null;
+          _msgPort = null;
+          comp.complete(null);
+          return null;
+        }
+        final ok = await _waitForHttpPing(ctrlPort, tok);
+        if (!ok) {
+          _lastStartError = 'Android libnode.so 启动控制端口超时 ($ctrlPort)';
+          await msgServer.close(force: true);
+          _msgServer = null;
+          _msgPort = null;
+          comp.complete(null);
+          return null;
+        }
+        _isAndroidNativeHost = true;
+        _controlPort = ctrlPort;
+        _token = tok;
+        comp.complete(ctrlPort);
+        return ctrlPort;
+      }
+
       final proc = await Process.start(
         nodeBin,
-        [hostFile.path, '$ctrlPort', tok, rtDir.path, 'stdin', '0'],
+        [hostFile.path, '$ctrlPort', tok, rtDir.path, 'stdin', '$msgPort'],
         workingDirectory: rtDir.path,
         runInShell: !p.isAbsolute(nodeBin) && Platform.isWindows,
       );
@@ -120,6 +289,7 @@ class CatVodNodeHostClient {
       return ctrlPort;
     } catch (e) {
       debugPrint('[CatVodHost] start failed: $e');
+      _lastStartError = 'CatVod Node 宿主启动异常: $e';
       await dispose();
       comp.complete(null);
       return null;
@@ -149,7 +319,7 @@ class CatVodNodeHostClient {
     if (cached != null && cached > 0) return (port: cached, error: null);
     final ctrlPort = await _ensureStarted();
     if (ctrlPort == null || _token == null) {
-      return (port: null, error: '未检测到 Node.js 环境（桌面端运行 CatVod 猫源需 Node 18+）');
+      return (port: null, error: _lastStartError ?? '未检测到 Node.js 环境（运行 CatVod 猫源需 Node 18+）');
     }
     try {
       final resp = await dio.post<dynamic>(
@@ -214,6 +384,7 @@ class CatVodNodeHostClient {
     int page = 1,
     String id = '',
     String flag = '',
+    Map<String, dynamic> filters = const {},
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
@@ -238,7 +409,7 @@ class CatVodNodeHostClient {
         return req('/home', const {});
       case 'list':
         if (category.isEmpty) return req('/home', const {});
-        return req('/category', {'id': category, 'page': page, 'filter': false, 'filters': const {}});
+        return req('/category', {'id': category, 'page': page, 'filter': filters.isNotEmpty, 'filters': filters});
       case 'search':
         return req('/search', {'wd': keyword, 'page': page});
       case 'detail':
@@ -284,10 +455,28 @@ class CatVodNodeHostClient {
     _lastCredDigestByDir.clear();
     _proc = null;
     _controlPort = null;
+    _msgPort = null;
     _token = null;
+    final srv = _msgServer;
+    _msgServer = null;
+    if (srv != null) unawaited(srv.close(force: true));
   }
 
   Future<void> dispose() async {
+    if (_isAndroidNativeHost) {
+      // nodejs-mobile 单进程内仅允许初始化一次 node_start，回收时仅卸载各猫源 worker 并保留控制端口复用
+      final dirs = _loadedPorts.keys.toList();
+      if (dirs.isNotEmpty) {
+        final dio = Dio();
+        for (final dirKey in dirs) {
+          await _unloadWorker(dirKey, dio);
+        }
+        dio.close(force: true);
+      }
+      _loadedPorts.clear();
+      _lastCredDigestByDir.clear();
+      return;
+    }
     final p = _proc;
     _teardown();
     if (p == null) return;

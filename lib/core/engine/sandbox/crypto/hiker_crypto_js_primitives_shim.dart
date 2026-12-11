@@ -113,10 +113,16 @@ class HikerCryptoJsPrimitivesShim {
         return out;
       };
 
+      if (!global.java.lang.Character) global.java.lang.Character = {};
+      if (!global.java.lang.Character.TYPE) global.java.lang.Character.TYPE = 'char';
       if (!global.java.lang.reflect) global.java.lang.reflect = {};
       global.java.lang.reflect.Array = global.java.lang.reflect.Array || {};
       global.java.lang.reflect.Array.newInstance = function(type, length) {
-        return new Int8Array(length);
+        var len = Math.max(0, parseInt(length, 10) || 0);
+        if (type === 'char' || type === 'C' || (global.java.lang.Character && type === global.java.lang.Character.TYPE)) {
+          return new Uint16Array(len);
+        }
+        return new Int8Array(len);
       };
       global.java.lang.reflect.Array.getByte = function(arr, idx) {
         var v = (arr && idx >= 0 && idx < arr.length) ? arr[idx] : 0;

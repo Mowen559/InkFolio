@@ -140,11 +140,28 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
 
   bool _maybeRecoverAudioWithoutVideo(Completer<void> req) {
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final isSeeking = _isUserSeeking || _isScrubbingSlider || _isResumePending;
+    final noFrameElapsed = _recoveryTracker.recordNoVideoFrameSample(
+      isEligible: !_resolvingSource &&
+          !_recoveringPlayback &&
+          _playbackError == null &&
+          !_recoveryTracker.hasTriedSwDecode &&
+          !_hasRenderedFirstFrame &&
+          _isPlaying &&
+          !_isBuffering &&
+          !isSeeking &&
+          _duration > Duration.zero,
+      position: _position,
+    );
     if (!PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
       isResolving: _resolvingSource,
       isRecovering: _recoveringPlayback,
       hasPlaybackError: _playbackError != null,
       hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode,
+      hasRenderedFirstFrame: _hasRenderedFirstFrame,
+      isSeeking: isSeeking,
+      noVideoPlaybackElapsed: noFrameElapsed,
+      minNoDimensionThreshold: isDesktop ? const Duration(seconds: 4) : const Duration(seconds: 2),
       isPlaying: _isPlaying,
       isBuffering: _isBuffering,
       duration: _duration,
@@ -166,17 +183,21 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
       player: _player,
       markSwAttempted: () {
         if (_recoveryTracker.hasTriedSwDecode) return false;
-        _recoveryTracker.hasTriedSwDecode = true;
+        _recoveryTracker.markSwDecodeStarted();
         return true;
       },
       triedTrackIds: _triedVideoTrackIds,
-      reopenMedia: () => _configureAndOpenMedia(
-        activeUrl,
-        _currentHeaders,
-        resumePos > Duration.zero ? resumePos : null,
-        req,
-        audioUrl: _currentTrack?.audioUrl,
-      ),
+      reopenMedia: () {
+        _stallWatchdog.resetForNewEpisode();
+        _mutateState(() => _isBuffering = true);
+        return _configureAndOpenMedia(
+          activeUrl,
+          _currentHeaders,
+          resumePos > Duration.zero ? resumePos : null,
+          req,
+          audioUrl: _currentTrack?.audioUrl,
+        );
+      },
       showOsd: (msg) => _showOsd(text: msg, icon: Icons.video_settings_rounded),
     ).catchError((_) => false).whenComplete(() {
       if (_isCurrentEpisode(req)) _recoveringPlayback = false;
@@ -191,9 +212,13 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
       return;
     }
     if (mode == 'no') {
-      _recoveryTracker.hasTriedSwDecode = true;
+      _recoveryTracker.markSwDecodeStarted();
       await PlayerVideoHealthHelper.applyHighCompatSoftwareDecode(_player);
+    } else {
+      _recoveryTracker.hasTriedSwDecode = false;
+      _recoveryTracker.resetAudioOnlyHealth();
     }
+    _stallWatchdog.resetForNewEpisode();
     final resumePos = _position > Duration.zero ? _position : _pendingResumePosition;
     await _configureAndOpenMedia(
       activeUrl,

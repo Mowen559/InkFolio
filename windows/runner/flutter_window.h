@@ -36,7 +36,14 @@ class FlutterWindow : public Win32Window {
   bool is_fullscreen_ = false;
   LONG saved_style_ = 0;
   RECT saved_rect_{};
+  double aspect_ratio_ = 0.0;
+  int min_width_logical_ = 320;
+  int min_height_logical_ = 420;
+  bool boss_hotkey_registered_ = false;
   void SetFullscreen(bool fullscreen);
+  void ApplyAspectRatioToSizingRect(WPARAM edge, RECT* rect, HWND hwnd) const;
+  void RegisterDefaultBossHotKey(HWND hwnd, bool* out_ok, std::string* out_label);
+  void UnregisterBossHotKey(HWND hwnd);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

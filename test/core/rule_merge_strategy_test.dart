@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/engine/isolate/isolate_warm_pool.dart';
 import 'package:deepcloud_mobile/core/market/rule_merge_strategy.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 
@@ -53,6 +54,36 @@ void main() {
 
       expect(merged.id, equals('rule_fresh_999'));
       expect(merged.group, equals('动漫'));
+    });
+
+    test('hasDefinitionChanged detects version/script/group updates on same ID and invalidates warm pool generation', () {
+      final oldRule = HikerRule(
+        id: 'video:rule-author',
+        title: '闪剧',
+        author: '爱妃',
+        version: '1',
+        group: 'AI生成',
+        url: 'http://110.42.56.152:894/v1/index',
+        findRule: "js:\$.require('sj').home()",
+      );
+      final sameRule = HikerRule(
+        id: 'video:rule-author',
+        title: '闪剧',
+        author: '爱妃',
+        version: '1',
+        group: 'AI生成',
+        url: 'http://110.42.56.152:894/v1/index',
+        findRule: "js:\$.require('sj').home()",
+      );
+      final updatedRule = oldRule.copyWith(version: '2', findRule: "js:\$.require('sj').homeV2()");
+
+      expect(RuleMergeStrategy.hasDefinitionChanged(oldRule, sameRule), isFalse);
+      expect(RuleMergeStrategy.hasDefinitionChanged(oldRule, updatedRule), isTrue);
+
+      final beforeGen = HikerIsolateWarmPool.instance.currentGeneration('闪剧');
+      HikerIsolateWarmPool.instance.invalidateRule('闪剧');
+      final afterGen = HikerIsolateWarmPool.instance.currentGeneration('闪剧');
+      expect(afterGen.$2, greaterThan(beforeGen.$2));
     });
   });
 }

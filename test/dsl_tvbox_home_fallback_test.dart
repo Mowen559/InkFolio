@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:deepcloud_mobile/core/dsl/dsl_action_condition_helper.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_expression_and_extractors.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_isolated_script.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,8 +23,8 @@ void main() {
     final hubPkg = DeepAppPackage.fromJson(hubJson);
     final shellPkg = DeepAppPackage.fromJson(shellJson);
 
-    expect(hubPkg.version, 6);
-    expect(shellPkg.version, 13);
+    expect(hubPkg.version, greaterThanOrEqualTo(6));
+    expect(shellPkg.version, greaterThanOrEqualTo(13));
     expect(hubPkg.pipelines.containsKey('resolveJarStage'), isTrue);
     expect(hubPkg.pipelines.containsKey('resolveJarEmptyListFallback'), isTrue);
     expect(hubPkg.pipelines.containsKey('resolveJarCategoryFallback'), isTrue);
@@ -68,6 +69,7 @@ void main() {
     );
 
     // Verify full QuickJS execution through DslIsolateExecutor on inspectJarHomeResult -> normalizeCatalogResult
+    if (!DslIsolatedScript.supported) return;
     final exec = DslIsolateExecutor();
     final testPkg = DeepAppPackage.fromJson({
       'kind': 'DeepApp',

@@ -27,6 +27,7 @@ import '../components/col_types/interactive_input_tile.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/player/immersive_back_button.dart';
+import 'home/home_inline_player_host.dart';
 import 'player_page.dart';
 
 /// 海阔视界原生多端自适应子页面容器 (SubpagePage)
@@ -335,25 +336,14 @@ class _SubpagePageState extends State<SubpagePage> {
       );
     }
 
-    // 网页型子页面/小程序对齐：若返回单条 x5_webview_single 或未声明 list 列表排版的 float/100%/full，以沉浸式独立容器渲染
-    final isSingleWebview = _items.length == 1 && _items.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = _items.any((it) =>
-        it.colType == ArticleColType.x5WebviewSingle &&
-        it.desc != null &&
-        !it.desc!.contains('list&&') &&
-        (it.desc!.contains('float') ||
-            it.desc!.contains('100%') ||
-            it.desc!.contains('full')));
-    final webItem = isSingleWebview
-        ? _items.first
-        : _items.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
-    final webUrl = (webItem?.url ?? '').trim();
-    final hasWebSource = webUrl.isNotEmpty ||
-        (webItem?.extra['html'] != null && webItem!.extra['html'].toString().trim().isNotEmpty) ||
-        (webItem?.extra['js'] != null && webItem!.extra['js'].toString().trim().isNotEmpty);
-    if ((isSingleWebview || isFloatWebview) && webItem != null && hasWebSource) {
+    // 网页型子页面/小程序对齐：复用独立全视口 x5_webview_single 判定（容忍空白分割符与 0 高度占位）
+    final webItem = HomeInlinePlayerHost.resolveStandaloneWebviewItem(
+      _items,
+      isImmersiveSubpage: true,
+    );
+    if (webItem != null) {
       return HikerEmbeddedWebview(
-        url: webUrl,
+        url: (webItem.url ?? '').trim(),
         ruleTitle: _pageTitle,
         extra: webItem.extra,
         onMediaDetected: _playDetectedMedia,

@@ -12,6 +12,7 @@ import 'local_download_live_handler.dart';
 import 'local_ephemeral_html_handler.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_redirect_helper.dart';
+import 'local_media_proxy_relay_cache.dart';
 import 'local_media_proxy_router.dart';
 import 'local_spider_proxy_handler.dart';
 import 'm3u8_cleaner_service.dart';
@@ -40,9 +41,9 @@ class LocalMediaProxyService {
     if (existing != null) return existing;
     final client = HttpClient();
     client.badCertificateCallback = (cert, host, port) => true;
-    client.connectionTimeout = const Duration(seconds: 12);
-    client.idleTimeout = const Duration(seconds: 15);
-    client.maxConnectionsPerHost = 12;
+    client.connectionTimeout = const Duration(seconds: 6);
+    client.idleTimeout = const Duration(seconds: 30);
+    client.maxConnectionsPerHost = 16;
     if (direct) {
       client.findProxy = (_) => 'DIRECT';
       _directClient = client;
@@ -55,11 +56,14 @@ class LocalMediaProxyService {
 
   /// 沿上游 HTTP 3xx 重定向链计算最终有效基准 URI（确保相对路径切片指向真实边缘节点）
   static String resolveEffectiveBaseUrl(String targetUrl, List<RedirectInfo> redirects) {
-    var effectiveUri = Uri.parse(targetUrl);
+    var effectiveUri = Uri.tryParse(targetUrl);
+    if (effectiveUri == null) return targetUrl;
     for (final redirect in redirects) {
-      effectiveUri = effectiveUri.resolveUri(redirect.location);
+      try {
+        effectiveUri = effectiveUri!.resolveUri(redirect.location);
+      } catch (_) {}
     }
-    return effectiveUri.toString();
+    return effectiveUri!.toString();
   }
 
   /// 启动本地流媒体代理服务器 (支持端口自适应与 Completer 单飞防重入)
@@ -292,7 +296,13 @@ class LocalMediaProxyService {
         } catch (_) {}
       }
 
-      final targetUri = Uri.parse(targetUrl);
+      final targetUri = Uri.tryParse(targetUrl);
+      if (targetUri == null || !targetUri.hasScheme) {
+        request.response.statusCode = HttpStatus.badRequest;
+        request.response.write('Invalid target url');
+        await request.response.close();
+        return;
+      }
       if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie') &&
           targetUri.host.isNotEmpty) {
         final bridgedCookie = HybridCookieBridge.instance
@@ -308,8 +318,10 @@ class LocalMediaProxyService {
         requestHeaders.removeWhere((k, _) => k.toLowerCase() == 'referer');
       }
       final fastThreads = int.tryParse(request.uri.queryParameters['fast_threads'] ?? '') ?? 0;
-      String effectiveRedirectUrl = targetUrl;
-      Future<HttpClientResponse> openUpstream({required bool direct, String? overrideRange}) async {
+      Future<({HttpClientResponse response, Uri finalUri})> openUpstream({
+        required bool direct,
+        String? overrideRange,
+      }) async {
         final client = _getUpstreamClient(direct: direct);
         final clientRange = looksLikeM3u8Target ? null : (overrideRange ?? request.headers.value(HttpHeaders.rangeHeader));
         final redirected = await LocalMediaProxyRedirectHelper.openWithManualRedirects(
@@ -318,30 +330,28 @@ class LocalMediaProxyService {
           requestHeaders: requestHeaders,
           rangeHeader: clientRange,
         );
-        if (redirected.visitedUris.isNotEmpty) {
-          effectiveRedirectUrl = redirected.visitedUris.last.toString();
-        }
-        return redirected.response;
+        final lastUri = redirected.visitedUris.isNotEmpty ? redirected.visitedUris.last : targetUri;
+        return (response: redirected.response, finalUri: lastUri);
       }
 
-      Future<HttpClientResponse> openWithFallback({String? overrideRange}) async {
+      Future<({HttpClientResponse response, Uri finalUri})> openWithFallback({String? overrideRange}) async {
         final out = await HlsRemuxHelper.openWithQuark412Fallback(
           targetUri: targetUri,
           requestHeaders: requestHeaders,
-          open: () => LocalMediaProxyRouter.instance.openAdaptive<HttpClientResponse>(
+          open: () => LocalMediaProxyRouter.instance.openAdaptive<({HttpClientResponse response, Uri finalUri})>(
             uri: targetUri,
             open: ({required direct}) => openUpstream(direct: direct, overrideRange: overrideRange),
-            statusCodeOf: (r) => r.statusCode,
-            discardResponse: (r) => unawaited(r.drain<void>().catchError((_) {})),
+            statusCodeOf: (o) => o.response.statusCode,
+            discardResponse: (o) => unawaited(o.response.drain<void>().catchError((_) {})),
           ),
-          statusCodeOf: (o) => o.response.statusCode,
-          discard: (o) => unawaited(o.response.drain<void>().catchError((_) {})),
+          statusCodeOf: (o) => o.response.response.statusCode,
+          discard: (o) => unawaited(o.response.response.drain<void>().catchError((_) {})),
         );
-        final effectiveHost = Uri.tryParse(effectiveRedirectUrl)?.host.toLowerCase() ?? '';
+        final effectiveHost = out.response.finalUri.host.toLowerCase();
         if (effectiveHost.isNotEmpty &&
             effectiveHost != targetUri.host.toLowerCase() &&
-            out.response.statusCode >= 200 &&
-            out.response.statusCode < 400) {
+            out.response.response.statusCode >= 200 &&
+            out.response.response.statusCode < 400) {
           LocalMediaProxyRouter.instance.rememberHostRoute(effectiveHost, useProxy: out.usedProxy);
         }
         return out.response;
@@ -351,15 +361,36 @@ class LocalMediaProxyService {
         await LocalMediaProxyFastRangeHelper.serveFastRangeStream(
           clientReq: request,
           threads: fastThreads,
-          openChunk: (rangeHeader) => openWithFallback(overrideRange: rangeHeader),
+          openChunk: (rangeHeader) async => (await openWithFallback(overrideRange: rangeHeader)).response,
         );
         return;
       }
 
-      final remoteRes = await openWithFallback();
+      if (request.method == 'GET' && fastThreads == 0) {
+        final explicitPng2Ts = (matchedProxyRule?.png2Ts == true) || request.uri.queryParameters['png2ts'] == '1';
+        final relayHit = explicitPng2Ts ? null : LocalMediaProxyRelayCache.take(targetUrl);
+        if (relayHit != null) {
+          final isRelayM3u8 = looksLikeM3u8Target || relayHit.contentType.toLowerCase().contains('mpegurl');
+          if (isRelayM3u8) {
+            await LocalMediaProxyRedirectHelper.writeRewrittenM3u8Response(
+              request: request,
+              rawBody: utf8.decode(relayHit.bytes, allowMalformed: true),
+              baseUrl: targetUrl,
+              fallbackPort: _port,
+              rawHeaders: rawHeaders,
+            );
+          } else {
+            await LocalMediaProxyRelayCache.serveHttpHit(request, relayHit);
+          }
+          return;
+        }
+      }
+
+      final openResult = await openWithFallback();
+      final remoteRes = openResult.response;
       final effectiveBaseUrl = remoteRes.redirects.isNotEmpty
           ? resolveEffectiveBaseUrl(targetUrl, remoteRes.redirects)
-          : effectiveRedirectUrl;
+          : openResult.finalUri.toString();
       if (remoteRes.statusCode >= 400) {
         final cdnErr = remoteRes.headers.value('x-tengine-error') ?? '';
         final detail = cdnErr.isNotEmpty ? ' ($cdnErr)' : '';
@@ -377,13 +408,12 @@ class LocalMediaProxyService {
         contentType: contentType,
       );
       if (needPng2Ts && !isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
-        final rawChunks = <int>[];
-        await for (final chunk in remoteRes) {
-          rawChunks.addAll(chunk);
-        }
-        final tsBytes = HikerWebProxyService.stripFakeImageHeaderToTs(
-          Uint8List.fromList(rawChunks),
+        final rawBytes = await LocalMediaProxyRedirectHelper.readBoundedStream(
+          remoteRes,
+          maxBytes: 32 * 1024 * 1024,
+          timeout: const Duration(seconds: 15),
         );
+        final tsBytes = HikerWebProxyService.stripFakeImageHeaderToTs(rawBytes);
         request.response.statusCode = HttpStatus.ok;
         request.response.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
         request.response.headers.set(HttpHeaders.contentLengthHeader, tsBytes.length.toString());
@@ -395,26 +425,19 @@ class LocalMediaProxyService {
       }
 
       if (isM3u8 && (remoteRes.statusCode == HttpStatus.ok || remoteRes.statusCode == HttpStatus.partialContent)) {
-        // M3U8 播放列表深度解析、自动中插广告清洗与重写（使用 3xx 重定向后的最终 URI 作为基准）
-        final rawBody = await remoteRes.transform(utf8.decoder).join().timeout(const Duration(seconds: 20));
-        final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
-        final rewrittenM3u8 = _rewriteM3u8(
-          m3u8Content: rawBody,
-          baseUrl: effectiveBaseUrl,
-          proxyHost: request.headers.host ?? '127.0.0.1:$_port',
-          headersJson: rawHeaders,
-          cleanAds: cleanAds,
+        final rawBytes = await LocalMediaProxyRedirectHelper.readBoundedStream(
+          remoteRes,
+          maxBytes: 8 * 1024 * 1024,
+          timeout: const Duration(seconds: 12),
         );
-
-        final rewrittenBytes = utf8.encode(rewrittenM3u8);
-        request.response.statusCode = HttpStatus.ok;
-        request.response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl; charset=utf-8');
-        request.response.headers.set(HttpHeaders.contentLengthHeader, rewrittenBytes.length.toString());
-        request.response.headers.set(HttpHeaders.acceptRangesHeader, 'none');
-        request.response.headers.set('Access-Control-Allow-Origin', '*');
-        request.response.headers.set('Access-Control-Allow-Headers', '*');
-        request.response.add(rewrittenBytes);
-        await request.response.close();
+        final rawBody = utf8.decode(rawBytes, allowMalformed: true);
+        await LocalMediaProxyRedirectHelper.writeRewrittenM3u8Response(
+          request: request,
+          rawBody: rawBody,
+          baseUrl: effectiveBaseUrl,
+          fallbackPort: _port,
+          rawHeaders: rawHeaders,
+        );
       } else {
         await LocalMediaProxyRedirectHelper.pipeWithBackpressure(remoteRes, request);
       }
@@ -426,67 +449,5 @@ class LocalMediaProxyService {
         await request.response.close();
       } catch (_) {}
     }
-  }
-
-  /// 动态重写 M3U8 内容中的所有分片与密钥 URI（默认执行中插广告清洗与断层修复）
-  String _rewriteM3u8({
-    required String m3u8Content,
-    required String baseUrl,
-    required String proxyHost,
-    String? headersJson,
-    bool cleanAds = true,
-  }) {
-    final cleanedContent = (cleanAds && m3u8Content.contains('#EXTM3U') && !m3u8Content.contains('#EXT-X-STREAM-INF'))
-        ? M3u8CleanerService.instance.fixM3u8(baseUrl, m3u8Content)
-        : m3u8Content;
-    final baseUri = Uri.parse(baseUrl);
-    final lines = cleanedContent.split('\n');
-    final sb = StringBuffer();
-
-    for (int i = 0; i < lines.length; i++) {
-      String line = lines[i].trim();
-      if (line.isEmpty) {
-        sb.write('\n');
-        continue;
-      }
-
-      if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
-        // 重写加密密钥 URI: #EXT-X-KEY:METHOD=AES-128,URI="key.php"
-        final uriMatch = RegExp(r'URI="([^"]+)"').firstMatch(line);
-        if (uriMatch != null) {
-          final rawKeyUri = uriMatch.group(1)!;
-          final resolvedKeyUri = baseUri.resolve(rawKeyUri).toString();
-          final proxyKeyUri = _buildSegmentProxyUrl(proxyHost, resolvedKeyUri, headersJson);
-          line = line.replaceFirst('URI="$rawKeyUri"', 'URI="$proxyKeyUri"');
-        }
-        sb.writeln(line);
-      } else if (!line.startsWith('#')) {
-        // 切片数据行 (TS / M4S / 绝对/相对 URL)
-        final resolvedTsUri = baseUri.resolve(line).toString();
-        final proxyTsUri = _buildSegmentProxyUrl(proxyHost, resolvedTsUri, headersJson);
-        sb.writeln(proxyTsUri);
-      } else {
-        sb.writeln(line);
-      }
-    }
-
-    return sb.toString();
-  }
-
-  /// 构建分片本地代理 URL
-  String _buildSegmentProxyUrl(String proxyHost, String segmentUrl, String? headersJson) {
-    final params = <String, String>{
-      'url': segmentUrl,
-    };
-    if (headersJson != null && headersJson.isNotEmpty) {
-      params['headers'] = headersJson;
-    }
-    return Uri(
-      scheme: 'http',
-      host: proxyHost.contains(':') ? proxyHost.split(':')[0] : proxyHost,
-      port: proxyHost.contains(':') ? int.tryParse(proxyHost.split(':')[1]) ?? _port : _port,
-      path: '/proxy',
-      queryParameters: params,
-    ).toString();
   }
 }

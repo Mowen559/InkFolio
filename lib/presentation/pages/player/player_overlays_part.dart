@@ -10,40 +10,21 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 28, vertical: compact ? 8 : 16),
         child: FittedBox(
           fit: BoxFit.scaleDown,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: compact ? 44 : 58,
-                height: compact ? 44 : 58,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withOpacity(0.10),
-                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.5),
-                  boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
-                ),
-                child: Center(
-                  child: SizedBox(
-                    width: compact ? 22 : 28,
-                    height: compact ? 22 : 28,
-                    child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                  ),
-                ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: compact ? 44 : 58, height: compact ? 44 : 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle, color: Colors.white.withOpacity(0.10),
+                border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.5),
+                boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
               ),
-              SizedBox(height: compact ? 10 : 18),
-              Text(
-                cleanTitle.isNotEmpty ? cleanTitle : _effectiveTitle,
-                style: TextStyle(color: Colors.white, fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              SizedBox(height: compact ? 4 : 8),
-              Text(
-                _resolvingSource ? '正在解析线路...' : '正在加载...',
-                style: TextStyle(color: Colors.white.withOpacity(0.72), fontSize: compact ? 11 : 12),
-              ),
-            ],
-          ),
+              child: Center(child: SizedBox(width: compact ? 22 : 28, height: compact ? 22 : 28, child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+            ),
+            SizedBox(height: compact ? 10 : 18),
+            Text(cleanTitle.isNotEmpty ? cleanTitle : _effectiveTitle, style: TextStyle(color: Colors.white, fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600, letterSpacing: 0.3), maxLines: 1, overflow: TextOverflow.ellipsis),
+            SizedBox(height: compact ? 4 : 8),
+            Text(_resolvingSource ? '正在解析线路...' : '正在加载...', style: TextStyle(color: Colors.white.withOpacity(0.72), fontSize: compact ? 11 : 12)),
+          ]),
         ),
       ),
     );
@@ -65,16 +46,27 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       onRetry: _retryCurrentEpisode,
       hasAlternativeTracks: _m3u8Tracks.length > 1,
       onSwitchTrack: () {
-        final currentIdx = _currentTrack != null ? _m3u8Tracks.indexOf(_currentTrack!) : -1;
+        final currentIdx = _currentTrack != null
+            ? _m3u8Tracks.indexWhere((t) => PlayerTrackQualityEnricher.isSameTrackUrl(t, _currentTrack))
+            : -1;
         final nextIdx = (currentIdx + 1) % _m3u8Tracks.length;
-        if (_episodeRequest != null) {
-          _openAlternateTrack(_m3u8Tracks[nextIdx], _episodeRequest!);
+        final nextTrack = _m3u8Tracks[nextIdx];
+        final req = _episodeRequest;
+        if (req == null || req.isCompleted) {
+          _initPlayerPreservingTracks(nextTrack.url, inheritPosition: _position > Duration.zero ? _position : _pendingResumePosition);
+          return;
         }
+        unawaited(_openAlternateTrack(nextTrack, req).then((ok) {
+          if (!ok && mounted && _isCurrentEpisode(req) && _playbackError == null) {
+            _mutateState(() { _resolvingSource = false; _isBuffering = false; _playbackError = '切换线路失败，请重试或更换其他线路'; });
+          }
+        }));
       },
       hasEpisodes: _episodes != null && _episodes!.length > 1,
       onOpenEpisodeDrawer: () => _mutateState(() => _showEpisodeDrawer = true),
-      hasNextEpisode: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
+      hasNextEpisode: !_isEffectiveLivePlayback && _episodes != null && _currentEpIndex + 1 < _episodes!.length,
       onNextEpisode: () => _switchEpisode(_currentEpIndex + 1),
+      isLiveStream: _isEffectiveLivePlayback,
       onBack: _handleTopBackAction,
       compact: compact,
     );
@@ -211,6 +203,10 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         rawPlayUrl: _effectiveVideoUrl, tracks: _m3u8Tracks, activeTrack: _currentTrack, episodeIndex: _currentEpIndex,
       );
     }
+    PlayerQualitySwitchCoordinator.recordDecodedDimensions(
+      ruleTitle: widget.ruleTitle, currentTrack: _currentTrack,
+      resolvedUrl: _resolvedPlayUrl ?? _currentTrack?.url, width: w, height: h,
+    );
   }
 
   String get _displayQualityBadgeText => M3u8QualityService.resolveDisplayBadgeLabel(
@@ -285,6 +281,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             child: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
           ),
         ),
+        if (!isSmallScreen && !widget.embeddedMode && WindowService.isWindows)
+          _buildSlackerMiniEntryAction(),
         if (!isSmallScreen && _systemPipSupported) ...[
           const SizedBox(width: 4),
           IconButton(
@@ -302,21 +300,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             context,
             videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
             title: _displayFullTitle,
-            handoffPayload: LanPlaybackHandoffPayload(
-              title: _displayFullTitle,
-              seriesTitle: _displaySeriesTitle,
-              episodeTitle: _displayEpisodeSubtitle,
-              videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
-              sourceUrl: _resolveHistorySourceUrl(),
-              detailUrl: widget.detailUrl ?? '',
-              ruleTitle: widget.ruleTitle ?? '',
-              positionSeconds: _position.inSeconds,
-              durationSeconds: _duration.inSeconds,
-              headers: _currentHeaders,
-              episodes: _episodes ?? const [],
-              episodeIndex: _currentEpIndex,
-            ),
-            onCastStarted: () => _player.pause(),
+            handoffPayload: _buildCastHandoffPayload(),
+            onCastStarted: () { if (mounted) _player.pause(); },
           ),
           child: Padding(
             padding: const EdgeInsets.all(6),
@@ -338,29 +323,31 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             ),
           ),
         ),
-        if (!isCompactTopBar) ...[
-          const SizedBox(width: 4),
-          TvFocusable(
-            focusNode: _danmakuFocusNode,
-            onCustomKeyEvent: _handleTopBarKeyEvent,
-            borderRadius: BorderRadius.circular(8),
-            onTap: () {
-              _setDanmakuEnabled(!_danmakuEnabled);
-              _showOsd(
-                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-              );
-              if (!isSmallScreen) _startHideTimer();
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Icon(
-                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
-                color: _danmakuEnabled ? Colors.white : Colors.white54,
-                size: 20,
-              ),
-            ),
+        const SizedBox(width: 4),
+        TvFocusable(
+          focusNode: _danmakuFocusNode,
+          onCustomKeyEvent: _handleTopBarKeyEvent,
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            _setDanmakuEnabled(!_danmakuEnabled);
+            _showOsd(text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭', icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled);
+            if (!isSmallScreen) _startHideTimer();
+          },
+          onLongPress: _showDanmakuSettingsSheet,
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(_danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined, color: _danmakuEnabled ? Colors.white : Colors.white54, size: 20),
           ),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          padding: EdgeInsets.zero,
+          tooltip: '弹幕搜索与设置',
+          icon: const Icon(Icons.manage_search_rounded, color: Colors.white, size: 20),
+          onPressed: _showDanmakuSettingsSheet,
+        ),
+        if (!isCompactTopBar) ...[
           const SizedBox(width: 4),
           TvFocusable(
             focusNode: _fitFocusNode,
@@ -437,6 +424,9 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     bool isSmallScreen,
     bool isTv,
   ) {
+    if (!widget.embeddedMode && WindowService.isWindows && _slackerBinder.isActive) {
+      return [_buildSlackerMiniOverlay()];
+    }
     final compact = screenHeight < 340 || (widget.embeddedMode && screenWidth < 520);
     return [
       if (_isInitialized && (_isBuffering || _resolvingSource) && _playbackError == null && _hasRenderedFirstFrame)
@@ -467,7 +457,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             child: ImmersiveBackButton(overMedia: true, onTap: _handleTopBackAction),
           ),
         ),
-      if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip && !_showEpisodeDrawer)
+      if (widget.embeddedMode && (widget.showEmbeddedBack || _isFullscreen) && (!_showControls || _isLocked) && !_inSystemPip && !_showEpisodeDrawer)
         Positioned(
           top: 6,
           left: 8,

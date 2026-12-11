@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../database/app_database.dart';
@@ -143,6 +144,7 @@ class NativeAgentBridge {
 
   /// 从本地 SQLite 动态提取 Top 4 快捷入口同步给 Android ShortcutManager / iOS Spotlight
   Future<void> syncDynamicShortcuts() async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     try {
       final history = await AppDatabase.instance.getHistoryList(limit: 2);
       final rules = await AppDatabase.instance.getAllRules();

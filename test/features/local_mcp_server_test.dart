@@ -2,11 +2,13 @@ import 'package:deepcloud_mobile/core/agent/agent_models.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:deepcloud_mobile/core/agent/agent_context_registry.dart';
 import 'package:deepcloud_mobile/core/agent/agent_query_handlers.dart';
 import 'package:deepcloud_mobile/core/agent/app_command_bus.dart';
 import 'package:deepcloud_mobile/core/agent/local_agent_mcp_server.dart';
 import 'package:deepcloud_mobile/core/agent/pending_action_queue.dart';
+import 'package:deepcloud_mobile/core/logging/error_log_service.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 
 void main() {
@@ -148,6 +150,102 @@ void main() {
         server.buildEndpointUrl(allowLanOverride: false),
         'http://127.0.0.1:${server.port}/mcp',
       );
+    });
+
+    test('exposes error log paths in get_app_context, get_error_logs tool, and MCP resource', () async {
+      final tempDir = await Directory.systemTemp.createTemp('dc_flutter_mcp_errlog_');
+      final errServer = LocalAgentMcpServer(
+        bus: AppCommandBus(
+          registry: AgentContextRegistry.forTesting(),
+          queue: PendingActionQueue.forTesting(),
+          dataSource: AgentDataSource(
+            loadRules: () async => const [],
+            loadHistory: ({int limit = 50}) async => const [],
+            loadFavorites: () async => const [],
+            executeHeadlessSearch: ({required rules, required keyword, required limit}) async => const [],
+          ),
+          errorLogService: ErrorLogService.forTesting(logDir: tempDir.path),
+        ),
+      );
+      try {
+        final svc = errServer.bus.errorLogService!;
+        svc.logError('[Player] libmpv crash Authorization: Bearer tok_secret_123');
+        svc.logError('[Player] retry Bearer tok_standalone_456');
+        svc.logError('[Network] normal info password=my_pw');
+
+        await errServer.start(allowLan: false, preferredPort: 18340);
+
+        final ctxResp = await postJson(errServer.port, '/mcp', {
+          'jsonrpc': '2.0',
+          'id': 10,
+          'method': 'tools/call',
+          'params': {'name': 'get_app_context', 'arguments': {}},
+        });
+        expect(ctxResp.statusCode, 200);
+        final ctxData = jsonDecode(ctxResp.body)['result']['structuredContent']['data'] as Map<String, dynamic>;
+        final logsMeta = ctxData['logs'] as Map<String, dynamic>;
+        expect(logsMeta['logDir'], tempDir.path);
+        expect(logsMeta['todayExists'], isTrue);
+        expect(logsMeta['todayErrorLogPath'], p.join(tempDir.path, 'error-${ErrorLogService.formatDateKey(DateTime.now())}.log'));
+        expect(logsMeta['fileCount'], 1);
+
+        final errResp = await postJson(errServer.port, '/mcp', {
+          'jsonrpc': '2.0',
+          'id': 11,
+          'method': 'tools/call',
+          'params': {
+            'name': 'get_error_logs',
+            'arguments': {'keyword': 'libmpv', 'tailLines': 20},
+          },
+        });
+        expect(errResp.statusCode, 200);
+        final errData = jsonDecode(errResp.body)['result']['structuredContent']['data'] as Map<String, dynamic>;
+        expect(errData['exists'], isTrue);
+        expect(errData['redacted'], isTrue);
+        expect(errData['returnedLines'], 1);
+        final lines = (errData['lines'] as List).cast<String>();
+        expect(lines.first, contains('Authorization=[REDACTED]'));
+        expect(lines.first, isNot(contains('tok_secret_123')));
+
+        final badDateResp = await postJson(errServer.port, '/mcp', {
+          'jsonrpc': '2.0',
+          'id': 12,
+          'method': 'tools/call',
+          'params': {
+            'name': 'get_error_logs',
+            'arguments': {'date': '../../etc/passwd'},
+          },
+        });
+        final badBody = jsonDecode(badDateResp.body)['result']['structuredContent'] as Map<String, dynamic>;
+        expect(badBody['status'], 'ERROR');
+        expect(badBody['errorCode'], 'INVALID_ARGS');
+
+        final resListResp = await postJson(errServer.port, '/mcp', {
+          'jsonrpc': '2.0',
+          'id': 13,
+          'method': 'resources/list',
+        });
+        final uris = (jsonDecode(resListResp.body)['result']['resources'] as List)
+            .map((e) => (e as Map)['uri'])
+            .toList();
+        expect(uris, contains('deepcloud://logs/error/today'));
+
+        final resReadResp = await postJson(errServer.port, '/mcp', {
+          'jsonrpc': '2.0',
+          'id': 14,
+          'method': 'resources/read',
+          'params': {'uri': 'deepcloud://logs/error/today'},
+        });
+        final mdText = jsonDecode(resReadResp.body)['result']['contents'][0]['text'] as String;
+        expect(mdText, contains(tempDir.path));
+        expect(mdText, contains('password=[REDACTED]'));
+        expect(mdText, isNot(contains('my_pw')));
+      } finally {
+        await errServer.stop();
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      }
     });
   });
 }

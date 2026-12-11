@@ -51,7 +51,7 @@ class DanmakuPluginPayloadNormalizer {
       final effectiveLabel = label.isNotEmpty ? label : defaultLabel;
       final title = '${m['matchedTitle'] ?? ''}'.trim();
       final effectiveTitle = title.isNotEmpty ? title : matchedTitle;
-      for (final key in const ['items', 'comments', 'danmaku', 'list']) {
+      for (final key in const ['items', 'comments', 'danmaku', 'danmuku', 'data', 'list']) {
         if (m[key] is List) {
           final items = _parseDynamicDanmakuList(m[key] as List);
           if (items.isNotEmpty) {

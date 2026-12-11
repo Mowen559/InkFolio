@@ -401,19 +401,9 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                                     canRequestFocus: !isTv || _editing,
                                     textAlignVertical: TextAlignVertical.center,
                                     style: const TextStyle(fontSize: 13, height: 1.25),
-                                    decoration: InputDecoration(
+                                    decoration: InputDecoration.collapsed(
                                       hintText: widget.placeholder.isNotEmpty ? widget.placeholder : '搜索影片、剧集、演员...',
                                       hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
-                                      filled: false,
-                                      fillColor: Colors.transparent,
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      disabledBorder: InputBorder.none,
-                                      errorBorder: InputBorder.none,
-                                      focusedErrorBorder: InputBorder.none,
-                                      isDense: true,
-                                      contentPadding: EdgeInsets.zero,
                                     ),
                                     onChanged: (val) {
                                       setState(() {});
@@ -421,6 +411,7 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                                     },
                                     onTap: () {
                                       if (!_editing) setState(() => _editing = true);
+                                      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
                                       _openPopover();
                                     },
                                     onSubmitted: (kw) {
@@ -431,23 +422,27 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                                 ),
                               ),
                             ),
-                            if (_ctrl.text.isNotEmpty)
-                              DslSearchClearButton(
-                                focusNode: _clearFocus,
-                                onTap: () {
-                                  _ctrl.clear();
-                                  setState(() => _suggestItems = const []);
-                                  if (isTv) {
-                                    _outerFocus.requestFocus();
-                                    _openPopover();
-                                  } else {
-                                    _enterEditMode();
-                                  }
-                                },
-                                onLeft: () => _outerFocus.requestFocus(),
-                                onRight: () => _submitFocus.requestFocus(),
-                                onDown: _focusPopoverFirst,
-                              ),
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _ctrl,
+                              builder: (_, val, __) => val.text.isEmpty
+                                  ? const SizedBox.shrink()
+                                  : DslSearchClearButton(
+                                      focusNode: _clearFocus,
+                                      onTap: () {
+                                        _ctrl.clear();
+                                        setState(() => _suggestItems = const []);
+                                        if (isTv) {
+                                          _outerFocus.requestFocus();
+                                          _openPopover();
+                                        } else {
+                                          _enterEditMode();
+                                        }
+                                      },
+                                      onLeft: () => _outerFocus.requestFocus(),
+                                      onRight: () => _submitFocus.requestFocus(),
+                                      onDown: _focusPopoverFirst,
+                                    ),
+                            ),
                           ],
                         ),
                       ),

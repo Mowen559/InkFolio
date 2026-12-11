@@ -9,7 +9,10 @@ void main() {
       expect(DslIsolatedScript.supported, isFalse);
       return;
     }
-    final runtime = QuickJsRuntime2(timeout: 3000, memoryLimit: 32 * 1024 * 1024);
+    final runtime = QuickJsRuntime2(
+      timeout: 3000,
+      memoryLimit: DslIsolatedScript.hasMemoryLimit ? 32 * 1024 * 1024 : null,
+    );
     runtime.dispose();
   });
   test('P0 native isolated script has no host globals or constructor escape', () async {

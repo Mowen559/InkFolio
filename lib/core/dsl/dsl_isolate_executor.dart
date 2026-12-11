@@ -27,13 +27,20 @@ class DslPipelineOutcome {
   final dynamic data;
   final bool fromCache;
   final Map<String, dynamic>? authChallengeRequired;
+  final String? failureDiagnostic;
 
-  const DslPipelineOutcome({required this.data, this.fromCache = false, this.authChallengeRequired});
+  const DslPipelineOutcome({
+    required this.data,
+    this.fromCache = false,
+    this.authChallengeRequired,
+    this.failureDiagnostic,
+  });
 }
 
 /// 纯数据计算步骤在后台 Worker Isolate 中执行，严禁直接访问 AppDatabase SQLite（遵守 Isolate 解耦铁律）
 Future<dynamic> _evaluateComputeStepsInIsolate(Map<String, dynamic> payload) async {
   return Isolate.run(() {
+    AppDatabase.markWorkerIsolate();
     dynamic current = payload['initialData'];
     final baseUrl = payload['baseUrl']?.toString() ?? '';
     final stepCtx = payload['stepCtx'] is Map ? Map<String, dynamic>.from(payload['stepCtx'] as Map) : const <String, dynamic>{};
@@ -73,6 +80,30 @@ class DslIsolateExecutor {
   final Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver;
   final Future<dynamic> Function(Map<String, dynamic> req)? legacyHikerBridge;
   final DslCustomFunctionRunner? customFunctionRunner;
+  String? lastFailureDiagnostic;
+
+  void clearDiagnostic() {
+    lastFailureDiagnostic = null;
+  }
+
+  static bool _hasMeaningfulContent(dynamic val) {
+    if (val == null || val is bool || val is num) return false;
+    if (val is String) return val.trim().isNotEmpty;
+    if (val is List) return val.isNotEmpty;
+    if (val is Map) return val.values.any(_hasMeaningfulContent);
+    return true;
+  }
+
+  static bool _isEmptyOutput(dynamic data) {
+    if (data == null) return true;
+    if (data is Map &&
+        data['status'] is int &&
+        (data['status'] as int) >= 400 &&
+        '${data['body'] ?? data['data'] ?? ''}'.trim().isEmpty) {
+      return true;
+    }
+    return !_hasMeaningfulContent(data);
+  }
 
   DslIsolateExecutor({
     Dio? dio,
@@ -202,6 +233,7 @@ class DslIsolateExecutor {
       if (hit != null && effectiveTtlMs > 0) {
         if (nowMs - hit.timestampMs < effectiveTtlMs) {
           DslContractGuard.requireValid(DslContractGuard.output(hit.data, meta['outputContract']), 'PIPELINE_OUTPUT_INVALID');
+          if (callDepth == 0 && !_isEmptyOutput(hit.data)) lastFailureDiagnostic = null;
           return DslPipelineOutcome(data: hit.data, fromCache: true);
         }
         if (allowSwr && onPartialData != null) onPartialData(hit.data);
@@ -219,6 +251,8 @@ class DslIsolateExecutor {
     final vars = <String, dynamic>{};
     final pendingComputeBatch = <Map<String, dynamic>>[];
     final isSingleFederatePipeline = steps.length == 1 && steps.first['op'] == 'federate';
+    String? stepDiagnostic;
+    var hadExternalNetworkStep = false;
 
     Future<void> flushComputeBatch() async {
       if (pendingComputeBatch.isEmpty) return;
@@ -254,9 +288,11 @@ class DslIsolateExecutor {
         final cands = DslHttpFailover.collectCandidateUrls(step);
         final hasHttpScheme = cands.any((u) => u.startsWith('http://') || u.startsWith('https://'));
         if (!hasHttpScheme) {
+          stepDiagnostic ??= '无效或未解析出有效请求地址';
           currentData = const <dynamic>[];
           continue;
         }
+        hadExternalNetworkStep = true;
         final wantsHeaders = step['collectCookies'] == true || step['includeHeaders'] == true;
         if (wantsHeaders) {
           final detailed = await DslFederationEngine.executeHttpDetailed(
@@ -266,6 +302,9 @@ class DslIsolateExecutor {
             cancelToken: cancelToken,
             customHttpAdapter: customHttpAdapter,
           );
+          if (detailed.status >= 400) {
+            stepDiagnostic = DslHttpFailover.describeFailure(status: detailed.status);
+          }
           lastBaseUrl = detailed.finalUrl;
           if (step['onAuthChallenge'] != null && (detailed.status == 401 || detailed.status == 403)) {
             final headers = step['headers'] is Map ? Map<String, dynamic>.from(step['headers']) : const {};
@@ -296,9 +335,13 @@ class DslIsolateExecutor {
           appId: pkg.id,
           cancelToken: cancelToken,
           customHttpAdapter: customHttpAdapter,
+          onDiagnostic: (d) => stepDiagnostic = d,
         );
         final status = res.status;
         final body = res.body;
+        if (status >= 400) {
+          stepDiagnostic ??= DslHttpFailover.describeFailure(status: status);
+        }
         lastBaseUrl = res.finalUrl;
         if (step['onAuthChallenge'] != null && (status == 401 || status == 403)) {
           final headers = step['headers'] is Map ? Map<String, dynamic>.from(step['headers']) : const {};
@@ -334,6 +377,7 @@ class DslIsolateExecutor {
         if (step['target'] == 'localVault' && {'clear', 'logout', 'save'}.contains(step['action'])) DslCapabilityPolicy.invalidateCredentials();
       } else if (op == 'federate') {
         await flushComputeBatch();
+        hadExternalNetworkStep = true;
         currentData = await DslFederationEngine.runFederateStep(
           dio: _dio,
           rawStep: rawStep,
@@ -342,6 +386,7 @@ class DslIsolateExecutor {
           cancelToken: cancelToken,
           onPartialData: isSingleFederatePipeline ? onPartialData : null,
           customHttpAdapter: customHttpAdapter,
+          onDiagnostic: (d) => stepDiagnostic = d,
         );
       } else if (op == 'callProvider') {
         await flushComputeBatch();
@@ -429,7 +474,16 @@ class DslIsolateExecutor {
         unawaited(_writeSwrDiskSnapshot(cacheKey, currentData));
       }
     }
-    return DslPipelineOutcome(data: currentData);
+    final isEmptyOut = _isEmptyOutput(currentData);
+    if (!isEmptyOut && hadExternalNetworkStep && callDepth == 0) {
+      lastFailureDiagnostic = null;
+    } else if (isEmptyOut && stepDiagnostic != null && callDepth == 0) {
+      lastFailureDiagnostic = stepDiagnostic;
+    }
+    return DslPipelineOutcome(
+      data: currentData,
+      failureDiagnostic: isEmptyOut ? stepDiagnostic : null,
+    );
   }
 }
 

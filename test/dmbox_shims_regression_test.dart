@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/engine/bridge/engine_filesystem_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/hiker_micro_kernel_script.dart';
 import 'package:deepcloud_mobile/core/engine/shims/cookie_fetch_shim.dart';
+import 'package:deepcloud_mobile/core/engine/shims/java_io_file_shim_script.dart';
 import 'package:deepcloud_mobile/core/network/http_client.dart';
 
 void main() {
@@ -95,6 +98,81 @@ void main() {
         AppHttpClient.resolveUserAgent('auto', preferDesktopFallback: true),
         AppHttpClient.defaultDesktopUa,
       );
+    });
+
+    test('getPath 保留目录尾斜杠且 java.io.File.getParent/renameTo 与 BufferedReader.read 正常工作', () async {
+      final tmpRoot = await Directory.systemTemp.createTemp('dmbox_io_');
+      addTearDown(() async => tmpRoot.delete(recursive: true));
+      final danmuDir = Directory('${tmpRoot.path}/cache/danmu');
+      await danmuDir.create(recursive: true);
+      final srcFile = File('${danmuDir.path}/YK_from_dm盒子.xml');
+      await srcFile.writeAsString('<?xml version="1.0" encoding="UTF-8"?><i><d p="1,1,25,16777215,0">孟川</d></i>');
+
+      EngineFileSystemBridge.registerChannels(
+        jsRuntime,
+        ruleFilesDirectory: tmpRoot.path,
+        isDisposed: () => false,
+      );
+      jsRuntime.evaluate('''
+        var _rawSend = sendMessage;
+        global.sendMessage = sendMessage = function(ch, payload) {
+          var s = (typeof payload === 'string') ? payload.trim() : '';
+          var encoded = (s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))
+              ? payload
+              : JSON.stringify(payload !== undefined ? payload : '');
+          return _rawSend(ch, encoded);
+        };
+      ''');
+      jsRuntime.evaluate(HikerJavaIoFileShimScript.build());
+      jsRuntime.evaluate('''
+        global.java.lang = global.java.lang || {};
+        global.java.lang.StringBuilder = function() { this._s = ''; };
+        global.java.lang.StringBuilder.prototype.append = function(v, o, l) {
+          if (arguments.length >= 3 && v && typeof v.length === 'number') {
+            var out = '';
+            for (var i = (o || 0); i < Math.min(v.length, (o || 0) + (l || 0)); i++) {
+              out += String.fromCharCode(v[i] & 0xffff);
+            }
+            this._s += out;
+            return this;
+          }
+          this._s += String(v == null ? '' : v);
+          return this;
+        };
+        global.java.lang.StringBuilder.prototype.toString = function() { return this._s; };
+      ''');
+      jsRuntime.evaluate(HikerJavaIoFileShimScript.build());
+
+      final escapedSrc = jsonEncode(srcFile.path.replaceAll('\\', '/'));
+      final rawDir = jsonEncode('${danmuDir.path.replaceAll('\\', '/')}/');
+      final evalRes = jsRuntime.evaluate('''
+        (function() {
+          var dirUri = sendMessage('__native_getPath', $rawDir);
+          var f = new java.io.File($escapedSrc);
+          var br = new java.io.BufferedReader(new java.io.FileReader(f));
+          var sb = new java.lang.StringBuilder();
+          var buf = new Uint16Array(8);
+          var n;
+          while ((n = br.read(buf)) !== -1) sb.append(buf, 0, n);
+          br.close();
+          var parent = f.getParent();
+          var targetPath = parent + '/YK_107_第107期\\t我叫孟三竖.xml';
+          var renamed = f.renameTo(new java.io.File(targetPath));
+          return JSON.stringify({
+            dirEndsWithSlash: String(dirUri).endsWith('/'),
+            parent: parent,
+            renamed: renamed,
+            readXml: sb.toString()
+          });
+        })()
+      ''');
+      expect(evalRes.isError, isFalse, reason: evalRes.stringResult);
+      final res = jsonDecode(evalRes.stringResult) as Map<String, dynamic>;
+      expect(res['dirEndsWithSlash'], isTrue);
+      expect(res['renamed'], isTrue);
+      expect(res['readXml'], contains('<d p="1,1,25,16777215,0">孟川</d>'));
+      expect(await srcFile.exists(), isFalse);
+      expect(await File('${danmuDir.path}/YK_107_第107期 我叫孟三竖.xml').exists(), isTrue);
     });
   });
 }

@@ -15,6 +15,8 @@ class RuntimeEnvItem {
   final String capabilitySummary;
   final String note;
   final bool canConfigurePath;
+  final bool canDownloadLocal;
+  final bool canConfigureEndpoint;
   final Map<String, dynamic> extras;
 
   const RuntimeEnvItem({
@@ -31,12 +33,15 @@ class RuntimeEnvItem {
     this.capabilitySummary = '',
     this.note = '',
     this.canConfigurePath = false,
+    this.canDownloadLocal = true,
+    this.canConfigureEndpoint = false,
     this.extras = const {},
   });
 
   static String formatPlatformLabel(String plat) => switch (plat.toLowerCase()) {
         'android' => 'Android 移动端',
         'ios' => 'iOS 移动端',
+        'ohos' => 'HarmonyOS 鸿蒙端',
         'windows' => 'Windows 桌面端',
         'macos' => 'macOS 桌面端',
         'linux' => 'Linux 桌面端',
@@ -68,6 +73,8 @@ class RuntimeEnvItem {
       'capabilitySummary': summary,
       'note': note,
       'canConfigurePath': canConfigurePath,
+      'canDownloadLocal': canDownloadLocal,
+      'canConfigureEndpoint': canConfigureEndpoint,
       ...extras,
     };
   }

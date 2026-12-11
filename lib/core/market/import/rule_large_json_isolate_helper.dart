@@ -9,7 +9,7 @@ import '../../../domain/models/rule.dart';
 class RuleLargeJsonIsolateHelper {
   RuleLargeJsonIsolateHelper._();
 
-  static const int isolateThresholdBytes = 256 * 1024;
+  static const int isolateThresholdBytes = 64 * 1024;
 
   static bool isCandidateLargeJson(String rawText) {
     if (rawText.length < isolateThresholdBytes) return false;

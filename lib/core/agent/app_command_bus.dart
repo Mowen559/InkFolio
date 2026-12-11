@@ -1,3 +1,4 @@
+import '../logging/error_log_service.dart';
 import 'agent_context_registry.dart';
 import '../rules/authoring/rule_content.dart';
 import 'agent_models.dart';
@@ -20,9 +21,11 @@ class AppCommandBus {
   final AgentContextRegistry registry;
   final PendingActionQueue queue;
   final AgentDataSource dataSource;
+  final ErrorLogService? errorLogService;
   late final AgentQueryHandlers _queryHandlers = AgentQueryHandlers(
     registry: registry,
     dataSource: dataSource,
+    errorLogService: errorLogService,
   );
   late final AgentRuleQueryHandlers _ruleQueryHandlers = AgentRuleQueryHandlers(
     dataSource: dataSource,
@@ -44,6 +47,7 @@ class AppCommandBus {
     required this.registry,
     required this.queue,
     required this.dataSource,
+    this.errorLogService,
   });
 
   /// 注册 UI 操控动作处理器（由页面或应用路由层挂载）
@@ -117,6 +121,8 @@ class AppCommandBus {
     switch (invocation.tool) {
       case 'get_app_context':
         return _queryHandlers.getAppContext();
+      case 'get_error_logs':
+        return _queryHandlers.getErrorLogs(invocation.args);
       case 'list_rules':
         return _queryHandlers.listRules(invocation.args);
       case 'search_media':

@@ -4,14 +4,17 @@ class PlayerEofAndProgressGuard {
 
   int earlyEofRetryCount = 0;
   Duration lastValidPosition = Duration.zero;
+  Duration? _lastEofJumpTarget;
 
   void resetForNewEpisode() {
     earlyEofRetryCount = 0;
     lastValidPosition = Duration.zero;
+    _lastEofJumpTarget = null;
   }
 
   void resetRetryCountOnly() {
     earlyEofRetryCount = 0;
+    _lastEofJumpTarget = null;
   }
 
   /// 仅在非恢复瞬态、且非向零归位抖动时推进有效播放进度锚点
@@ -25,8 +28,15 @@ class PlayerEofAndProgressGuard {
     if (pos <= const Duration(seconds: 1) && lastValidPosition > const Duration(seconds: 3)) {
       return;
     }
+    if (lastValidPosition > const Duration(seconds: 10) && pos < const Duration(seconds: 5)) {
+      return;
+    }
     if (pos > Duration.zero) {
       lastValidPosition = pos;
+    }
+    final jumpTarget = _lastEofJumpTarget;
+    if (jumpTarget != null && (pos - jumpTarget).inSeconds >= 8) {
+      resetRetryCountOnly();
     }
   }
 
@@ -52,11 +62,13 @@ class PlayerEofAndProgressGuard {
     return null;
   }
 
-  /// 判断当前 completed 是否过早触发（起播不足 3 秒或远未到结尾时禁止直接自动切集）
+  /// 判断当前 completed 是否过早触发（直播流或起播不足 3 秒或远未到结尾时禁止直接自动切集）
   static bool isTooEarlyToAutoNext({
     required Duration position,
     required Duration duration,
+    bool isLiveStream = false,
   }) {
+    if (isLiveStream) return true;
     if (position.inSeconds < 3) return true;
     if (duration.inSeconds > 10 && position.inSeconds < duration.inSeconds - 8) {
       return true;
@@ -69,8 +81,18 @@ class PlayerEofAndProgressGuard {
     required bool isStream,
     required Duration position,
     required Duration duration,
+    bool isLiveStream = false,
+    Duration lastValidPosition = Duration.zero,
   }) {
-    if (!isStream || duration.inSeconds <= 30) return false;
+    if (isLiveStream || !isStream) return false;
+    if (duration <= Duration.zero) {
+      return position < const Duration(seconds: 3) ||
+          lastValidPosition > const Duration(seconds: 5);
+    }
+    if (duration.inSeconds <= 30) {
+      return position.inSeconds < 1 ||
+          (lastValidPosition > const Duration(seconds: 35) && position < const Duration(seconds: 25));
+    }
     if (position.inSeconds < 1) return true;
     return position.inSeconds < duration.inSeconds - 15;
   }
@@ -89,6 +111,8 @@ class PlayerEofAndProgressGuard {
     if (duration.inSeconds > 30 && targetSec >= duration.inSeconds - 10) {
       targetSec = position.inSeconds > 1 ? position.inSeconds : 1;
     }
-    return Duration(seconds: targetSec);
+    final target = Duration(seconds: targetSec);
+    _lastEofJumpTarget = target;
+    return target;
   }
 }

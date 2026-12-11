@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'line_aggregator_helpers.dart';
+import 'local_media_proxy_fast_range_helper.dart';
+import 'local_media_proxy_relay_cache.dart';
+import 'player_stall_watchdog.dart';
 
 /// 多线路并发赛马画质评估、响应体净化与宽限裁定工具
 class RacingQualityPolicy {
@@ -30,6 +34,8 @@ class RacingQualityPolicy {
       tierScore = 800;
     } else if (combined.contains('1080') || combined.contains('蓝光') || combined.contains('fhd')) {
       tierScore = 600;
+    } else if (combined.contains('master')) {
+      tierScore = 500;
     } else if (combined.contains('720') || combined.contains('超清')) {
       tierScore = 400;
     } else if (combined.contains('540') || combined.contains('480')) {
@@ -90,19 +96,60 @@ class RacingQualityPolicy {
       final body = response.data;
       if (body == null) return (statusCode: status, data: null, contentType: ct);
 
+      final isM3u8Candidate = finalUrl.toLowerCase().contains('.m3u8') ||
+          (ct ?? '').toLowerCase().contains('mpegurl');
+      final rawTotalBytes = LocalMediaProxyFastRangeHelper.parseContentRangeHeader(
+            response.headers.value('content-range'),
+          )?.total ??
+          int.tryParse(response.headers.value('content-length') ?? '');
+      if (rawTotalBytes != null && rawTotalBytes > 0) {
+        rememberProbeTotalBytes(finalUrl, rawTotalBytes);
+      }
+      final maxBytes = isM3u8Candidate ? 32768 : 2048;
+      final stopBytes = isM3u8Candidate ? 32768 : 1024;
       final preview = <int>[];
       final done = Completer<void>();
+      var completedNaturally = false;
       final sub = body.stream.listen(
         (chunk) {
-          if (preview.length < 2048 && chunk.isNotEmpty) preview.addAll(chunk.take(2048 - preview.length));
-          if ((preview.length >= 1024 || status >= 400) && !done.isCompleted) done.complete();
+          if (preview.length < maxBytes && chunk.isNotEmpty) {
+            preview.addAll(chunk.take(maxBytes - preview.length));
+          }
+          if ((preview.length >= stopBytes || status >= 400) && !done.isCompleted) {
+            done.complete();
+          }
         },
         onError: (_) { if (!done.isCompleted) done.complete(); },
-        onDone: () { if (!done.isCompleted) done.complete(); },
+        onDone: () { completedNaturally = true; if (!done.isCompleted) done.complete(); },
         cancelOnError: true,
       );
       await done.future.timeout(const Duration(milliseconds: 1100), onTimeout: () {});
       unawaited(sub.cancel().catchError((_) {}));
+      if (isM3u8Candidate &&
+          completedNaturally &&
+          preview.isNotEmpty &&
+          preview.length < maxBytes &&
+          !PlayerStallWatchdog.isLikelyLiveUrl(finalUrl)) {
+        var complete = status == 200;
+        if (status == 206) {
+          final cr = LocalMediaProxyFastRangeHelper.parseContentRangeHeader(
+            response.headers.value('content-range'),
+          );
+          complete = cr != null && cr.start == 0 && cr.total != null && cr.end == cr.total! - 1;
+        }
+        if (complete) {
+          final decoded = utf8.decode(preview, allowMalformed: true);
+          final isMaster = decoded.contains('#EXT-X-STREAM-INF');
+          final isLive = decoded.contains('#EXT-X-MEDIA-SEQUENCE') && !decoded.contains('#EXT-X-ENDLIST');
+          if (decoded.contains('#EXTM3U') && !isMaster && !isLive) {
+            LocalMediaProxyRelayCache.put(
+              url: finalUrl,
+              bytes: Uint8List.fromList(preview),
+              contentType: ct ?? 'application/vnd.apple.mpegurl; charset=utf-8',
+            );
+          }
+        }
+      }
       return (statusCode: status, data: preview, contentType: ct);
     }
 
@@ -113,6 +160,85 @@ class RacingQualityPolicy {
       res = await sendProbe(withRange: false);
     }
     return res;
+  }
+
+  static final Map<String, int> _probeTotalBytesCache = {};
+
+  static void rememberProbeTotalBytes(String url, int totalBytes) {
+    if (url.isEmpty || totalBytes <= 0) return;
+    _probeTotalBytesCache[url] = totalBytes;
+    if (_probeTotalBytesCache.length > 32) {
+      _probeTotalBytesCache.remove(_probeTotalBytesCache.keys.first);
+    }
+  }
+
+  static int? takeRememberedProbeTotalBytes(String url) => _probeTotalBytesCache[url];
+
+  /// 依据探针实际响应头/正文（MP4 总大小、单层 M3U8 广告断层占比、编码线索）动态修正画质分
+  static int evaluateProbeQualityBonus({
+    required String url,
+    List<int>? data,
+    String? contentType,
+    int? totalBytes,
+  }) {
+    final lowerUrl = url.toLowerCase();
+    final ct = (contentType ?? '').toLowerCase();
+    final bytes = totalBytes ?? _probeTotalBytesCache[url];
+    final isM3u8 = lowerUrl.contains('.m3u8') || ct.contains('mpegurl');
+
+    if (!isM3u8 && bytes != null && bytes > 10240) {
+      const mb = 1024 * 1024;
+      if (bytes >= 1500 * mb) return 320;
+      if (bytes >= 700 * mb) return 220;
+      if (bytes >= 350 * mb) return 90;
+      if (bytes < 150 * mb) return -180;
+    }
+
+    if (isM3u8 && data != null && data.isNotEmpty) {
+      final text = utf8.decode(data, allowMalformed: true);
+      if (text.contains('#EXTM3U') && !text.contains('#EXT-X-STREAM-INF')) {
+        final discCount = RegExp(r'#EXT-X-DISCONTINUITY\b').allMatches(text).length;
+        final segCount = RegExp(r'#EXTINF:').allMatches(text).length;
+        int delta = 0;
+        if (discCount >= 2 && segCount > 0 && discCount * 4 >= segCount) delta -= 260;
+        final lowerText = text.toLowerCase();
+        if (lowerText.contains('2160p') || lowerText.contains('4k')) {
+          delta += 220;
+        } else if (lowerText.contains('1080p') || lowerText.contains('hevc') || lowerText.contains('h265')) {
+          delta += 140;
+        }
+        return delta;
+      }
+    }
+    return 0;
+  }
+
+  /// 分层抽样精选竞速目标：兼顾高分主选线与未标明清晰度的“黑马”候选线（默认 4 路）
+  static List<int> selectStratifiedIndices({
+    required List<int> scoredIndices,
+    required int maxCount,
+    required int Function(int index) baseScoreOf,
+  }) {
+    if (scoredIndices.length <= maxCount) return List<int>.of(scoredIndices);
+    final selected = <int>[];
+    for (final idx in scoredIndices) {
+      if (selected.length >= (maxCount - 1).clamp(1, maxCount)) break;
+      selected.add(idx);
+    }
+    // 为最后 1 个名额优先挑选尚未被标签占位的未定级/中性黑马线路（避免前 N 全是带营销词的糊源）
+    final darkHorse = scoredIndices.cast<int?>().firstWhere(
+          (idx) => idx != null && !selected.contains(idx) && baseScoreOf(idx) >= 100 && baseScoreOf(idx) < 400,
+          orElse: () => null,
+        );
+    if (darkHorse != null && selected.length < maxCount) {
+      selected.add(darkHorse);
+    } else {
+      for (final idx in scoredIndices) {
+        if (selected.length >= maxCount) break;
+        if (!selected.contains(idx)) selected.add(idx);
+      }
+    }
+    return selected;
   }
 }
 
@@ -128,7 +254,7 @@ class _RaceCandidateState<T> {
 
 /// 画质感知竞速裁定器：
 /// - 最高分在途候选项一旦就绪，零等待直接胜出；
-/// - 若低分候选项先就绪且仍有更高分项或未解析出画质的在途项，给予短宽限窗口等待高质线；
+/// - 若低分候选项先就绪且仍有更高分项或未完成探针定级的在途项，给予动态宽限窗口等待高质线；
 /// - 高分项全部失败或宽限超时，立即推选已就绪的最高分候选，确保毫秒级起播；
 /// - 全部候选均失败时立即触发 [onAllFailed]，避免空等整体超时。
 class RaceQualityArbiter<T> {
@@ -141,7 +267,7 @@ class RaceQualityArbiter<T> {
   bool _sealed = false;
 
   RaceQualityArbiter({
-    this.graceWindowMs = 200,
+    this.graceWindowMs = 240,
     required this.onWinner,
     this.onAllFailed,
   });

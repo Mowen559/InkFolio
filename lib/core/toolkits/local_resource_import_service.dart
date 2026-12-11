@@ -9,8 +9,10 @@ import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../market/import/hiker_archive_import_service.dart';
 import '../market/rule_import_service.dart';
 import 'catvod_package_importer.dart';
+import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'toolkit_models.dart';
+import 'tvbox_config_decryptor.dart';
 import 'tvbox_live_parser.dart';
 
 class LocalResourceImportSummary {
@@ -132,10 +134,15 @@ class LocalResourceImportService {
       sandboxBaseOverride: sandboxBase,
     );
     if (catEntry != null) {
-      await DslResourceSourceStore.upsert(catEntry);
+      await DslResourcePackSyncService.recordLocalPackImport(
+        kind: 'catvod',
+        title: catEntry.title,
+        sourcePath: dirPath,
+        entries: [catEntry],
+      );
       return const LocalResourceImportSummary(
         importedResources: 1,
-        notes: ['已导入 CatVod 猫源目录'],
+        notes: ['已导入 CatVod 猫源资源包'],
       );
     }
     final collected = <String>[];
@@ -204,8 +211,9 @@ class LocalResourceImportService {
         notes.addAll(zipRes.notes);
         continue;
       }
-      final raw = (await file.readAsString()).replaceFirst('\uFEFF', '').trim();
-      if (raw.isEmpty) continue;
+      final rawBytes = await file.readAsBytes();
+      final raw = utf8.decode(rawBytes, allowMalformed: true).replaceFirst('\uFEFF', '').trim();
+      if (raw.isEmpty && rawBytes.isEmpty) continue;
 
       if (_liveExts.contains(ext)) {
         final channels = TvBoxLiveParser.parseLivePlaylistText(raw);
@@ -222,9 +230,10 @@ class LocalResourceImportService {
         }
       }
 
-      if (ext == '.json') {
+      if (ext == '.json' || ext == '.txt' || ext.isEmpty) {
         try {
-          final cleaned = TvBoxLiveParser.stripJsonComments(raw);
+          final decrypted = TvBoxConfigDecryptor.decryptToJsonText(raw, rawBytes: rawBytes);
+          final cleaned = TvBoxLiveParser.stripJsonComments(decrypted);
           final decoded = jsonDecode(cleaned);
           if (TvBoxLiveParser.looksLikeTvBoxConfig(decoded)) {
             final parsed = TvBoxLiveParser.parseTvBoxConfigText(
@@ -232,6 +241,7 @@ class LocalResourceImportService {
               sourceLabel: p.basenameWithoutExtension(filePath),
               localPyFilesByName: localPyMap,
               baseDir: p.dirname(filePath),
+              rawBytes: rawBytes,
             );
             for (final r in parsed) {
               if (r.kind == 'tvbox_py') consumedPyPaths.add(r.baseUrl);
@@ -300,16 +310,21 @@ class LocalResourceImportService {
       sandboxBaseOverride: sandboxBase,
     );
     if (catEntry != null) {
-      await DslResourceSourceStore.upsert(catEntry);
+      await DslResourcePackSyncService.recordLocalPackImport(
+        kind: 'catvod',
+        title: catEntry.title,
+        sourcePath: zipPath,
+        entries: [catEntry],
+      );
       return const LocalResourceImportSummary(
         importedResources: 1,
-        notes: ['已解包 CatVod 猫源包'],
+        notes: ['已解包 CatVod 猫源资源包'],
       );
     }
 
     final pyMap = <String, String>{};
     final toResources = <ToolkitResourceEntry>[];
-    final tvboxCandidates = <({String name, String text})>[];
+    final tvboxCandidates = <({String name, String text, List<int> bytes})>[];
 
     for (final entry in archive.files) {
       if (!entry.isFile) continue;
@@ -325,7 +340,7 @@ class LocalResourceImportService {
           pyMap[p.basename(entry.name)] = copied;
         }
       } else if (lower.endsWith('.json')) {
-        tvboxCandidates.add((name: p.basenameWithoutExtension(entry.name), text: utf8.decode(data, allowMalformed: true)));
+        tvboxCandidates.add((name: p.basenameWithoutExtension(entry.name), text: utf8.decode(data, allowMalformed: true), bytes: data));
       } else if (lower.endsWith('.m3u') || lower.endsWith('.m3u8') || lower.endsWith('.txt')) {
         final raw = utf8.decode(data, allowMalformed: true);
         final channels = TvBoxLiveParser.parseLivePlaylistText(raw);
@@ -348,6 +363,7 @@ class LocalResourceImportService {
           cfg.text,
           sourceLabel: cfg.name,
           localPyFilesByName: pyMap,
+          rawBytes: cfg.bytes,
         );
         for (final r in parsed) {
           if (r.kind == 'tvbox_py') consumedPyPaths.add(r.baseUrl);
@@ -367,8 +383,13 @@ class LocalResourceImportService {
       }
     }
 
-    final saved = await DslResourceSourceStore.upsertAll(toResources);
-    return LocalResourceImportSummary(importedResources: saved);
+    final savedList = await DslResourcePackSyncService.recordLocalPackImport(
+      kind: toResources.isNotEmpty && toResources.every((e) => e.kind == 'live_playlist') ? 'live' : 'tvbox',
+      title: p.basenameWithoutExtension(zipPath),
+      sourcePath: zipPath,
+      entries: toResources,
+    );
+    return LocalResourceImportSummary(importedResources: savedList.length);
   }
 
   static Future<String?> _copyPyIntoSandbox(String sourcePath, {String? sandboxPyDirOverride}) async {

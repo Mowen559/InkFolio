@@ -19,6 +19,7 @@ import 'netdisk_share_resolver.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
+import 'tvbox_parse_resolver.dart';
 
 /// 能力工具包与四段式媒体目录路由器
 ///
@@ -123,7 +124,7 @@ class DslToolkitCatalogRouter {
         entry, stage: stage, step: step, dio: dio, cancelToken: cancelToken,
       );
       if (relay.handled) {
-        return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(relay.data, dio, cancelToken: cancelToken) : relay.data;
+        return TvBoxParseResolver.finalizeIfPlayStage(stage, relay.data, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
       }
       final out = await _delegateToDslCatalogProvider(
         entry, stage: stage, step: step, itemId: itemId, title: title, dio: dio, cancelToken: cancelToken,
@@ -131,17 +132,11 @@ class DslToolkitCatalogRouter {
       if (entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid && LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
         return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: relay.hasPeer);
       }
-      return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(out, dio, cancelToken: cancelToken) : out;
+      return TvBoxParseResolver.finalizeIfPlayStage(stage, out, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
     }
     if (entry.kind == 'tvbox_cat') {
-      final catRes = await DslExtendedToolkitRouter.handleCatVodStage(
-        entry,
-        stage: stage,
-        step: step,
-        dio: dio,
-        cancelToken: cancelToken,
-      );
-      return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(catRes, dio, cancelToken: cancelToken) : catRes;
+      final catRes = await DslExtendedToolkitRouter.handleCatVodStage(entry, stage: stage, step: step, dio: dio, cancelToken: cancelToken);
+      return TvBoxParseResolver.finalizeIfPlayStage(stage, catRes, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
     }
 
     if (entry.isMediaServer) {
@@ -202,14 +197,14 @@ class DslToolkitCatalogRouter {
         cancelToken: cancelToken,
       );
       if ((pyOut is List && pyOut.isNotEmpty) || (pyOut is Map && pyOut.isNotEmpty)) {
-        return pyOut;
+        return TvBoxParseResolver.finalizeIfPlayStage(stage, pyOut, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
       }
       final remoteOut = await NeutralLanRpcBridge.invokePeer(
         dio,
         payload: {'pipeline': 'resolveCatalogStage', 'params': {'entry': entry.toJson(), 'stage': stage, 'step': step}},
         cancelToken: cancelToken,
       );
-      return remoteOut ?? pyOut;
+      return TvBoxParseResolver.finalizeIfPlayStage(stage, remoteOut ?? pyOut, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
     }
 
     if (entry.kind == 'tvbox_cms') {

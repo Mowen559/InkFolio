@@ -30,6 +30,12 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       await _popReturningFullscreenSession();
       return;
     }
+    if (fullscreen &&
+        !widget.embeddedMode &&
+        WindowService.isWindows &&
+        _slackerBinder.isActive) {
+      await CompactWindowController.instance.exitSlackerMini();
+    }
     if (_isFullscreen == fullscreen) return;
     if (mounted) {
       _mutateState(() => _isFullscreen = fullscreen);
@@ -65,10 +71,67 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     }
   }
 
+  void _attachSlackerMini() {
+    if (widget.embeddedMode || !WindowService.isWindows) return;
+    _slackerBinder.attach(
+      player: _player,
+      getVolume: () => _volume,
+      getIsMuted: () => _isMuted,
+      syncVolumeState: (vol, muted) => _mutateState(() {
+        _volume = vol;
+        _isMuted = muted;
+      }),
+      onToggleSlacker: _toggleSlackerMini,
+      onChanged: () => _mutateState(() {}),
+    );
+  }
+
+  Future<bool> _toggleSlackerMini() async {
+    if (!WindowService.isWindows) return false;
+    if (!_slackerBinder.isActive && _isFullscreen) {
+      await _setFullscreen(false, showOsd: false);
+    }
+    return CompactWindowController.instance.toggleSlackerMini();
+  }
+
+  Widget _buildSlackerMiniEntryAction() {
+    return IconButton(
+      icon: const Icon(
+        Icons.picture_in_picture_alt_rounded,
+        color: Colors.white,
+        size: 19,
+      ),
+      tooltip: '摸鱼小窗 (16:9 缩放记忆 · 透明度 · 老板键)',
+      onPressed: _toggleSlackerMini,
+    );
+  }
+
+  Widget _buildSlackerMiniOverlay() {
+    final ctrl = CompactWindowController.instance;
+    return PlayerSlackerMiniOverlay(
+      title: _effectiveTitle,
+      isPlaying: _isPlaying,
+      isMuted: _isMuted || _volume <= 0,
+      isLiveStream: _isEffectiveLivePlayback,
+      positionListenable: _clock.position,
+      duration: _duration,
+      opacity: ctrl.slackerOpacity,
+      bossHotKeyLabel: ctrl.bossHotKeyLabel,
+      onTogglePlayPause: _togglePlayPauseWithOsd,
+      onToggleMute: _toggleMute,
+      onOpacityChanged: ctrl.setSlackerOpacity,
+      onBossKey: ctrl.toggleBossKey,
+      onExitSlackerMini: ctrl.exitSlackerMini,
+    );
+  }
+
   Future<void> _enterInAppMiniWindow() async {
     if (!_isInitialized || _resolvingSource || !_hasRenderedFirstFrame || _playbackError != null) {
       _showOsd(text: '视频起播后再使用小窗播放', icon: Icons.picture_in_picture_alt_rounded);
       return;
+    }
+    if (!widget.embeddedMode && WindowService.isWindows && _slackerBinder.isActive) {
+      await CompactWindowController.instance.exitSlackerMini();
     }
     if (_isFullscreen && !widget.returnSessionOnPop) await _setFullscreen(false, showOsd: false);
     _handedOffToPip = true;

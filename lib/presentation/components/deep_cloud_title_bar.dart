@@ -8,6 +8,8 @@ import 'desktop_window_controls.dart';
 import 'title_bar_media_actions.dart';
 import 'tv_focusable_card.dart';
 
+part 'deep_cloud_title_bar_actions_part.dart';
+
 /// 顶栏全局导航项（PC / TV 统一顶栏方案 A，替代左侧独立白柱）
 class TitleBarNavItem {
   final int index;
@@ -169,7 +171,18 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                         child: _buildTitleText(context, widget.title!, isCompact, isTransparentHero),
                       ),
                       SizedBox(width: isCompact ? 8 : 12),
-                    ] else
+                    ] else if (isWindowsDesktop && isUltraNarrow)
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: _buildWindowsControlButtons(context, true, isTransparentHero),
+                          ),
+                        ),
+                      )
+                    else
                       const Expanded(child: SizedBox.shrink()),
 
                     // 2.5 右侧统一全局导航胶囊组 (PC / TV 方案 A：替代左侧独立白柱)
@@ -205,11 +218,11 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                     ],
 
                     // 4. Windows PC 桌面专属无边框窗口控制按钮组 (仅在 PC 桌面端呈现；手机、Pad、TV 严禁出现)
-                    if (isWindowsDesktop) ...[
-                      _buildWindowsControlButtons(context, isCompact || isUltraNarrow, isTransparentHero),
-                    ] else if (isTv || isCompact || isUltraNarrow)
+                    if (isWindowsDesktop && !isUltraNarrow) ...[
+                      _buildWindowsControlButtons(context, isCompact, isTransparentHero),
+                    ] else if (!isWindowsDesktop && (isTv || isCompact || isUltraNarrow))
                       const SizedBox(width: 6)
-                    else
+                    else if (!isWindowsDesktop)
                       const SizedBox(width: 12),
                   ],
                 );
@@ -401,199 +414,6 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
         showFocusBorder: true,
         child: searchBox,
       ),
-    );
-  }
-
-  /// 构建 PC / TV 统一顶栏全局导航胶囊组（主页 / 收藏 / 设置；隐藏搜索栏时包含搜索）
-  Widget _buildTopNavGroup(BuildContext context, bool isTv, bool isCompact, bool onHero) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final visibleItems = widget.navItems
-        .where((item) => !(widget.showSearch && item.label == '搜索'))
-        .toList();
-    if (visibleItems.isEmpty) return const SizedBox.shrink();
-
-    return Container(
-      height: isTv ? 38 : 32,
-      padding: const EdgeInsets.all(2.5),
-      decoration: BoxDecoration(
-        color: onHero
-            ? Colors.black.withOpacity(0.32)
-            : (isDark
-                ? Colors.white.withOpacity(0.07)
-                : Colors.black.withOpacity(0.045)),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: onHero
-              ? Colors.white.withOpacity(0.18)
-              : (isDark
-                  ? Colors.white.withOpacity(0.10)
-                  : Colors.black.withOpacity(0.06)),
-          width: 0.8,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: visibleItems.map((item) {
-          final selected = item.index == widget.selectedNavIndex;
-          final fgColor = onHero
-              ? (selected ? Colors.white : Colors.white.withOpacity(0.78))
-              : (selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onSurfaceVariant);
-
-          final pill = AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: EdgeInsets.symmetric(
-              horizontal: isTv ? 14 : (isCompact ? 8 : 11),
-              vertical: isTv ? 5 : 3,
-            ),
-            decoration: BoxDecoration(
-              color: selected
-                  ? (onHero
-                      ? Colors.white.withOpacity(0.22)
-                      : theme.colorScheme.primary.withOpacity(0.13))
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  selected ? item.selectedIcon : item.icon,
-                  size: isTv ? 17 : 15,
-                  color: fgColor,
-                ),
-                if (!isCompact) ...[
-                  SizedBox(width: isTv ? 6 : 4),
-                  Text(
-                    item.label,
-                    style: TextStyle(
-                      fontSize: isTv ? 13 : 12,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: fgColor,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-
-          void handleTap() => widget.onNavSelected?.call(item.index);
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 1),
-            child: TvFocusable(
-              onTap: handleTap,
-              borderRadius: BorderRadius.circular(16),
-              scaleMultiplier: isTv ? 1.06 : 1.02,
-              showFocusBorder: true,
-              child: pill,
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  /// 构建右侧通用功能按钮组 (刷新、历史、账号)
-  Widget _buildActionButtons(BuildContext context, bool isTv, bool isCompact, [bool isWindows = false, bool onHero = false]) {
-    final showExtraButtons = !isCompact || !isWindows;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 0. 全局后台音频与视频应用内小窗遥控入口
-        TitleBarMediaActions(isTv: isTv, onHero: onHero),
-
-        // 1. 刷新按钮
-        _buildIconButton(
-          context: context,
-          icon: Icons.refresh_rounded,
-          tooltip: '刷新',
-          isTv: isTv,
-          onHero: onHero,
-          onTap: widget.onRefresh ?? () {},
-        ),
-
-        // 2. 历史与收藏按钮 (手机端紧凑模式下隐藏避免横向挤压)
-        if (showExtraButtons && !isCompact)
-          _buildIconButton(
-            context: context,
-            icon: Icons.history_rounded,
-            tooltip: '历史与足迹',
-            isTv: isTv,
-            onHero: onHero,
-            onTap: widget.onHistoryTap ?? () {
-              Navigator.of(context).pushNamed('/favorites');
-            },
-          ),
-
-        // 3. 登录与同步中心
-        if (showExtraButtons)
-          _buildIconButton(
-            context: context,
-            icon: Icons.account_circle_outlined,
-            tooltip: '云端同步与账号',
-            isTv: isTv,
-            onHero: onHero,
-            onTap: widget.onAccountTap ?? () {
-              Navigator.of(context).pushNamed('/sync');
-            },
-          ),
-      ],
-    );
-  }
-
-  /// 构建单项交互小图标
-  Widget _buildIconButton({
-    required BuildContext context,
-    required IconData icon,
-    required String tooltip,
-    required bool isTv,
-    required VoidCallback onTap,
-    bool onHero = false,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconColor = onHero
-        ? Colors.white.withOpacity(0.95)
-        : (isDark
-            ? Colors.white.withOpacity(0.85)
-            : const Color(0xFF334155));
-
-    final btn = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Tooltip(
-        message: tooltip,
-        child: Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Icon(
-            icon,
-            size: 16,
-            color: iconColor,
-          ),
-        ),
-      ),
-    );
-
-    return TvFocusable(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      scaleMultiplier: isTv ? 1.15 : 1.05,
-      showFocusBorder: isTv,
-      child: btn,
-    );
-  }
-
-  /// 构建 Windows 专属无边框窗口控制按钮组 (置顶小窗、最小化、最大化/还原、关闭)
-  Widget _buildWindowsControlButtons(BuildContext context, bool isCompact, [bool onHero = false]) {
-    return DesktopWindowControls(
-      lightForeground: onHero,
-      compact: isCompact,
     );
   }
 }

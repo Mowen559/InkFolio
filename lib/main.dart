@@ -35,6 +35,7 @@ import 'core/player/image_enhancement_service.dart';
 import 'core/player/local_media_proxy_router.dart';
 import 'core/player/local_media_proxy_service.dart';
 import 'core/player/video_pip_manager.dart';
+import 'core/player/warm_player_slot.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/theme/system_ui_style_helper.dart';
 import 'presentation/pages/home_page.dart';
@@ -97,7 +98,8 @@ void main() async {
     return false;
   };
 
-  // 0.5 桌面平台同步装配 SQLite FFI 数据库驱动 (确保首帧前 databaseFactory 恒定初始化)
+  // 0.5 桌面平台同步装配 SQLite FFI 数据库驱动 (确保主 Isolate 唯一所有权并先于首帧初始化)
+  AppDatabase.claimPrimaryIsolate();
   AppDatabase.ensureFfiInitialized();
 
   // 0.6 装配持久化沙箱文件与 Cookie 目录（Android / iOS 存入受保护的应用数据目录，绝不被厂商清缓存误删）
@@ -161,14 +163,12 @@ void main() async {
 }
 
 void _initServicesAsync() async {
-  // 1.5 预热本地核心 SQLite 数据库驱动与单例 (杜绝与 JS 引擎 FFI 并发冲突)
+  // 外观配置监听器装配（AppDatabase 与 AppSettings 已于 runApp 前预热）
   try {
-    await AppDatabase.instance.database;
-    await AppSettings.instance.init();
     await AppearanceConfigService.instance.init();
     AppearanceConfigService.instance.addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
   } catch (e, stack) {
-    debugPrint('AppDatabase.init failed: $e\n$stack');
+    debugPrint('AppearanceConfigService.init failed: $e\n$stack');
   }
   try {
     await DslAppRepository.syncContributions();
@@ -252,6 +252,7 @@ void _initServicesAsync() async {
       debugPrint('DlnaDmrService.start failed: $e\n$stack');
     }
   }
+  WarmPlayerSlot.instance.scheduleWarmUp(delay: const Duration(milliseconds: 800));
 }
 
 /// 全局滚动行为：桌面端 (Windows/macOS/Linux) 与 Web 端全面激活鼠标左键平滑拖拽滚动 (Drag-to-Scroll)

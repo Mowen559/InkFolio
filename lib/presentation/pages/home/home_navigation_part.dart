@@ -27,11 +27,31 @@ extension _HomeNavigationPart on _HomePageState {
         final payload = await HomeDetailAggregationHelper.extractForFrame(
           rule: currentTop.rule, frame: currentTop, items: currentTop.items,
           detailCode: currentTop.resolvedCode ?? currentTop.inlineRule, preloadedHtml: currentTop.parentHtml,
+          isCancelled: () => !mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId,
         );
         if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId) return;
         if (payload != null && payload.isValid) {
-          _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(multiLineData: payload));
-          if (HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, _pageStack.last.items, _pageStack.last.rule.title)) {
+          final updatedFrame = _pageStack.last.copyWith(multiLineData: payload);
+          final warmed = HomeDetailAggregationHelper.prewarmFrameViewport(
+            frame: updatedFrame, rule: updatedFrame.rule,
+            isFullscreenWebview: HomeInlinePlayerHost.isFullscreenWebviewFrame(updatedFrame, updatedFrame.items),
+          );
+          _mutateState(() {
+            _pageStack[_pageStack.length - 1] = updatedFrame;
+            final curReq = _activeInlinePlayback;
+            if (curReq != null && curReq.frameSessionId == sessionId && warmed != null && warmed.fusedEpisodes.isNotEmpty) {
+              final mergedEps = warmed.fusedEpisodes.map((f) => <String, String>{
+                'title': f.displayTitle, 'url': f.toFusedPlaybackPayload(),
+                'primaryUrl': f.primaryUrl, 'lineCount': f.lineCount.toString(),
+              }).toList();
+              _activeInlinePlayback = curReq.copyWithEpisode(
+                videoUrl: curReq.videoUrl, sourceUrl: curReq.sourceUrl, title: curReq.title,
+                episodes: mergedEps, initialEpisodeIndex: curReq.initialEpisodeIndex,
+              );
+            }
+          });
+          if (!_hasActiveInlinePlayer &&
+              HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, _pageStack.last.items, _pageStack.last.rule.title)) {
             _maybeAutoPlayDetailFrame(sessionId, _pageStack.last.items);
           }
         }
@@ -64,18 +84,14 @@ extension _HomeNavigationPart on _HomePageState {
   }) {
     engine.onPageTitleChanged = (newTitle) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        _mutateState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
-        });
+        _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle));
       }
     };
     engine.onInitialResult = (initialItems) {
       if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != frame.sessionId) return;
       final top = _pageStack.last;
       final holdAgg = HomeDetailAggregationHelper.shouldHoldDetailLoadingForAggregation(
-        rule: top.rule,
-        frame: top,
-        isFullscreenWebview: HomeInlinePlayerHost.isFullscreenWebviewFrame(top, initialItems),
+        rule: top.rule, frame: top, isFullscreenWebview: HomeInlinePlayerHost.isFullscreenWebviewFrame(top, initialItems),
       );
       final displayable = RuleItemFilter.filterDisplayItems(
         items: initialItems, isRootHome: false,
@@ -183,41 +199,25 @@ extension _HomeNavigationPart on _HomePageState {
     required VoidCallback onEmptyCode,
   }) async {
     final engine = HikerIsolateRunner.acquire(rule: targetFrame.rule);
-    _attachFrameEngineCallbacks(
-      engine,
-      targetFrame,
-      entry: entry,
-      path: path,
-      onRefreshFrame: onRefreshFrame,
-    );
+    _attachFrameEngineCallbacks(engine, targetFrame, entry: entry, path: path, onRefreshFrame: onRefreshFrame);
 
     try {
-      await engine.initSandbox(
-        currentUrl: targetUrl,
-        page: 1,
-        input: targetUrl,
-        initialPageParams: pageParams,
-      );
-
+      await engine.initSandbox(currentUrl: targetUrl, page: 1, input: targetUrl, initialPageParams: pageParams);
       final code = await resolveCode(engine);
-      if (code.isEmpty) {
-        onEmptyCode();
-        return;
-      }
+      if (code.isEmpty) { onEmptyCode(); return; }
 
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         final currentItems = _pageStack.last.items;
         final finalItems = resultItems.isNotEmpty ? resultItems : currentItems;
         final frameRule = _pageStack.last.rule;
-        final tabPayload = await HomeDetailAggregationHelper.extractForFrame(
-          rule: frameRule, frame: _pageStack.last, items: finalItems,
-          detailCode: code, preloadedHtml: engine.preloadedHtml, existingEngine: engine,
+        final cachedPayload = await HomeDetailAggregationHelper.extractCachedForFrame(
+          rule: frameRule, frame: _pageStack.last, items: finalItems, existingEngine: engine,
         );
         if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != targetFrame.sessionId) return;
         final nextFrame = _pageStack.last.copyWith(
           items: finalItems, pageParams: engine.pageParams, parentHtml: engine.preloadedHtml,
-          resolvedCode: code, isLoading: false, varRevision: IsolateAssetsAndStorage.variableWriteRevision, multiLineData: tabPayload,
+          resolvedCode: code, isLoading: false, varRevision: IsolateAssetsAndStorage.variableWriteRevision, multiLineData: cachedPayload,
         );
         final isFs = HomeInlinePlayerHost.isFullscreenWebviewFrame(nextFrame, finalItems);
         final warmed = HomeDetailAggregationHelper.prewarmFrameViewport(
@@ -237,6 +237,7 @@ extension _HomeNavigationPart on _HomePageState {
         if (preReq == null && HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, finalItems, nextFrame.rule.title)) {
           _maybeAutoPlayDetailFrame(targetFrame.sessionId, finalItems);
         }
+        if (cachedPayload == null) _scheduleAsyncFrameTabExtract(targetFrame.sessionId);
       }
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {

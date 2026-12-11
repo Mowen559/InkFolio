@@ -391,52 +391,56 @@ class EmbeddedWebviewErrorOverlay extends StatelessWidget {
   }
 }
 
-/// 固定高度场景的圆角卡片装饰框
+/// 固定高度场景的圆角卡片装饰框（全视口模式支持无边贴合）
 class EmbeddedWebviewCardFrame extends StatelessWidget {
   final double height;
   final Widget child;
+  final bool flushEdge;
 
   const EmbeddedWebviewCardFrame({
     super.key,
     required this.height,
     required this.child,
+    this.flushEdge = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isWideScreen = MediaQuery.of(context).size.width >= 600;
+    final isWideScreen = !flushEdge && MediaQuery.of(context).size.width >= 600;
     final radius = isWideScreen ? BorderRadius.circular(16) : BorderRadius.zero;
     return Container(
       width: double.infinity,
       height: height,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141416) : theme.cardColor,
-        borderRadius: radius,
-        border: isWideScreen
-            ? Border.all(
-                color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-                width: 0.8,
-              )
-            : Border.symmetric(
-                horizontal: BorderSide(
-                  color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-                  width: 0.8,
-                ),
-              ),
-        boxShadow: isWideScreen
-            ? [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.32 : 0.08),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(borderRadius: radius, child: child),
+      margin: flushEdge ? EdgeInsets.zero : const EdgeInsets.symmetric(vertical: 4),
+      decoration: flushEdge
+          ? null
+          : BoxDecoration(
+              color: isDark ? const Color(0xFF141416) : theme.cardColor,
+              borderRadius: radius,
+              border: isWideScreen
+                  ? Border.all(
+                      color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                      width: 0.8,
+                    )
+                  : Border.symmetric(
+                      horizontal: BorderSide(
+                        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                        width: 0.8,
+                      ),
+                    ),
+              boxShadow: isWideScreen
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(isDark ? 0.32 : 0.08),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : null,
+            ),
+      child: flushEdge ? child : ClipRRect(borderRadius: radius, child: child),
     );
   }
 }

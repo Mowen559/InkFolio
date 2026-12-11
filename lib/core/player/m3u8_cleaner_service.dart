@@ -167,7 +167,7 @@ class M3u8CleanerService {
         continue;
       }
       if (!sawBody && !line.startsWith('#EXTINF:') && !line.startsWith('#EXT-X-KEY:') && line.startsWith('#')) {
-        headers.add(line);
+        headers.add(line.startsWith('#EXT-X-MAP') ? _absolutizeTagUri(line, baseUri) : line);
         continue;
       }
       sawBody = true;
@@ -306,7 +306,7 @@ class M3u8CleanerService {
 
   /// 缓存清洗后的 M3U8 并返回本地代理 URL
   String registerPlaylist(String url, String cleanedContent) {
-    final key = md5.convert(utf8.encode('$url|${cleanedContent.length}')).toString();
+    final key = md5.convert(utf8.encode('$url|$cleanedContent')).toString();
     _cachedPlaylists.remove(key);
     _cachedPlaylists[key] = cleanedContent;
     while (_cachedPlaylists.length > _maxEntries) {
@@ -325,6 +325,13 @@ class M3u8CleanerService {
     try {
       final dir = Directory(p.join(Directory.systemTemp.path, 'deepcloud_m3u8_cache'));
       if (!dir.existsSync()) dir.createSync(recursive: true);
+      final existing = dir.listSync().whereType<File>().toList();
+      if (existing.length >= 64) {
+        existing.sort((a, b) => a.statSync().modified.compareTo(b.statSync().modified));
+        for (final f in existing.take(existing.length - 48)) {
+          try { f.deleteSync(); } catch (_) {}
+        }
+      }
       final file = File(p.join(dir.path, '$key.m3u8'));
       file.writeAsStringSync(content);
       return file.uri.toString();

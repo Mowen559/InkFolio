@@ -70,7 +70,59 @@ class NetdiskShareResolver {
     return resolveIfShareResult({'url': rawPlay}, dio, cancelToken: cancelToken);
   }
 
+  /// 解析 Base64/Base64Url 编码的网盘 JSON 播放令牌（如夸克 `eyJwcm92aWRlcklkIjoicXVhcmsi...`）
+  static ({
+    String providerId,
+    String shareUrl,
+    String fid,
+    String shareFidToken,
+    String stoken,
+    String pdirFid,
+    String pwd,
+  })? tryDecodeNetdiskToken(String rawUrl) {
+    var token = stripPushScheme(rawUrl);
+    if (token.startsWith('video://')) token = token.substring(8).trim();
+    if (token.length < 24 || token.contains('://') || !RegExp(r'^[A-Za-z0-9+/_-]+={0,2}$').hasMatch(token)) {
+      return null;
+    }
+    try {
+      final padded = base64.normalize(token.replaceAll('-', '+').replaceAll('_', '/'));
+      final decoded = jsonDecode(utf8.decode(base64Decode(padded)));
+      if (decoded is! Map) return null;
+      final providerId = '${decoded['providerId'] ?? decoded['provider'] ?? ''}'.trim().toLowerCase();
+      if (providerId.isEmpty) return null;
+      dynamic innerPlay = decoded['playToken'];
+      if (innerPlay is String && innerPlay.trim().startsWith('{')) {
+        try { innerPlay = jsonDecode(innerPlay); } catch (_) {}
+      }
+      final playMap = innerPlay is Map ? innerPlay : const <String, dynamic>{};
+      final shareId = '${playMap['shareId'] ?? decoded['shareId'] ?? ''}'.trim();
+      final fid = '${playMap['fid'] ?? decoded['fileId'] ?? decoded['fid'] ?? ''}'.trim();
+      if (shareId.isEmpty && fid.isEmpty) return null;
+      final shareUrl = shareId.isNotEmpty
+          ? (providerId == 'uc'
+              ? 'https://drive.uc.cn/s/$shareId'
+              : providerId == 'alipan'
+                  ? 'https://www.alipan.com/s/$shareId'
+                  : 'https://pan.quark.cn/s/$shareId')
+          : '';
+      return (
+        providerId: providerId,
+        shareUrl: shareUrl,
+        fid: fid,
+        shareFidToken: '${playMap['shareFidToken'] ?? decoded['shareFidToken'] ?? ''}'.trim(),
+        stoken: '${playMap['stoken'] ?? decoded['stoken'] ?? ''}'.trim(),
+        pdirFid: '${playMap['pdirFid'] ?? decoded['pdirFid'] ?? ''}'.trim(),
+        pwd: '${playMap['pwd'] ?? decoded['pwd'] ?? decoded['passcode'] ?? ''}'.trim(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static String? detectProvider(String rawUrl) {
+    final tokenInfo = tryDecodeNetdiskToken(rawUrl);
+    if (tokenInfo != null) return tokenInfo.providerId;
     final lower = stripPushScheme(rawUrl).toLowerCase();
     if (lower.isEmpty) return null;
     final dynamicHit = LocalCredentialVaultService.matchShareProvider(lower);
@@ -101,7 +153,9 @@ class NetdiskShareResolver {
     CancelToken? cancelToken,
   }) async {
     final cleanInput = stripPushScheme(rawUrl);
-    final provider = detectProvider(cleanInput);
+    final tokenInfo = tryDecodeNetdiskToken(cleanInput);
+    final effectiveInput = (tokenInfo != null && tokenInfo.shareUrl.isNotEmpty) ? tokenInfo.shareUrl : cleanInput;
+    final provider = tokenInfo?.providerId ?? detectProvider(effectiveInput);
     if (provider != null && DslCapabilityPolicy.hasActiveScope) {
       await DslCapabilityPolicy.require('credential', 'netdisk:use');
     }
@@ -119,17 +173,17 @@ class NetdiskShareResolver {
       };
     }
 
-    final parsed = extractShareParams(cleanInput, passcode: passcode);
+    final parsed = extractShareParams(effectiveInput, passcode: passcode.isNotEmpty ? passcode : (tokenInfo?.pwd ?? ''));
     if (provider == 'quark' || provider == 'uc') {
       return _resolveQuarkLikeShare(
-        rawUrl: cleanInput,
+        rawUrl: effectiveInput,
         provider: provider,
         shareId: parsed.shareId,
         passcode: parsed.passcode,
-        fid: fid,
-        shareFidToken: shareFidToken,
-        stoken: stoken,
-        pdirFid: pdirFid,
+        fid: fid.isNotEmpty ? fid : (tokenInfo?.fid ?? ''),
+        shareFidToken: shareFidToken.isNotEmpty ? shareFidToken : (tokenInfo?.shareFidToken ?? ''),
+        stoken: stoken.isNotEmpty ? stoken : (tokenInfo?.stoken ?? ''),
+        pdirFid: pdirFid.isNotEmpty ? pdirFid : (tokenInfo?.pdirFid ?? ''),
         cookie: cookie,
         dio: dio,
         cancelToken: cancelToken,

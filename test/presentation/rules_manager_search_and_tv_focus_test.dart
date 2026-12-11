@@ -70,7 +70,7 @@ void main() {
       expect(find.text('溜声音乐'), findsOneWidget);
     });
 
-    testWidgets('TV 模式下遥控器操作右侧三个按钮仅触发对应操作，绝不误触发选中小程序', (tester) async {
+    testWidgets('TV 模式下遥控器操作右侧按钮仅触发对应操作，并裁剪分享/导出云口令按钮', (tester) async {
       DeviceProfile.overrideMode = FormFactorOverride.tv;
       addTearDown(() => DeviceProfile.overrideMode = FormFactorOverride.auto);
 
@@ -97,6 +97,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.byTooltip('分享口令 / 导出 .hkzip 小程序包'), findsNothing);
+
       Future<void> focusAndPressTooltip(String tooltip, LogicalKeyboardKey key) async {
         final focusWidget = tester.widget<Focus>(
           find
@@ -114,11 +116,10 @@ void main() {
       }
 
       await focusAndPressTooltip('调整分组', LogicalKeyboardKey.enter);
-      await focusAndPressTooltip('分享口令 / 导出 .hkzip 小程序包', LogicalKeyboardKey.select);
       await focusAndPressTooltip('删除规则', LogicalKeyboardKey.enter);
 
       expect(changeGroupCount, 1);
-      expect(shareCount, 1);
+      expect(shareCount, 0);
       expect(deleteCount, 1);
       expect(selectCount, 0);
 
@@ -138,7 +139,7 @@ void main() {
 
       expect(selectCount, 1);
       expect(changeGroupCount, 1);
-      expect(shareCount, 1);
+      expect(shareCount, 0);
       expect(deleteCount, 1);
     });
 

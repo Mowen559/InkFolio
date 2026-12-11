@@ -179,19 +179,24 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
                       ),
+                      onTap: () => SystemChannels.textInput.invokeMethod<void>('TextInput.show'),
                       onChanged: onChanged,
                       onSubmitted: onSubmitted,
                     ),
                   ),
                 ),
-                if (controller.text.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: EdgeInsets.zero,
-                    onPressed: onClear,
-                  ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller,
+                  builder: (_, val, __) => val.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          padding: EdgeInsets.zero,
+                          onPressed: onClear,
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),

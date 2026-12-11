@@ -376,7 +376,10 @@ class HikerIsolateRunner {
         );
       case 'cookies':
         if (ruleFilesDirectory == null && !ephemeralStorage) {
-          HikerNetworkBridge.restoreCookies(payload as Map<String, String>);
+          HikerNetworkBridge.restoreCookies(
+            payload as Map<String, String>,
+            ruleTitle: rule.title,
+          );
         }
       case 'variable':
         final (key, value) = payload as (String, String?);

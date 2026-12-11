@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../agent/host_capability_catalog.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
+import '../toolkits/dsl_resource_pack_sync_service.dart';
 import '../toolkits/dsl_resource_source_store.dart';
 import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
@@ -106,7 +107,7 @@ class DslHostBridge {
       case 'lanRpc':
         return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
       case 'resourceStore':
-        return _executeResourceStoreQuery(step);
+        return _executeResourceStoreQuery(step, ctx: ctx, appId: appId);
       case 'sandboxFile':
         return NeutralSandboxFileBridge.execute(step, dio);
       case 'listProviders':
@@ -132,19 +133,31 @@ class DslHostBridge {
     }
   }
 
-  static Future<dynamic> _executeResourceStoreQuery(Map<String, dynamic> step) async {
+  static Future<dynamic> _executeResourceStoreQuery(
+    Map<String, dynamic> step, {
+    Map<String, dynamic> ctx = const {},
+    String appId = '',
+  }) async {
     final action = '${step['action'] ?? 'list'}'.trim();
     if (action == 'upsertBatch') {
       final rawItems = step['items'] is List ? step['items'] as List : const [];
-      final saved = <Map<String, dynamic>>[];
+      final entries = <ToolkitResourceEntry>[];
       for (final raw in rawItems) {
         if (raw is! Map) continue;
         final entry = ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(raw));
         if (entry.id.isNotEmpty && entry.title.isNotEmpty) {
-          await DslResourceSourceStore.upsert(entry);
-          saved.add(entry.toJson());
+          entries.add(entry);
         }
       }
+      final params = ctx['params'] is Map
+          ? Map<String, dynamic>.from(ctx['params'] as Map)
+          : const <String, dynamic>{};
+      final savedEntries = await DslResourcePackSyncService.recordBatchImport(
+        appId: appId,
+        entries: entries,
+        params: params,
+      );
+      final saved = savedEntries.map((e) => e.toJson()).toList();
       return {'imported': saved.length, 'items': saved, 'mode': 'single_repo'};
     }
     if (action == 'find') {
@@ -359,6 +372,16 @@ class DslHostBridge {
         return true;
       case 'hostSettings':
         await AppearanceSettingsSheet.show(context);
+        return true;
+      case 'desktop':
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        return true;
+      case 'pinToDesktop':
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已将当前微应用同步至规则列表，可在首页或规则管理快速打开')),
+          );
+        }
         return true;
     }
     return false;

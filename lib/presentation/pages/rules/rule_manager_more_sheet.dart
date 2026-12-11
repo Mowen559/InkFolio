@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/device/device_profile.dart';
 import 'col_type_smoke_preview_sheet.dart';
 import 'secret_space_dialog.dart';
 import 'hiker_java_settings.dart';
@@ -25,6 +26,7 @@ class RuleManagerMoreSheet {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isWide = MediaQuery.sizeOf(context).width >= 600;
+    final isTv = DeviceProfile.isTv(context);
 
     Widget buildTile({
       required IconData icon,
@@ -131,7 +133,8 @@ class RuleManagerMoreSheet {
                   ),
                 ),
                 sectionLabel('整理与导入'),
-                buildTile(icon: Icons.settings_ethernet, title: 'Java 兼容设置', subtitle: '原生调用增强', onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings())),
+                if (!isTv)
+                  buildTile(icon: Icons.settings_ethernet, title: 'Java 兼容设置', subtitle: '原生调用增强', onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings())),
                 buildTile(
                   icon: Icons.checklist_rounded,
                   title: '批量管理',
@@ -154,12 +157,13 @@ class RuleManagerMoreSheet {
                   subtitle: '新建、重命名或整理分组标签',
                   onTap: onManageGroups,
                 ),
-                buildTile(
-                  icon: Icons.folder_zip_outlined,
-                  title: '导入本地压缩包',
-                  subtitle: '支持 .hkzip 小程序包与海阔备份归档',
-                  onTap: onImportPackageFile,
-                ),
+                if (!isTv)
+                  buildTile(
+                    icon: Icons.folder_zip_outlined,
+                    title: '导入本地压缩包',
+                    subtitle: '支持 .hkzip 小程序包与海阔备份归档',
+                    onTap: onImportPackageFile,
+                  ),
                 buildTile(
                   icon: Icons.cloud_done_outlined,
                   title: '我的规则云空间',
@@ -170,35 +174,37 @@ class RuleManagerMoreSheet {
                   padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                   child: Divider(height: 1),
                 ),
-                sectionLabel('创作与开发'),
-                buildTile(
-                  icon: Icons.edit_note_rounded,
-                  title: '新建规则',
-                  subtitle: '打开内置编辑器编写自定义规则',
-                  accent: cs.secondary,
-                  onTap: onCreateRule,
-                ),
-                buildTile(
-                  icon: Icons.widgets_rounded,
-                  title: '组件仓库与自定义页面',
-                  subtitle: '浏览组件扩展与管理自定义视图',
-                  accent: cs.secondary,
-                  onTap: onOpenWidgetHub,
-                ),
-                buildTile(
-                  icon: Icons.language_rounded,
-                  title: '网页规则编辑器 (Web IDE)',
-                  subtitle: '在浏览器中局域网可视化调试规则',
-                  accent: cs.secondary,
-                  onTap: onOpenWebIde,
-                ),
-                buildTile(
-                  icon: Icons.shield_outlined,
-                  title: '沙箱离线自检 (56 种组件)',
-                  subtitle: '零外网验证组件渲染与秘密空间状态',
-                  accent: cs.secondary,
-                  onTap: () => ColTypeSmokePreviewSheet.show(context),
-                ),
+                sectionLabel(isTv ? '安全与空间' : '创作与开发'),
+                if (!isTv) ...[
+                  buildTile(
+                    icon: Icons.edit_note_rounded,
+                    title: '新建规则',
+                    subtitle: '打开内置编辑器编写自定义规则',
+                    accent: cs.secondary,
+                    onTap: onCreateRule,
+                  ),
+                  buildTile(
+                    icon: Icons.widgets_rounded,
+                    title: '组件仓库与自定义页面',
+                    subtitle: '浏览组件扩展与管理自定义视图',
+                    accent: cs.secondary,
+                    onTap: onOpenWidgetHub,
+                  ),
+                  buildTile(
+                    icon: Icons.language_rounded,
+                    title: '网页规则编辑器 (Web IDE)',
+                    subtitle: '在浏览器中局域网可视化调试规则',
+                    accent: cs.secondary,
+                    onTap: onOpenWebIde,
+                  ),
+                  buildTile(
+                    icon: Icons.shield_outlined,
+                    title: '沙箱离线自检 (56 种组件)',
+                    subtitle: '零外网验证组件渲染与秘密空间状态',
+                    accent: cs.secondary,
+                    onTap: () => ColTypeSmokePreviewSheet.show(context),
+                  ),
+                ],
                 buildTile(
                   icon: Icons.lock_outline_rounded,
                   title: '秘密空间管理',

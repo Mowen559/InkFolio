@@ -55,6 +55,7 @@ class SmartHttpExecutor {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     Options? options,
+    CancelToken? cancelToken,
     bool forceDirect = false,
   }) async {
     final router = LocalMediaProxyRouter.instance;
@@ -65,6 +66,7 @@ class SmartHttpExecutor {
         url,
         data: data,
         queryParameters: queryParameters,
+        cancelToken: cancelToken,
         options: (options ?? Options()).copyWith(method: method.toUpperCase()),
       );
     }
@@ -94,6 +96,7 @@ class SmartHttpExecutor {
               url,
               data: data,
               queryParameters: queryParameters,
+              cancelToken: cancelToken,
               options: baseOpts,
             );
           },
@@ -123,6 +126,7 @@ class SmartHttpExecutor {
           url,
           data: data,
           queryParameters: queryParameters,
+          cancelToken: cancelToken,
           options: baseOpts,
         );
         final code = resp.statusCode ?? 0;
@@ -137,6 +141,7 @@ class SmartHttpExecutor {
         router.invalidateHost(host);
         if (isLast) return fallbackBlocked;
       } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
         if (!isIdempotent && !SmartProxyPolicy.canRetryWriteAfterFailure(e)) {
           rethrow;
         }

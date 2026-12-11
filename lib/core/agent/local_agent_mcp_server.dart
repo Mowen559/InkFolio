@@ -328,7 +328,10 @@ class LocalAgentMcpServer extends ChangeNotifier {
         }));
       case 'resources/read':
         final uri = params['uri']?.toString().trim() ?? '';
-        final markdown = McpRuleDevResources.readMarkdown(uri);
+        final markdown = McpRuleDevResources.readMarkdown(
+          uri,
+          errorLogService: bus.errorLogService,
+        );
         if (markdown == null) {
           _writeJson(req, HttpStatus.ok, _rpcError(id, -32602, 'Unknown resource uri: $uri'));
         } else {

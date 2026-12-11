@@ -5,6 +5,7 @@ import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_v3_action_helper.dart';
+import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_capability_providers_panel.dart';
@@ -42,6 +43,7 @@ class DeepPageRenderer extends StatefulWidget {
   final void Function(String field, dynamic value)? onFormChanged;
   final DslPipelineQueryCallback? onQueryPipeline;
   final DslActionCallback onTriggerActions;
+  final DslWebEmbedRegistry? webRegistry;
 
   const DeepPageRenderer({
     super.key,
@@ -62,6 +64,7 @@ class DeepPageRenderer extends StatefulWidget {
     this.onFormChanged,
     this.onQueryPipeline,
     required this.onTriggerActions,
+    this.webRegistry,
   });
 
   @override
@@ -177,6 +180,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     BuildContext context,
     DeepNodeDefinition node, {
     bool fullBleedHero = false,
+    bool boundedViewport = false,
     FocusNode? stageFocusNode,
     VoidCallback? onJumpLeftSidebar,
     VoidCallback? onQuickPlayFirst,
@@ -210,7 +214,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       componentDepth: componentDepth, slotChildren: slotChildren, compEvents: compEvents ?? node.events,
       evalFn: DslExpressionAndExtractors.evaluate,
       renderScoped: (nextNode, {compProps, slotChildren, compEvents, componentDepth = 0}) => _buildBoxWidget(
-        context, nextNode, item: item, index: index, siblingItems: siblingItems,
+        context, nextNode, boundedViewport: boundedViewport, item: item, index: index, siblingItems: siblingItems,
         compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth,
       ),
     );
@@ -226,13 +230,15 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       }
     }
     Widget scopedChild(DeepNodeDefinition c, {Map<String, dynamic>? item, int? index, List<Map<String, dynamic>>? siblingItems}) =>
-        _buildBoxWidget(context, c, item: item, index: index, siblingItems: siblingItems, compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth);
+        _buildBoxWidget(context, c, boundedViewport: boundedViewport, item: item, index: index, siblingItems: siblingItems, compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth);
 
     Widget wrapStyle(Widget built) => node.style.isEmpty ? built : DslV3StyleTokens.wrapNodeStyle(context, node.style, built);
 
     final v3Widget = DslV3ControlsBuilder.buildIfMatched(
       node: node, props: props, bound: bound, exprScope: exprScope,
-      buildChild: scopedChild, onTrigger: scopedTrigger, item: item, index: index,
+      buildChild: scopedChild, onTrigger: scopedTrigger,
+      webRegistry: widget.webRegistry, boundedViewport: boundedViewport,
+      item: item, index: index,
     );
     if (v3Widget != null) return wrapStyle(v3Widget);
 
@@ -291,6 +297,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           props,
           bound,
           stageFocusNode: stageFocusNode,
+          boundedViewport: boundedViewport,
           item: item,
           index: index,
           siblingItems: siblingItems,
@@ -304,6 +311,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           variant: variant,
           fullBleedHero: fullBleedHero,
           loading: widget.loading,
+          boundedViewport: boundedViewport,
           stageFocusNode: stageFocusNode,
           onJumpLeftSidebar: onJumpLeftSidebar,
           onQuickPlayFirst: onQuickPlayFirst,
@@ -374,36 +382,61 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           final sidebarW = sidebarCats.isNotEmpty ? (isTv ? 156.0 : 142.0) : 0.0;
           final topSafe = MediaQuery.of(innerCtx).viewPadding.top + (isTv ? 58.0 : 46.0);
 
-          Widget scrollBody = CustomScrollView(
-            controller: widget.scrollController,
-            cacheExtent: 900,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: _buildVirtualizedSlivers(
-              innerCtx,
-              mobileTree,
-              stageWidth: screenW - sidebarW,
-              sidebarCatNode: sidebarCatNode,
-              onJumpLeftSidebar: sidebarCats.isNotEmpty ? () => _focusSelectedSidebar(sidebarCats, activeCatVal) : null,
-              activeChannelTitle: activeCatLabel,
-            ),
-          );
-
-          if (widget.onRefresh != null) {
-            scrollBody = RefreshIndicator(onRefresh: widget.onRefresh!, child: scrollBody);
-          }
-
-          if (widget.autoInfiniteScroll && widget.onReachBottom != null) {
-            scrollBody = NotificationListener<ScrollNotification>(
-              onNotification: (notif) {
-                if (!widget.loading && !widget.loadingMore && widget.hasMore && notif.metrics.maxScrollExtent > 0) {
-                  if (notif.metrics.pixels >= notif.metrics.maxScrollExtent - 380) {
-                    widget.onReachBottom!();
-                  }
-                }
-                return false;
-              },
-              child: scrollBody,
+          final isViewportPage = mobileTree.type == 'Page' && DslV3StyleTokens.containsViewportWebEmbed(mobileTree);
+          Widget scrollBody;
+          if (isViewportPage) {
+            final pagePad = isTv ? 24.0 : 12.0;
+            scrollBody = SafeArea(
+              top: false,
+              bottom: true,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(pagePad, 10, pagePad, 10),
+                child: DslV3StyleTokens.buildColumn(
+                  children: rawNodes,
+                  props: const {'gap': 8},
+                  boundedViewport: true,
+                  renderChild: (c) => _buildBoxWidget(
+                    innerCtx,
+                    c,
+                    stageFocusNode: _heroStageFocus,
+                    boundedViewport: DslV3StyleTokens.containsViewportWebEmbed(c) ||
+                        (c.style['flex'] is num && (c.style['flex'] as num) > 0),
+                  ),
+                ),
+              ),
             );
+          } else {
+            scrollBody = CustomScrollView(
+              controller: widget.scrollController,
+              cacheExtent: 900,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: _buildVirtualizedSlivers(
+                innerCtx,
+                mobileTree,
+                stageWidth: screenW - sidebarW,
+                sidebarCatNode: sidebarCatNode,
+                onJumpLeftSidebar: sidebarCats.isNotEmpty ? () => _focusSelectedSidebar(sidebarCats, activeCatVal) : null,
+                activeChannelTitle: activeCatLabel,
+              ),
+            );
+
+            if (widget.onRefresh != null) {
+              scrollBody = RefreshIndicator(onRefresh: widget.onRefresh!, child: scrollBody);
+            }
+
+            if (widget.autoInfiniteScroll && widget.onReachBottom != null) {
+              scrollBody = NotificationListener<ScrollNotification>(
+                onNotification: (notif) {
+                  if (!widget.loading && !widget.loadingMore && widget.hasMore && notif.metrics.maxScrollExtent > 0) {
+                    if (notif.metrics.pixels >= notif.metrics.maxScrollExtent - 380) {
+                      widget.onReachBottom!();
+                    }
+                  }
+                  return false;
+                },
+                child: scrollBody,
+              );
+            }
           }
 
           final mainViewport = Stack(

@@ -7,6 +7,9 @@ class LineHealthRecord {
   int successCount = 0;
   int failureCount = 0;
   int lastLatencyMs = 0;
+  int maxVideoWidth = 0;
+  int maxVideoHeight = 0;
+  int discontinuityBreaks = 0;
   DateTime updatedAt = DateTime.fromMillisecondsSinceEpoch(0);
 }
 
@@ -39,6 +42,25 @@ class LineHealthMemory {
     _trimIfNeeded();
   }
 
+  /// 回写实际解码出画后的物理分辨率，打破“仅看线路名字猜画质”的盲区
+  void recordMeasuredResolution({
+    String? ruleTitle,
+    required String lineLabel,
+    String? url,
+    required int width,
+    required int height,
+    int discontinuityBreaks = 0,
+  }) {
+    if (width <= 0 || height <= 0) return;
+    final key = buildKey(ruleTitle: ruleTitle, lineLabel: lineLabel, url: url);
+    final rec = _records.putIfAbsent(key, LineHealthRecord.new);
+    if (width > rec.maxVideoWidth) rec.maxVideoWidth = width;
+    if (height > rec.maxVideoHeight) rec.maxVideoHeight = height;
+    if (discontinuityBreaks > rec.discontinuityBreaks) rec.discontinuityBreaks = discontinuityBreaks;
+    rec.updatedAt = DateTime.now();
+    _trimIfNeeded();
+  }
+
   void recordFailure({
     String? ruleTitle,
     required String lineLabel,
@@ -51,9 +73,9 @@ class LineHealthMemory {
     _trimIfNeeded();
   }
 
-  /// 计算历史健康加减分：
-  /// - 近期成功 +400 ~ +700 分；
-  /// - 连续失败或极慢惩罚 -600 分，避免再次作为 Top-1 首选。
+  /// 计算历史健康与实测画质加减分：
+  /// - 实测 >= 1080P/4K 大幅加权，确认 <= 480P 明确降权；
+  /// - 连续失败惩罚 -600 分。
   int scoreBonus({
     String? ruleTitle,
     required String lineLabel,
@@ -64,12 +86,21 @@ class LineHealthMemory {
     if (rec == null) return 0;
     final ageMinutes = DateTime.now().difference(rec.updatedAt).inMinutes;
     if (ageMinutes > 180) return 0;
-    if (rec.failureCount > rec.successCount) {
-      return -600;
-    }
-    var bonus = 400;
+    if (rec.failureCount > rec.successCount) return -600;
+    var bonus = 350;
     if (rec.lastLatencyMs > 0 && rec.lastLatencyMs < 800) {
-      bonus += 250;
+      bonus += 150;
+    } else if (rec.lastLatencyMs > 0 && rec.lastLatencyMs < 1500) {
+      bonus += 60;
+    }
+    if (rec.maxVideoHeight >= 2160) {
+      bonus += 550;
+    } else if (rec.maxVideoHeight >= 1080) {
+      bonus += 360;
+    } else if (rec.maxVideoHeight >= 720) {
+      bonus += 140;
+    } else if (rec.maxVideoHeight > 0 && rec.maxVideoHeight <= 480) {
+      bonus -= 220;
     }
     return bonus;
   }

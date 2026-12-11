@@ -9,6 +9,7 @@ import '../../core/dsl/dsl_history_favorite_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
+import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/tv_focusable_card.dart';
@@ -17,6 +18,7 @@ import '../pages/player/inline_player_bridge.dart';
 import '../pages/player_page.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
+import 'dsl_portal_status_helper.dart';
 part 'deep_app_host_preview_part.dart';
 part 'deep_app_host_navigation_part.dart';
 
@@ -60,6 +62,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   int _executionEpoch = 0;
   int _previewAckedEpoch = -1;
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
+  final DslWebEmbedRegistry _webRegistry = DslWebEmbedRegistry();
   InlinePlaybackRequest? _inlinePlayback;
   int _inlineEpisodeIndex = 0;
 
@@ -70,6 +73,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _actionExecutor = DslActionExecutor(
       pipelineExecutor: _pipelineExecutor,
       onPlayInlineVideo: _handleInlineVideoRequest,
+      webRegistry: _webRegistry,
     );
     _ownsAppState = widget.sharedAppState == null;
     _appStateNotifier =
@@ -100,6 +104,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _loadingMore = false;
     _hasMore = true;
     _loadError = null;
+    _pipelineExecutor.clearDiagnostic();
     _inlinePlayback = null;
     _inlineEpisodeIndex = 0;
     _activeFeed = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
@@ -321,6 +326,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
             hasMore: _hasMore,
             autoInfiniteScroll: canAutoInfinite,
             immersiveTopBleed: hasDetailHeader && !hasInlinePlayer,
+            webRegistry: _webRegistry,
             onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
             onReachBottom: canAutoInfinite ? _handleLoadMore : null,
             onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
@@ -357,6 +363,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                 _loading = true;
                 _loadingMore = false;
                 _loadError = null;
+                _pipelineExecutor.clearDiagnostic();
               });
               _runActions(acts, epoch: epoch, item: item, index: index, event: event).catchError((e) {
                 if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
@@ -365,26 +372,14 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
               });
             },
           ),
-          if (_loadError != null && !widget.pkg.isV2Contract)
-            Positioned(
+          if ((_loadError ?? _pipelineExecutor.lastFailureDiagnostic) != null &&
+              !widget.pkg.isV2Contract &&
+              !DslPortalStatusHelper.hasLoadedListContent(_state, _appStateNotifier.value))
+            DslPortalStatusPill(
+              effectiveError: _loadError ?? _pipelineExecutor.lastFailureDiagnostic,
+              onRetry: _bootPage,
               right: 18,
               bottom: 24,
-              child: Material(
-                color: Theme.of(context).cardColor.withOpacity(0.95),
-                borderRadius: BorderRadius.circular(12),
-                elevation: 3,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
-                      const SizedBox(width: 8),
-                      TextButton(onPressed: _bootPage, child: const Text('重试')),
-                    ],
-                  ),
-                ),
-              ),
             ),
           if (hasDetailHeader && !hasInlinePlayer)
             Positioned(

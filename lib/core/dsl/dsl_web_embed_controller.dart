@@ -1,0 +1,133 @@
+import 'dart:async';
+
+/// URL 规范化结果：屏蔽不安全协议，合法补全 http/https 或按规则搜索模板构造
+class DslNormalizedUrlResult {
+  final String? url;
+  final bool blocked;
+  final String? reason;
+
+  const DslNormalizedUrlResult({this.url, this.blocked = false, this.reason});
+}
+
+/// 解析与规范化 DSL WebEmbed URL（零内置商业搜索域名，未带协议且无搜索模板时仅补全标准域名/本地主机）
+DslNormalizedUrlResult normalizeDslWebUrl(String raw, {String? searchTemplate}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return const DslNormalizedUrlResult(url: '', blocked: false);
+  }
+  final lower = trimmed.toLowerCase();
+  const dangerousPrefixes = ['javascript:', 'vbscript:', 'file:', 'data:text/html'];
+  for (final prefix in dangerousPrefixes) {
+    if (lower.startsWith(prefix)) {
+      return DslNormalizedUrlResult(blocked: true, reason: '已拦截不安全协议: $prefix');
+    }
+  }
+  if (lower == 'about:blank' || lower.startsWith('http://') || lower.startsWith('https://')) {
+    return DslNormalizedUrlResult(url: trimmed);
+  }
+  if (trimmed.startsWith('//')) {
+    return DslNormalizedUrlResult(url: 'https:$trimmed');
+  }
+  if (!trimmed.contains(RegExp(r'\s'))) {
+    if (RegExp(r'^(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?(/.*)?$', caseSensitive: false)
+        .hasMatch(trimmed)) {
+      return DslNormalizedUrlResult(url: 'http://$trimmed');
+    }
+    if (RegExp(r'^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(:\d+)?(/.*)?$').hasMatch(trimmed)) {
+      return DslNormalizedUrlResult(url: 'https://$trimmed');
+    }
+  }
+  final tpl = searchTemplate?.trim() ?? '';
+  if (tpl.isNotEmpty) {
+    final tplLower = tpl.toLowerCase();
+    if (!tplLower.startsWith('http://') && !tplLower.startsWith('https://')) {
+      return const DslNormalizedUrlResult(blocked: true, reason: '搜索模板仅支持 http/https 协议');
+    }
+    final encoded = Uri.encodeComponent(trimmed);
+    final expanded = tpl.contains('{query}')
+        ? tpl.replaceAll('{query}', encoded)
+        : (tpl.contains('%s') ? tpl.replaceAll('%s', encoded) : '$tpl$encoded');
+    return DslNormalizedUrlResult(url: expanded);
+  }
+  return const DslNormalizedUrlResult(blocked: false, reason: '非完整网址且未配置 searchTemplate');
+}
+
+/// WebEmbed 原生控制器抽象接口（方便真机 WebView 与无头测试替身统一驱动）
+abstract class DslWebEmbedHandle {
+  Future<void> loadUrl(String url, {Map<String, String>? headers});
+  Future<void> goBack();
+  Future<void> goForward();
+  Future<void> reload();
+  Future<void> stopLoading();
+  Future<void> setUa(String ua);
+}
+
+/// 隔离于单个 DSL 页面实例的 WebEmbed 控制器注册表
+class DslWebEmbedRegistry {
+  final Map<String, DslWebEmbedHandle> _handles = {};
+
+  void register(String targetId, DslWebEmbedHandle handle) {
+    final key = targetId.trim();
+    if (key.isEmpty) return;
+    _handles[key] = handle;
+  }
+
+  void unregister(String targetId, DslWebEmbedHandle handle) {
+    final key = targetId.trim();
+    if (key.isEmpty) return;
+    if (identical(_handles[key], handle)) {
+      _handles.remove(key);
+    }
+  }
+
+  DslWebEmbedHandle? resolve(String targetId) => _handles[targetId.trim()];
+
+  bool get isEmpty => _handles.isEmpty;
+
+  Future<({bool ok, String? error})> dispatchCommand(Map<String, dynamic> act) async {
+    final target = act['target']?.toString().trim() ?? '';
+    if (target.isEmpty) {
+      return (ok: false, error: 'webCommand 缺少目标组件 target ID');
+    }
+    final handle = _handles[target];
+    if (handle == null) {
+      return (ok: false, error: '未找到存活的 WebEmbed 实例: $target');
+    }
+    final command = act['command']?.toString().trim() ?? '';
+    switch (command) {
+      case 'loadUrl':
+        final rawUrl = act['url']?.toString() ?? '';
+        final normalized = normalizeDslWebUrl(rawUrl, searchTemplate: act['searchTemplate']?.toString());
+        if (normalized.blocked || normalized.url == null || normalized.url!.isEmpty) {
+          return (ok: false, error: normalized.reason ?? '目标地址无效');
+        }
+        final headers = <String, String>{};
+        if (act['headers'] is Map) {
+          (act['headers'] as Map).forEach((k, v) {
+            final key = '$k'.trim();
+            if (key.isNotEmpty) headers[key] = '${v ?? ''}';
+          });
+        }
+        await handle.loadUrl(normalized.url!, headers: headers.isEmpty ? null : headers);
+        return (ok: true, error: null);
+      case 'goBack':
+        await handle.goBack();
+        return (ok: true, error: null);
+      case 'goForward':
+        await handle.goForward();
+        return (ok: true, error: null);
+      case 'reload':
+        await handle.reload();
+        return (ok: true, error: null);
+      case 'stop':
+        await handle.stopLoading();
+        return (ok: true, error: null);
+      case 'setUa':
+        final ua = act['ua']?.toString().trim() ?? 'desktop';
+        await handle.setUa(ua.isEmpty ? 'desktop' : ua);
+        return (ok: true, error: null);
+      default:
+        return (ok: false, error: '不支持的 webCommand 指令: $command');
+    }
+  }
+}

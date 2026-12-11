@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_app_scope_filter.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_preview_page.dart';
@@ -101,7 +102,10 @@ void main() {
       mediaType: 'video',
     );
 
-    final exec = DslIsolateExecutor(dio: Dio());
+    final exec = DslIsolateExecutor(
+      dio: Dio(),
+      capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+    );
     final favRes = await exec.execute(pkg, 'loadFavorites', const {});
     final favList = favRes.data as List;
     expect(favList.length, 1);

@@ -35,9 +35,10 @@ if (-not (Test-Path $DistDir)) {
 
 # 2. 编译 Windows Release 二进制产物
 $ReleaseExe = Join-Path $ClientDir "build\windows\x64\runner\Release\deepcloud_mobile.exe"
+$ServerUrl = if (-not [string]::IsNullOrWhiteSpace($env:DEEPCLOUD_SERVER_URL)) { $env:DEEPCLOUD_SERVER_URL.Trim() } else { 'http://192.144.145.23:8080' }
 if (-not $SkipBuildWindows -or -not (Test-Path $ReleaseExe)) {
-    Write-Host "`n[1/2] 正在编译 Flutter Windows Release 产物..." -ForegroundColor Yellow
-    flutter build windows --release
+    Write-Host "`n[1/2] 正在编译 Flutter Windows Release 产物 ($ServerUrl)..." -ForegroundColor Yellow
+    flutter build windows --release "--dart-define=DEEPCLOUD_SERVER_URL=$ServerUrl"
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Flutter Windows 编译失败，退出码: $LASTEXITCODE"
         exit $LASTEXITCODE

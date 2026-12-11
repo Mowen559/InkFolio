@@ -40,8 +40,8 @@ class HikerNetworkBridge {
   /// 获取指定域名的 Cookie 镜像
   static Map<String, String> get cookieSnapshot => HybridCookieBridge.instance.snapshot;
 
-  static void restoreCookies(Map<String, String> cookies) {
-    HybridCookieBridge.instance.restore(cookies);
+  static void restoreCookies(Map<String, String> cookies, {String? ruleTitle}) {
+    HybridCookieBridge.instance.restore(cookies, ruleTitle: ruleTitle);
   }
 
   static String getCookieForDomain(String domain) {

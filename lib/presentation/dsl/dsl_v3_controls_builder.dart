@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
+import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_v3_widgets.dart';
+import 'dsl_web_embed_widget.dart';
 
 /// Isolated builder for DSL v3 navigation shells, control flow (`If`/`Match`/`Repeat`),
 /// and general UI primitives (`Progress`/`Slider`/`ChipGroup`/`KeyValue`) keeping
@@ -21,6 +23,8 @@ class DslV3ControlsBuilder {
     required Map<String, dynamic> exprScope,
     required DslNodeBuilder buildChild,
     required DslActionCallback onTrigger,
+    DslWebEmbedRegistry? webRegistry,
+    bool boundedViewport = false,
     Map<String, dynamic>? item,
     int? index,
   }) {
@@ -49,6 +53,7 @@ class DslV3ControlsBuilder {
           items: rawItems,
           activeKey: activeKey,
           isBottom: isBottom,
+          expandBody: boundedViewport,
           body: matched != null ? buildChild(matched, item: item, index: index) : null,
           onSelect: (key, label) {
             if (node.onChange.isNotEmpty) {
@@ -132,6 +137,14 @@ class DslV3ControlsBuilder {
       case 'KeyValue':
         final items = props['items'] is List ? (props['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
         return DslV3KeyValueWidget(items: items, stacked: props['layout'] == 'stacked');
+
+      case 'WebEmbed':
+        return DslWebEmbedWidget(
+          node: node,
+          props: props,
+          registry: webRegistry,
+          onEmitEvent: (acts, {event}) => onTrigger(acts, item: item, index: index, event: event),
+        );
 
       default:
         return null;

@@ -18,6 +18,19 @@ class HybridCookieBridge {
   /// 持久化 Cookie 文件存储目录
   static String? persistentCookieDirectory;
 
+  static bool _workerIsolateMode = false;
+  static bool get isWorkerIsolateMode => _workerIsolateMode;
+
+  /// 在后台 Worker Isolate 中禁用直连 SQLite / 平台通道持久化，改由宿主统一落库
+  static void enableWorkerIsolateMode() {
+    _workerIsolateMode = true;
+  }
+
+  @visibleForTesting
+  static void setWorkerIsolateModeForTesting(bool enabled) {
+    _workerIsolateMode = enabled;
+  }
+
   final Map<String, String> _domainCookies = {};
   final Map<String, String> _domainUserAgents = {};
 
@@ -38,9 +51,15 @@ class HybridCookieBridge {
   /// 获取当前已留存的域名 UA 绑定快照
   Map<String, String> get uaSnapshot => Map.unmodifiable(_domainUserAgents);
 
-  /// 恢复 Cookie 快照
-  void restore(Map<String, String> cookies) {
+  /// 恢复 Cookie 快照（主 Isolate 且数据库已就绪时同步落盘与 CookieJar）
+  void restore(Map<String, String> cookies, {String? ruleTitle}) {
     _domainCookies.addAll(cookies);
+    if (_workerIsolateMode || !AppDatabase.isInitialized) return;
+    for (final entry in cookies.entries) {
+      if (entry.key.trim().isNotEmpty && entry.value.trim().isNotEmpty) {
+        saveCookie(entry.key, entry.value, ruleTitle: ruleTitle);
+      }
+    }
   }
 
   /// 清空内存 Cookie 与 UA 镜像缓存（用于会话重置与单元测试）
@@ -60,6 +79,7 @@ class HybridCookieBridge {
     if (root.isNotEmpty && root != h) {
       _domainUserAgents[root] = resolvedUa;
     }
+    if (_workerIsolateMode) return;
     try {
       AppDatabase.instance.putVar('$h@ua', resolvedUa);
     } catch (_) {}
@@ -186,6 +206,8 @@ class HybridCookieBridge {
         _domainCookies[d] = _mergeTwoCookieStrings(dCur, newCookie);
       }
     }
+
+    if (_workerIsolateMode) return;
 
     // 异步同步到 SQLite 数据库
     try {

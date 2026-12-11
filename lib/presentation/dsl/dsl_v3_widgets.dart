@@ -58,6 +58,7 @@ class DslV3NavBar extends StatelessWidget {
   final bool isBottom;
   final void Function(String key, String label) onSelect;
   final Widget? body;
+  final bool expandBody;
 
   const DslV3NavBar({
     super.key,
@@ -66,6 +67,7 @@ class DslV3NavBar extends StatelessWidget {
     required this.isBottom,
     required this.onSelect,
     this.body,
+    this.expandBody = false,
   });
 
   @override
@@ -110,11 +112,11 @@ class DslV3NavBar extends StatelessWidget {
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: expandBody ? MainAxisSize.max : MainAxisSize.min,
       children: [
         if (!isBottom) styledBar,
         if (!isBottom && body != null) const SizedBox(height: 12),
-        if (body != null) body!,
+        if (body != null) (expandBody ? Expanded(child: body!) : body!),
         if (isBottom && body != null) const SizedBox(height: 12),
         if (isBottom) styledBar,
       ],

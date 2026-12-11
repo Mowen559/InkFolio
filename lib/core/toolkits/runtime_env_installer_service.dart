@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +11,7 @@ import '../player/magnet/magnet_local_daemon_launcher.dart';
 import '../player/magnet/drivers/http_daemon_driver.dart';
 import '../workbench/code_environment_config.dart';
 import 'magnet_tracker_store.dart';
+import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_detector_service.dart';
 
 /// 中立沙箱运行时下载、本地包导入与路径配置服务（零内置下载源地址）
@@ -33,6 +33,7 @@ class RuntimeEnvInstallerService {
     required String url,
     Dio? dio,
     Directory? sandboxRootOverride,
+    @visibleForTesting String? targetAbiOverride,
   }) async {
     final cleanUrl = url.trim();
     if (!supportedIds.contains(runtimeId)) {
@@ -84,7 +85,13 @@ class RuntimeEnvInstallerService {
         totalBytes: bytes.length,
         phase: '正在解压安装',
       );
-      final installedPath = await _installBytes(runtimeId: runtimeId, bytes: bytes, fileName: fileName, targetDir: targetDir);
+      final installedPath = await _installBytes(
+        runtimeId: runtimeId,
+        bytes: bytes,
+        fileName: fileName,
+        targetDir: targetDir,
+        targetAbiOverride: targetAbiOverride,
+      );
       final savedCfg = await _persistRuntimePath(runtimeId, installedPath);
       final probed = await RuntimeEnvDetectorService.probeRuntime(runtimeId == 'thunder' ? 'magnet' : runtimeId, config: savedCfg);
       return {
@@ -106,6 +113,7 @@ class RuntimeEnvInstallerService {
     required String runtimeId,
     Future<String?> Function()? filePickerOverride,
     Directory? sandboxRootOverride,
+    @visibleForTesting String? targetAbiOverride,
   }) async {
     if (!supportedIds.contains(runtimeId)) {
       return {'ok': false, 'runtimeId': runtimeId, 'message': '不支持的运行时类型: $runtimeId'};
@@ -137,6 +145,7 @@ class RuntimeEnvInstallerService {
         bytes: bytes,
         fileName: p.basename(src.path),
         targetDir: targetDir,
+        targetAbiOverride: targetAbiOverride,
       );
       final savedCfg = await _persistRuntimePath(runtimeId, installedPath);
       final probed = await RuntimeEnvDetectorService.probeRuntime(runtimeId == 'thunder' ? 'magnet' : runtimeId, config: savedCfg);
@@ -352,60 +361,15 @@ class RuntimeEnvInstallerService {
     required List<int> bytes,
     required String fileName,
     required Directory targetDir,
-  }) async {
-    final lower = fileName.toLowerCase();
-    final isZip = lower.endsWith('.zip') || (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B);
-    if (!isZip) {
-      final outFile = File(p.join(targetDir.path, fileName.isEmpty ? 'runtime.bin' : fileName));
-      await outFile.writeAsBytes(bytes, flush: true);
-      await _chmodExecutableIfPosix(outFile.path);
-      return outFile.path;
-    }
-    final archive = ZipDecoder().decodeBytes(bytes);
-    final extractedPaths = <String>[];
-    for (final f in archive.files) {
-      if (!f.isFile) continue;
-      final norm = f.name.replaceAll('\\', '/');
-      if (norm.contains('..')) continue;
-      final outFile = File(p.join(targetDir.path, norm.replaceAll('/', Platform.pathSeparator)));
-      await outFile.parent.create(recursive: true);
-      await outFile.writeAsBytes(f.content as List<int>, flush: true);
-      if (!norm.endsWith('.txt') && !norm.endsWith('.md') && !norm.endsWith('.json')) {
-        await _chmodExecutableIfPosix(outFile.path);
-      }
-      extractedPaths.add(outFile.path);
-    }
-    return _pickPrimaryBinary(runtimeId, extractedPaths, targetDir.path);
-  }
-
-  static String _pickPrimaryBinary(String runtimeId, List<String> files, String fallbackDir) {
-    final priorities = switch (runtimeId) {
-      'node' => ['node.exe', 'libnode.so', 'node'],
-      'python' => ['python.exe', 'python3', 'python', 'libpython3.so'],
-      'java' => ['java.exe', 'java'],
-      'thunder' => ['libxl_thunder_sdk.so', 'libthunder.so'],
-      'magnet' => ['torrest.exe', 'torrest', 'rqbit.exe', 'librqbit.exe', 'librqbit', 'bt-daemon.exe'],
-      _ => const <String>[],
-    };
-    for (final candidate in priorities) {
-      for (final f in files) {
-        if (p.basename(f).toLowerCase() == candidate) return f;
-      }
-    }
-    if (files.isNotEmpty) {
-      final exec = files.where((f) => f.endsWith('.exe') || f.endsWith('.so') || f.endsWith('.dylib')).toList();
-      if (exec.isNotEmpty) return exec.first;
-      return files.first;
-    }
-    return fallbackDir;
-  }
-
-  static Future<void> _chmodExecutableIfPosix(String path) async {
-    if (Platform.isWindows) return;
-    try {
-      await Process.run('chmod', ['+x', path]);
-    } catch (_) {}
-  }
+    String? targetAbiOverride,
+  }) =>
+      RuntimeEnvArchiveExtractor.extractAndPick(
+        runtimeId: runtimeId,
+        bytes: bytes,
+        fileName: fileName,
+        targetDir: targetDir,
+        targetAbiOverride: targetAbiOverride,
+      );
 
   static String _deriveFileName(String url) {
     final uri = Uri.tryParse(url);

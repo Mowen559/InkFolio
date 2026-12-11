@@ -14,11 +14,13 @@ import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/pages/player/danmaku_match_sheet.dart';
 import 'package:deepcloud_mobile/presentation/pages/player/player_pointer_danmaku_settings.dart';
+import 'package:deepcloud_mobile/presentation/pages/player/player_state_views.dart';
 
 class _FakeSearchExpandRunner extends HikerIsolateRunner {
   _FakeSearchExpandRunner({required super.rule, required this.xmlPath});
 
   final String xmlPath;
+  bool disposed = false;
 
   @override
   Future<void> initSandbox({
@@ -38,6 +40,9 @@ class _FakeSearchExpandRunner extends HikerIsolateRunner {
 
   @override
   Future<List<RuleItem>> executeCode(String code, {bool fromAction = false}) async {
+    if (disposed) {
+      throw StateError('规则执行已取消');
+    }
     if (code.contains('channel360')) {
       return [
         RuleItem(title: '剑来 [360°]', url: 'hiker://empty@lazyRule=.js:expandBranch360()'),
@@ -63,14 +68,24 @@ class _FakeSearchExpandRunner extends HikerIsolateRunner {
     if (code.contains('downloadRoute("ep2")')) {
       return [RuleItem(title: xmlPath, url: xmlPath)];
     }
+    if (code.contains('downloadRoute("ep_share")')) {
+      return [RuleItem(title: 'missing', url: '$xmlPath.missing')];
+    }
+    if (code.contains('getVar("dm_share"')) {
+      return [RuleItem(title: xmlPath, url: xmlPath)];
+    }
     return const [];
   }
 
   @override
-  void recycleOrDispose() {}
+  void recycleOrDispose() {
+    disposed = true;
+  }
 
   @override
-  void dispose() {}
+  void dispose() {
+    disposed = true;
+  }
 }
 
 void main() {
@@ -356,6 +371,134 @@ void main() {
       expect(find.textContaining('弹弹play'), findsNothing);
       expect(find.textContaining('B站'), findsNothing);
       expect(find.textContaining('已注入弹幕小程序选源'), findsOneWidget);
+    });
+
+    testWidgets('DanmakuMatchSheet 在手机横屏弹出软键盘时不溢出', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(640, 320));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(640, 320),
+              viewInsets: EdgeInsets.only(bottom: 170),
+            ),
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => DanmakuMatchSheet.show(
+                    context: context,
+                    seriesTitle: '测试剧集',
+                    episodeTitle: '第01集',
+                    videoUrl: 'https://cdn.example/1.mp4',
+                    currentSourceLabel: null,
+                    currentCount: 0,
+                    onDanmakuLoaded: (_) {},
+                  ),
+                  child: const Text('横屏打开弹幕'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('横屏打开弹幕'));
+      await tester.pumpAndSettle();
+      expect(find.text('弹幕插件与选源匹配'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('loadDanmakuFromTarget 支持 JSON 对象封装弹幕（danmuku/data）且单频道异常不丢弃其他频道结果', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('dm_json_obj_');
+      addTearDown(() async => tmpDir.delete(recursive: true));
+      final jsonFile = File('${tmpDir.path}/dm.json');
+      await jsonFile.writeAsString(jsonEncode({
+        'code': 0,
+        'danmuku': [
+          {'text': '主角登场', 'time': 5.5, 'mode': 1, 'color': '#FFFFFF'},
+        ],
+      }));
+
+      final loaded = await DanmakuPluginProvider.instance.loadDanmakuFromTarget(
+        jsonFile.path,
+        label: '测试弹幕源',
+      );
+      expect(loaded, isNotNull);
+      expect(loaded!.items.length, 1);
+      expect(loaded.items.single.text, '主角登场');
+    });
+
+    test('loadEpisode 完整 await 弹幕加载与 dm_share 兜底后才释放 runner，杜绝规则执行已取消', () async {
+      final res = await HikerDanmakuSearchHelper.loadEpisode(
+        dmRule: HikerRule(id: 'dm盒子', title: 'dm盒子', url: 'https://dmbox.example/', type: 'tool', group: '弹幕'),
+        actionUrl: 'hiker://empty@lazyRule=.js:downloadRoute("ep_share")',
+        matchedTitle: '沧元图 第107集',
+        channelName: '优K',
+        runnerFactory: (rule) => _FakeSearchExpandRunner(rule: rule, xmlPath: 'mem://ok.xml'),
+        loadDanmaku: (path, label) async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          if (path == 'mem://ok.xml') {
+            return DanmakuMatchResult(
+              items: [const DanmakuItem(time: 1.0, text: '延迟回调命中', mode: 1, color: Color(0xFFFFFFFF))],
+              sourceLabel: label,
+            );
+          }
+          return null;
+        },
+      );
+      expect(res, isNotNull);
+      expect(res!.items.single.text, '延迟回调命中');
+    });
+
+    test('loadDanmakuFromTarget 兼容缺少目录斜杠的 cache/danmuXXX.xml 与前置斜杠本地路径', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('dm_missing_slash_');
+      addTearDown(() async => tmpDir.delete(recursive: true));
+      final danmuDir = Directory('${tmpDir.path}/cache/danmu');
+      await danmuDir.create(recursive: true);
+      final actualXml = File('${danmuDir.path}/YK_107.xml');
+      await actualXml.writeAsString('<?xml version="1.0" encoding="UTF-8"?><i><d p="1.5,1,25,16777215,0">孟三竖登场</d></i>');
+
+      final brokenPath = '${tmpDir.path}/cache/danmuYK_107.xml';
+      final loaded = await DanmakuPluginProvider.instance.loadDanmakuFromTarget(
+        brokenPath,
+        label: 'dm盒子 · 优K',
+      );
+      expect(loaded, isNotNull);
+      expect(loaded!.items.length, 1);
+      expect(loaded.items.single.text, '孟三竖登场');
+
+      // 模拟 dm盒子 优K/奇Y 标题带 \t 制表符：磁盘落盘净化名，调用方仍传原含 \t 路径
+      final sanitizedXml = File('${danmuDir.path}/YK_107_第107期 我叫孟三竖.xml');
+      await sanitizedXml.writeAsString('<?xml version="1.0" encoding="UTF-8"?><i><d p="2.5,1,25,16777215,0">孟三竖</d></i>');
+      final tabLoaded = await DanmakuPluginProvider.instance.loadDanmakuFromTarget(
+        '/${danmuDir.path.replaceAll('\\', '/')}/YK_107_第107期\t我叫孟三竖.xml',
+        label: 'dm盒子 · 优K',
+      );
+      expect(tabLoaded, isNotNull);
+      expect(tabLoaded!.items.single.text, '孟三竖');
+    });
+
+    testWidgets('PlayerStateViews.buildOsdPrompt 在 340px 窄屏长文案不溢出', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 340,
+                height: 189,
+                child: PlayerStateViews.buildOsdPrompt(
+                  text: '已自动切换主视频轨道以恢复画面',
+                  icon: Icons.video_settings_rounded,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('已自动切换主视频轨道以恢复画面'), findsOneWidget);
     });
   });
 }

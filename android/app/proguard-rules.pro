@@ -13,6 +13,7 @@
 -keep class com.tekartik.sqflite.** { *; }
 
 -keep class * extends com.github.catvod.crawler.Spider { *; }
+-keep class com.deepcloud.app.deepcloud_mobile.node.** { *; }
 
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

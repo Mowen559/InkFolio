@@ -2,11 +2,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import '../engine/catvod/catvod_android_node_bridge.dart';
 import '../engine/python/python_executable_resolver.dart';
 import '../player/magnet/drivers/http_daemon_driver.dart';
 import '../workbench/code_environment_config.dart';
 import 'dsl_extended_toolkit_router.dart';
+import 'runtime_env_archive_extractor.dart';
+import 'runtime_env_macos_resolver.dart';
 import 'runtime_env_models.dart';
+import 'runtime_env_platform_probes.dart';
 
 export 'runtime_env_models.dart';
 
@@ -52,6 +56,8 @@ class RuntimeEnvDetectorService {
     Future<Map<String, dynamic>> Function()? jarChecker,
     MagnetHealthChecker? magnetHealthChecker,
     AndroidThunderChecker? thunderChecker,
+    IosPythonChecker? iosPythonChecker,
+    AndroidNodeProbeFn? androidNodeChecker,
     String? platformOverride,
   }) async {
     final cfg = configOverride ?? await CodeEnvironmentConfig.load();
@@ -60,8 +66,8 @@ class RuntimeEnvDetectorService {
 
     final results = await Future.wait<RuntimeEnvItem>([
       Future.value(_probeQuickJs(plat)),
-      probePython(config: cfg, commandRunner: runner, platformOverride: plat),
-      probeNode(config: cfg, commandRunner: runner, platformOverride: plat),
+      probePython(config: cfg, commandRunner: runner, iosPythonChecker: iosPythonChecker, platformOverride: plat),
+      probeNode(config: cfg, commandRunner: runner, androidNodeChecker: androidNodeChecker, platformOverride: plat),
       probeJava(config: cfg, commandRunner: runner, jarChecker: jarChecker, platformOverride: plat),
       probeMagnet(
         config: cfg,
@@ -85,12 +91,14 @@ class RuntimeEnvDetectorService {
     Future<Map<String, dynamic>> Function()? jarChecker,
     MagnetHealthChecker? magnetHealthChecker,
     AndroidThunderChecker? thunderChecker,
+    IosPythonChecker? iosPythonChecker,
+    AndroidNodeProbeFn? androidNodeChecker,
     String? platformOverride,
   }) {
     return switch (runtimeId) {
       'quickjs' => Future.value(_probeQuickJs(platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem))),
-      'python' => probePython(config: config, commandRunner: commandRunner, platformOverride: platformOverride),
-      'node' => probeNode(config: config, commandRunner: commandRunner, platformOverride: platformOverride),
+      'python' => probePython(config: config, commandRunner: commandRunner, iosPythonChecker: iosPythonChecker, platformOverride: platformOverride),
+      'node' => probeNode(config: config, commandRunner: commandRunner, androidNodeChecker: androidNodeChecker, platformOverride: platformOverride),
       'java' => probeJava(config: config, commandRunner: commandRunner, jarChecker: jarChecker, platformOverride: platformOverride),
       'magnet' => probeMagnet(
           config: config,
@@ -124,56 +132,22 @@ class RuntimeEnvDetectorService {
   static Future<RuntimeEnvItem> probePython({
     CodeEnvironmentConfig? config,
     EnvCmdRunner? commandRunner,
+    IosPythonChecker? iosPythonChecker,
     String? platformOverride,
   }) async {
     final cfg = config ?? await CodeEnvironmentConfig.load();
     final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
-    if (plat == 'web') {
-      return RuntimeEnvItem(
-        id: 'python',
-        name: 'Python 运行时',
-        category: '外部按需依赖',
-        available: false,
-        requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
-        note: '$plat 系统沙箱禁止外部 Python 子进程，请使用桌面端或配置远端执行器。',
-      );
-    }
-    if (plat == 'android') {
-      return RuntimeEnvItem(
-        id: 'python',
-        name: 'Python 运行时',
-        category: '移动端内置环境',
-        available: true,
-        platform: plat,
-        requiredFor: 'TVBox .py 扩展与 Python 规则',
-        binaryPath: '',
-        version: '内置 (3.12)',
-        installedItems: const ['内置持久化 Python 运行时', '标准网络与正则/JSON/SSL', 'TVBox .py 轻量规则调度'],
-        capabilitySummary: 'Android 端：已内置持久化脚本环境可直接跑常规 .py 规则；受移动系统限制不支持本机 pip 编译二进制轮子，如需重型桌面三方库可配置局域网桌面 Python 远端执行。',
-        note: '已内置基础脚本运行时；未安装扩展三方库时仅支持标准库或自定义远端执行器。',
-      );
-    }
-    if (plat == 'ios') {
-      return RuntimeEnvItem(
-        id: 'python',
-        name: 'Python 运行时',
-        category: '移动端内置环境',
-        available: true,
-        platform: plat,
-        requiredFor: 'TVBox .py 扩展与 Python 规则',
-        binaryPath: '',
-        version: '内置 (3.12)',
-        installedItems: const ['内置 Python Core', '标准库 HTTP/JSON 解析'],
-        capabilitySummary: 'iOS 端：内置 Python Core 可执行基础规则；受 iOS 沙箱限制无法加载外部动态库或安装 pip 轮子。',
-        note: '已内置基础脚本运行时；未安装扩展三方库时仅支持标准库或自定义远端执行器。',
-      );
+    if (plat == 'android' || plat == 'ios' || plat == 'ohos' || plat == 'web') {
+      final iosReady = plat == 'ios' ? await (iosPythonChecker ?? RuntimeEnvPlatformProbes.defaultIosPythonCheck)() : false;
+      return RuntimeEnvPlatformProbes.buildRestrictedPythonItem(plat: plat, iosBundleReady: iosReady);
     }
 
     final runner = commandRunner ?? _defaultRunner;
-    final candidates = <String>[
+    final candidates = {
       if (cfg.pythonPath.trim().isNotEmpty) cfg.pythonPath.trim(),
       ...await PythonExecutableResolver.resolveOrderedCandidates(),
-    ];
+      if (plat == 'macos') ...RuntimeEnvMacosResolver.collectPythonCandidates(),
+    }.toList();
     for (final bin in candidates) {
       try {
         final res = await runner(bin, ['-c', _pyProbeScript], PythonExecutableResolver.shouldRunInShell(bin));
@@ -224,51 +198,32 @@ class RuntimeEnvDetectorService {
   static Future<RuntimeEnvItem> probeNode({
     CodeEnvironmentConfig? config,
     EnvCmdRunner? commandRunner,
+    AndroidNodeProbeFn? androidNodeChecker,
     String? platformOverride,
   }) async {
     final cfg = config ?? await CodeEnvironmentConfig.load();
     final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
-    if (plat != 'windows' && plat != 'macos' && plat != 'linux') {
-      final customNode = cfg.nodePath.trim();
-      if (customNode.isNotEmpty && File(customNode).existsSync()) {
-        return RuntimeEnvItem(
-          id: 'node',
-          name: 'Node.js (CatVod)',
-          category: '外部按需依赖',
-          available: true,
-          platform: plat,
-          requiredFor: 'CatVod 猫源与 drpy-node 扩展脚本',
-          binaryPath: customNode,
-          version: '沙箱已安装 (${p.basename(customNode)})',
-          installedItems: const ['沙箱 libnode.so / Node 动态库', 'CatVod 猫源 (index.js)', 'drpy-node (DS) 本地扩展'],
-          capabilitySummary: 'Android 端：已在沙箱就绪 ${p.basename(customNode)}，可直接加载猫源与 drpy-node 规则。',
-          note: '已从外部安装包或本地文件载入沙箱运行时',
-          canConfigurePath: true,
-        );
-      }
-      return RuntimeEnvItem(
-        id: 'node',
-        name: 'Node.js (CatVod)',
-        category: '外部按需依赖',
-        available: false,
+    if (plat == 'ios' || plat == 'ohos' || plat == 'web') {
+      return RuntimeEnvPlatformProbes.buildRestrictedNodeItem(plat);
+    }
+    if (plat == 'android') {
+      return CatVodAndroidNodeBridge.buildAndroidProbeItem(
+        config: cfg,
         platform: plat,
-        requiredFor: 'CatVod 猫源与 drpy-node 扩展脚本',
-        missingItems: const ['nodejs-mobile (libnode.so)'],
-        capabilitySummary: 'Android 端：未安装 nodejs-mobile（约 57MB，支持 arm64-v8a / armeabi-v7a）。可点击下方「下载并安装」拉取 v18.20.4，或「从文件安装」导入 .zip / libnode.so。',
-        note: '尚未安装沙箱 Node.js 运行时，可通过外部插件按需下载或从本地文件导入',
-        canConfigurePath: true,
+        androidNodeChecker: androidNodeChecker,
       );
     }
 
     final runner = commandRunner ?? _defaultRunner;
     final exeDir = p.dirname(Platform.resolvedExecutable);
     final bundled = plat == 'windows' ? p.join(exeDir, 'node', 'node.exe') : p.join(exeDir, 'node', 'node');
-    final candidates = <String>[
+    final candidates = {
       if (cfg.nodePath.trim().isNotEmpty) cfg.nodePath.trim(),
       if (File(bundled).existsSync()) bundled,
+      if (plat == 'macos') ...RuntimeEnvMacosResolver.collectNodeCandidates(),
       'node',
       if (plat == 'windows') 'node.exe',
-    ];
+    }.toList();
     for (final bin in candidates) {
       try {
         final shell = plat == 'windows' && !p.isAbsolute(bin) && !bin.contains(Platform.pathSeparator);
@@ -302,7 +257,7 @@ class RuntimeEnvDetectorService {
       platform: plat,
       requiredFor: 'CatVod 猫源扩展脚本',
       missingItems: const ['Node 18+'],
-      capabilitySummary: '桌面端 (${RuntimeEnvItem.formatPlatformLabel(plat)})：未检测到 Node 18+。请在下方选择桌面预置包下载解压，或手动配置 node.exe 路径。',
+      capabilitySummary: '桌面端 (${RuntimeEnvItem.formatPlatformLabel(plat)})：未检测到 Node 18+。请在下方选择桌面预置包下载解压，或手动配置 ${plat == 'windows' ? 'node.exe' : 'node'} 路径。',
       note: '未检测到 Node.js，如需运行相关扩展请安装 Node 18+ 或指定路径。',
       canConfigurePath: true,
     );
@@ -334,22 +289,26 @@ class RuntimeEnvDetectorService {
             ? 'Android 端：系统原生 .jar 加载通道已就绪（${sdk.isNotEmpty ? "SDK $sdk" : "Android"}），无需另装桌面 JDK。'
             : 'Android 端：当前设备暂未开启原生 Jar 通道。',
         note: supported ? 'Android 原生 .jar 运行通道就绪' : '当前设备不支持 Jar 通道',
+        canDownloadLocal: false,
       );
     }
-    if (plat == 'ios' || plat == 'web') {
-      return const RuntimeEnvItem(
-        id: 'java',
-        name: 'Java / Jar 运行时',
-        category: '外部按需依赖',
-        available: false,
-        requiredFor: '桌面 Java 工具 & Android TVBox .jar',
-        note: '当前平台受系统限制不支持本地 Java 与 .jar 运行，建议使用远端执行器。',
-      );
+    if (plat == 'ios' || plat == 'ohos' || plat == 'web') {
+      return RuntimeEnvPlatformProbes.buildRestrictedJavaItem(plat);
     }
 
     final runner = commandRunner ?? _defaultRunner;
-    final javaVer = await _probeFirstLine(runner, [cfg.effectiveJavaBin, if (cfg.javaPath.trim().isEmpty) 'java'], ['-version'], plat);
-    final javacVer = await _probeFirstLine(runner, [cfg.effectiveJavacBin, if (cfg.javacPath.trim().isEmpty) 'javac'], ['-version'], plat);
+    final javaBins = [
+      cfg.effectiveJavaBin,
+      if (plat == 'macos') ...RuntimeEnvMacosResolver.collectJavaCandidates('java'),
+      if (cfg.javaPath.trim().isEmpty) 'java',
+    ];
+    final javacBins = [
+      cfg.effectiveJavacBin,
+      if (plat == 'macos') ...RuntimeEnvMacosResolver.collectJavaCandidates('javac'),
+      if (cfg.javacPath.trim().isEmpty) 'javac',
+    ];
+    final javaVer = await _probeFirstLine(runner, javaBins, ['-version'], plat);
+    final javacVer = await _probeFirstLine(runner, javacBins, ['-version'], plat);
     final hasJava = javaVer != null;
     final hasJavac = javacVer != null;
     final verNum = RegExp(r'(\d+(?:\.\d+)+)').firstMatch(javaVer?.ver ?? '')?.group(1) ?? '';
@@ -388,7 +347,21 @@ class RuntimeEnvDetectorService {
     final endpoint = cfg.effectiveMagnetEndpoint;
     final daemonHealthy = await (healthChecker != null ? healthChecker(endpoint) : HttpDaemonEngineDriver(baseUrl: endpoint).isAvailable());
     final trackerCnt = cfg.trackerCount;
-    final archLabel = plat == 'android' ? 'arm64-v8a' : (plat == 'windows' ? 'windows-x64' : plat);
+    final archLabel = switch (plat) {
+      'android' => RuntimeEnvArchiveExtractor.resolveTargetAbi(isAndroid: true) ?? 'arm64-v8a',
+      'windows' => 'windows-x64',
+      'macos' => RuntimeEnvMacosResolver.resolveArchLabel(),
+      _ => plat,
+    };
+
+    if (plat == 'ios' || plat == 'ohos' || plat == 'web') {
+      return RuntimeEnvPlatformProbes.buildRestrictedMagnetItem(
+        plat: plat,
+        endpoint: endpoint,
+        daemonHealthy: daemonHealthy,
+        trackerCnt: trackerCnt,
+      );
+    }
 
     if (plat == 'android') {
       final thunderOk = await (thunderChecker != null ? thunderChecker() : _defaultAndroidThunderCheck());
@@ -428,7 +401,13 @@ class RuntimeEnvDetectorService {
     String localBin = cfg.magnetPath.trim();
     if (localBin.isNotEmpty && !File(localBin).existsSync()) localBin = '';
     if (localBin.isEmpty && (plat == 'windows' || plat == 'macos' || plat == 'linux')) {
-      final probeBin = await _probeFirstLine(commandRunner ?? _defaultRunner, const ['torrest', 'librqbit', 'rqbit'], const ['--version'], plat);
+      final magnetBins = [
+        if (plat == 'macos') ...RuntimeEnvMacosResolver.collectMagnetCandidates(),
+        'torrest',
+        'librqbit',
+        'rqbit',
+      ];
+      final probeBin = await _probeFirstLine(commandRunner ?? _defaultRunner, magnetBins, const ['--version'], plat);
       if (probeBin != null) localBin = probeBin.bin;
     }
     final openBtOk = daemonHealthy || localBin.isNotEmpty;

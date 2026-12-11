@@ -1,12 +1,56 @@
+import 'dart:convert';
 import '../../domain/dsl/deep_page_models.dart';
 import '../player/models/audio_metadata_cleaner.dart';
 import '../player/models/music_track.dart';
+import '../router/hiker_action_parser.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
 
 /// 将 DSL 列表（DataList / Grid / Rail / HeroBanner）整体构造成连续音频队列，支持切歌惰性解析直链
 class DslAudioQueueBuilder {
   DslAudioQueueBuilder._();
+
+  static final RegExp _audioExtRe = RegExp(
+    r'\.(?:mp3|m4a|m4b|flac|aac|wav|ogg|oga|opus|wma|ape|amr)(?:$|[?#&\s】\]\)])',
+    caseSensitive: false,
+  );
+
+  static bool _isAudioUrlOrName(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return false;
+    if (HikerActionParser.parseNavigation(s).kind == HikerNavKind.audio) return true;
+    if (_audioExtRe.hasMatch(s)) return true;
+    if (!s.contains('://') && s.length >= 24 && RegExp(r'^[A-Za-z0-9+/_-]+={0,2}$').hasMatch(s)) {
+      try {
+        final decoded = jsonDecode(utf8.decode(base64Decode(base64.normalize(s.replaceAll('-', '+').replaceAll('_', '/')))));
+        if (decoded is Map) {
+          final name = '${decoded['name'] ?? decoded['fileName'] ?? ''}'.trim();
+          if (_audioExtRe.hasMatch(name)) return true;
+          final play = decoded['playToken'] is String ? jsonDecode(decoded['playToken'] as String) : decoded['playToken'];
+          if (play is Map && _audioExtRe.hasMatch('${play['fileName'] ?? play['name'] ?? ''}')) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// 综合动作声明、媒体直链扩展名及网盘令牌内文件名判断是否为音频/音乐播放
+  static bool isAudioPlayback({
+    required Map<String, dynamic> act,
+    required Map<String, dynamic> scope,
+    required String streamUrl,
+    required List<dynamic> candidateUrls,
+  }) {
+    final mediaType = _str(act['mediaType']).toLowerCase();
+    if (const {'audio', 'music', 'audiobook'}.contains(mediaType)) return true;
+    if (_isAudioUrlOrName(streamUrl)) return true;
+    for (final c in candidateUrls) {
+      final raw = c is Map ? _str(c['url']) : _str(c);
+      if (_isAudioUrlOrName(raw)) return true;
+    }
+    final item = scope['item'] is Map ? scope['item'] as Map : const {};
+    return _audioExtRe.hasMatch(_str(item['fileName'] ?? item['name'] ?? act['episodeTitle']));
+  }
 
   static String _str(dynamic v) => v == null ? '' : v.toString().trim();
 

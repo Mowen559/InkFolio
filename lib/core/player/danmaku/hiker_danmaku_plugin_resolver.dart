@@ -395,10 +395,18 @@ class HikerDanmakuPluginResolver {
         candidates.add(dmShare);
       }
     }
+    Future<List<RuleItem>> readDmShareSafe() async {
+      try {
+        return await runner.executeCode(
+          'js:(typeof getVar === "function" && getVar("dm_share", "")) ? [getVar("dm_share", "")] : []',
+        );
+      } catch (_) {
+        return const <RuleItem>[];
+      }
+    }
+
     if (candidates.isEmpty) {
-      final shareItems = await runner.executeCode(
-        'js:(typeof getVar === "function" && getVar("dm_share", "")) ? [getVar("dm_share", "")] : []',
-      );
+      final shareItems = await readDmShareSafe();
       for (final it in shareItems) {
         final u = (it.url ?? '').trim();
         if (u.isNotEmpty) candidates.add(u);
@@ -415,9 +423,7 @@ class HikerDanmakuPluginResolver {
       }
     }
     // 兜底检查一次 dm_share，防止 Windows 文件名非法字符导致 downloadRoute 重命名失败后只靠 dmRoute 产物
-    final shareFallback = await runner.executeCode(
-      'js:(typeof getVar === "function" && getVar("dm_share", "")) ? [getVar("dm_share", "")] : []',
-    );
+    final shareFallback = await readDmShareSafe();
     for (final it in shareFallback) {
       final p = (it.url ?? '').trim();
       if (p.isEmpty || candidates.contains(p)) continue;

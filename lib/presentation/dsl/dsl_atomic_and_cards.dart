@@ -268,6 +268,7 @@ class DslAtomicAndCards {
     required String variant,
     bool fullBleedHero = false,
     bool loading = true,
+    bool boundedViewport = false,
     FocusNode? stageFocusNode,
     VoidCallback? onJumpLeftSidebar,
     VoidCallback? onQuickPlayFirst,
@@ -340,23 +341,12 @@ class DslAtomicAndCards {
         );
 
       case 'Column':
-        final gap = double.tryParse('${props['gap'] ?? 0}') ?? 0;
-        final builtCols = [
-          for (final c in node.children) buildChild(c, item: item, index: index),
-        ].where((w) => w is! SizedBox || w.child != null || (w.width ?? 0) > 0 || (w.height ?? 0) > 0).toList();
-        Widget col = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < builtCols.length; i++) ...[
-              if (i > 0 && gap > 0) SizedBox(height: gap),
-              builtCols[i],
-            ],
-          ],
+        return DslV3StyleTokens.buildColumn(
+          children: node.children,
+          props: props,
+          boundedViewport: boundedViewport,
+          renderChild: (c) => buildChild(c, item: item, index: index),
         );
-        final maxW = double.tryParse('${props['maxWidth'] ?? ''}');
-        if (maxW != null) col = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW), child: col);
-        return props['centered'] == true ? Center(child: col) : col;
 
       case 'Stack':
         final ratio = parseAspectRatio(props['ratio']?.toString());

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
+import 'player_stall_watchdog.dart';
 export 'player_quality_memory.dart';
 export 'player_track_quality_enricher.dart';
 
@@ -104,8 +105,11 @@ class M3u8QualityService {
         ];
       }
 
-      final tracks = parseMasterPlaylist(content, cleanUrl);
+      final tracks = parseMasterPlaylist(content, cleanUrl, headers: extracted.headers);
       if (tracks.isEmpty) {
+        if (!content.contains('#EXT-X-STREAM-INF') && !content.contains('#EXT-X-ENDLIST')) {
+          PlayerStallWatchdog.markConfirmedLiveUrl(cleanUrl);
+        }
         // 单一切片流：先依据 URL/标签推断，缺失时通过首片 HEAD 估算物理码率映射 4K/1080P/720P/360P
         var estimatedBw = 0;
         if (inferQualityFromHint(url: cleanUrl) == null) {
@@ -150,6 +154,7 @@ class M3u8QualityService {
     if (firstSegPath == null || segSeconds == null || segSeconds <= 0.2) return 0;
     try {
       final segUrl = _resolveUrl(playlistUrl, firstSegPath);
+      if (segUrl == null) return 0;
       final resp = await AppHttpClient.instance.directDio.head<void>(
         segUrl,
         options: Options(
@@ -257,11 +262,16 @@ class M3u8QualityService {
   }
 
   /// 解析 Master M3U8 文本，提取所有画质与带宽
-  List<M3u8Track> parseMasterPlaylist(String content, String baseUrl) {
+  List<M3u8Track> parseMasterPlaylist(
+    String content,
+    String baseUrl, {
+    Map<String, String> headers = const {},
+  }) {
     final lines = content.split('\n');
     final tracks = <M3u8Track>[];
 
-    final bandwidthReg = RegExp(r'BANDWIDTH=(\d+)', caseSensitive: false);
+    final bandwidthReg = RegExp(r'(?:^|[:,\s])BANDWIDTH=(\d+)', caseSensitive: false);
+    final avgBandwidthReg = RegExp(r'AVERAGE-BANDWIDTH=(\d+)', caseSensitive: false);
     final resolutionReg = RegExp(r'RESOLUTION=(\d+x\d+)', caseSensitive: false);
 
     int? currentBandwidth;
@@ -272,35 +282,32 @@ class M3u8QualityService {
       if (line.isEmpty) continue;
 
       if (line.startsWith('#EXT-X-STREAM-INF:')) {
-        final bwMatch = bandwidthReg.firstMatch(line);
-        if (bwMatch != null) {
-          currentBandwidth = int.tryParse(bwMatch.group(1) ?? '0');
-        }
-
+        final bwMatch = bandwidthReg.firstMatch(line) ?? avgBandwidthReg.firstMatch(line);
+        currentBandwidth = bwMatch != null ? int.tryParse(bwMatch.group(1) ?? '0') : 0;
         final resMatch = resolutionReg.firstMatch(line);
-        if (resMatch != null) {
-          currentResolution = resMatch.group(1);
-        }
+        currentResolution = resMatch?.group(1);
       } else if (!line.startsWith('#') && currentBandwidth != null) {
         // 发现实际子切片 URL
         final resolvedUrl = _resolveUrl(baseUrl, line);
         final bw = currentBandwidth;
+        currentBandwidth = null;
+        final resHint = currentResolution;
+        currentResolution = null;
+        if (resolvedUrl == null) continue;
         final label = inferQualityFromHint(
               url: resolvedUrl,
               bandwidth: bw,
-              resolution: currentResolution,
+              resolution: resHint,
             ) ??
             '360P';
 
         tracks.add(M3u8Track(
           label: label,
           url: resolvedUrl,
-          bandwidth: currentBandwidth,
-          resolution: currentResolution,
+          bandwidth: bw,
+          resolution: resHint,
+          headers: headers,
         ));
-
-        currentBandwidth = null;
-        currentResolution = null;
       }
     }
 
@@ -319,20 +326,27 @@ class M3u8QualityService {
         bandwidth: t.bandwidth,
         resolution: t.resolution,
         isDefault: i == 0,
+        headers: t.headers,
       ));
     }
 
     return result;
   }
 
-  String _resolveUrl(String base, String path) {
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return path;
+  String? _resolveUrl(String base, String path) {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      final u = Uri.tryParse(trimmed);
+      return (u != null && u.hasScheme && u.host.isNotEmpty) ? trimmed : null;
     }
     final uri = Uri.tryParse(base);
     if (uri != null) {
-      return uri.resolve(path).toString();
+      try {
+        final resolved = uri.resolve(trimmed);
+        return resolved.host.isNotEmpty ? resolved.toString() : null;
+      } catch (_) {}
     }
-    return path;
+    return null;
   }
 }

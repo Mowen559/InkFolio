@@ -20,6 +20,7 @@ class DanmakuMatchSheet {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      enableDrag: false,
       builder: (ctx) => _DanmakuMatchSheetBody(
         seriesTitle: seriesTitle,
         episodeTitle: episodeTitle,
@@ -107,58 +108,74 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
         seriesTitle: widget.seriesTitle,
         episodeTitle: widget.episodeTitle,
         videoUrl: widget.videoUrl,
+        includeFallbackOnEmpty: _selectedProviderId == 'all',
       );
       if (!mounted) return;
       setState(() {
         _showCandidates = results;
-        _searching = false;
         _statusText = results.isEmpty
-            ? (_plugins.isEmpty ? '当前未安装可检索的弹幕小程序，可尝试「自动识别」或「导入XML」' : '未在已注入插件中搜到匹配剧集，可尝试精简关键词')
+            ? '未搜到匹配剧集弹幕，可尝试精简关键词或「导入XML」'
             : null;
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _searching = false;
-        _statusText = '插件检索失败，可尝试「自动识别」或导入本地 XML 弹幕';
-      });
+      if (mounted) {
+        setState(() => _statusText = '插件检索失败，可尝试「自动识别」或导入本地 XML 弹幕');
+      }
+    } finally {
+      if (mounted) setState(() => _searching = false);
     }
   }
 
   Future<void> _onTapCandidate(DanmakuPluginSearchCandidate candidate) async {
+    if (_searching || _applying) return;
     if (candidate.expandable) {
       setState(() {
         _searching = true;
-        _statusText = null;
+        _statusText = '正在展开「${candidate.title}」分集列表...';
       });
-      final episodes = await DanmakuPluginProvider.instance.expandPluginCandidate(candidate);
-      if (!mounted) return;
-      setState(() {
-        _searching = false;
-        if (episodes.isNotEmpty) {
-          _expandedParent = candidate;
-          _episodeCandidates = episodes;
-        } else {
-          _statusText = '未能展开该条目的分集列表';
-        }
-      });
+      try {
+        final episodes = await DanmakuPluginProvider.instance.expandPluginCandidate(candidate);
+        if (!mounted) return;
+        setState(() {
+          if (episodes.isNotEmpty) {
+            _expandedParent = candidate;
+            _episodeCandidates = episodes;
+            _statusText = null;
+          } else {
+            _statusText = '未能展开该条目的分集列表，可尝试其他源';
+          }
+        });
+      } catch (_) {
+        if (mounted) setState(() => _statusText = '展开分集超时或失败，请尝试其他源');
+      } finally {
+        if (mounted) setState(() => _searching = false);
+      }
       return;
     }
 
-    setState(() => _applying = true);
-    final res = await DanmakuPluginProvider.instance.loadPluginCandidate(
-      candidate: candidate,
-      seriesTitle: widget.seriesTitle,
-      episodeTitle: candidate.episodeTitle.isNotEmpty ? candidate.episodeTitle : widget.episodeTitle,
-      videoUrl: widget.videoUrl,
-    );
-    if (!mounted) return;
-    setState(() => _applying = false);
-    if (res != null && res.items.isNotEmpty) {
-      widget.onDanmakuLoaded(res);
-      Navigator.pop(context);
-    } else {
-      setState(() => _statusText = '该分集暂无有效弹幕，请尝试其他源或分集');
+    debugPrint('[DanmakuMatchSheet] 开始装载分集弹幕: ${candidate.sourceLabel} / ${candidate.episodeTitle}');
+    setState(() {
+      _applying = true;
+      _statusText = '正在从「${candidate.sourceLabel}」装载弹幕...';
+    });
+    try {
+      final res = await DanmakuPluginProvider.instance.loadPluginCandidate(
+        candidate: candidate,
+        seriesTitle: widget.seriesTitle,
+        episodeTitle: candidate.episodeTitle.isNotEmpty ? candidate.episodeTitle : widget.episodeTitle,
+        videoUrl: widget.videoUrl,
+      );
+      if (!mounted) return;
+      if (res != null && res.items.isNotEmpty) {
+        widget.onDanmakuLoaded(res);
+        Navigator.pop(context);
+      } else {
+        setState(() => _statusText = '该分集暂无有效弹幕，请尝试其他源或分集');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _statusText = '装载弹幕超时或失败，请尝试其他源');
+    } finally {
+      if (mounted) setState(() => _applying = false);
     }
   }
 
@@ -183,49 +200,62 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
       _applying = true;
       _statusText = '正在调度弹幕插件执行自动识别...';
     });
-    final res = await DanmakuPluginProvider.instance.loadDanmaku(
-      videoUrl: widget.videoUrl,
-      seriesTitle: widget.seriesTitle,
-      episodeTitle: widget.episodeTitle,
-      bypassLocalCache: true,
-    );
-    if (!mounted) return;
-    setState(() => _applying = false);
-    if (res != null && res.items.isNotEmpty) {
-      widget.onDanmakuLoaded(res);
-      Navigator.pop(context);
-    } else {
-      setState(() => _statusText = '自动识别暂未命中，请在插件中手动搜索或导入本地 XML');
+    try {
+      final res = await DanmakuPluginProvider.instance.loadDanmaku(
+        videoUrl: widget.videoUrl,
+        seriesTitle: widget.seriesTitle,
+        episodeTitle: widget.episodeTitle,
+        bypassLocalCache: true,
+      );
+      if (!mounted) return;
+      if (res != null && res.items.isNotEmpty) {
+        widget.onDanmakuLoaded(res);
+        Navigator.pop(context);
+      } else {
+        setState(() => _statusText = '自动识别暂未命中，请在插件中手动搜索或导入本地 XML');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _statusText = '自动识别超时或失败，请尝试手动搜索');
+    } finally {
+      if (mounted) setState(() => _applying = false);
     }
   }
 
   Future<void> _importLocalXml() async {
-    final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['xml', 'json'],
-    );
-    final path = picked?.files.single.path;
-    if (path == null || path.isEmpty || !mounted) return;
-    setState(() => _applying = true);
-    final res = await DanmakuPluginProvider.instance.loadFromLocalFilePath(path);
-    if (!mounted) return;
-    setState(() => _applying = false);
-    if (res != null && res.items.isNotEmpty) {
-      widget.onDanmakuLoaded(res);
-      Navigator.pop(context);
-    } else {
-      setState(() => _statusText = '所选文件未解析出有效弹幕');
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['xml', 'json'],
+      );
+      final path = picked?.files.single.path;
+      if (path == null || path.isEmpty || !mounted) return;
+      setState(() => _applying = true);
+      final res = await DanmakuPluginProvider.instance.loadFromLocalFilePath(path);
+      if (!mounted) return;
+      if (res != null && res.items.isNotEmpty) {
+        widget.onDanmakuLoaded(res);
+        Navigator.pop(context);
+      } else {
+        setState(() => _statusText = '所选文件未解析出有效弹幕');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _statusText = '导入弹幕文件失败');
+    } finally {
+      if (mounted) setState(() => _applying = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final maxH = (MediaQuery.sizeOf(context).height * 0.78).clamp(320.0, 620.0);
+    final size = MediaQuery.sizeOf(context);
+    final insetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final availH = (size.height - insetsBottom).clamp(180.0, size.height);
+    final maxH = (availH * 0.85).clamp(180.0, 620.0);
     final activeList = _expandedParent != null ? _episodeCandidates : _showCandidates;
 
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: insetsBottom),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
         child: Container(
@@ -236,88 +266,104 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
           child: SafeArea(
             top: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.withOpacity(0.35),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Row(
+            child: LayoutBuilder(
+              builder: (_, box) {
+                final isTightLandscape = box.maxHeight < 250;
+                final header = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('弹幕插件与选源匹配', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    const Spacer(),
-                    Text(
-                      widget.currentCount > 0
-                          ? '${widget.currentSourceLabel ?? '已装载'} · ${widget.currentCount}条'
-                          : '未装载弹幕',
-                      style: TextStyle(fontSize: 11.5, color: theme.colorScheme.primary),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _keywordCtrl,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _runSearch(),
-                        decoration: InputDecoration(
-                          hintText: '输入剧名检索已注入弹幕插件...',
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: (_searching || _applying) ? null : _runSearch,
-                      child: const Text('搜索'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DanmakuPluginFilterBar(
-                  plugins: _plugins,
-                  selectedProviderId: _selectedProviderId,
-                  applying: _applying || _searching,
-                  onSelectProvider: (id) => setState(() => _selectedProviderId = id),
-                  onSetPreferred: _setPreferredPlugin,
-                  onToggleEnabled: _togglePluginEnabled,
-                  onAutoRematch: _autoRematch,
-                  onImportXml: _importLocalXml,
-                ),
-                if (_statusText != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(_statusText!, style: TextStyle(fontSize: 12, color: theme.hintColor)),
-                  ),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: (_searching || _applying)
-                      ? const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
-                      : DanmakuCandidateList(
-                          candidates: activeList,
-                          expandedParent: _expandedParent,
-                          hasPlugins: _plugins.isNotEmpty,
-                          onBackFromExpanded: () => setState(() {
-                            _expandedParent = null;
-                            _episodeCandidates = [];
-                          }),
-                          onTapCandidate: _onTapCandidate,
+                    Row(
+                      children: [
+                        const Text('弹幕插件与选源匹配', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        Text(
+                          widget.currentCount > 0
+                              ? '${widget.currentSourceLabel ?? '已装载'} · ${widget.currentCount}条'
+                              : '未装载弹幕',
+                          style: TextStyle(fontSize: 11.5, color: theme.colorScheme.primary),
                         ),
-                ),
-              ],
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _keywordCtrl,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => _runSearch(),
+                            decoration: InputDecoration(
+                              hintText: '输入剧名搜索弹幕源或默认弹幕库...',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: (_searching || _applying) ? null : _runSearch,
+                          child: const Text('搜索'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    DanmakuPluginFilterBar(
+                      plugins: _plugins,
+                      selectedProviderId: _selectedProviderId,
+                      applying: _applying || _searching,
+                      onSelectProvider: (id) => setState(() => _selectedProviderId = id),
+                      onSetPreferred: _setPreferredPlugin,
+                      onToggleEnabled: _togglePluginEnabled,
+                      onAutoRematch: _autoRematch,
+                      onImportXml: _importLocalXml,
+                    ),
+                    if (_statusText != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(_statusText!, style: TextStyle(fontSize: 12, color: theme.hintColor)),
+                      ),
+                  ],
+                );
+                final listArea = (_searching || _applying)
+                    ? const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+                    : DanmakuCandidateList(
+                        candidates: activeList,
+                        expandedParent: _expandedParent,
+                        hasPlugins: _plugins.isNotEmpty,
+                        onBackFromExpanded: () => setState(() {
+                          _expandedParent = null;
+                          _episodeCandidates = [];
+                        }),
+                        onTapCandidate: _onTapCandidate,
+                      );
+                if (isTightLandscape) {
+                  return SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [header, const SizedBox(height: 8), listArea],
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [header, const SizedBox(height: 8), Flexible(child: listArea)],
+                );
+              },
             ),
           ),
         ),

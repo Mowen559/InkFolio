@@ -188,6 +188,20 @@ class PlayerSettingsSheets {
                             onOpenDownload();
                           },
                         ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.manage_search_rounded),
+                          title: const Text('弹幕搜索与偏好设置',
+                              style: TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.bold)),
+                          subtitle: const Text('搜索弹幕源、切换插件、字号透明度与导入 XML',
+                              style: TextStyle(fontSize: 11)),
+                          trailing: const Icon(Icons.chevron_right, size: 20),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            onOpenDanmakuSettings();
+                          },
+                        ),
                         if (onOpenAvTracks != null)
                           ListTile(
                             contentPadding: EdgeInsets.zero,
@@ -360,47 +374,24 @@ class PlayerSettingsSheets {
                         const SizedBox(height: 14),
 
                         // 3. 画面比例
-                        const Text('画面比例',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w600)),
+                        const Text('画面比例', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            Expanded(
+                            for (final item in const [(BoxFit.contain, '默认比例'), (BoxFit.cover, '铺满裁剪'), (BoxFit.fill, '强制拉伸')]) ...[
+                              if (item.$1 != BoxFit.contain) const SizedBox(width: 8),
+                              Expanded(
                                 child: ChoiceChip(
-                                    label: const Center(
-                                        child: Text('默认比例',
-                                            style: TextStyle(fontSize: 12))),
-                                    selected: curFit == BoxFit.contain,
-                                    onSelected: (_) {
-                                      curFit = BoxFit.contain;
-                                      onSelectFitMode(BoxFit.contain);
-                                      setSheetState(() {});
-                                    })),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: ChoiceChip(
-                                    label: const Center(
-                                        child: Text('铺满裁剪',
-                                            style: TextStyle(fontSize: 12))),
-                                    selected: curFit == BoxFit.cover,
-                                    onSelected: (_) {
-                                      curFit = BoxFit.cover;
-                                      onSelectFitMode(BoxFit.cover);
-                                      setSheetState(() {});
-                                    })),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: ChoiceChip(
-                                    label: const Center(
-                                        child: Text('强制拉伸',
-                                            style: TextStyle(fontSize: 12))),
-                                    selected: curFit == BoxFit.fill,
-                                    onSelected: (_) {
-                                      curFit = BoxFit.fill;
-                                      onSelectFitMode(BoxFit.fill);
-                                      setSheetState(() {});
-                                    })),
+                                  label: Center(child: Text(item.$2, style: const TextStyle(fontSize: 12))),
+                                  selected: curFit == item.$1,
+                                  onSelected: (_) {
+                                    curFit = item.$1;
+                                    onSelectFitMode(item.$1);
+                                    setSheetState(() {});
+                                  },
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 14), const Divider(height: 1),

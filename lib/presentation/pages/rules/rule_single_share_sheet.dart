@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'rule_repo_share_dialog.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/export/hiker_single_rule_exporter.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
@@ -24,6 +25,7 @@ class RuleSingleShareSheet {
     required HikerRule rule,
     required VoidCallback onCopyCloudShortCommand,
   }) {
+    final isTv = DeviceProfile.isTv(context);
     return showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -65,7 +67,7 @@ class RuleSingleShareSheet {
                     );
                   },
                 ),
-                if (!rule.isDeepApp)
+                if (!isTv && !rule.isDeepApp)
                   ListTile(
                     leading: const Icon(Icons.cloud_upload_outlined, color: Colors.lightBlue),
                     title: const Text('复制云剪贴板短口令'),
@@ -75,33 +77,35 @@ class RuleSingleShareSheet {
                       onCopyCloudShortCommand();
                     },
                   ),
-                ListTile(
-                  leading: const Icon(Icons.code_rounded, color: Colors.deepPurple),
-                  title: const Text('复制离线完整口令'),
-                  subtitle: const Text('Base64 完整口令，离线永久有效'),
-                  onTap: () async {
-                    Navigator.of(ctx).pop();
-                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
-                    final cmd = RuleShareService.instance.buildStandardRuleCommand(full);
-                    RuleClipboardDetector.instance.markAsExported(cmd);
-                    await Clipboard.setData(ClipboardData(text: cmd));
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已复制离线完整口令: ${full.title}')),
-                      );
-                    }
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.folder_zip_rounded, color: Colors.teal),
-                  title: const Text('导出 .hkzip 压缩包'),
-                  subtitle: const Text('打包规则与本地 rules/data/libs 依赖'),
-                  onTap: () async {
-                    Navigator.of(ctx).pop();
-                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
-                    if (context.mounted) await _exportSingleHkZip(context, full);
-                  },
-                ),
+                if (!isTv)
+                  ListTile(
+                    leading: const Icon(Icons.code_rounded, color: Colors.deepPurple),
+                    title: const Text('复制离线完整口令'),
+                    subtitle: const Text('Base64 完整口令，离线永久有效'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                      final cmd = RuleShareService.instance.buildStandardRuleCommand(full);
+                      RuleClipboardDetector.instance.markAsExported(cmd);
+                      await Clipboard.setData(ClipboardData(text: cmd));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已复制离线完整口令: ${full.title}')),
+                        );
+                      }
+                    },
+                  ),
+                if (!isTv)
+                  ListTile(
+                    leading: const Icon(Icons.folder_zip_rounded, color: Colors.teal),
+                    title: const Text('导出 .hkzip 压缩包'),
+                    subtitle: const Text('打包规则与本地 rules/data/libs 依赖'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                      if (context.mounted) await _exportSingleHkZip(context, full);
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.publish_rounded, color: Colors.orange),
                   title: const Text('提交到规则仓库'),

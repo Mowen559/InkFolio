@@ -118,6 +118,7 @@ class PlayerStateViews {
     required bool hasNextEpisode,
     required VoidCallback onBack,
     bool compact = false,
+    bool isLiveStream = false,
   }) {
     final btnStyle = OutlinedButton.styleFrom(
       foregroundColor: Colors.white,
@@ -173,17 +174,17 @@ class PlayerStateViews {
                     onPressed: onSwitchTrack,
                     child: const Text('换线路', style: TextStyle(fontSize: 12.5)),
                   )
-                else if (hasNextEpisode)
+                else if (hasNextEpisode && !isLiveStream)
                   OutlinedButton(
                     style: btnStyle,
                     onPressed: onNextEpisode,
                     child: const Text('下一集', style: TextStyle(fontSize: 12.5)),
                   ),
-                if (!compact && !hasAlternativeTracks && !hasNextEpisode && hasEpisodes)
+                if (!compact && !hasAlternativeTracks && (!hasNextEpisode || isLiveStream) && hasEpisodes)
                   OutlinedButton(
                     style: btnStyle,
                     onPressed: onOpenEpisodeDrawer,
-                    child: const Text('选集', style: TextStyle(fontSize: 12.5)),
+                    child: Text(isLiveStream ? '换台' : '选集', style: const TextStyle(fontSize: 12.5)),
                   ),
               ],
             ),
@@ -201,6 +202,7 @@ class PlayerStateViews {
   }) {
     return Center(
       child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         decoration: BoxDecoration(
           color: Colors.black.withOpacity(0.85),
@@ -214,12 +216,16 @@ class PlayerStateViews {
               Icon(icon, color: Colors.white, size: 26),
               const SizedBox(width: 10),
             ],
-            Text(
-              text,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: isTv ? 22 : 16,
-                fontWeight: FontWeight.bold,
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: isTv ? 22 : 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],

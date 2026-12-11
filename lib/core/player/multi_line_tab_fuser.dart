@@ -1,5 +1,6 @@
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
+import 'episode_token_index.dart';
 import 'line_aggregator_helpers.dart';
 import 'multi_line_aggregator.dart';
 import 'multi_line_tab_extractor.dart';
@@ -61,7 +62,20 @@ class MultiLineTabFuser {
     final lazySuffix = hasSampleLazy ? '@lazyRule=${sampleUrl.split('@lazyRule=').skip(1).join('@lazyRule=').trim()}' : '';
 
     String buildUrl(String rawUrl) {
-      if (lazySuffix.isEmpty || rawUrl.contains('@lazyRule=') || rawUrl.contains('.m3u8') || rawUrl.contains('.mp4')) {
+      final lower = rawUrl.toLowerCase();
+      if (lazySuffix.isEmpty ||
+          lower.contains('@lazyrule=') ||
+          lower.contains('lazyrule=') ||
+          lower.contains('weblazyrule=') ||
+          lower.startsWith('x5rule://') ||
+          lower.startsWith('video://') ||
+          lower.startsWith('hiker://') ||
+          lower.startsWith('js:') ||
+          lower.startsWith('.js:') ||
+          lower.contains('.m3u8') ||
+          lower.contains('.mp4') ||
+          lower.contains('.flv') ||
+          lower.contains('.mkv')) {
         return rawUrl;
       }
       final adapted = (sampleBaseUrl.isNotEmpty && sampleBaseUrl != 'hiker://empty')
@@ -153,51 +167,40 @@ class MultiLineTabFuser {
     if (items.isEmpty) {
       return (displayItems: items, fusedEpisodes: const [], maxLineCount: 1, potentialLines: 1);
     }
-    final tabDetection = MultiLineTabExtractor.detectTabLineControls(items);
-    final rawPotential = LineAggregatorHelpers.countPotentialLines(
-      items,
-      isPlayableEpisode: MultiLineAggregator.isPlayableEpisode,
-      isUniversalLineHeader: MultiLineAggregator.isUniversalLineHeader,
-      extractEpisodeKey: (it, idx) => MultiLineAggregator.extractUniversalEpisodeKey(it.title, idx).key,
-    );
-    final tabPotential = multiLineData?.lineCount ?? tabDetection.tabButtons.length;
-    final potentialLines = [rawPotential, tabPotential, 1].reduce((a, b) => a > b ? a : b);
+    final tokenIndex = EpisodeTokenIndex.build(items, multiLineData: multiLineData);
+    final potentialLines = tokenIndex.potentialLines;
 
     final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(
       items,
       enabled: enabled,
       multiLineData: multiLineData,
+      tokenIndex: tokenIndex,
     );
     final maxLines = fused.fold<int>(1, (m, f) => f.lineCount > m ? f.lineCount : m);
     if (!enabled || fused.isEmpty || (maxLines <= 1 && (multiLineData == null || !multiLineData.isValid))) {
       return (displayItems: items, fusedEpisodes: fused, maxLineCount: maxLines, potentialLines: potentialLines);
     }
 
-    final excluded = <RuleItem>{...tabDetection.tabButtons};
-    if (tabDetection.headerIndex >= 0) excluded.add(items[tabDetection.headerIndex]);
+    final excluded = <RuleItem>{...tokenIndex.tabButtonSet, ...tokenIndex.excludedPrefixTabs};
+    if (tokenIndex.tabHeaderIndex >= 0) excluded.add(items[tokenIndex.tabHeaderIndex]);
     for (final ep in fused) {
       excluded.add(ep.primaryItem);
       excluded.addAll(ep.backupSources);
       excluded.addAll(ep.sources.map((s) => s.rawItem));
     }
 
-    final knownTabNames = <String>{
-      ...tabDetection.tabButtons.map(LineAggregatorHelpers.stripDecorationsSafe),
-      if (multiLineData != null) ...multiLineData.lineNames.map(LineAggregatorHelpers.stripDecorationsSafe),
-    }..removeWhere((s) => s.isEmpty);
-
     int insertAt = -1;
     final cleanPrefixAndRest = <RuleItem>[];
-    for (int i = 0; i < items.length; i++) {
-      final it = items[i];
-      final isTabNamedPill = !LineAggregatorHelpers.isExplicitEpisodeTitle(it.title) &&
-          knownTabNames.contains(LineAggregatorHelpers.stripDecorations(it.title));
+    for (int i = 0; i < tokenIndex.entries.length; i++) {
+      final tok = tokenIndex.entries[i];
+      final it = tok.item;
+      final isTabNamedPill = !tok.isExplicitEp && tokenIndex.knownTabNames.contains(tok.strippedTitle);
       final isRemoved = excluded.contains(it) ||
           isTabNamedPill ||
+          tok.isPlayable ||
+          tok.isCompositeControl ||
           MultiLineAggregator.isUniversalLineHeader(it, i, items) ||
-          MultiLineTabExtractor.isTabLineSectionHeader(it, i, items) ||
-          MultiLineAggregator.isPlayableEpisode(it) ||
-          LineAggregatorHelpers.isCompositeControlBar(it.title);
+          MultiLineTabExtractor.isTabLineSectionHeader(it, i, items);
       if (isRemoved) {
         if (insertAt < 0) insertAt = cleanPrefixAndRest.length;
         continue;

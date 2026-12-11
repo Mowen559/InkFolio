@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import '../router/parser/hiker_action_models.dart';
 import '../toolkits/netdisk_account_store.dart';
+import 'm3u8_cleaner_service.dart';
+import 'player_stall_watchdog.dart';
 
 /// 本地流媒体代理上游重定向随行头守卫与背压转发助手
 ///
@@ -39,7 +43,7 @@ class LocalMediaProxyRedirectHelper {
     required Map<String, String> requestHeaders,
     String? rangeHeader,
     int maxHops = 6,
-    Duration requestTimeout = const Duration(seconds: 25),
+    Duration requestTimeout = const Duration(seconds: 12),
   }) async {
     var currentUri = initialUri;
     final visited = <Uri>[currentUri];
@@ -119,12 +123,16 @@ class LocalMediaProxyRedirectHelper {
     }
 
     var flushing = false;
+    var unflushedBytes = 0;
+    const int flushWatermarkBytes = 512 * 1024;
     sub = remoteRes.listen(
       (chunk) {
         if (aborted) return;
         res.add(chunk);
-        if (!flushing && chunk.length >= 32768) {
+        unflushedBytes += chunk.length;
+        if (!flushing && unflushedBytes >= flushWatermarkBytes) {
           flushing = true;
+          unflushedBytes = 0;
           sub.pause();
           res.flush().then((_) {
             flushing = false;
@@ -143,5 +151,140 @@ class LocalMediaProxyRedirectHelper {
     try {
       await res.close();
     } catch (_) {}
+  }
+
+  /// 有界内存流读取：一旦字节数超出 [maxBytes] 或超过 [timeout] 立即取消上游订阅，严防伪装大流导致 OOM
+  static Future<Uint8List> readBoundedStream(
+    Stream<List<int>> stream, {
+    required int maxBytes,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    final done = Completer<Uint8List>();
+    late final StreamSubscription<List<int>> sub;
+    sub = stream.listen(
+      (chunk) {
+        if (done.isCompleted) return;
+        if (builder.length + chunk.length > maxBytes) {
+          unawaited(sub.cancel().catchError((_) {}));
+          done.completeError(StateError('Stream exceeded max limit: $maxBytes bytes'));
+          return;
+        }
+        builder.add(chunk);
+      },
+      onError: (Object e, StackTrace st) {
+        if (!done.isCompleted) done.completeError(e, st);
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete(builder.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    try {
+      return await done.future.timeout(timeout);
+    } on TimeoutException {
+      unawaited(sub.cancel().catchError((_) {}));
+      rethrow;
+    }
+  }
+
+  /// 动态重写 M3U8 并直接写入本地代理 HTTP 响应
+  static Future<void> writeRewrittenM3u8Response({
+    required HttpRequest request,
+    required String rawBody,
+    required String baseUrl,
+    required int fallbackPort,
+    String? rawHeaders,
+  }) async {
+    final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
+    final rewritten = rewriteM3u8(
+      m3u8Content: rawBody,
+      baseUrl: baseUrl,
+      proxyHost: request.headers.host ?? '127.0.0.1:$fallbackPort',
+      fallbackPort: fallbackPort,
+      headersJson: rawHeaders,
+      cleanAds: cleanAds,
+    );
+    final rewrittenBytes = utf8.encode(rewritten);
+    request.response.statusCode = HttpStatus.ok;
+    request.response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl; charset=utf-8');
+    request.response.headers.set(HttpHeaders.contentLengthHeader, rewrittenBytes.length.toString());
+    request.response.headers.set(HttpHeaders.acceptRangesHeader, 'none');
+    request.response.headers.set('Access-Control-Allow-Origin', '*');
+    request.response.headers.set('Access-Control-Allow-Headers', '*');
+    request.response.add(rewrittenBytes);
+    await request.response.close();
+  }
+
+  /// 动态重写 M3U8 内容中的所有分片与密钥 URI（默认执行中插广告清洗与断层修复）
+  static String rewriteM3u8({
+    required String m3u8Content,
+    required String baseUrl,
+    required String proxyHost,
+    required int fallbackPort,
+    String? headersJson,
+    bool cleanAds = true,
+  }) {
+    final isLivePlaylist = m3u8Content.contains('#EXTM3U') &&
+        !m3u8Content.contains('#EXT-X-STREAM-INF') &&
+        !m3u8Content.contains('#EXT-X-ENDLIST');
+    if (isLivePlaylist) PlayerStallWatchdog.markConfirmedLiveUrl(baseUrl);
+    final skipLiveCleaning = isLivePlaylist && m3u8Content.contains('#EXT-X-MEDIA-SEQUENCE');
+    final cleanedContent = (cleanAds && !skipLiveCleaning && m3u8Content.contains('#EXTM3U') && !m3u8Content.contains('#EXT-X-STREAM-INF'))
+        ? M3u8CleanerService.instance.fixM3u8(baseUrl, m3u8Content)
+        : m3u8Content;
+    final baseUri = Uri.tryParse(baseUrl);
+    final lines = cleanedContent.split('\n');
+    final sb = StringBuffer();
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.isEmpty) {
+        sb.write('\n');
+        continue;
+      }
+      if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
+        final uriMatch = RegExp(r'URI="([^"]+)"').firstMatch(line);
+        if (uriMatch != null) {
+          final rawKeyUri = uriMatch.group(1)!;
+          try {
+            final resolvedKeyUri = (baseUri != null ? baseUri.resolve(rawKeyUri) : Uri.parse(rawKeyUri)).toString();
+            final proxyKeyUri = buildSegmentProxyUrl(proxyHost, fallbackPort, resolvedKeyUri, headersJson);
+            line = line.replaceFirst('URI="$rawKeyUri"', 'URI="$proxyKeyUri"');
+          } catch (_) {}
+        }
+        sb.writeln(line);
+      } else if (!line.startsWith('#')) {
+        try {
+          final resolvedTsUri = (baseUri != null ? baseUri.resolve(line) : Uri.parse(line)).toString();
+          sb.writeln(buildSegmentProxyUrl(proxyHost, fallbackPort, resolvedTsUri, headersJson));
+        } catch (_) {
+          // 单行畸形 URI 跳过，避免整份 M3U8 重写崩溃
+        }
+      } else {
+        sb.writeln(line);
+      }
+    }
+    return sb.toString();
+  }
+
+  /// 构建分片本地代理 URL
+  static String buildSegmentProxyUrl(
+    String proxyHost,
+    int fallbackPort,
+    String segmentUrl,
+    String? headersJson,
+  ) {
+    final params = <String, String>{'url': segmentUrl};
+    if (headersJson != null && headersJson.isNotEmpty) {
+      params['headers'] = headersJson;
+    }
+    return Uri(
+      scheme: 'http',
+      host: proxyHost.contains(':') ? proxyHost.split(':')[0] : proxyHost,
+      port: proxyHost.contains(':') ? int.tryParse(proxyHost.split(':')[1]) ?? fallbackPort : fallbackPort,
+      path: '/proxy',
+      queryParameters: params,
+    ).toString();
   }
 }

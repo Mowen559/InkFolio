@@ -17,6 +17,7 @@ import 'runtime_env_detector_service.dart';
 import 'runtime_env_installer_service.dart';
 import 'series_tracker_service.dart';
 import 'toolkit_models.dart';
+import 'tvbox_parse_resolver.dart';
 
 /// 扩展能力工具包路由器（CatVod 猫源 / 追更服务 / 画面均衡 / 运行环境探测）
 class DslExtendedToolkitRouter {
@@ -267,12 +268,17 @@ class DslExtendedToolkitRouter {
     CancelToken? cancelToken,
   }) async {
     final pkg = await DslAppRepository.resolveAppById('toolkit-catvod-host');
+    final effStep = {
+      ...step,
+      if ('${step['workerBaseUrl'] ?? ''}'.trim().isEmpty)
+        'workerBaseUrl': CatVodNodeHostClient.instance.workerBaseUrl(entry.baseUrl) ?? '',
+    };
     if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
       final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
       final out = (await exec.execute(
         pkg,
         'resolveCatalogStage',
-        {'params': {'entry': entry.toJson(), 'stage': stage, 'step': step}, 'state': const {}, 'route': const {}},
+        {'params': {'entry': entry.toJson(), 'stage': stage, 'step': effStep}, 'state': const {}, 'route': const {}},
         cancelToken: cancelToken,
         bypassCache: true,
       )).data;
@@ -285,6 +291,7 @@ class DslExtendedToolkitRouter {
     final title = '${step['title'] ?? ''}'.trim();
     final cover = '${step['cover'] ?? ''}'.trim();
     final flag = '${step['flag'] ?? ''}'.trim();
+    final filters = step['filters'] is Map ? Map<String, dynamic>.from(step['filters'] as Map) : const <String, dynamic>{};
 
     final raw = await CatVodNodeHostClient.instance.callStage(
       entry.id,
@@ -295,15 +302,22 @@ class DslExtendedToolkitRouter {
       page: page,
       id: stage == 'play' ? '${step['id'] ?? step['url'] ?? itemId}'.trim() : itemId,
       flag: flag,
+      filters: filters,
       dio: dio,
       cancelToken: cancelToken,
     );
 
     if (stage == 'categories') {
       final cls = (raw is Map && raw['class'] is List) ? raw['class'] as List : const [];
+      final filterMap = (raw is Map && raw['filters'] is Map) ? Map<String, dynamic>.from(raw['filters'] as Map) : const <String, dynamic>{};
       return [
         const {'label': '推荐首页', 'value': ''},
-        for (final c in cls.whereType<Map>()) {'label': '${c['type_name'] ?? ''}', 'value': '${c['type_id'] ?? ''}'},
+        for (final c in cls.whereType<Map>())
+          {
+            'label': '${c['type_name'] ?? ''}',
+            'value': '${c['type_id'] ?? ''}',
+            if (filterMap['${c['type_id'] ?? ''}'] != null) 'filters': filterMap['${c['type_id'] ?? ''}'],
+          },
       ];
     }
     if (stage == 'list' || stage == 'search') {
@@ -330,8 +344,10 @@ class DslExtendedToolkitRouter {
     }
     if (stage == 'play') {
       final map = raw is Map ? raw : const {};
-      final url = '${map['url'] ?? step['url'] ?? itemId}'.trim();
-      return {'url': url, 'parse': map['parse'] ?? 0, if (map['header'] != null) 'header': map['header']};
+      final workerBase = CatVodNodeHostClient.instance.workerBaseUrl(entry.baseUrl);
+      final url = CatVodNodeHostClient.normalizePlayUrl('${map['url'] ?? step['url'] ?? itemId}', workerBaseUrl: workerBase);
+      final out = {'url': url, 'parse': map['parse'] ?? 0, if (map['header'] != null) 'header': map['header']};
+      return TvBoxParseResolver.finalizePlayOutput(out, entry: entry, dio: dio, cancelToken: cancelToken, flag: flag);
     }
     return const [];
   }

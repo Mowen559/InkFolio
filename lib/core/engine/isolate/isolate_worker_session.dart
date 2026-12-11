@@ -6,7 +6,9 @@ import 'package:path/path.dart' as path;
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../browser/hiker_browser_service.dart';
+import '../../database/app_database.dart';
 import '../../market/rule_key_vault_service.dart';
+import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/m3u8_cleaner_service.dart';
 import '../bridge/engine_filesystem_bridge.dart';
 import '../hiker_network_bridge.dart';
@@ -28,6 +30,8 @@ bool _isReplySessionClosed(String replyPath) =>
     File(path.join(replyPath, '__cancelled__')).existsSync();
 /// Worker Isolate 入口点：初始化 HikerJsEngine 并在独立 Isolate 中处理命令循环
 void runHikerWorkerSession(WorkerSpawnContext context) async {
+  AppDatabase.markWorkerIsolate();
+  HybridCookieBridge.enableWorkerIsolateMode();
   final (output, rule, assets, replyPath, vault, filesDirectory, syncRpcPort, nativeJavaEnhanced) = context;
   if (filesDirectory != null && filesDirectory.isNotEmpty) {
     EngineFileSystemBridge.setPersistentRootDirectory(filesDirectory);

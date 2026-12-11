@@ -71,27 +71,29 @@ function Configure-GradleProxyFromEnv {
 
 Set-Location $ClientDir
 Configure-GradleProxyFromEnv
+$ServerUrl = if (-not [string]::IsNullOrWhiteSpace($env:DEEPCLOUD_SERVER_URL)) { $env:DEEPCLOUD_SERVER_URL.Trim() } else { 'http://192.144.145.23:8080' }
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host " [墨海云笈] 开始 Android APK 打包: 模式 [$Mode]" -ForegroundColor Cyan
+Write-Host " -> 目标云端服务: $ServerUrl" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
 $global:LASTEXITCODE = 0
 switch ($Mode) {
     'arm64' {
         Write-Host "-> 构建高版本纯 64 位包 (arm64-v8a)..." -ForegroundColor Green
-        flutter build apk --release --target-platform android-arm64 --target=lib/main.dart
+        flutter build apk --release --target-platform android-arm64 --target=lib/main.dart "--dart-define=DEEPCLOUD_SERVER_URL=$ServerUrl"
     }
     'arm32' {
         Write-Host "-> 构建低版本纯 32 位包 (armeabi-v7a)..." -ForegroundColor Green
-        flutter build apk --release --target-platform android-arm --target=lib/main.dart
+        flutter build apk --release --target-platform android-arm --target=lib/main.dart "--dart-define=DEEPCLOUD_SERVER_URL=$ServerUrl"
     }
     'universal' {
         Write-Host "-> 构建双架构混合包 (arm64-v8a + armeabi-v7a)..." -ForegroundColor Green
-        flutter build apk --release --target=lib/main.dart
+        flutter build apk --release --target=lib/main.dart "--dart-define=DEEPCLOUD_SERVER_URL=$ServerUrl"
     }
     'split' {
         Write-Host "-> 一键按架构拆分构建 (split-per-abi)..." -ForegroundColor Green
-        flutter build apk --release --split-per-abi --target=lib/main.dart
+        flutter build apk --release --split-per-abi --target=lib/main.dart "--dart-define=DEEPCLOUD_SERVER_URL=$ServerUrl"
     }
 }
 

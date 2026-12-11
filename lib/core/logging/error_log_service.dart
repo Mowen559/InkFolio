@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +25,8 @@ class ErrorLogStats {
 /// 独立错误日志服务：仅将错误级别日志按天写入 `<AppSupport>/logs/error-YYYY-MM-DD.log`，并支持自动/手动清理。
 class ErrorLogService {
   ErrorLogService._();
+  @visibleForTesting
+  ErrorLogService.forTesting({String? logDir}) : _logDir = logDir;
   static final ErrorLogService instance = ErrorLogService._();
 
   static final RegExp _dailyNamePattern = RegExp(r'^error-\d{4}-\d{2}-\d{2}\.log$');
@@ -36,6 +39,7 @@ class ErrorLogService {
   int _retentionDays = 7;
   bool _debugPrintHooked = false;
   DebugPrintCallback? _origDebugPrint;
+  Future<void> _writeQueue = Future<void>.value();
 
   String? get logDir => _logDir;
 
@@ -79,6 +83,9 @@ class ErrorLogService {
     return p.join(_logDir!, 'error-${formatDateKey(now ?? DateTime.now())}.log');
   }
 
+  /// 等待所有在途异步错误日志落盘完成（测试或统计查询前调用）
+  Future<void> flush() => _writeQueue;
+
   void logError(String message, [Object? error, StackTrace? stack, DateTime? now]) {
     final filePath = getDailyLogFilePath(now);
     if (filePath == null) return;
@@ -87,9 +94,12 @@ class ErrorLogService {
     if (error != null) buf.write('\n  error: $error');
     if (stack != null) buf.write('\n  stack: $stack');
     buf.writeln();
-    try {
-      File(filePath).writeAsStringSync(buf.toString(), mode: FileMode.append, flush: true);
-    } catch (_) {}
+    final entry = buf.toString();
+    _writeQueue = _writeQueue.then((_) async {
+      try {
+        await File(filePath).writeAsString(entry, mode: FileMode.append, flush: false);
+      } catch (_) {}
+    });
   }
 
   Future<int> purgeExpiredLogs([DateTime? now]) async {
@@ -114,6 +124,7 @@ class ErrorLogService {
   }
 
   Future<ErrorLogStats> getStats() async {
+    await flush();
     final dirPath = _logDir ?? '';
     if (dirPath.isEmpty) {
       return const ErrorLogStats(logDir: '', fileCount: 0, totalBytes: 0);
@@ -136,6 +147,7 @@ class ErrorLogService {
   }
 
   Future<({int count, int freedBytes})> clearLogs() async {
+    await flush();
     if (_logDir == null) return (count: 0, freedBytes: 0);
     final dir = Directory(_logDir!);
     if (!dir.existsSync()) return (count: 0, freedBytes: 0);

@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/engine/catvod/catvod_node_host_client.dart';
 import '../../core/engine/python/hiker_python_runner.dart';
+import '../../core/toolkits/dsl_resource_pack_store.dart';
+import '../../core/toolkits/dsl_resource_pack_sync_service.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
 import '../../core/toolkits/dsl_toolkit_host_actions.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import 'dsl_resource_edit_dialog.dart';
+import 'dsl_resource_manage_sheet.dart';
+import 'dsl_resource_pack_edit_sheet.dart';
 
 /// 自由壳资源列表变更作用域：用于卡片菜单编辑/删除后即时刷新页面源列表与片单
 class DslSourceMutationScope extends InheritedWidget {
@@ -56,7 +60,27 @@ class DslSourceCardActions {
     }
 
     final tkEntry = id.isNotEmpty ? await DslResourceSourceStore.findById(id) : null;
+    final badge = '${record['badge'] ?? ''}'.trim();
+    final recGroup = '${record['group'] ?? ''}'.trim();
+    final looksLikePackCard = badge == 'TVBOX 订阅' ||
+        recGroup == 'TVBox 订阅' ||
+        (tkEntry != null && (tkEntry.packId.isNotEmpty || tkEntry.kind == 'tvbox_cat'));
+    DslResourcePack? pack;
+    if (tkEntry != null && looksLikePackCard) {
+      pack = await DslResourcePackSyncService.ensurePackForLegacyEntry(
+        tkEntry,
+        groupTitle: title,
+        fallbackUrl: '${record['url'] ?? ''}'.trim(),
+      );
+    }
+    final isPackCard = pack != null;
     if (!context.mounted) return;
+
+    final subtitleText = isPackCard
+        ? (pack.subscriptionUrl.isNotEmpty
+            ? pack.subscriptionUrl
+            : '${pack.badgeLabel} · ${record['statusText'] ?? ''}')
+        : '${record['url'] ?? ''}'.trim();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -72,15 +96,15 @@ class DslSourceCardActions {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                title,
+                isPackCard ? pack!.title : title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
-              if ('${record['url'] ?? ''}'.trim().isNotEmpty) ...[
+              if (subtitleText.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  '${record['url']}'.trim(),
+                  subtitleText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: Theme.of(sheetCtx).hintColor),
@@ -100,45 +124,91 @@ class DslSourceCardActions {
                   },
                 ),
               if (tkEntry != null) ...[
-                ListTile(
-                  leading: const Icon(Icons.edit_outlined),
-                  title: const Text('编辑资源配置'),
-                  onTap: () async {
-                    Navigator.of(sheetCtx).pop();
-                    final res = await DslResourceEditDialog.show(context, tkEntry);
-                    if (res != null) {
-                      if (context.mounted) _toast(context, '已保存「${res.title}」');
+                if (isPackCard) ...[
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: const Text('编辑资源包（主/备订阅链接与更新）'),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final changed = await DslResourcePackEditSheet.show(context, pack!);
+                      if (changed) refresh?.call();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.view_list_outlined),
+                    title: const Text('管理包内站点'),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final changed = await DslResourceManageSheet.show(
+                        context,
+                        initialPackId: pack!.id,
+                        titleOverride: '${pack.title} · 包内站点',
+                      );
+                      if (changed) refresh?.call();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.speed_rounded),
+                    title: const Text('连接测速与探测'),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final msg = await _probeEntry(tkEntry);
+                      if (context.mounted) _toast(context, '${pack!.title}: $msg');
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(Icons.delete_sweep_outlined, color: Colors.red.shade600),
+                    title: Text('删除整个资源包', style: TextStyle(color: Colors.red.shade600)),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final confirmed = await _confirmDelete(context, '${pack!.title}（整个资源包）');
+                      if (!confirmed) return;
+                      final count = await DslResourcePackSyncService.deletePack(pack.id);
+                      if (context.mounted) _toast(context, '已整包删除「${pack.title}」（共 $count 条）');
                       refresh?.call();
-                    }
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.speed_rounded),
-                  title: const Text('连接测速与探测'),
-                  onTap: () async {
-                    Navigator.of(sheetCtx).pop();
-                    final msg = await _probeEntry(tkEntry);
-                    if (context.mounted) _toast(context, '${tkEntry.title}: $msg');
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.delete_outline_rounded, color: Colors.red.shade600),
-                  title: Text('删除此资源', style: TextStyle(color: Colors.red.shade600)),
-                  onTap: () async {
-                    Navigator.of(sheetCtx).pop();
-                    final confirmed = await _confirmDelete(context, tkEntry.title);
-                    if (!confirmed) return;
-                    await DslResourceSourceStore.remove(tkEntry.id);
-                    if (appId.isNotEmpty) {
-                      final prefs = await DslHostBridge.loadAppPrefs(appId);
-                      if ('${prefs['activeSourceId'] ?? ''}' == tkEntry.id) {
-                        await DslHostBridge.saveAppPref(appId, 'activeSourceId', '');
+                    },
+                  ),
+                ] else ...[
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: const Text('编辑资源配置'),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final res = await DslResourceEditDialog.show(context, tkEntry);
+                      if (res != null) {
+                        if (context.mounted) _toast(context, '已保存「${res.title}」');
+                        refresh?.call();
                       }
-                    }
-                    if (context.mounted) _toast(context, '已删除「${tkEntry.title}」');
-                    refresh?.call();
-                  },
-                ),
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.speed_rounded),
+                    title: const Text('连接测速与探测'),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final msg = await _probeEntry(tkEntry);
+                      if (context.mounted) _toast(context, '${tkEntry.title}: $msg');
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(Icons.delete_outline_rounded, color: Colors.red.shade600),
+                    title: Text('删除此资源', style: TextStyle(color: Colors.red.shade600)),
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      final confirmed = await _confirmDelete(context, tkEntry.title);
+                      if (!confirmed) return;
+                      await DslResourceSourceStore.remove(tkEntry.id);
+                      if (appId.isNotEmpty) {
+                        final prefs = await DslHostBridge.loadAppPrefs(appId);
+                        if ('${prefs['activeSourceId'] ?? ''}' == tkEntry.id) {
+                          await DslHostBridge.saveAppPref(appId, 'activeSourceId', '');
+                        }
+                      }
+                      if (context.mounted) _toast(context, '已删除「${tkEntry.title}」');
+                      refresh?.call();
+                    },
+                  ),
+                ],
               ] else ...[
                 ListTile(
                   leading: const Icon(Icons.tune_rounded),

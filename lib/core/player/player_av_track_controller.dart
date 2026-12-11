@@ -33,7 +33,7 @@ class PlayerAvTrackController {
   List<SubtitleTrack> get subtitleTracks {
     final merged = <SubtitleTrack>[..._subtitleTracks];
     for (final ext in _externalSubtitleTracks) {
-      final exists = merged.any((t) => t.id == ext.id || (t.title != null && t.title == ext.title && ext.uri));
+      final exists = merged.any((t) => t.id == ext.id || (t.uri && t.title != null && t.title == ext.title));
       if (!exists) merged.add(ext);
     }
     return merged;
@@ -146,8 +146,10 @@ class PlayerAvTrackController {
     }
     if (firstMounted != null) {
       _subtitlesEnabled = true;
-      await player.setSubtitleTrack(firstMounted);
-      _onChanged?.call();
+      try {
+        await player.setSubtitleTrack(firstMounted);
+      } catch (_) {}
+      if (identical(player, _player)) _onChanged?.call();
     }
   }
 
@@ -184,18 +186,24 @@ class PlayerAvTrackController {
   Future<void> selectAudioTrack(AudioTrack track) async {
     final player = _player;
     if (player == null) return;
-    await player.setAudioTrack(track);
-    _activeAudioTrack = track;
-    _onChanged?.call();
+    try {
+      await player.setAudioTrack(track);
+      if (!identical(player, _player)) return;
+      _activeAudioTrack = track;
+      _onChanged?.call();
+    } catch (_) {}
   }
 
   Future<void> selectSubtitleTrack(SubtitleTrack track) async {
     final player = _player;
     if (player == null) return;
-    await player.setSubtitleTrack(track);
-    _subtitlesEnabled = track.id != 'no';
-    _activeSubtitleTrack = track;
-    _onChanged?.call();
+    try {
+      await player.setSubtitleTrack(track);
+      if (!identical(player, _player)) return;
+      _subtitlesEnabled = track.id != 'no';
+      _activeSubtitleTrack = track;
+      _onChanged?.call();
+    } catch (_) {}
   }
 
   Future<void> disableSubtitles() async {
@@ -246,5 +254,7 @@ class PlayerAvTrackController {
       s.cancel();
     }
     _subs.clear();
+    _player = null;
+    _onChanged = null;
   }
 }

@@ -22,18 +22,22 @@ class LocalMediaProxyRouter {
 
   final Duration directHeadStart;
   final Duration routeCacheTtl;
+  final Duration proxyRefreshTtl;
 
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
 
   String? _capturedProxyDirective;
   String? _lastProxyFingerprint;
   bool _capturedFromEnv = false;
+  DateTime? _lastProxyRefreshAt;
+  Future<void>? _inFlightProxyRefresh;
   final Map<String, _CachedRoute> _hostRouteCache = {};
   final Map<String, Future<bool>> _inFlightProbes = {};
 
   LocalMediaProxyRouter({
     this.directHeadStart = const Duration(milliseconds: 250),
     this.routeCacheTtl = const Duration(minutes: 10),
+    this.proxyRefreshTtl = const Duration(seconds: 5),
   });
 
   void _applyCapturedDirective(String? directive, {required bool fromEnv}) {
@@ -67,31 +71,55 @@ class LocalMediaProxyRouter {
     }
   }
 
-  /// 动态刷新系统代理（Android 读取原生 ProxyInfo / 属性，Windows 复查注册表），若代理指纹变化则自动清空旧缓存
+  /// 动态刷新系统代理（Android 读取原生 ProxyInfo / 属性，Windows 异步读取注册表并带 5s TTL + 单飞合并），若代理指纹变化则自动清空旧缓存
   Future<void> refreshSystemProxy({
+    bool force = false,
     @visibleForTesting Future<String?> Function()? androidProbeOverride,
   }) async {
     if (androidProbeOverride != null) {
       try {
         final raw = await androidProbeOverride().timeout(const Duration(milliseconds: 300));
         _applyCapturedDirective(_normalizeProxyDirective(raw), fromEnv: false);
+        _lastProxyRefreshAt = DateTime.now();
       } catch (e) {
         debugPrint('[LocalMediaProxyRouter] androidProbeOverride failed: $e');
       }
       return;
     }
     if (_capturedFromEnv) return;
-    if (!kIsWeb && Platform.isWindows) {
-      _applyCapturedDirective(_readWindowsRegistryProxy(), fromEnv: false);
+    final lastAt = _lastProxyRefreshAt;
+    if (!force && lastAt != null && DateTime.now().difference(lastAt) < proxyRefreshTtl) {
       return;
     }
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        final raw = await _windowChannel
-            .invokeMethod<String>('getSystemProxy')
-            .timeout(const Duration(milliseconds: 300));
-        _applyCapturedDirective(_normalizeProxyDirective(raw), fromEnv: false);
-      } catch (_) {}
+    final inFlight = _inFlightProxyRefresh;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+    final refreshFuture = () async {
+      if (!kIsWeb && Platform.isWindows) {
+        final directive = await _readWindowsRegistryProxyAsync();
+        _applyCapturedDirective(directive, fromEnv: false);
+        _lastProxyRefreshAt = DateTime.now();
+        return;
+      }
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          final raw = await _windowChannel
+              .invokeMethod<String>('getSystemProxy')
+              .timeout(const Duration(milliseconds: 300));
+          _applyCapturedDirective(_normalizeProxyDirective(raw), fromEnv: false);
+          _lastProxyRefreshAt = DateTime.now();
+        } catch (_) {}
+      }
+    }();
+    _inFlightProxyRefresh = refreshFuture;
+    try {
+      await refreshFuture;
+    } finally {
+      if (identical(_inFlightProxyRefresh, refreshFuture)) {
+        _inFlightProxyRefresh = null;
+      }
     }
   }
 
@@ -233,6 +261,11 @@ class LocalMediaProxyRouter {
       }
     }
 
+    // 纯公网 IP 字面量（常见于 IPTV / 边缘 CDN 节点）优先直连且不与系统代理竞速，仅直连失败或拦截时回退代理
+    if (SmartProxyPolicy.isIpLiteralHost(host)) {
+      return _openIpLiteralDirectFirst(host: host, open: open, statusCodeOf: statusCodeOf, discardResponse: discardResponse, now: now);
+    }
+
     // 同域并发探测合并（Single-flight）：避免多个并发请求重复触发双路竞速
     final inFlight = _inFlightProbes[host];
     if (inFlight != null) {
@@ -264,6 +297,37 @@ class LocalMediaProxyRouter {
       if (identical(_inFlightProbes[host], probeCompleter.future)) {
         _inFlightProbes.remove(host);
       }
+    }
+  }
+
+  Future<({T response, bool usedProxy})> _openIpLiteralDirectFirst<T>({
+    required String host,
+    required Future<T> Function({required bool direct}) open,
+    required int Function(T response) statusCodeOf,
+    required void Function(T response) discardResponse,
+    DateTime? now,
+  }) async {
+    try {
+      final directRes = await _openDirectWithRetry(open);
+      final code = statusCodeOf(directRes);
+      if (!SmartProxyPolicy.isBlockedStatusOrHtml(code)) {
+        rememberHostRoute(host, useProxy: false, now: now);
+        return (response: directRes, usedProxy: false);
+      }
+      final proxyRes = await open(direct: false);
+      if (statusCodeOf(proxyRes) >= 200 && statusCodeOf(proxyRes) < 400) {
+        discardResponse(directRes);
+        rememberHostRoute(host, useProxy: true, now: now);
+        return (response: proxyRes, usedProxy: true);
+      }
+      discardResponse(proxyRes);
+      return (response: directRes, usedProxy: false);
+    } catch (_) {
+      final proxyRes = await open(direct: false);
+      if (statusCodeOf(proxyRes) >= 200 && statusCodeOf(proxyRes) < 400) {
+        rememberHostRoute(host, useProxy: true, now: now);
+      }
+      return (response: proxyRes, usedProxy: true);
     }
   }
 
@@ -393,20 +457,36 @@ class LocalMediaProxyRouter {
     return 'PROXY ${uri.host}:${uri.port}';
   }
 
+  static String? _parseWindowsRegistryOutput(String stdout) {
+    final enableMatch = RegExp(r'ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)', caseSensitive: false).firstMatch(stdout);
+    if (enableMatch == null || int.tryParse(enableMatch.group(1)!, radix: 16) != 1) {
+      return null;
+    }
+    final m = RegExp(r'ProxyServer\s+REG_SZ\s+([^\r\n]+)', caseSensitive: false).firstMatch(stdout);
+    return _normalizeProxyDirective(m?.group(1));
+  }
+
+  static Future<String?> _readWindowsRegistryProxyAsync() async {
+    try {
+      final res = await Process.run(
+        'reg',
+        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings'],
+      ).timeout(const Duration(milliseconds: 500));
+      if (res.exitCode != 0) return null;
+      return _parseWindowsRegistryOutput(res.stdout.toString());
+    } catch (_) {
+      return null;
+    }
+  }
+
   static String? _readWindowsRegistryProxy() {
     try {
-      final enableRes = Process.runSync(
+      final res = Process.runSync(
         'reg',
-        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings', '/v', 'ProxyEnable'],
+        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings'],
       );
-      if (enableRes.exitCode != 0 || !enableRes.stdout.toString().contains('0x1')) return null;
-      final serverRes = Process.runSync(
-        'reg',
-        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings', '/v', 'ProxyServer'],
-      );
-      if (serverRes.exitCode != 0) return null;
-      final m = RegExp(r'ProxyServer\s+REG_SZ\s+([^\r\n]+)', caseSensitive: false).firstMatch(serverRes.stdout.toString());
-      return _normalizeProxyDirective(m?.group(1));
+      if (res.exitCode != 0) return null;
+      return _parseWindowsRegistryOutput(res.stdout.toString());
     } catch (_) {
       return null;
     }

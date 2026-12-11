@@ -2,14 +2,18 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_executor.dart';
+import '../../core/dsl/dsl_capability_policy.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
+import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../core/toolkits/builtin_toolkit_registry.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
+import 'dsl_capability_dialog.dart';
+import 'dsl_portal_status_helper.dart';
 import 'dsl_shell_widgets.dart';
 
 export 'dsl_sandbox_preview_page.dart' show DslSandboxPreviewPage;
@@ -20,6 +24,7 @@ class DslEmbeddedPortalView extends StatefulWidget {
   final ScrollController? scrollController;
   final bool immersiveTopBleed;
   final VoidCallback? onOpenRuleDrawer;
+  final DslIsolateExecutor? customExecutor;
 
   const DslEmbeddedPortalView({
     super.key,
@@ -27,6 +32,7 @@ class DslEmbeddedPortalView extends StatefulWidget {
     this.scrollController,
     this.immersiveTopBleed = false,
     this.onOpenRuleDrawer,
+    this.customExecutor,
   });
 
   @override
@@ -37,6 +43,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   late DeepAppPackage _pkg;
   late final DslIsolateExecutor _pipelineExecutor;
   late final DslActionExecutor _actionExecutor;
+  final DslWebEmbedRegistry _webRegistry = DslWebEmbedRegistry();
   late final ValueNotifier<Map<String, dynamic>> _appStateNotifier;
   late String _pageKey;
   Map<String, dynamic> _state = {};
@@ -54,8 +61,15 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   @override
   void initState() {
     super.initState();
-    _pipelineExecutor = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
-    _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    _pipelineExecutor = widget.customExecutor ??
+        DslIsolateExecutor(
+          appResolver: DslAppRepository.resolveAppById,
+          capabilityPolicy: DslCapabilityPolicy(
+            prompt: (app, capability, resource) =>
+                showDslCapabilityDialog(context, app, capability, resource),
+          ),
+        );
+    _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor, webRegistry: _webRegistry);
     _appStateNotifier = ValueNotifier<Map<String, dynamic>>({});
     _appStateNotifier.addListener(_onAppStateChanged);
     _loadPackage();
@@ -108,6 +122,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     _hasMore = true;
     _loadingMore = false;
     _loadError = null;
+    _pipelineExecutor.clearDiagnostic();
     _activeFeed = DslV2ActionHelper.resolvePagePagination(_pkg, pageDef, _state);
 
     if (pageDef.onLoad.isNotEmpty) {
@@ -373,6 +388,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       autoInfiniteScroll: canAutoInfinite,
       immersiveTopBleed: widget.immersiveTopBleed && !_pkg.isAppShell,
       scrollController: widget.scrollController,
+      webRegistry: _webRegistry,
       onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
       onReachBottom: canAutoInfinite ? _handleLoadMore : null,
       onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
@@ -397,6 +413,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
           _loading = true;
           _loadingMore = false;
           _loadError = null;
+          _pipelineExecutor.clearDiagnostic();
         });
         _actionExecutor
             .executeActions(
@@ -431,11 +448,20 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       },
     );
 
-    final isToolkit = _pkg.id.startsWith('toolkit-');
-    final hasAnyLoadedList = _state.values.any((v) => v is List && v.isNotEmpty);
-    final emptyAfterLoad =
-        !isToolkit && !_loading && pageDef.onLoad.isNotEmpty && !hasAnyLoadedList;
-    final showStatusPill = _loadError != null || emptyAfterLoad;
+    final hasData = DslPortalStatusHelper.hasLoadedListContent(_state, _appStateNotifier.value);
+    final silentDiag = (!hasData && !DslPortalStatusHelper.actionsHandleErrorsSelf(pageDef.onLoad))
+        ? _pipelineExecutor.lastFailureDiagnostic
+        : null;
+    final effectiveError = _loadError ?? silentDiag;
+    final emptyAfterLoad = DslPortalStatusHelper.shouldShowEmptyPortalPill(
+      pkg: _pkg,
+      pageDef: pageDef,
+      state: _state,
+      appState: _appStateNotifier.value,
+      loading: _loading,
+      effectiveError: effectiveError,
+    );
+    final showStatusPill = effectiveError != null || emptyAfterLoad;
 
     return DslSourceMutationScope(
       appId: _pkg.id,
@@ -444,48 +470,12 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         fit: StackFit.expand,
         children: [
           renderer,
-        if (_pkg.isAppShell) DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
-        if (showStatusPill)
-          Positioned(
-            right: 20,
-            bottom: 58,
-            child: Material(
-              color: Colors.transparent,
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 420),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardColor.withOpacity(0.94),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Theme.of(context).dividerColor),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.info_outline_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        _loadError != null
-                            ? (_loadError!.contains('未找到数据管道')
-                                ? '规则包缺少数据管道，请重新导入完整规则包（$_loadError）'
-                                : '加载异常: $_loadError')
-                            : '未获取到列表数据，请检查网络或重新导入规则包',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    TextButton(
-                      onPressed: () => _bootInitial(bypassCache: true),
-                      child: const Text('重试'),
-                    ),
-                  ],
-                ),
-              ),
+          if (_pkg.isAppShell) DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
+          if (showStatusPill)
+            DslPortalStatusPill(
+              effectiveError: effectiveError,
+              onRetry: () => _bootInitial(bypassCache: true),
             ),
-          ),
         ],
       ),
     );

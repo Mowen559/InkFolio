@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
+import '../sync/lan_sync_service.dart';
 
 /// 纯中立跨设备局域网 RPC 协同原语（`target: "lanRpc"`）
 /// 仅负责按 Token 鉴权透传/执行已安装的 DSL 管线或沙箱调用，零内置业务协议。
@@ -47,12 +48,36 @@ class NeutralLanRpcBridge {
     final action = '${step['action'] ?? 'invoke'}'.trim();
     if (action == 'status') {
       final cfg = await loadConfig();
+      final peers = LanSyncService.instance.peers;
+      final readyPeers = peers.where((p) => p.hasLanRpc).length;
       return {
         'running': isServerRunning,
         'port': serverPort,
         'endpoint': cfg.endpoint,
+        'endpointLabel': cfg.endpoint.isNotEmpty
+            ? cfg.endpoint
+            : (readyPeers > 0 ? '未配对（已发现 $readyPeers 台协同设备）' : '未配置（可扫描局域网设备）'),
+        'peerCount': readyPeers,
         'hasToken': cfg.token.isNotEmpty,
       };
+    }
+    if (action == 'discoverPeers') {
+      List<LanPeerDevice> peers = LanSyncService.instance.peers;
+      try {
+        peers = await LanSyncService.instance.discoverPeers(wait: const Duration(milliseconds: 700));
+      } catch (_) {}
+      return peers
+          .map((p) => {
+                'id': p.deviceId,
+                'title': '${p.deviceName} (${p.platform})',
+                'subtitle': p.lanRpcEndpoint ?? '${p.ip}:${p.port}',
+                'badge': p.hasLanRpc ? 'Android/TV 可协同' : '未开协同',
+                'trailing': p.hasLanRpc ? '一键配对' : '需开节点',
+                'endpoint': p.lanRpcEndpoint ?? '',
+                'platform': p.platform,
+                'hasLanRpc': p.hasLanRpc,
+              })
+          .toList();
     }
     if (action == 'startServer') {
       final port = int.tryParse('${step['port'] ?? defaultRpcPort}') ?? defaultRpcPort;

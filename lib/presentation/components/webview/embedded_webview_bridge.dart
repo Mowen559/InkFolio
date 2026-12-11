@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../core/auth/oidc_webview_bridge.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/hiker_network_bridge.dart';
@@ -38,6 +40,7 @@ class EmbeddedWebviewBridge {
     Future<void> Function(String targetUrl)? onRefreshWebView,
     Future<String> Function(String code)? onEvalPrivateJs,
   }) {
+    unawaited(OidcWebviewBridge.instance.syncSessionCookie(hasActiveWebView: true));
     _registerFileHandlers(controller);
     _registerVarHandlers(controller);
 

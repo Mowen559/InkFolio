@@ -5,22 +5,45 @@ import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/engine/catvod/catvod_node_host_client.dart';
 import '../../core/engine/python/hiker_python_runner.dart';
+import '../../core/toolkits/dsl_resource_pack_store.dart';
+import '../../core/toolkits/dsl_resource_pack_sync_service.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_resource_edit_dialog.dart';
+import 'dsl_resource_pack_widgets.dart';
 
 /// 影客 / 自由壳「资源批量管理」弹窗抽屉（支持遥控器 D-Pad 多选、批量改分组、批量测速与删除）
 class DslResourceManageSheet extends StatefulWidget {
   final Dio? dio;
+  final String? initialPackKind;
+  final String? initialPackId;
+  final String? titleOverride;
 
-  const DslResourceManageSheet({super.key, this.dio});
+  const DslResourceManageSheet({
+    super.key,
+    this.dio,
+    this.initialPackKind,
+    this.initialPackId,
+    this.titleOverride,
+  });
 
-  static Future<bool> show(BuildContext context, {Dio? dio}) async {
+  static Future<bool> show(
+    BuildContext context, {
+    Dio? dio,
+    String? initialPackKind,
+    String? initialPackId,
+    String? titleOverride,
+  }) async {
     final changed = await showDialog<bool>(
       context: context,
       barrierDismissible: true,
-      builder: (_) => DslResourceManageSheet(dio: dio),
+      builder: (_) => DslResourceManageSheet(
+        dio: dio,
+        initialPackKind: initialPackKind,
+        initialPackId: initialPackId,
+        titleOverride: titleOverride,
+      ),
     );
     return changed == true;
   }
@@ -31,6 +54,7 @@ class DslResourceManageSheet extends StatefulWidget {
 
 class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
   List<ToolkitResourceEntry> _entries = const [];
+  List<DslResourcePack> _packs = const [];
   final Set<String> _selectedIds = {};
   final Map<String, String> _probeNotes = {};
   String _activeGroup = '';
@@ -49,10 +73,25 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
   }
 
   Future<void> _reload() async {
-    final items = await DslResourceSourceStore.loadAll();
+    if (widget.initialPackKind == 'catvod') {
+      await DslResourcePackSyncService.adoptLegacyCatVodEntries();
+    }
+    final allItems = await DslResourceSourceStore.loadAll();
+    final allPacks = await DslResourcePackStore.loadAll();
+    final kindFilter = widget.initialPackKind?.trim() ?? '';
+    final packFilter = widget.initialPackId?.trim() ?? '';
+    final packs = kindFilter.isNotEmpty
+        ? allPacks.where((p) => p.kind == kindFilter).toList()
+        : (packFilter.isNotEmpty ? allPacks.where((p) => p.id == packFilter).toList() : allPacks);
+    final items = packFilter.isNotEmpty
+        ? allItems.where((e) => e.packId == packFilter).toList()
+        : (kindFilter == 'catvod'
+            ? allItems.where((e) => e.kind == 'tvbox_cat').toList()
+            : allItems);
     if (!mounted) return;
     setState(() {
       _entries = items;
+      _packs = packs;
       _selectedIds.removeWhere((id) => !items.any((e) => e.id == id));
       if (_activeGroup.isNotEmpty && !items.any((e) => (e.group.isEmpty ? '其他' : e.group) == _activeGroup)) {
         _activeGroup = '';
@@ -337,12 +376,12 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                   padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                   child: Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '批量管理资源',
+                          widget.titleOverride?.trim().isNotEmpty == true ? widget.titleOverride! : '批量管理资源',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                         ),
                       ),
                       IconButton(
@@ -358,7 +397,7 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      _ActionPill(
+                      DslManageActionPill(
                         label: '源策略',
                         icon: Icons.tune_rounded,
                         onTap: () async {
@@ -366,12 +405,12 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                           _mutated = _mutated || changed;
                         },
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: '环境检测',
                         icon: Icons.memory_rounded,
                         onTap: () => DslHostBridge.handleOpenHost(context, 'toolkitEnvDetector'),
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: '规则仓库',
                         icon: Icons.storefront_rounded,
                         onTap: () {
@@ -379,22 +418,22 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                           DslHostBridge.handleOpenHost(context, 'ruleManager');
                         },
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: allVisibleSelected ? '取消全选' : '全选',
                         icon: Icons.select_all_rounded,
                         onTap: visible.isEmpty ? null : _toggleSelectAll,
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: hasSel ? '改分组 (${_selectedIds.length})' : '改分组',
                         icon: Icons.folder_open_rounded,
                         onTap: hasSel ? _batchMoveGroup : null,
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: _probing ? '测速中...' : (hasSel ? '测速 (${_selectedIds.length})' : '全部测速'),
                         icon: Icons.speed_rounded,
                         onTap: (!_probing && _entries.isNotEmpty) ? _batchProbe : null,
                       ),
-                      _ActionPill(
+                      DslManageActionPill(
                         label: hasSel ? '删除 (${_selectedIds.length})' : '删除',
                         icon: Icons.delete_outline_rounded,
                         danger: true,
@@ -403,6 +442,15 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                     ],
                   ),
                 ),
+                if (!_loading && _packs.isNotEmpty)
+                  DslResourcePackStrip(
+                    packs: _packs,
+                    entries: _entries,
+                    onChanged: () async {
+                      _mutated = true;
+                      await _reload();
+                    },
+                  ),
                 if (!_loading && _entries.isNotEmpty) _buildGroupChips(theme),
                 const Divider(height: 1),
                 Expanded(
@@ -420,43 +468,6 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ActionPill extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool danger;
-  final VoidCallback? onTap;
-
-  const _ActionPill({required this.label, required this.icon, this.danger = false, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final enabled = onTap != null;
-    final fg = !enabled ? Colors.grey : (danger ? Colors.red.shade600 : theme.colorScheme.onSurface);
-    return TvFocusable(
-      scaleMultiplier: 1.02,
-      showFocusShadow: false,
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withOpacity(enabled ? 0.55 : 0.25),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: fg),
-            const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg)),
-          ],
         ),
       ),
     );

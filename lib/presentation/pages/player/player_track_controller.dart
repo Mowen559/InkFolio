@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import '../../../core/browser/hiker_browser_service.dart';
 import '../../../core/database/app_database.dart';
@@ -21,6 +22,7 @@ export '../../../core/player/player_stall_watchdog.dart' show PlayerStallWatchdo
 /// 专职负责 M3U8 清晰度切轨、主备线路平滑故障切换 (Failover) 与短效凭据自动重新求值自愈。
 class PlayerTrackController {
   PlayerTrackController._();
+  static final Expando<bool> _errorRecoveryInFlight = Expando<bool>('dc_error_recovery_inflight');
 
   /// 格式化原生底层播放报错为简洁提示语（统一输出「播放失败」，屏蔽底层冗杂堆栈）
   static String formatPlaybackError(String rawErr, String? playUrl) => '播放失败';
@@ -65,7 +67,7 @@ class PlayerTrackController {
       HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
       final resolved = isDsl
           ? (await DslEpisodePlayResolver.resolveSingleUrl(evalTarget, pageParams: effParams, cancelled: request.future, bypassCache: true))?.url
-          : await resolveHikerMediaAction(evalTarget, ruleTitle: ruleTitle, detailUrl: detailUrl, position: currentEpIndex, pageParams: pageParams, cancelled: request.future, bypassCache: true);
+          : await resolveHikerMediaAction(evalTarget, ruleTitle: ruleTitle, detailUrl: detailUrl, position: currentEpIndex, pageParams: effParams, cancelled: request.future, bypassCache: true);
       if (resolved != null && isCurrentEpisode(request)) {
         final currentPos = position > Duration.zero ? position : pendingResumePosition;
         await initPlayer(resolved, inheritPosition: currentPos);
@@ -118,15 +120,15 @@ class PlayerTrackController {
           return u.isNotEmpty && !failedTrackUrls.contains(u) && u != resolvedPlayUrl;
         }).toList();
 
-        if (currentBackupIndex < backups.length) {
-          final nextSource = backups[currentBackupIndex];
-          final nextUrl = nextSource['url']?.toString() ?? '';
+        if (backups.isNotEmpty) {
+          final nextSource = backups.first;
+          final nextUrl = nextSource['url']?.toString().trim() ?? '';
           if (nextUrl.isNotEmpty) {
             onBackupIndexChanged(currentBackupIndex + 1);
             await Future.delayed(const Duration(milliseconds: 350));
             if (!isCurrentEpisode(request)) return false;
             final currentPos = position > Duration.zero ? position : pendingResumePosition;
-            initPlayer(nextUrl, inheritPosition: currentPos);
+            await initPlayer(nextUrl, inheritPosition: currentPos);
             return true;
           }
         }
@@ -170,24 +172,26 @@ class PlayerTrackController {
       if (!winnerCompleter.isCompleted) winnerCompleter.complete(res);
     }
 
-    unawaited(request.future.whenComplete(() => settle(null)));
+    unawaited(request.future.whenComplete(() => settle(null)).catchError((_) {}));
     if (overallTimeout > Duration.zero) overallTimer = Timer(overallTimeout, () => settle(null));
 
     Future<void> runWorker() async {
       while (!workersCancelled.isCompleted && nextIndex < candidates.length) {
         final rawTrack = candidates[nextIndex++];
-        final resolved = resolveTrackWithCancel != null
-            ? await resolveTrackWithCancel(rawTrack, request, workersCancelled.future)
-            : await resolveTrack(rawTrack, request);
-        if (!isCurrentEpisode(request) || workersCancelled.isCompleted) {
-          if (!isCurrentEpisode(request)) settle(null);
-          return;
-        }
-        if (resolved.isNotEmpty) {
-          final idx = updated.indexOf(rawTrack);
-          if (idx >= 0) updated.replaceRange(idx, idx + 1, resolved);
-          return settle((chosen: resolved.first, tracks: updated));
-        }
+        try {
+          final resolved = resolveTrackWithCancel != null
+              ? await resolveTrackWithCancel(rawTrack, request, workersCancelled.future)
+              : await resolveTrack(rawTrack, request);
+          if (!isCurrentEpisode(request) || workersCancelled.isCompleted) {
+            if (!isCurrentEpisode(request)) settle(null);
+            return;
+          }
+          if (resolved.isNotEmpty) {
+            final idx = updated.indexOf(rawTrack);
+            if (idx >= 0) updated.replaceRange(idx, idx + 1, resolved);
+            return settle((chosen: resolved.first, tracks: updated));
+          }
+        } catch (_) {}
         failedTrackUrls.add(rawTrack.url);
         if (--remaining == 0) return settle(null);
       }
@@ -292,7 +296,7 @@ class PlayerTrackController {
     if (!openTarget.startsWith('file://')) return openTarget;
     try {
       final uri = Uri.parse(openTarget);
-      if (uri.scheme == 'file' && uri.authority.isEmpty) return uri.toFilePath(windows: false);
+      if (uri.scheme == 'file' && uri.authority.isEmpty) return uri.toFilePath(windows: Platform.isWindows);
     } catch (_) {}
     return openTarget.replaceFirst(RegExp(r'^file://+'), '');
   }
@@ -404,7 +408,7 @@ class PlayerTrackController {
             final u = b['url']?.toString().trim() ?? '';
             return u.isNotEmpty && !failedTrackUrls.contains(u) && u != resolvedPlayUrl;
           }).length;
-          return currentBackupIndex < valid;
+          return valid > 0;
         } catch (_) {}
       }
     }
@@ -413,17 +417,10 @@ class PlayerTrackController {
 
   /// 分级播放异常自愈调度：软解兜底 -> 本地代理兜底 -> 备用轨道/数据源 -> 短效 lazyRule 重求值
   static Future<bool> handlePlaybackError({
-    required String errorText,
-    required Completer<void> request,
-    required EpisodeRecoveryTracker tracker,
-    required String? resolvedPlayUrl,
-    required M3u8Track? currentTrack,
-    required List<M3u8Track> m3u8Tracks,
-    required Set<String> failedTrackUrls,
-    required List<dynamic>? episodes,
-    required int currentEpIndex,
-    required int currentBackupIndex,
-    required String defaultVideoUrl,
+    required String errorText, required Completer<void> request, required EpisodeRecoveryTracker tracker,
+    required String? resolvedPlayUrl, required M3u8Track? currentTrack, required List<M3u8Track> m3u8Tracks,
+    required Set<String> failedTrackUrls, required List<dynamic>? episodes, required int currentEpIndex,
+    required int currentBackupIndex, required String defaultVideoUrl,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<void> Function() disableHwDecode,
     required Future<bool> Function(String mediaUrl, {required bool forceProxy}) reopenMedia,
@@ -432,64 +429,69 @@ class PlayerTrackController {
     required Future<bool> Function() trySelfHealLazy,
     Future<bool> Function(String mediaUrl, Map<String, String> headers)? trySniffAndReopen,
   }) async {
-    await Future.delayed(const Duration(milliseconds: 220));
-    if (!isCurrentEpisode(request)) return true;
-
-    final rawTarget = resolveEpisodeRawActionTarget(
-      episodes: episodes, currentEpIndex: currentEpIndex, defaultVideoUrl: defaultVideoUrl, currentTrack: currentTrack,
-    );
-    final hasLazyAction = rawTarget != null && HikerActionParser.parseScriptAction(rawTarget) != null;
-    final activeUrl = resolvedPlayUrl ?? currentTrack?.url;
-    final upstreamUrl = currentTrack?.url ??
-        (PlayerRecoveryCoordinator.isLoopbackProxyUrl(activeUrl)
-            ? Uri.tryParse(activeUrl ?? '')?.queryParameters['url']
-            : activeUrl);
-    final step = PlayerRecoveryCoordinator.decideRecoveryStep(
-      errorText: errorText, activeUrl: activeUrl, upstreamUrl: upstreamUrl, tracker: tracker,
-      hasRemainingTracksOrBackups: hasRemainingBackupOptions(
-        currentTrack: currentTrack, m3u8Tracks: m3u8Tracks, failedTrackUrls: failedTrackUrls,
-        episodes: episodes, currentEpIndex: currentEpIndex, currentBackupIndex: currentBackupIndex, resolvedPlayUrl: resolvedPlayUrl,
-      ),
-      hasLazyAction: hasLazyAction,
-    );
-
-    if (step == RecoveryStep.ignore) return true;
-    if (step == RecoveryStep.softwareDecodeFallback && activeUrl != null) {
-      tracker.hasTriedSwDecode = true;
-      await disableHwDecode();
+    if (_errorRecoveryInFlight[request] == true) return true;
+    _errorRecoveryInFlight[request] = true;
+    try {
+      await Future.delayed(const Duration(milliseconds: 220));
       if (!isCurrentEpisode(request)) return true;
-      if (await reopenMedia(activeUrl, forceProxy: false)) return true;
-    } else if (step == RecoveryStep.headlessSniffFallback && upstreamUrl != null && trySniffAndReopen != null) {
-      tracker.hasTriedSniffFallback = true;
-      final parsed = HikerActionParser.extractUrlAndHeaders(upstreamUrl, initialHeaders: currentTrack?.headers ?? const {});
-      final sniffed = await HikerBrowserService.instance.sniffMediaUrl(
-        targetUrl: parsed.url, headers: parsed.headers, cancelled: request.future,
+
+      final rawTarget = resolveEpisodeRawActionTarget(
+        episodes: episodes, currentEpIndex: currentEpIndex, defaultVideoUrl: defaultVideoUrl, currentTrack: currentTrack,
       );
+      final hasLazyAction = rawTarget != null &&
+          (HikerActionParser.parseScriptAction(rawTarget) != null ||
+              DslEpisodePlayResolver.needsDslResolution(rawTarget));
+      final activeUrl = resolvedPlayUrl ?? currentTrack?.url;
+      final upstreamUrl = currentTrack?.url ??
+          (PlayerRecoveryCoordinator.isLoopbackProxyUrl(activeUrl)
+              ? Uri.tryParse(activeUrl ?? '')?.queryParameters['url']
+              : activeUrl);
+      final step = PlayerRecoveryCoordinator.decideRecoveryStep(
+        errorText: errorText, activeUrl: activeUrl, upstreamUrl: upstreamUrl, tracker: tracker,
+        hasRemainingTracksOrBackups: hasRemainingBackupOptions(currentTrack: currentTrack, m3u8Tracks: m3u8Tracks, failedTrackUrls: failedTrackUrls, episodes: episodes, currentEpIndex: currentEpIndex, currentBackupIndex: currentBackupIndex, resolvedPlayUrl: resolvedPlayUrl),
+        hasLazyAction: hasLazyAction,
+      );
+
+      if (step == RecoveryStep.ignore) return true;
+      if (step == RecoveryStep.softwareDecodeFallback && activeUrl != null) {
+        tracker.hasTriedSwDecode = true;
+        await disableHwDecode();
+        if (!isCurrentEpisode(request)) return true;
+        if (await reopenMedia(activeUrl, forceProxy: false)) return true;
+      } else if (step == RecoveryStep.headlessSniffFallback && upstreamUrl != null && trySniffAndReopen != null) {
+        tracker.hasTriedSniffFallback = true;
+        final parsed = HikerActionParser.extractUrlAndHeaders(upstreamUrl, initialHeaders: currentTrack?.headers ?? const {});
+        final sniffed = await HikerBrowserService.instance.sniffMediaUrl(
+          targetUrl: parsed.url, headers: parsed.headers, cancelled: request.future,
+        );
+        if (!isCurrentEpisode(request)) return true;
+        if (sniffed != null && await trySniffAndReopen(sniffed.url, sniffed.headers)) return true;
+      } else if (step == RecoveryStep.localProxyFallback) {
+        final upstream = currentTrack?.url ?? activeUrl;
+        if (upstream != null) {
+          tracker.hasTriedProxyFallback = true;
+          if (await reopenMedia(upstream, forceProxy: true)) return true;
+        }
+      }
       if (!isCurrentEpisode(request)) return true;
-      if (sniffed != null && await trySniffAndReopen(sniffed.url, sniffed.headers)) return true;
-    } else if (step == RecoveryStep.localProxyFallback) {
+
+      if (currentTrack != null) markTrackFailed(currentTrack);
+      if (await tryFailoverToBackup()) return true;
+      if (!isCurrentEpisode(request)) return true;
+      if (hasLazyAction && tracker.canRetryLazyRefresh() && await trySelfHealLazy()) return true;
+      if (!isCurrentEpisode(request)) return true;
+
       final upstream = currentTrack?.url ?? activeUrl;
-      if (upstream != null) {
+      if (!tracker.hasTriedProxyFallback &&
+          upstream != null &&
+          PlayerRecoveryCoordinator.isHttpUrl(upstream) &&
+          !PlayerRecoveryCoordinator.isLoopbackProxyUrl(activeUrl)) {
         tracker.hasTriedProxyFallback = true;
         if (await reopenMedia(upstream, forceProxy: true)) return true;
       }
+      return false;
+    } finally {
+      _errorRecoveryInFlight[request] = false;
     }
-    if (!isCurrentEpisode(request)) return true;
-
-    if (currentTrack != null) markTrackFailed(currentTrack);
-    if (await tryFailoverToBackup()) return true;
-    if (!isCurrentEpisode(request)) return true;
-    if (hasLazyAction && tracker.canRetryLazyRefresh() && await trySelfHealLazy()) return true;
-    if (!isCurrentEpisode(request)) return true;
-
-    final upstream = currentTrack?.url ?? activeUrl;
-    if (!tracker.hasTriedProxyFallback &&
-        upstream != null &&
-        PlayerRecoveryCoordinator.isHttpUrl(upstream) &&
-        !PlayerRecoveryCoordinator.isLoopbackProxyUrl(upstream)) {
-      tracker.hasTriedProxyFallback = true;
-      if (await reopenMedia(upstream, forceProxy: true)) return true;
-    }
-    return false;
   }
 }

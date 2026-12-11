@@ -91,10 +91,12 @@ class DslFormInput extends StatefulWidget {
   final String label;
   final String placeholder;
   final String initialValue;
+  final String? controlledValue;
   final bool obscureText;
   final int maxLines;
   final int minLines;
   final void Function(String field, dynamic value)? onFormChanged;
+  final ValueChanged<String>? onSubmitted;
 
   const DslFormInput({
     super.key,
@@ -102,10 +104,12 @@ class DslFormInput extends StatefulWidget {
     required this.label,
     required this.placeholder,
     this.initialValue = '',
+    this.controlledValue,
     this.obscureText = false,
     this.maxLines = 1,
     this.minLines = 1,
     this.onFormChanged,
+    this.onSubmitted,
   });
 
   factory DslFormInput.fromProps({
@@ -113,20 +117,25 @@ class DslFormInput extends StatefulWidget {
     required Map<String, dynamic> props,
     required Map<String, dynamic> form,
     void Function(String field, dynamic value)? onFormChanged,
+    ValueChanged<String>? onSubmitted,
   }) {
     final field = '${props['field'] ?? nodeId}'.trim();
     final isMulti = props['multiline'] == true;
     final maxL = int.tryParse('${props['maxLines'] ?? ''}') ?? (isMulti ? 12 : 1);
     final minL = int.tryParse('${props['minLines'] ?? ''}') ?? (isMulti ? 8 : 1);
+    final hasValue = props.containsKey('value') && props['value'] != null;
+    final controlled = hasValue ? '${props['value']}' : null;
     return DslFormInput(
       field: field,
       label: '${props['label'] ?? ''}'.trim(),
       placeholder: '${props['placeholder'] ?? ''}'.trim(),
-      initialValue: '${form[field] ?? props['defaultValue'] ?? ''}',
+      initialValue: controlled ?? '${form[field] ?? props['defaultValue'] ?? ''}',
+      controlledValue: controlled,
       obscureText: props['obscureText'] == true || props['type'] == 'password',
       maxLines: maxL < 1 ? 1 : maxL,
       minLines: minL < 1 ? 1 : (minL > maxL ? maxL : minL),
       onFormChanged: onFormChanged,
+      onSubmitted: onSubmitted,
     );
   }
 
@@ -146,7 +155,13 @@ class _DslFormInputState extends State<DslFormInput> {
   @override
   void didUpdateWidget(covariant DslFormInput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialValue != oldWidget.initialValue && widget.initialValue != _ctrl.text) {
+    if (widget.controlledValue != null &&
+        widget.controlledValue != oldWidget.controlledValue &&
+        widget.controlledValue != _ctrl.text) {
+      _ctrl.text = widget.controlledValue!;
+    } else if (widget.controlledValue == null &&
+        widget.initialValue != oldWidget.initialValue &&
+        widget.initialValue != _ctrl.text) {
       _ctrl.text = widget.initialValue;
     }
   }
@@ -174,7 +189,9 @@ class _DslFormInputState extends State<DslFormInput> {
           maxLines: widget.obscureText ? 1 : widget.maxLines,
           minLines: widget.obscureText ? 1 : widget.minLines,
           keyboardType: widget.maxLines > 1 ? TextInputType.multiline : TextInputType.text,
+          textInputAction: widget.maxLines > 1 ? TextInputAction.newline : TextInputAction.go,
           onChanged: widget.field.isEmpty ? null : (v) => widget.onFormChanged?.call(widget.field, v),
+          onSubmitted: widget.onSubmitted,
           decoration: InputDecoration(
             hintText: widget.placeholder.isEmpty ? null : widget.placeholder,
             isDense: true,

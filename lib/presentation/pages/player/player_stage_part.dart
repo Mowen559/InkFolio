@@ -54,6 +54,9 @@ extension _PlayerStagePart on _PlayerPageState {
   void _applyRestoredSession(VideoPipSession restored) {
     _currentEpIndex = restored.currentEpIndex;
     _episodesOverride = restored.episodes;
+    _videoUrlOverride = restored.videoUrl;
+    _sourceUrlOverride = restored.sourceUrl;
+    _titleOverride = restored.title;
     _m3u8Tracks = List<M3u8Track>.from(restored.m3u8Tracks);
     _currentTrack = restored.currentTrack;
     _currentHeaders = Map<String, String>.from(restored.currentHeaders);
@@ -116,9 +119,15 @@ extension _PlayerStagePart on _PlayerPageState {
       );
 
   Future<void> _expandEmbeddedToFullscreen() async {
-    if (!mounted) return;
+    if (!mounted || _handedOffToPip || !PlayerLaunchGuard.canPushVideoPlayer()) return;
+    _qualitySwitchEpoch++;
+    if (!(_qualityPrepareRequest?.isCompleted ?? true)) _qualityPrepareRequest?.complete();
+    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     _hideControlsTimer?.cancel();
     _pipRestoreVerifyTimer?.cancel();
+    _stallCheckTimer?.cancel();
+    _stallCheckTimer = null;
+    _avTrackController.disposeSubscriptions();
     for (final sub in _subscriptions) {
       unawaited(sub.cancel());
     }
@@ -139,9 +148,15 @@ extension _PlayerStagePart on _PlayerPageState {
     _mutateState(() {
       _applyRestoredSession(returned);
       _isFullscreen = false;
+      if (returned.isMediaOpened) {
+        _resolvingSource = false;
+        _playbackError = null;
+      }
     });
     _avTrackController.attach(_player, () => _mutateState(() {}));
     if (returned.isMediaOpened) {
+      _episodeRequest = Completer<void>();
+      _stallCheckTimer ??= Timer.periodic(const Duration(seconds: 2), (_) => _evaluateStallWatchdog());
       _pipRestoreGuard.arm(_position, wasPlaying: returned.wasPlaying);
       _attachPlayerListeners();
       _schedulePipContinuityCheck(wasPlaying: returned.wasPlaying);
@@ -258,11 +273,81 @@ extension _PlayerStagePart on _PlayerPageState {
     );
   }
 
+  bool get _isEffectiveLivePlayback =>
+      _stallWatchdog.isLiveStream ||
+      PlayerStallWatchdog.isLikelyLiveUrl(_resolvedPlayUrl ?? _effectiveVideoUrl) ||
+      (_duration == Duration.zero &&
+          (_hasRenderedFirstFrame ||
+              (_isPlaying && (_player.state.width ?? 0) > 0 && (_player.state.height ?? 0) > 0)));
+
+  Future<void> _handleLiveStreamEof() async {
+    final request = _episodeRequest;
+    if (_recoveringPlayback || request == null) return;
+    _recoveringPlayback = true;
+    _pipRestoreGuard.disarm();
+    _clearResumeGuard();
+    if (_clock.autoNextRemainingSeconds.value >= 0) {
+      _clock.autoNextRemainingSeconds.value = -1;
+    }
+    try {
+      final wasActive = _hasRenderedFirstFrame || _position.inSeconds >= 2;
+      if (await _tryFailoverToBackup()) return;
+      if (await _trySelfHealWithFreshLazyUrl()) return;
+      if (wasActive && _isCurrentEpisode(request) && mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted || !_isCurrentEpisode(request)) return;
+        final curRaw = (_episodes != null && _currentEpIndex < _episodes!.length)
+            ? (_episodes![_currentEpIndex]['url'] ?? _effectiveVideoUrl)
+            : _effectiveVideoUrl;
+        unawaited(_initPlayer(curRaw));
+        return;
+      }
+      if (mounted && _isCurrentEpisode(request)) {
+        _mutateState(() {
+          _isBuffering = false;
+          _isInitialized = true;
+          _playbackError = '直播信号中断，请重试或换台';
+        });
+        _syncAutoPipPolicy();
+      }
+    } finally {
+      if (_isCurrentEpisode(request)) _recoveringPlayback = false;
+    }
+  }
+
+  LanPlaybackHandoffPayload _buildCastHandoffPayload() => LanPlaybackHandoffPayload(
+        title: _displayFullTitle,
+        seriesTitle: _displaySeriesTitle,
+        episodeTitle: _displayEpisodeSubtitle,
+        videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
+        sourceUrl: _resolveHistorySourceUrl(),
+        detailUrl: widget.detailUrl ?? '',
+        ruleTitle: widget.ruleTitle ?? '',
+        positionSeconds: _position.inSeconds,
+        durationSeconds: _duration.inSeconds,
+        headers: _currentHeaders,
+        episodes: _episodes ?? const [],
+        episodeIndex: _currentEpIndex,
+      );
+
+  void _escalatePrematureEofToRecovery() {
+    final req = _episodeRequest;
+    if (_recoveringPlayback || req == null || !_isCurrentEpisode(req)) return;
+    _recoveringPlayback = true;
+    debugPrint('[PlayerPage] 流媒体早产 EOF 跳转耗尽，转入异常自愈恢复');
+    unawaited(_runStreamErrorRecovery('Premature stream EOF', req).whenComplete(() {
+      if (_isCurrentEpisode(req)) _recoveringPlayback = false;
+    }));
+  }
+
   Future<void> _runStreamErrorRecovery(String errText, Completer<void> request) async {
-    final resumePos = _progressGuard.effectiveResumePosition(
-      currentPosition: _position,
-      pendingResumePosition: _pendingResumePosition,
-    );
+    final isLive = _isEffectiveLivePlayback;
+    final resumePos = isLive
+        ? null
+        : _progressGuard.effectiveResumePosition(
+            currentPosition: _position,
+            pendingResumePosition: _pendingResumePosition,
+          );
     final recovered = await PlayerTrackController.handlePlaybackError(
       errorText: errText,
       request: request,
@@ -296,10 +381,13 @@ extension _PlayerStagePart on _PlayerPageState {
       if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
         errorText: errText,
         hasRenderedFirstFrame: _hasRenderedFirstFrame,
-        isPlaying: _isPlaying,
-        isBuffering: _isBuffering,
+        isPlaying: _isPlaying || _player.state.playing,
+        isBuffering: _isBuffering && _player.state.buffering,
         duration: _duration,
         lastPositionAdvanceAt: _lastPositionAdvanceAt,
+        isLiveStream: _isEffectiveLivePlayback,
+        videoWidth: _player.state.width,
+        videoHeight: _player.state.height,
       )) {
         return;
       }

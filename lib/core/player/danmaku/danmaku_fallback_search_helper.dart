@@ -1,0 +1,83 @@
+import '../danmaku_service.dart';
+import 'bilibili_danmaku_client.dart';
+import 'danmaku_matcher_utils.dart';
+import 'dynamic_danmaku_plugin_coordinator.dart';
+
+/// 中立兜底弹幕搜索辅助器（仅在用户未安装或未命中外部弹幕小程序时启用，对外隐藏三方品牌名）
+class DanmakuFallbackSearchHelper {
+  DanmakuFallbackSearchHelper._();
+
+  static const String fallbackProviderId = '__builtin_fallback__';
+  static const String neutralSourceLabel = '默认弹幕库';
+
+  static Future<List<DanmakuPluginSearchCandidate>> searchCandidates({
+    required String keyword,
+    String? episodeTitle,
+  }) async {
+    final kw = keyword.trim();
+    if (kw.isEmpty) return const [];
+    final epNum = DanmakuMatcherUtils.extractEpisodeNumber(episodeTitle ?? '');
+    final out = <DanmakuPluginSearchCandidate>[];
+
+    try {
+      final list = await DanmakuService.instance.searchCandidatesForUi(kw, episode: epNum);
+      for (final c in list.take(24)) {
+        out.add(_fromEpisodeCandidate(c));
+      }
+    } catch (_) {}
+
+    if (out.isEmpty) {
+      try {
+        final videos = await BilibiliDanmakuClient.instance.searchVideos(kw);
+        for (final v in videos.take(3)) {
+          final bvid = v['bvid'] ?? '';
+          if (bvid.isEmpty) continue;
+          final eps = await BilibiliDanmakuClient.instance.fetchEpisodes(bvid);
+          for (final ep in eps.take(8)) {
+            final cand = DanmakuEpisodeCandidate(
+              source: 'bilibili',
+              sourceLabel: neutralSourceLabel,
+              episodeId: ep.cid,
+              animeTitle: v['title'] ?? kw,
+              episodeTitle: ep.part,
+            );
+            out.add(_fromEpisodeCandidate(cand));
+          }
+        }
+      } catch (_) {}
+    }
+
+    return out;
+  }
+
+  static DanmakuEpisodeCandidate? toEpisodeCandidate(DanmakuPluginSearchCandidate candidate) {
+    if (candidate.providerId != fallbackProviderId) return null;
+    final payload = candidate.rawPayload;
+    final epId = (payload['__episodeId'] is num) ? (payload['__episodeId'] as num).toInt() : 0;
+    if (epId <= 0) return null;
+    return DanmakuEpisodeCandidate(
+      source: '${payload['__fallbackSource'] ?? 'dandanplay'}',
+      sourceLabel: neutralSourceLabel,
+      episodeId: epId,
+      animeTitle: '${payload['__animeTitle'] ?? candidate.title}',
+      episodeTitle: '${payload['__episodeTitle'] ?? candidate.episodeTitle}',
+    );
+  }
+
+  static DanmakuPluginSearchCandidate _fromEpisodeCandidate(DanmakuEpisodeCandidate c) {
+    return DanmakuPluginSearchCandidate(
+      providerId: fallbackProviderId,
+      sourceLabel: neutralSourceLabel,
+      title: c.animeTitle,
+      episodeTitle: c.episodeTitle,
+      subtitle: c.animeTitle,
+      expandable: false,
+      rawPayload: {
+        '__fallbackSource': c.source,
+        '__episodeId': c.episodeId,
+        '__animeTitle': c.animeTitle,
+        '__episodeTitle': c.episodeTitle,
+      },
+    );
+  }
+}

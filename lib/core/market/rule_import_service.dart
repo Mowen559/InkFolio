@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
+import '../engine/isolate/isolate_warm_pool.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -203,6 +204,9 @@ class RuleImportService {
         mergedRules.add(await RuleMediaExternalizer.externalizeIfNeeded(effectiveRule));
       }
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
+      for (final r in mergedRules) {
+        HikerIsolateWarmPool.instance.invalidateRule(r.title);
+      }
 
       final allImported = <HikerRule>[...mergedRules, ...importedInterfaces];
       if (activateImported && allImported.isNotEmpty) {

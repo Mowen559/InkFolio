@@ -13,6 +13,10 @@ class LocalDownloadLiveHandler {
   static const int _sequentialLookaheadBytes = 2 * 1024 * 1024;
   static const int _streamSliceBytes = 512 * 1024;
   static final Map<String, String> _offlineTaskDirCache = {};
+  static final HttpClient _upstreamClient = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 12)
+    ..idleTimeout = const Duration(seconds: 30)
+    ..badCertificateCallback = (_, __, ___) => true;
 
   static void evictOfflineDirCache(String taskId) {
     _offlineTaskDirCache.remove(taskId);
@@ -125,21 +129,28 @@ class LocalDownloadLiveHandler {
     }
     try {
       await file.openRead().pipe(request.response);
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await request.response.close();
+      } catch (_) {}
+    }
   }
 
-  static ({int start, int? end}) _parseRange(String? rangeHeader) {
-    int start = 0;
-    int? end;
-    if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-      final firstRange = rangeHeader.substring(6).split(',').first.trim();
+  static ({int start, int? end, int? suffixLen}) _parseRange(String? rangeHeader) {
+    if (rangeHeader != null && rangeHeader.trim().toLowerCase().startsWith('bytes=')) {
+      final firstRange = rangeHeader.trim().substring(6).split(',').first.trim();
       final parts = firstRange.split('-');
-      start = int.tryParse(parts[0].trim()) ?? 0;
-      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
-        end = int.tryParse(parts[1].trim());
+      if (parts.length == 2 && parts[0].trim().isEmpty) {
+        final suffix = int.tryParse(parts[1].trim());
+        return (start: 0, end: null, suffixLen: (suffix != null && suffix > 0) ? suffix : null);
       }
+      final start = int.tryParse(parts[0].trim()) ?? 0;
+      final end = (parts.length > 1 && parts[1].trim().isNotEmpty)
+          ? int.tryParse(parts[1].trim())
+          : null;
+      return (start: math.max(0, start), end: end, suffixLen: null);
     }
-    return (start: math.max(0, start), end: end);
+    return (start: 0, end: null, suffixLen: null);
   }
 
   static Future<int> _currentDiskAvail(LiveDirectSession session) async {
@@ -161,10 +172,12 @@ class LocalDownloadLiveHandler {
 
     final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
     final parsed = _parseRange(rangeHeader);
-    final start = parsed.start;
-    final end = parsed.end;
+    final start = (parsed.suffixLen != null && total > 0)
+        ? math.max(0, total - parsed.suffixLen!)
+        : parsed.start;
+    final end = (parsed.suffixLen != null && total > 0) ? (total - 1) : parsed.end;
 
-    if (total > 0 && start >= total) {
+    if ((total > 0 && start >= total) || (end != null && end < start)) {
       request.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
       request.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
       await request.response.close();
@@ -198,7 +211,11 @@ class LocalDownloadLiveHandler {
         }
         try {
           await session.activeFile.openRead(start, start + chunkLen).pipe(request.response);
-        } catch (_) {}
+        } catch (_) {
+          try {
+            await request.response.close();
+          } catch (_) {}
+        }
         return;
       }
     }
@@ -216,6 +233,7 @@ class LocalDownloadLiveHandler {
   ) async {
     final endByte = total - 1;
     final totalRemaining = total - start;
+    request.response.bufferOutput = false;
     request.response.statusCode = hasRange ? HttpStatus.partialContent : HttpStatus.ok;
     request.response.headers.set(HttpHeaders.contentTypeHeader, session.mimeType);
     request.response.headers.set(HttpHeaders.contentLengthHeader, totalRemaining.toString());
@@ -227,20 +245,25 @@ class LocalDownloadLiveHandler {
       return;
     }
 
+    var clientClosed = false;
+    unawaited(request.response.done.then((_) => clientClosed = true, onError: (_) => clientClosed = true));
     int cursor = start;
     try {
-      while (cursor < total) {
+      while (cursor < total && !clientClosed) {
         final avail = await _currentDiskAvail(session);
         if (cursor < avail) {
           final nextEnd = math.min(avail, cursor + _streamSliceBytes);
           final file = session.activeFile;
+          if (!await file.exists()) {
+            await Future.delayed(const Duration(milliseconds: 20));
+            continue;
+          }
           await for (final chunk in file.openRead(cursor, nextEnd)) {
+            if (clientClosed) break;
             request.response.add(chunk);
           }
           cursor = nextEnd;
-          if (cursor >= avail) {
-            await request.response.flush();
-          }
+          if (!clientClosed) await request.response.flush();
           continue;
         }
         if (session.isCompleted || session.isStopped) break;
@@ -260,21 +283,25 @@ class LocalDownloadLiveHandler {
     String? rangeHeader,
     bool isHead,
   ) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12)
-      ..badCertificateCallback = (_, __, ___) => true;
+    HttpClientRequest? upstreamReq;
     try {
-      final uri = Uri.parse(session.sourceUrl);
-      final upstreamReq = isHead ? await client.headUrl(uri) : await client.getUrl(uri);
-      session.headers.forEach((k, v) => upstreamReq.headers.set(k, v));
+      final uri = Uri.tryParse(session.sourceUrl);
+      if (uri == null || !uri.hasScheme) {
+        request.response.statusCode = HttpStatus.badGateway;
+        await request.response.close();
+        return;
+      }
+      upstreamReq = isHead ? await _upstreamClient.headUrl(uri) : await _upstreamClient.getUrl(uri);
+      session.headers.forEach((k, v) => upstreamReq!.headers.set(k, v));
       if (rangeHeader != null) {
         upstreamReq.headers.set(HttpHeaders.rangeHeader, rangeHeader);
       }
-      final upstreamRes = await upstreamReq.close();
+      final upstreamRes = await upstreamReq.close().timeout(const Duration(seconds: 12));
       request.response.statusCode = upstreamRes.statusCode;
+      final hasEncoding = (upstreamRes.headers.value(HttpHeaders.contentEncodingHeader) ?? '').isNotEmpty;
       upstreamRes.headers.forEach((name, values) {
         final l = name.toLowerCase();
-        if (l != 'transfer-encoding' && l != 'content-encoding') {
+        if (l != 'transfer-encoding' && l != 'content-encoding' && (!hasEncoding || l != 'content-length')) {
           for (final v in values) {
             request.response.headers.add(name, v);
           }
@@ -287,10 +314,11 @@ class LocalDownloadLiveHandler {
       }
     } catch (_) {
       try {
+        upstreamReq?.abort();
+      } catch (_) {}
+      try {
         await request.response.close();
       } catch (_) {}
-    } finally {
-      client.close(force: true);
     }
   }
 

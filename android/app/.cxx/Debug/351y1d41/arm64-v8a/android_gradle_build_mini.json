@@ -1,0 +1,27 @@
+{
+  "buildFiles": [
+    "D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\src\\main\\cpp\\CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "D:\\android-sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+      "-C",
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\.cxx\\Debug\\351y1d41\\arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "D:\\android-sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+    "-C",
+    "D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\.cxx\\Debug\\351y1d41\\arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "catvod_node_bridge::@6890427a1f51a3e7e1df": {
+      "artifactName": "catvod_node_bridge",
+      "abi": "arm64-v8a",
+      "output": "D:\\deepcloud\\deepcloud\\deepcloud-client\\build\\app\\intermediates\\cxx\\Debug\\351y1d41\\obj\\arm64-v8a\\libcatvod_node_bridge.so",
+      "runtimeFiles": []
+    }
+  }
+}

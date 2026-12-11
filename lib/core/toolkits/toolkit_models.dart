@@ -10,6 +10,9 @@ class ToolkitResourceEntry {
   final String ext;
   final String group;
   final String spiderUrl;
+  final String packId;
+  final List<String> backupUrls;
+  final bool proxyEnabled;
   final int updatedAtMs;
   final List<Map<String, dynamic>> cachedChannels;
 
@@ -24,6 +27,9 @@ class ToolkitResourceEntry {
     this.ext = '',
     this.group = '',
     this.spiderUrl = '',
+    this.packId = '',
+    this.backupUrls = const [],
+    this.proxyEnabled = false,
     this.updatedAtMs = 0,
     this.cachedChannels = const [],
   });
@@ -59,6 +65,8 @@ class ToolkitResourceEntry {
         return 'TVBox/JS';
       case 'tvbox_jar':
         return 'TVBox/Jar';
+      case 'tvbox_parses':
+        return '解析线路';
       case 'live_playlist':
         return '直播';
       case 'webdav':
@@ -83,6 +91,9 @@ class ToolkitResourceEntry {
     String? ext,
     String? group,
     String? spiderUrl,
+    String? packId,
+    List<String>? backupUrls,
+    bool? proxyEnabled,
     int? updatedAtMs,
     List<Map<String, dynamic>>? cachedChannels,
   }) =>
@@ -97,6 +108,9 @@ class ToolkitResourceEntry {
         ext: ext ?? this.ext,
         group: group ?? this.group,
         spiderUrl: spiderUrl ?? this.spiderUrl,
+        packId: packId ?? this.packId,
+        backupUrls: backupUrls ?? this.backupUrls,
+        proxyEnabled: proxyEnabled ?? this.proxyEnabled,
         updatedAtMs: updatedAtMs ?? this.updatedAtMs,
         cachedChannels: cachedChannels ?? this.cachedChannels,
       );
@@ -112,6 +126,14 @@ class ToolkitResourceEntry {
         ext: j['ext']?.toString() ?? '',
         group: j['group']?.toString() ?? '',
         spiderUrl: j['spiderUrl']?.toString() ?? '',
+        packId: j['packId']?.toString() ?? '',
+        backupUrls: j['backupUrls'] is List
+            ? (j['backupUrls'] as List)
+                .map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList()
+            : const [],
+        proxyEnabled: j['proxyEnabled'] == true,
         updatedAtMs: int.tryParse('${j['updatedAtMs'] ?? 0}') ?? 0,
         cachedChannels: j['cachedChannels'] is List
             ? (j['cachedChannels'] as List)
@@ -132,6 +154,9 @@ class ToolkitResourceEntry {
         'ext': ext,
         'group': group,
         if (spiderUrl.isNotEmpty) 'spiderUrl': spiderUrl,
+        if (packId.isNotEmpty) 'packId': packId,
+        if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
+        if (proxyEnabled) 'proxyEnabled': true,
         'updatedAtMs': updatedAtMs,
         if (cachedChannels.isNotEmpty) 'cachedChannels': cachedChannels,
       };
@@ -149,6 +174,9 @@ class ToolkitResourceEntry {
         'statusText': isActive ? '当前使用' : (isJarSpider ? 'Spider/Jar' : '已接入'),
         'active': isActive,
         'url': baseUrl,
+        if (packId.isNotEmpty) 'packId': packId,
+        if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
+        if (proxyEnabled) 'proxyEnabled': true,
         'metricLeft': badgeLabel,
         'metricRight': cachedChannels.isNotEmpty
             ? '${cachedChannels.length} 频道'

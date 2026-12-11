@@ -200,5 +200,40 @@ https://cdn-b.com/2.png
       );
       expect(resume, const Duration(seconds: 742));
     });
+
+    test('7. 广告/重载瞬态 2~4s 低位坐标不覆盖已推进进度锚点，短时长/未知时长 EOF 亦被拦截', () {
+      final guard = PlayerEofAndProgressGuard();
+      guard.recordPosition(
+        const Duration(seconds: 742),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+      guard.recordPosition(
+        const Duration(seconds: 3),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+      expect(guard.lastValidPosition, const Duration(seconds: 742));
+
+      expect(
+        PlayerEofAndProgressGuard.shouldInterceptPrematureEof(
+          isStream: true,
+          position: Duration.zero,
+          duration: Duration.zero,
+        ),
+        isTrue,
+      );
+      expect(
+        PlayerEofAndProgressGuard.shouldInterceptPrematureEof(
+          isStream: true,
+          position: const Duration(seconds: 12),
+          duration: const Duration(seconds: 15),
+          lastValidPosition: const Duration(seconds: 742),
+        ),
+        isTrue,
+      );
+    });
   });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../presentation/components/webview/embedded_webview_bridge.dart';
 import '../../presentation/components/webview/embedded_webview_content_resolver.dart';
+import '../auth/oidc_webview_bridge.dart';
 import '../market/import/rule_click_import_handler.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -263,6 +264,7 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
                   if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
                     return NavigationActionPolicy.CANCEL;
                   }
+                  OidcWebviewBridge.instance.syncIfAuthorizeUrl(uri, hasActiveWebView: true);
                 }
                 return NavigationActionPolicy.ALLOW;
               },

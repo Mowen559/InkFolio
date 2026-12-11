@@ -74,7 +74,7 @@ class HomeDetailAggregationHelper {
     );
   }
 
-  /// 判断栈帧在聚合开启时是否应保持加载门禁，避免在多线 Tab 探测未完成前露出生肉条目
+  /// 判断栈帧在聚合开启时是否应保持加载门禁：仅首线可播剧集尚未到达时维持加载，已拿到首线选集立刻解锁渲染
   static bool shouldHoldDetailLoadingForAggregation({
     required HikerRule? rule,
     required PageFrame? frame,
@@ -85,10 +85,13 @@ class HomeDetailAggregationHelper {
     if (!AppSettings.instance.isAggregationEnabledForRule(rule.title)) return false;
     final flags = HikerPageFlags.parse(frame.targetUrl);
     if (flags.readTheme || flags.gameTheme) return false;
+    if (frame.items.isNotEmpty && HomeInlinePlayerHost.hasAnyAutoPlayableEpisodeFast(frame.items)) {
+      return false;
+    }
     return frame.entry == 'detail' || frame.entry == 'sdetail' || frame.entry == 'subpage';
   }
 
-  /// 判断门户视口在已有局部原始条目时是否仍需显示加载屏，等待聚合与 Tab 探测收敛后再原子呈现
+  /// 判断门户视口在已有局部原始条目时是否仍需显示加载屏：首线已就绪时直接呈现，后台异步探测不再阻塞页面
   static bool shouldHoldPortalGridForAggregation({
     required HikerRule? rule,
     required PageFrame? frame,
@@ -108,7 +111,7 @@ class HomeDetailAggregationHelper {
     )) {
       return false;
     }
-    return effectiveLoading || (isTabProbing && frame?.multiLineData == null);
+    return effectiveLoading;
   }
 
   /// 帧揭示前预热视口聚合缓存，消除首个显示帧 UI 主线程重复聚类耗时
@@ -142,39 +145,37 @@ class HomeDetailAggregationHelper {
       isFullscreenWebview: isFullscreenWebview,
     );
     if (!isCinema && !canAgg) return null;
-    return prepareViewport(
+    final res = prepareViewport(
       frame: frame,
       ruleTitle: rule?.title,
       displayItems: bannerExtract.remainingItems,
       isCinemaDetail: isCinema,
       canAggregate: canAgg,
     );
+    if (res.fusedEpisodes.isNotEmpty) {
+      MultiLineAggregator.registerCacheAlias(
+        frame.items, enabled: res.aggEnabled, multiLineData: frame.multiLineData, result: res.fusedEpisodes,
+      );
+    }
+    return res;
   }
+
+  static Future<MultiLineTabPayload?> extractCachedForFrame({
+    required HikerRule rule, required PageFrame frame, required List<RuleItem> items, HikerIsolateRunner? existingEngine,
+  }) => (frame.entry != 'detail' && frame.entry != 'sdetail' && frame.entry != 'subpage')
+      ? Future.value(null)
+      : MultiLineTabExtractor.extractCachedOnly(rule: rule, targetUrl: frame.targetUrl, items: items, existingEngine: existingEngine);
 
   /// 对 `detail` / `sdetail` / 详情类 `subpage` 栈帧执行 Tab 换线多线路穿透提取
   static Future<MultiLineTabPayload?> extractForFrame({
-    required HikerRule rule,
-    required PageFrame frame,
-    required List<RuleItem> items,
-    String? detailCode,
-    String? preloadedHtml,
-    HikerIsolateRunner? existingEngine,
-    bool forceProbeWhenMissing = false,
-  }) {
-    if (frame.entry != 'detail' && frame.entry != 'sdetail' && frame.entry != 'subpage') {
-      return Future.value(null);
-    }
-    return MultiLineTabExtractor.extractIfNeeded(
-      rule: rule,
-      targetUrl: frame.targetUrl,
-      items: items,
-      detailCode: detailCode,
-      pageParams: frame.pageParams,
-      preloadedHtml: preloadedHtml,
-      existingEngine: existingEngine,
-      forceProbeWhenMissing: forceProbeWhenMissing,
-    );
-  }
+    required HikerRule rule, required PageFrame frame, required List<RuleItem> items,
+    String? detailCode, String? preloadedHtml, HikerIsolateRunner? existingEngine, bool forceProbeWhenMissing = false, bool Function()? isCancelled,
+  }) => (frame.entry != 'detail' && frame.entry != 'sdetail' && frame.entry != 'subpage')
+      ? Future.value(null)
+      : MultiLineTabExtractor.extractIfNeeded(
+          rule: rule, targetUrl: frame.targetUrl, items: items, detailCode: detailCode,
+          pageParams: frame.pageParams, preloadedHtml: preloadedHtml, existingEngine: existingEngine, forceProbeWhenMissing: forceProbeWhenMissing, isCancelled: isCancelled,
+        );
 
   static final List<({
     List<RuleItem> displayItems,
@@ -281,11 +282,8 @@ class HomeDetailAggregationHelper {
     if (aggEnabled &&
         (topFrame.entry == 'detail' || topFrame.entry == 'sdetail' || topFrame.entry == 'subpage') &&
         (fusedFromExtra.isNotEmpty || (topFrame.multiLineData?.isValid ?? false))) {
-      final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(
-        topFrame.items,
-        enabled: true,
-        multiLineData: topFrame.multiLineData,
-      );
+      final fused = peekCachedFusedEpisodes(topFrame.items, aggEnabled: true, multiLineData: topFrame.multiLineData) ??
+          MultiLineAggregator.aggregateAndCollapseEpisodes(topFrame.items, enabled: true, multiLineData: topFrame.multiLineData);
       if (fused.isNotEmpty) {
         final eps = fused
             .map((f) => <String, String>{

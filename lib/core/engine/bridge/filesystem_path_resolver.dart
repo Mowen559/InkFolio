@@ -25,6 +25,18 @@ class FilesystemPathResolver {
   static String normalizeForwardSlashes(String path) =>
       Platform.isWindows ? path.replaceAll('\\', '/') : path;
 
+  /// 净化目标路径文件名中的控制字符（如 `\t`）及 Windows 禁用字符（保留驱动器号与目录分隔符）
+  static String sanitizeBasenameForOs(String fullPath) {
+    final norm = fullPath.replaceAll('\\', '/');
+    final slash = norm.lastIndexOf('/');
+    final dir = slash >= 0 ? norm.substring(0, slash + 1) : '';
+    final name = slash >= 0 ? norm.substring(slash + 1) : norm;
+    if (name.isEmpty) return fullPath;
+    final cleanName = name.replaceAll(RegExp(r'[\x00-\x1f<>:"|?*]'), ' ').trim();
+    if (cleanName.isEmpty) return fullPath;
+    return '$dir$cleanName';
+  }
+
   static bool get isDesktop =>
       Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 

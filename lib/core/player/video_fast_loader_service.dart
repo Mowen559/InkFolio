@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
+import 'local_media_proxy_fast_range_helper.dart';
+import 'local_media_proxy_relay_cache.dart';
 import 'm3u8_quality_service.dart';
 import 'multi_line_racing_engine.dart';
+import 'player_stall_watchdog.dart';
 import 'racing_quality_policy.dart';
 export 'multi_line_racing_engine.dart' show MultiLineRaceWinner;
 
@@ -22,17 +26,8 @@ class VideoFastLoaderService {
 
   Dio get _dio => AppHttpClient.instance.directDio;
 
-  static bool hasSensitiveAuthToken(String url) {
-    final lower = url.toLowerCase();
-    return lower.contains('auth_key=') ||
-        lower.contains('token=') ||
-        lower.contains('sign=') ||
-        lower.contains('upsig=') ||
-        lower.contains('deadline=') ||
-        lower.contains('wssecret=') ||
-        lower.contains('expires=') ||
-        lower.contains('key=');
-  }
+  static bool hasSensitiveAuthToken(String url) =>
+      MultiLineRacingEngine.hasSensitiveAuthToken(url);
 
   /// 针对多线路/多画质轨道执行多线程并发赛马，优先高画质且响应最快者即刻胜出
   Future<M3u8Track> raceFastestTrack(
@@ -217,7 +212,11 @@ class VideoFastLoaderService {
     if (!targetUrl.contains('.m3u8') && !targetUrl.contains('/hls/')) {
       return;
     }
-    if (hasSensitiveAuthToken(targetUrl)) {
+    if (hasSensitiveAuthToken(targetUrl) || PlayerStallWatchdog.isLikelyLiveUrl(targetUrl)) {
+      return;
+    }
+
+    if (LocalMediaProxyRelayCache.normalizeKey(targetUrl) != targetUrl) {
       return;
     }
 
@@ -228,18 +227,40 @@ class VideoFastLoaderService {
       if (!cancelToken.isCancelled) {
         cancelToken.cancel('prewarm_cancelled');
       }
+    }, onError: (_) {
+      isAborted = true;
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('prewarm_cancelled');
+      }
     });
 
     try {
       if (isAborted) return;
-      final m3u8Text = await AppHttpClient.instance.fetchText(
+      final manifestResp = await _dio.get<String>(
         targetUrl,
-        headers: extracted.headers.isNotEmpty ? extracted.headers : null,
-        timeoutMs: 2000,
-        silent: true,
+        cancelToken: cancelToken,
+        options: Options(
+          headers: extracted.headers.isNotEmpty ? extracted.headers : null,
+          responseType: ResponseType.plain,
+          sendTimeout: const Duration(milliseconds: 2000),
+          receiveTimeout: const Duration(milliseconds: 2000),
+          validateStatus: (status) => status != null && status >= 200 && status < 400,
+        ),
       );
+      final m3u8Text = manifestResp.data ?? '';
 
-      if (isAborted || m3u8Text.isEmpty) return;
+      if (isAborted || m3u8Text.isEmpty || !m3u8Text.contains('#EXTM3U')) return;
+      if (m3u8Text.contains('#EXT-X-STREAM-INF')) return;
+      if (m3u8Text.contains('#EXT-X-MEDIA-SEQUENCE') && !m3u8Text.contains('#EXT-X-ENDLIST')) return;
+
+      final upstreamM3u8 = LocalMediaProxyRelayCache.normalizeKey(targetUrl);
+      if (upstreamM3u8 == targetUrl) {
+        LocalMediaProxyRelayCache.put(
+          url: targetUrl,
+          bytes: Uint8List.fromList(utf8.encode(m3u8Text)),
+          contentType: 'application/vnd.apple.mpegurl; charset=utf-8',
+        );
+      }
 
       final lines = m3u8Text.split(RegExp(r'\r?\n'));
       final List<String> segmentUrls = [];
@@ -262,13 +283,13 @@ class VideoFastLoaderService {
         segmentUrls.map((segUrl) async {
           if (isAborted || cancelToken.isCancelled) return;
           try {
-            await _dio.get<List<int>>(
+            final segResp = await _dio.get<List<int>>(
               segUrl,
               cancelToken: cancelToken,
               options: Options(
                 headers: {
                   ...?extracted.headers.isNotEmpty ? extracted.headers : null,
-                  'Range': 'bytes=0-65536',
+                  'Range': 'bytes=0-${LocalMediaProxyRelayCache.maxEntryBytes - 1}',
                 },
                 responseType: ResponseType.bytes,
                 sendTimeout: const Duration(milliseconds: 2500),
@@ -276,6 +297,28 @@ class VideoFastLoaderService {
                 validateStatus: (status) => status != null && status >= 200 && status < 400,
               ),
             );
+            final body = segResp.data;
+            final status = segResp.statusCode ?? 0;
+            final upstreamSeg = LocalMediaProxyRelayCache.normalizeKey(segUrl);
+            if (body != null &&
+                body.isNotEmpty &&
+                body.length <= LocalMediaProxyRelayCache.maxEntryBytes &&
+                upstreamSeg == segUrl) {
+              var isComplete = status == 200;
+              if (status == 206) {
+                final cr = LocalMediaProxyFastRangeHelper.parseContentRangeHeader(
+                  segResp.headers.value('content-range'),
+                );
+                isComplete = cr != null && cr.start == 0 && cr.total != null && cr.end == cr.total! - 1;
+              }
+              if (isComplete) {
+                LocalMediaProxyRelayCache.put(
+                  url: segUrl,
+                  bytes: Uint8List.fromList(body),
+                  contentType: segResp.headers.value('content-type') ?? 'video/mp2t',
+                );
+              }
+            }
           } catch (_) {}
         }),
       );

@@ -98,14 +98,14 @@ void main() {
       await tester.tap(find.text('打开弹窗'));
       await tester.pumpAndSettle();
 
-      // 初始焦点应在首行 Emby 服务器，连续 10 次下方向键应直达最后一项「从 ZIP 本地包导入」
+      // 初始焦点应在首行 Emby 服务器，连续下方向键应直达最后一项「导入文件夹里的源」
       for (var i = 0; i < 10; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
       }
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(pickedTarget, 'toolkitImportZip');
+      expect(pickedTarget, 'toolkitImportFolder');
 
       // 再次打开后按上方向键聚焦关闭按钮，按 Escape 关闭并返回 null
       pickedTarget = 'sentinel';

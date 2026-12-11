@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import '../../toolkits/runtime_env_macos_resolver.dart';
 import '../../workbench/code_environment_config.dart';
 
 /// 桌面端 Python 可执行文件探索、依赖评分选型与安全环境变量构造器
@@ -123,6 +124,9 @@ class PythonExecutableResolver {
         }
       } catch (_) {}
     }
+    if (Platform.isMacOS) {
+      raw.addAll(RuntimeEnvMacosResolver.collectPythonCandidates());
+    }
     raw.addAll(const ['python3', 'python', 'py']);
     return _dedupeRaw(raw);
   }
@@ -152,6 +156,9 @@ class PythonExecutableResolver {
           raw.addAll(parseWhereOrPyOutput(res.stdout.toString(), isWindows: false));
         }
       } catch (_) {}
+    }
+    if (Platform.isMacOS) {
+      raw.addAll(RuntimeEnvMacosResolver.collectPythonCandidates());
     }
     raw.addAll(const ['python3', 'python', 'py']);
     return _dedupeRaw(raw);

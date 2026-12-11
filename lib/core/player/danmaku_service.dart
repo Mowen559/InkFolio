@@ -231,7 +231,7 @@ class DanmakuService {
           apiPath: '/comment/$episodeId',
           query: const {'withRelated': 'true'},
         );
-        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 8000, silent: true);
+        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 4500, silent: true);
         if (jsonText.isEmpty) continue;
 
         final dynamic data = jsonDecode(jsonText);

@@ -108,5 +108,27 @@ void main() {
 
       expect(segmentHits, isEmpty);
     });
+
+    test('切至兼容软解后复配 configurePlayerDirectAndUa 仍守住 hwdec=no 与 4MiB 探测窗口', () async {
+      final platform = _RecordingPlatformPlayer();
+      final player = Player(platformPlayer: platform);
+
+      await configurePlayerDirectAndUa(player, targetUrl: 'https://example.com/a.m3u8');
+      await setPlayerHardwareDecodeEnabled(player, enabled: false);
+      await configurePlayerDirectAndUa(
+        player,
+        targetUrl: 'http://127.0.0.1:8080/live.m3u8',
+        isLiveStream: true,
+      );
+
+      final lastValues = <String, String>{};
+      for (final entry in platform.setPropertiesLog) {
+        lastValues[entry.$1] = entry.$2;
+      }
+      expect(lastValues['hwdec'], 'no');
+      expect(lastValues['vd-lavc-dr'], 'no');
+      expect(lastValues['demuxer-lavf-probesize'], '4194304');
+      expect(lastValues['demuxer-lavf-analyzeduration'], '2.5');
+    });
   });
 }

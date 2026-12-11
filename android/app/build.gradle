@@ -72,6 +72,12 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+
         def targetPlatformProp = project.findProperty('target-platform')?.toString()
         def isSplitPerAbi = project.findProperty('split-per-abi')?.toString()?.toBoolean() ?: false
 
@@ -133,6 +139,14 @@ android {
         jniLibs {
             // serious_python_android 通过磁盘路径读取 libpythonbundle.so，必须开启传统解压打包
             useLegacyPackaging = true
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 

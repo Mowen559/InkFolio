@@ -33,14 +33,14 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!compact)
+                  if (!compact && !_isEffectiveLivePlayback)
                     ValueListenableBuilder<Duration>(
                       valueListenable: _clock.position,
                       builder: (_, __, ___) => PlayerSkipQuickBar(
                         position: _effectiveDisplayPosition(),
                         duration: _duration,
                         rule: _skipController.rule,
-                        hasNextEpisode: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
+                        hasNextEpisode: !_isEffectiveLivePlayback && _episodes != null && _currentEpIndex + 1 < _episodes!.length,
                         onMarkIntroNow: _markCurrentAsIntro,
                         onSkipOutroAndRemember: _markCurrentAsOutroAndSkip,
                       ),

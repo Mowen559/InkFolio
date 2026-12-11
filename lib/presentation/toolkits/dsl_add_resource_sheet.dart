@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/toolkits/dsl_resource_importer_loader.dart';
 import '../components/tv_focusable_card.dart';
 
 /// 添加资源弹窗条目定义
@@ -9,6 +10,7 @@ class AddResourceOption {
   final String subtitle;
   final IconData icon;
   final Color badgeColor;
+  final DslContributedImporter? contributed;
 
   const AddResourceOption({
     required this.target,
@@ -16,6 +18,7 @@ class AddResourceOption {
     required this.subtitle,
     required this.icon,
     required this.badgeColor,
+    this.contributed,
   });
 }
 
@@ -70,20 +73,6 @@ const List<AddResourceSection> kDslAddResourceSections = [
     title: '影视源与网盘',
     items: [
       AddResourceOption(
-        target: 'toolkitConfigTvBox',
-        title: 'TVBox 影视源',
-        subtitle: '电脑版能用其中的采集站和 Python 站点（jar 站点只有手机能跑）',
-        icon: Icons.layers_rounded,
-        badgeColor: Color(0xFF2563EB),
-      ),
-      AddResourceOption(
-        target: 'toolkitConfigLive',
-        title: '直播频道',
-        subtitle: 'M3U / TXT 直播列表地址',
-        icon: Icons.sensors_rounded,
-        badgeColor: Color(0xFFF59E0B),
-      ),
-      AddResourceOption(
         target: 'toolkitConfigNetdisk',
         title: '网盘与 WebDAV 挂载',
         subtitle: '接入 WebDAV / AList / 自配阿里云盘与夸克直链解析',
@@ -98,52 +87,81 @@ const List<AddResourceSection> kDslAddResourceSections = [
       AddResourceOption(
         target: 'toolkitImportFiles',
         title: '导入文件',
-        subtitle: 'py / TVBox 配置 / 直播列表，可多选',
+        subtitle: 'py / 本地配置文件，可多选',
         icon: Icons.insert_drive_file_rounded,
         badgeColor: Color(0xFF6366F1),
       ),
       AddResourceOption(
-        target: 'toolkitImportLiveFiles',
-        title: '导入直播列表文件',
-        subtitle: '本地 M3U / TXT 直播源，可多选',
-        icon: Icons.sensors_rounded,
-        badgeColor: Color(0xFFF59E0B),
-      ),
-      AddResourceOption(
         target: 'toolkitImportFolder',
         title: '导入文件夹里的源',
-        subtitle: '递归导入文件夹中的 py / json / txt / m3u',
+        subtitle: '递归导入文件夹中的规则与脚本',
         icon: Icons.folder_rounded,
         badgeColor: Color(0xFFA855F7),
-      ),
-      AddResourceOption(
-        target: 'toolkitImportZip',
-        title: '从 ZIP 本地包导入',
-        subtitle: '带 jar / py 附件的 TVBox 本地包',
-        icon: Icons.folder_zip_rounded,
-        badgeColor: Color(0xFF6B7280),
-      ),
-      AddResourceOption(
-        target: 'toolkitImportCatVod',
-        title: '导入 CatVod 猫源包',
-        subtitle: '选择猫源 index.js 或 .zip 压缩包（桌面 Node Worker 运行）',
-        icon: Icons.extension_rounded,
-        badgeColor: Color(0xFF14B8A6),
       ),
     ],
   ),
 ];
 
-/// 影客 / 自由壳居中分组「添加资源」弹窗（支持 TV 遥控器全向 D-Pad 跨组寻焦与无瑕疵圆角卡片）
+/// 影客 / 自由壳居中分组「添加资源」弹窗（支持由已安装 DSL 插件通过 `contributes.resourceImporters` 动态注入）
 class DslAddResourceSheet extends StatefulWidget {
-  const DslAddResourceSheet({super.key});
+  final List<AddResourceSection> sections;
 
-  static Future<String?> show(BuildContext context) {
-    return showDialog<String>(
+  const DslAddResourceSheet({super.key, this.sections = kDslAddResourceSections});
+
+  static Future<String?> show(BuildContext context) async {
+    final picked = await showDialog<AddResourceOption>(
       context: context,
       barrierDismissible: true,
       builder: (_) => const DslAddResourceSheet(),
     );
+    return picked?.target;
+  }
+
+  static Future<AddResourceOption?> showForHost(
+    BuildContext context, {
+    required String hostAppId,
+  }) async {
+    final contributed = await DslContributedImporter.loadForHost(hostAppId);
+    if (!context.mounted) return null;
+    final sections = _mergeSections(kDslAddResourceSections, contributed);
+    return showDialog<AddResourceOption>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => DslAddResourceSheet(sections: sections),
+    );
+  }
+
+  static List<AddResourceSection> _mergeSections(
+    List<AddResourceSection> base,
+    List<DslContributedImporter> contributed,
+  ) {
+    if (contributed.isEmpty) return base;
+    final byTitle = <String, List<AddResourceOption>>{};
+    final order = <String>[];
+    for (final s in base) {
+      order.add(s.title);
+      byTitle[s.title] = List<AddResourceOption>.from(s.items);
+    }
+    for (final c in contributed) {
+      final list = byTitle.putIfAbsent(c.section, () {
+        order.add(c.section);
+        return <AddResourceOption>[];
+      });
+      final opt = AddResourceOption(
+        target: c.target,
+        title: c.title,
+        subtitle: c.subtitle,
+        icon: c.icon,
+        badgeColor: c.badgeColor,
+        contributed: c,
+      );
+      if (c.section == '影视源与网盘') {
+        list.insert(0, opt);
+      } else {
+        list.add(opt);
+      }
+    }
+    return [for (final t in order) AddResourceSection(title: t, items: byTitle[t]!)];
   }
 
   @override
@@ -156,7 +174,7 @@ class _DslAddResourceSheetState extends State<DslAddResourceSheet> {
   late final List<GlobalKey> _rowKeys;
 
   int get _totalRows =>
-      kDslAddResourceSections.fold<int>(0, (sum, sec) => sum + sec.items.length);
+      widget.sections.fold<int>(0, (sum, sec) => sum + sec.items.length);
 
   @override
   void initState() {
@@ -327,12 +345,12 @@ class _DslAddResourceSheetState extends State<DslAddResourceSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (var s = 0; s < kDslAddResourceSections.length; s++) ...[
+                          for (var s = 0; s < widget.sections.length; s++) ...[
                             if (s > 0) const SizedBox(height: 16),
                             Padding(
                               padding: const EdgeInsets.only(left: 6, bottom: 8),
                               child: Text(
-                                kDslAddResourceSections[s].title,
+                                widget.sections[s].title,
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
@@ -361,9 +379,9 @@ class _DslAddResourceSheetState extends State<DslAddResourceSheet> {
                                 clipBehavior: Clip.antiAlias,
                                 child: Column(
                                   children: [
-                                    for (var i = 0; i < kDslAddResourceSections[s].items.length; i++) ...[
+                                    for (var i = 0; i < widget.sections[s].items.length; i++) ...[
                                       if (i > 0) Divider(height: 1, indent: 60, endIndent: 16, color: dividerColor),
-                                      _buildRow(context, theme, kDslAddResourceSections[s].items[i], flatCursor++),
+                                      _buildRow(context, theme, widget.sections[s].items[i], flatCursor++),
                                     ],
                                   ],
                                 ),
@@ -395,7 +413,7 @@ class _DslAddResourceSheetState extends State<DslAddResourceSheet> {
         showFocusBorder: false,
         showFocusShadow: false,
         borderRadius: BorderRadius.circular(14),
-        onTap: () => Navigator.of(context).pop(opt.target),
+        onTap: () => Navigator.of(context).pop(opt),
         onCustomKeyEvent: (node, event) => _handleModalKey(node, event, flatIdx),
         builder: (_, focused) => AnimatedContainer(
           duration: const Duration(milliseconds: 140),

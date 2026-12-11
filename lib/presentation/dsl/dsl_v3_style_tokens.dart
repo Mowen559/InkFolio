@@ -135,33 +135,107 @@ class DslV3StyleTokens {
   }) {
     final hasFlex = children.any((c) => c.style['flex'] is num && (c.style['flex'] as num) > 0);
     if (!hasFlex) return null;
+    final nonFlexCount = children.where((c) => !(c.style['flex'] is num && (c.style['flex'] as num) > 0)).length;
+    final wrapThreshold = (nonFlexCount * 110.0).clamp(mobileBreakpointDp, 1120.0);
     final alignStr = '${props['align'] ?? 'center'}';
     final justStr = '${props['justify'] ?? 'start'}';
-    return Row(
-      crossAxisAlignment: alignStr == 'start'
-          ? CrossAxisAlignment.start
-          : alignStr == 'end'
-              ? CrossAxisAlignment.end
-              : alignStr == 'stretch'
-                  ? CrossAxisAlignment.stretch
-                  : CrossAxisAlignment.center,
-      mainAxisAlignment: justStr == 'between'
-          ? MainAxisAlignment.spaceBetween
-          : justStr == 'center'
-              ? MainAxisAlignment.center
-              : justStr == 'end'
-                  ? MainAxisAlignment.end
-                  : MainAxisAlignment.start,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.hasBoundedWidth && nonFlexCount >= 3 && constraints.maxWidth < wrapThreshold) {
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            alignment: justStr == 'between'
+                ? WrapAlignment.spaceBetween
+                : justStr == 'center'
+                    ? WrapAlignment.center
+                    : justStr == 'end'
+                        ? WrapAlignment.end
+                        : WrapAlignment.start,
+            crossAxisAlignment: alignStr == 'start'
+                ? WrapCrossAlignment.start
+                : alignStr == 'end'
+                    ? WrapCrossAlignment.end
+                    : WrapCrossAlignment.center,
+            children: [
+              for (final child in children)
+                if (child.style['flex'] is num && (child.style['flex'] as num) > 0)
+                  SizedBox(width: constraints.maxWidth, child: renderChild(child))
+                else
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                    child: renderChild(child),
+                  ),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: alignStr == 'start'
+              ? CrossAxisAlignment.start
+              : alignStr == 'end'
+                  ? CrossAxisAlignment.end
+                  : alignStr == 'stretch'
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.center,
+          mainAxisAlignment: justStr == 'between'
+              ? MainAxisAlignment.spaceBetween
+              : justStr == 'center'
+                  ? MainAxisAlignment.center
+                  : justStr == 'end'
+                      ? MainAxisAlignment.end
+                      : MainAxisAlignment.start,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0 && gap > 0) SizedBox(width: gap),
+              if (children[i].style['flex'] is num && (children[i].style['flex'] as num) > 0)
+                Expanded(flex: (children[i].style['flex'] as num).toInt(), child: renderChild(children[i]))
+              else
+                renderChild(children[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  static bool containsViewportWebEmbed(DeepNodeDefinition node) {
+    if (node.type == 'WebEmbed') {
+      final hasFlex = node.style['flex'] is num && (node.style['flex'] as num) > 0;
+      if (node.props['fullViewport'] == true || hasFlex) return true;
+    }
+    if (node.elseChild != null && containsViewportWebEmbed(node.elseChild!)) return true;
+    return node.children.any(containsViewportWebEmbed);
+  }
+
+  static Widget buildColumn({
+    required List<DeepNodeDefinition> children,
+    required Map<String, dynamic> props,
+    required bool boundedViewport,
+    required Widget Function(DeepNodeDefinition c) renderChild,
+  }) {
+    final gap = double.tryParse('${props['gap'] ?? 0}') ?? 0;
+    final items = <({DeepNodeDefinition node, Widget widget, int flex})>[];
+    for (final c in children) {
+      final w = renderChild(c);
+      if (w is SizedBox && w.child == null && (w.width ?? 0) <= 0 && (w.height ?? 0) <= 0) continue;
+      final flexNum = c.style['flex'] is num ? (c.style['flex'] as num).toInt() : 0;
+      final isFlex = boundedViewport && (flexNum > 0 || containsViewportWebEmbed(c));
+      items.add((node: c, widget: w, flex: isFlex ? (flexNum > 0 ? flexNum : 1) : 0));
+    }
+    final hasAnyFlex = items.any((e) => e.flex > 0);
+    Widget col = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: hasAnyFlex ? MainAxisSize.max : MainAxisSize.min,
       children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0 && gap > 0) SizedBox(width: gap),
-          if (children[i].style['flex'] is num && (children[i].style['flex'] as num) > 0)
-            Expanded(flex: (children[i].style['flex'] as num).toInt(), child: renderChild(children[i]))
-          else
-            renderChild(children[i]),
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0 && gap > 0) SizedBox(height: gap),
+          if (items[i].flex > 0) Expanded(flex: items[i].flex, child: items[i].widget) else items[i].widget,
         ],
       ],
     );
+    final maxW = double.tryParse('${props['maxWidth'] ?? ''}');
+    if (maxW != null) col = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW), child: col);
+    return props['centered'] == true ? Center(child: col) : col;
   }
 
   static Widget wrapNodeStyle(BuildContext context, Map<String, dynamic> rawStyle, Widget child) {

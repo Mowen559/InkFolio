@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'toolkit_models.dart';
+import 'tvbox_config_decryptor.dart';
 
 /// TVBox 配置文件与 M3U / TXT 直播列表纯白盒解析器
 class TvBoxLiveParser {
@@ -79,8 +80,9 @@ class TvBoxLiveParser {
           decoded['urls'] is List);
 
   /// 解析 TVBox 多仓订阅列表 (`urls: [{name, url}]`)
-  static List<Map<String, String>> parseMultiRepoEntries(String rawText) {
-    final cleaned = stripJsonComments(rawText.replaceFirst('\uFEFF', '').trim());
+  static List<Map<String, String>> parseMultiRepoEntries(String rawText, {List<int>? rawBytes}) {
+    final decrypted = TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
+    final cleaned = stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map || decoded['urls'] is! List) return const [];
     final out = <Map<String, String>>[];
@@ -95,14 +97,16 @@ class TvBoxLiveParser {
     return out;
   }
 
-  /// 解析 TVBox JSON 配置（支持相对路径 `./xxx.py` 绑定本地解包脚本与 `spider` 字段提取）
+  /// 解析 TVBox JSON 配置（支持加密配置解包、相对路径 `./xxx.py` 绑定、`parses`/`flags` 提取）
   static List<ToolkitResourceEntry> parseTvBoxConfigText(
     String rawText, {
     String sourceLabel = 'TVBox配置',
     Map<String, String> localPyFilesByName = const {},
     String? baseDir,
+    List<int>? rawBytes,
   }) {
-    final cleaned = stripJsonComments(rawText.replaceFirst('\uFEFF', '').trim());
+    final decrypted = TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
+    final cleaned = stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map) return const [];
     final out = <ToolkitResourceEntry>[];
@@ -209,6 +213,37 @@ class TvBoxLiveParser {
             cachedChannels: channels,
           ));
         }
+      }
+    }
+
+    final globalFlags = decoded['flags'] is List
+        ? (decoded['flags'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    final rawParses = decoded['parses'];
+    if (rawParses is List && rawParses.isNotEmpty) {
+      final parseRows = <Map<String, dynamic>>[];
+      for (final pItem in rawParses.whereType<Map>()) {
+        final pUrl = '${pItem['url'] ?? ''}'.trim();
+        final pName = '${pItem['name'] ?? ''}'.trim();
+        final pType = int.tryParse('${pItem['type'] ?? 0}') ?? 0;
+        if (pUrl.isEmpty || (!pUrl.startsWith('http://') && !pUrl.startsWith('https://'))) continue;
+        parseRows.add({
+          'name': pName.isNotEmpty ? pName : '解析${parseRows.length + 1}',
+          'type': pType,
+          'url': pUrl,
+          if (pItem['ext'] is Map) 'ext': Map<String, dynamic>.from(pItem['ext'] as Map),
+        });
+      }
+      if (parseRows.isNotEmpty) {
+        out.add(ToolkitResourceEntry(
+          id: stableId('tvbox_parses', '$sourceLabel|parses'),
+          kind: 'tvbox_parses',
+          title: '$sourceLabel · 解析线路',
+          baseUrl: parseRows.first['url'] as String,
+          group: sourceLabel,
+          ext: jsonEncode({'flags': globalFlags}),
+          cachedChannels: parseRows,
+        ));
       }
     }
     return out;

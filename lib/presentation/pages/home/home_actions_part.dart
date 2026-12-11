@@ -35,19 +35,29 @@ extension _HomeActionsPart on _HomePageState {
           : (currentRemoved ? (dbRules.isNotEmpty ? dbRules.first : null) : _currentRule);
       final clearingEmpty = dbRules.isEmpty || (currentRemoved && nextMeta == null);
       final switched = nextMeta != null && _currentRule?.id != nextMeta.id;
-      final HikerRule? hydratedNext = switched ? await _hydrateRuleIfNeeded(nextMeta) : null;
+      HikerRule? hydratedNext = switched ? await _hydrateRuleIfNeeded(nextMeta) : null;
+      bool updatedActiveSameId = false;
+      if (!switched && nextMeta != null && _currentRule != null && _currentRule!.id == nextMeta.id) {
+        final refreshed = await AppDatabase.instance.getRuleById(nextMeta.id);
+        if (refreshed != null && RuleMergeStrategy.hasDefinitionChanged(_currentRule!, refreshed)) {
+          hydratedNext = refreshed;
+          updatedActiveSameId = true;
+        }
+      }
       if (!mounted) return;
       _mutateState(() {
         _rules = dbRules;
-        if (clearingEmpty || switched) {
-          _currentRule = switched ? hydratedNext : null;
-          _pageStack.clear();
-          _activeInlinePlayback = null;
-          _autoPlayedFrameIds.clear();
-          _tabProbingFrameIds.clear();
-          if (switched) {
+        if (clearingEmpty || switched || updatedActiveSameId) {
+          _currentRule = (switched || updatedActiveSameId) ? hydratedNext : null;
+          if (clearingEmpty || switched) {
+            _pageStack.clear();
+            _activeInlinePlayback = null;
+            _autoPlayedFrameIds.clear();
+            _tabProbingFrameIds.clear();
+          }
+          if (switched || (updatedActiveSameId && _pageStack.length <= 1)) {
             _initCategorySelection();
-            _executeCurrentRule(purgeTransientSearch: true);
+            _executeCurrentRule(forceRefresh: updatedActiveSameId, purgeTransientSearch: true);
           }
         }
       });
@@ -108,10 +118,11 @@ extension _HomeActionsPart on _HomePageState {
     _focusMemory.capture();
     final prevRule = _currentRule;
     final isSameRule = prevRule?.id == rule.id;
+    final hasRuleUpdated = prevRule != null && RuleMergeStrategy.hasDefinitionChanged(prevRule, rule);
     final hasValidContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
     final isTransientHome = hasValidContent && RulePageCacheLifecycle.isTransientSnapshot(_pageStack.first.items);
-    if (isSameRule && _pageStack.length <= 1 && hasValidContent && !isTransientHome) return;
-    if (isSameRule && _isExecutingRule) return;
+    if (isSameRule && !hasRuleUpdated && _pageStack.length <= 1 && hasValidContent && !isTransientHome) return;
+    if (isSameRule && !hasRuleUpdated && _isExecutingRule) return;
     if (rule.findRule == null && rule.pages == null && rule.sourceJson == null) {
       unawaited(_hydrateRuleIfNeeded(rule).then((full) {
         if (mounted && selectionEpoch == _ruleSelectionEpoch) _switchRule(full);

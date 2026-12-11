@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/auth/cloud_invite_quota_service.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
+import 'cloud_developer_apps_page.dart';
 import 'cloud_invite_redeem_card.dart';
 import 'cloud_my_invite_card.dart';
 import 'cloud_qr_scanner_page.dart';
@@ -248,6 +249,46 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
             onCreateInvite: _createPersonalInvite,
           ),
         ],
+        const SizedBox(height: 12),
+
+        // 3.5 开发者应用（单点登录 OIDC 自助申请入口）
+        Material(
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const CloudDeveloperAppsPage()),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.vpn_key_outlined, size: 19, color: theme.colorScheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('开发者应用（单点登录）', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        Text(
+                          '为小程序申请 OIDC 凭据，支持已登录墨海直接登录',
+                          style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+                ],
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
 
         // 4. 底部轻量并排操作栏（去重且主次分明）

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/market/import/rule_group_recommender.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/tv_focusable_card.dart';
 
 /// 导入分组预确认结果（用于文件导入与规则仓库新装前选择分组）
 class PreImportGroupChoice {
@@ -242,7 +244,27 @@ class RuleImportGroupSelector extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
+        if (DeviceProfile.isTv(context))
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (allowAutoMode)
+                _TvGroupChip(
+                  label: '按算法自动归类',
+                  selected: selectedGroup == null,
+                  onTap: () => onGroupSelected(null),
+                ),
+              for (final group in ordered)
+                _TvGroupChip(
+                  label: recommendedGroup == group ? '$group · 推荐' : group,
+                  selected: selectedGroup == group,
+                  onTap: () => onGroupSelected(group),
+                ),
+            ],
+          )
+        else
+          DropdownButtonFormField<String>(
           value: dropdownValue,
           isExpanded: true,
           menuMaxHeight: 320,
@@ -317,6 +339,47 @@ class RuleImportGroupSelector extends StatelessWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+class _TvGroupChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TvGroupChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      scaleMultiplier: 1.04,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? cs.primary.withOpacity(0.16) : cs.surfaceContainerHighest.withOpacity(0.4),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? cs.primary : Theme.of(context).dividerColor.withOpacity(0.3),
+            width: selected ? 1.4 : 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? cs.primary : cs.onSurface,
+          ),
+        ),
+      ),
     );
   }
 }

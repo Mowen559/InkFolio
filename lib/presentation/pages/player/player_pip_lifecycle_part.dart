@@ -2,6 +2,23 @@ part of '../player_page.dart';
 
 /// 系统画中画 (PiP) 准入同步、前后台生命周期恢复与小窗关闭联动切片
 extension _PlayerPipLifecyclePart on _PlayerPageState {
+  void _attachNonEmbeddedObserversAndMini() {
+    if (widget.embeddedMode) return;
+    WidgetsBinding.instance.addObserver(this);
+    VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
+    VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
+    VideoPipManager.instance.isSystemPipSupported().then((supported) {
+      _mutateState(() => _systemPipSupported = supported);
+    });
+    if (!kIsWeb && Platform.isAndroid) {
+      _PlayerPageState._windowChannel.invokeMethod<double>('getBrightness').then((val) {
+        if (val != null && val >= 0.01) _mutateState(() => _brightness = val.clamp(0.01, 1.0));
+      }).catchError((_) {});
+    } else if (WindowService.isWindows) {
+      _attachSlackerMini();
+    }
+  }
+
   void _syncAutoPipPolicy() {
     if (widget.embeddedMode || kIsWeb || !Platform.isAndroid) return;
     unawaited(

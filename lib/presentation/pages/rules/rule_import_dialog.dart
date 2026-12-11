@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/market/clipboard_media_link_detector.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
@@ -11,17 +13,26 @@ import 'hiker_file_import_helper.dart';
 import 'local_script_discovery_sheet.dart';
 import 'rule_import_group_selector.dart';
 import 'rule_import_post_prompt.dart';
+import 'tv_rule_import_dialog.dart';
 
 /// 小程序口令导入、分组选择、导入结果确认与删除确认对话框集合
 class RuleImportDialog {
   RuleImportDialog._();
 
-  /// 显示口令导入输入框对话框（支持选择导入分组与算法分组推荐）
+  /// 显示口令导入输入框对话框（TV 端自动切换轻量遥控枢纽，免除粘贴 JSON/Base64 卡顿）
   static void showImportDialog({
     required BuildContext context,
     required Future<void> Function() onReloadRules,
     ValueChanged<HikerRule>? onOpenRule,
   }) {
+    if (DeviceProfile.isTv(context)) {
+      TvRuleImportDialog.show(
+        context: context,
+        onReloadRules: onReloadRules,
+        onOpenRule: onOpenRule,
+      );
+      return;
+    }
     showDialog<void>(
       context: context,
       builder: (_) => _ManualRuleImportDialog(
@@ -56,24 +67,34 @@ class RuleImportDialog {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-            ),
-            SizedBox(width: 12),
-            Expanded(
-              child: Text('正在解析并下载口令规则，请稍候...', maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ],
-        ),
-        duration: Duration(seconds: 15),
-      ),
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    BuildContext? loadingCtx;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (ctx) {
+        loadingCtx = ctx;
+        return const AlertDialog(
+          content: Row(
+            children: [
+              SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              SizedBox(width: 14),
+              Expanded(child: Text('正在解析并导入规则，请稍候...', style: TextStyle(fontSize: 14))),
+            ],
+          ),
+        );
+      },
     );
+
+    void dismissLoading() {
+      if (loadingCtx != null && loadingCtx!.mounted) {
+        Navigator.of(loadingCtx!).pop();
+      } else if (rootNav.mounted && rootNav.canPop()) {
+        rootNav.pop();
+      }
+      loadingCtx = null;
+    }
 
     try {
       final result = await RuleImportService.instance.parseAndImport(
@@ -82,7 +103,7 @@ class RuleImportDialog {
         useAutoGroupRecommendation: useAutoGroupRecommendation,
         activateImported: false,
       );
-      messenger.removeCurrentSnackBar();
+      dismissLoading();
       if (!context.mounted) return;
 
       if (result.success) {
@@ -102,7 +123,7 @@ class RuleImportDialog {
         );
       }
     } catch (e) {
-      messenger.removeCurrentSnackBar();
+      dismissLoading();
       if (!context.mounted) return;
       messenger.showSnackBar(
         SnackBar(backgroundColor: Colors.red.shade700, content: Text('⚠️ 规则导入失败: $e')),
@@ -210,6 +231,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
   RuleGroupRecommendation? _recommendation;
   String? _selectedGroup;
   bool _userPickedGroup = false;
+  Timer? _recommendDebounce;
 
   @override
   void initState() {
@@ -220,6 +242,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
 
   @override
   void dispose() {
+    _recommendDebounce?.cancel();
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
     _inputFocusNode.dispose();
@@ -237,11 +260,16 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
     _recomputeRecommendation();
   }
 
-  void _onTextChanged() => _recomputeRecommendation();
+  void _onTextChanged() {
+    _recommendDebounce?.cancel();
+    _recommendDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) _recomputeRecommendation();
+    });
+  }
 
   void _recomputeRecommendation() {
     final raw = _controller.text.trim();
-    if (raw.isEmpty || raw.contains('@import=')) {
+    if (raw.isEmpty || raw.contains('@import=') || raw.length > 4096) {
       setState(() {
         _recommendation = null;
         if (!_userPickedGroup) _selectedGroup = null;

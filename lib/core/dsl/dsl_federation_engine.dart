@@ -34,6 +34,7 @@ class DslFederationEngine {
     required String appId,
     CancelToken? cancelToken,
     Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+    void Function(String diagnostic)? onDiagnostic,
   }) =>
       DslHttpFailover.execute(
         dio: dio,
@@ -41,6 +42,7 @@ class DslFederationEngine {
         appId: appId,
         cancelToken: cancelToken,
         customHttpAdapter: customHttpAdapter,
+        onDiagnostic: onDiagnostic,
       );
 
   static String normalizeMediaTitle(String rawTitle) {
@@ -266,6 +268,7 @@ class DslFederationEngine {
     CancelToken? cancelToken,
     void Function(dynamic partialData)? onPartialData,
     Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+    void Function(String diagnostic)? onDiagnostic,
   }) async {
     final mode = DslExpressionAndExtractors.evaluate(rawStep['mode'] ?? 'list', stepCtx)?.toString() ?? 'list';
     final keyword = (DslExpressionAndExtractors.evaluate(rawStep['keyword'] ?? '', stepCtx)?.toString() ?? '').trim();
@@ -318,6 +321,8 @@ class DslFederationEngine {
     }
 
     final rawPayloads = <({String sourceId, String body, String usedUrl})>[];
+    final failureReasons = <String>[];
+    var hadHealthyResponse = false;
     var cursor = 0;
     var finishedAll = false;
     var isEmittingPartial = false;
@@ -368,6 +373,7 @@ class DslFederationEngine {
                 : const <String, dynamic>{};
             final srcExtract = sourceExtracts[current.id] ?? extractCfg;
             final srcIsHtml = (srcExtract['type']?.toString() ?? (isHtml ? 'html' : 'json')) == 'html';
+            String? srcDiag;
             final res = await executeHttpWithFailover(
               dio: dio,
               step: {
@@ -380,13 +386,24 @@ class DslFederationEngine {
               appId: appId,
               cancelToken: stepCancel,
               customHttpAdapter: customHttpAdapter,
+              onDiagnostic: (d) => srcDiag = d,
             );
+            final isValidPayload = res.status >= 200 &&
+                res.status < 400 &&
+                res.body.trim().isNotEmpty &&
+                (srcIsHtml || DslHttpFailover.looksLikeValidJsonBody(res.body));
+            if (isValidPayload) {
+              hadHealthyResponse = true;
+            } else {
+              failureReasons.add(srcDiag ?? DslHttpFailover.describeFailure(status: res.status, invalidJson: !srcIsHtml && res.body.trim().isNotEmpty));
+            }
             if (res.body.trim().isNotEmpty) {
               rawPayloads.add((sourceId: current.id, body: res.body, usedUrl: res.finalUrl));
               unawaited(maybeEmitWaveSnapshot());
             }
-          } catch (_) {
+          } catch (e) {
             if (cancelToken?.isCancelled == true) rethrow;
+            failureReasons.add(DslHttpFailover.describeFailure(error: e));
           }
         }
       }),
@@ -401,6 +418,9 @@ class DslFederationEngine {
     ]);
     finishedAll = true;
     if (!stepCancel.isCancelled) stepCancel.cancel();
+    if (tasks.isNotEmpty && !hadHealthyResponse && failureReasons.isNotEmpty) {
+      onDiagnostic?.call('ALL_SOURCES_FAILED: ${failureReasons.toSet().take(2).join('；')}');
+    }
 
     return _mergePayloadsInIsolate(
       payloads: List<({String sourceId, String body, String usedUrl})>.from(rawPayloads),

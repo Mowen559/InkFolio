@@ -29,6 +29,27 @@ class DslHttpFailover {
     if (parsed != null && parsed > 0) return parsed;
     return candidateCount > 1 ? 2800 : 8000;
   }
+
+  static String describeFailure({
+    int? status,
+    Object? error,
+    bool invalidJson = false,
+  }) {
+    if (error != null) {
+      final msg = '$error'.toLowerCase();
+      if (error is TimeoutException || msg.contains('timeout') || msg.contains('timed out')) {
+        return '网络请求超时';
+      }
+      if (msg.contains('socketexception') || msg.contains('failed host lookup') || msg.contains('connection')) {
+        return '网络连接异常或域名不可达';
+      }
+      return '$error'.replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+    }
+    if (status == 401 || status == 403) return 'HTTP $status 拒绝访问或触发风控';
+    if (status != null && status >= 400) return 'HTTP $status 源站返回异常';
+    if (invalidJson) return '响应非合法 JSON，可能被反爬页拦截';
+    return '上游数据源请求失败';
+  }
   static final Map<String, String> _healthyOriginMemory = {};
   static final Map<String, int> _deadOriginUntilMs = {};
   static const int _deadCooldownMs = 5 * 60 * 1000;
@@ -236,6 +257,7 @@ class DslHttpFailover {
     required String appId,
     CancelToken? cancelToken,
     Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+    void Function(String diagnostic)? onDiagnostic,
   }) async {
     final rawCandidates = collectCandidateUrls(step);
     if (rawCandidates.isEmpty) return (status: 400, body: '', finalUrl: '');
@@ -245,6 +267,9 @@ class DslHttpFailover {
     final expectJson = step['expectJson'] == true;
     final timeoutMs = resolveTimeoutMs(step, candidates.length);
     final now = DateTime.now().millisecondsSinceEpoch;
+    int? diagStatus;
+    Object? diagError;
+    var diagInvalidJson = false;
 
     bool isValidResponse(({int status, String body, String finalUrl}) r) =>
         r.status >= 200 && r.status < 400 && (!expectJson || looksLikeValidJsonBody(r.body));
@@ -286,8 +311,11 @@ class DslHttpFailover {
             }
             return;
           }
+          diagStatus = res.status;
+          diagInvalidJson = expectJson && res.status >= 200 && res.status < 400 && !looksLikeValidJsonBody(res.body);
           if (origin.isNotEmpty) _deadOriginUntilMs[origin] = DateTime.now().millisecondsSinceEpoch + _deadCooldownMs;
-        } catch (_) {
+        } catch (e) {
+          diagError ??= e;
           if (cancelToken?.isCancelled != true && origin.isNotEmpty) {
             _deadOriginUntilMs[origin] = DateTime.now().millisecondsSinceEpoch + _deadCooldownMs;
           }
@@ -308,6 +336,7 @@ class DslHttpFailover {
         if (cancelToken?.isCancelled == true) {
           throw DioException.requestCancelled(requestOptions: RequestOptions(), reason: 'cancelled');
         }
+        onDiagnostic?.call(describeFailure(status: diagStatus ?? (diagError == null ? 502 : null), error: diagError, invalidJson: diagInvalidJson));
         return (status: 502, body: '', finalUrl: candidates.first);
       }
     }
@@ -340,16 +369,28 @@ class DslHttpFailover {
           }
           return res;
         }
+        diagStatus = res.status;
+        diagInvalidJson = expectJson && res.status >= 200 && res.status < 400 && !looksLikeValidJsonBody(res.body);
         if (origin.isNotEmpty) _deadOriginUntilMs[origin] = DateTime.now().millisecondsSinceEpoch + _deadCooldownMs;
       } catch (e) {
         if (cancelToken?.isCancelled == true) rethrow;
         if (origin.isNotEmpty) _deadOriginUntilMs[origin] = DateTime.now().millisecondsSinceEpoch + _deadCooldownMs;
         lastErr = e;
+        diagError ??= e;
       }
     }
 
-    if (lastRes != null) return lastRes;
-    if (lastErr != null) throw lastErr;
+    if (lastRes != null) {
+      if (!isValidResponse(lastRes)) {
+        onDiagnostic?.call(describeFailure(status: lastRes.status, error: diagError, invalidJson: diagInvalidJson));
+      }
+      return lastRes;
+    }
+    if (lastErr != null) {
+      onDiagnostic?.call(describeFailure(error: lastErr));
+      throw lastErr;
+    }
+    onDiagnostic?.call(describeFailure(status: diagStatus ?? 502, error: diagError, invalidJson: diagInvalidJson));
     return (status: 502, body: '', finalUrl: candidates.first);
   }
 }

@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../network/http_client.dart';
 import 'danmaku/bilibili_danmaku_client.dart';
+import 'danmaku/danmaku_fallback_search_helper.dart';
 import 'danmaku/danmaku_local_cache.dart';
 import 'danmaku/danmaku_match_cache.dart';
 import 'danmaku/danmaku_matcher_utils.dart';
+import 'danmaku/danmaku_plugin_payload_normalizer.dart';
 import 'danmaku/dynamic_danmaku_plugin_coordinator.dart';
 import 'danmaku_service.dart';
 
@@ -231,21 +234,30 @@ class DanmakuPluginProvider {
   Future<void> setPreferredPlugin(String? providerId) =>
       DynamicDanmakuPluginCoordinator.setPreferredProviderId(providerId);
 
-  /// 检索已注入的动态弹幕小程序候选剧目/分集
+  /// 检索已注入的动态弹幕小程序候选剧目/分集（无插件命中且允许兜底时检索默认弹幕库）
   Future<List<DanmakuPluginSearchCandidate>> searchPluginCandidates({
     required String keyword,
     String? providerIdFilter,
     String? seriesTitle,
     String? episodeTitle,
     String? videoUrl,
-  }) =>
-      DynamicDanmakuPluginCoordinator.searchCandidates(
-        keyword: keyword,
-        providerIdFilter: providerIdFilter,
-        seriesTitle: seriesTitle,
-        episodeTitle: episodeTitle,
-        videoUrl: videoUrl,
-      );
+    bool includeFallbackOnEmpty = false,
+  }) async {
+    final results = await DynamicDanmakuPluginCoordinator.searchCandidates(
+      keyword: keyword,
+      providerIdFilter: providerIdFilter,
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      videoUrl: videoUrl,
+    );
+    if (results.isNotEmpty || !includeFallbackOnEmpty || (providerIdFilter != null && providerIdFilter.isNotEmpty)) {
+      return results;
+    }
+    return DanmakuFallbackSearchHelper.searchCandidates(
+      keyword: keyword,
+      episodeTitle: episodeTitle,
+    );
+  }
 
   /// 展开可折叠的剧目候选条目（如《dm盒子》频道搜剧结果 -> 具体分集）
   Future<List<DanmakuPluginSearchCandidate>> expandPluginCandidate(
@@ -260,6 +272,15 @@ class DanmakuPluginProvider {
     required String episodeTitle,
     required String videoUrl,
   }) async {
+    final fallbackCand = DanmakuFallbackSearchHelper.toEpisodeCandidate(candidate);
+    if (fallbackCand != null) {
+      return loadFromCandidate(
+        candidate: fallbackCand,
+        seriesTitle: seriesTitle,
+        episodeTitle: episodeTitle,
+        videoUrl: videoUrl,
+      );
+    }
     final res = await DynamicDanmakuPluginCoordinator.loadPluginCandidate(
       candidate,
       loadTarget: (target, label) => loadDanmakuFromTarget(target, label: label),
@@ -339,16 +360,52 @@ class DanmakuPluginProvider {
 
   Future<DanmakuMatchResult?> _loadDanmakuFromPath(String pathStr, {required String label}) async {
     try {
-      String content = '';
+      var content = '';
       if (pathStr.startsWith('http://') || pathStr.startsWith('https://')) {
-        content = await AppHttpClient.instance.fetchText(pathStr, timeoutMs: 4000, silent: true);
+        final resp = await AppHttpClient.instance.dio.get<List<int>>(
+          pathStr,
+          options: Options(
+            responseType: ResponseType.bytes,
+            sendTimeout: const Duration(seconds: 4),
+            receiveTimeout: const Duration(seconds: 5),
+          ),
+        );
+        final bytes = resp.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          content = BilibiliDanmakuClient.decodeXmlBytes(bytes);
+          if (content.isEmpty) content = utf8.decode(bytes, allowMalformed: true);
+        }
       } else if (pathStr.startsWith('hiker://files/')) {
         final file = EngineFileSystemBridge.resolveReadableHikerFile(pathStr) ??
             EngineFileSystemBridge.resolveHikerFile(pathStr);
         if (file != null && await file.exists()) content = await file.readAsString();
-      } else if (DanmakuMatcherUtils.isLocalFilePath(pathStr)) {
-        final file = File(DanmakuMatcherUtils.normalizeLocalPath(pathStr));
-        if (await file.exists()) content = await file.readAsString();
+      } else if (DanmakuMatcherUtils.isLocalFilePath(pathStr) || pathStr.startsWith('file://')) {
+        final normalized = DanmakuMatcherUtils.normalizeLocalPath(pathStr);
+        final candidates = <String>[
+          normalized,
+          EngineFileSystemBridge.sanitizeBasenameForOs(normalized),
+        ];
+        final brokenPrefix = RegExp(r'/cache/danmu([^/\\]+\.(?:xml|json))$', caseSensitive: false);
+        for (final c in List<String>.of(candidates)) {
+          final norm = c.replaceAll('\\', '/');
+          final m = brokenPrefix.firstMatch(norm);
+          if (m != null) {
+            final repaired = norm.replaceFirst(brokenPrefix, '/cache/danmu/${m.group(1)}');
+            candidates.add(repaired);
+            candidates.add(EngineFileSystemBridge.sanitizeBasenameForOs(repaired));
+          }
+        }
+        File? hit;
+        for (final p in candidates.toSet()) {
+          try {
+            final f = File(p);
+            if (await f.exists()) {
+              hit = f;
+              break;
+            }
+          } catch (_) {}
+        }
+        if (hit != null) content = await hit.readAsString();
       }
 
       if (content.isEmpty) return null;
@@ -356,13 +413,19 @@ class DanmakuPluginProvider {
         final items = DanmakuItem.parseXmlDanmaku(content)..sort((a, b) => a.time.compareTo(b.time));
         if (items.isNotEmpty) return DanmakuMatchResult(items: items, sourceLabel: label);
       }
-      if (content.trimLeft().startsWith('[')) {
-        final dynamic decoded = jsonDecode(content);
+      final trimmed = content.trimLeft();
+      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        final dynamic decoded = jsonDecode(trimmed);
         if (decoded is List) {
           final items = decoded.whereType<List>().map(DanmakuItem.fromDdpList).toList()
             ..sort((a, b) => a.time.compareTo(b.time));
           if (items.isNotEmpty) return DanmakuMatchResult(items: items, sourceLabel: label);
         }
+        return DanmakuPluginPayloadNormalizer.normalizeDanmakuPayload(
+          decoded,
+          defaultLabel: label,
+          loadTarget: (target, nextLabel) => loadDanmakuFromTarget(target, label: nextLabel),
+        );
       }
     } catch (_) {}
     return null;

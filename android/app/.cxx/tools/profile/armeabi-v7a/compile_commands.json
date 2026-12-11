@@ -1,0 +1,7 @@
+[
+{
+  "directory": "D:/deepcloud/deepcloud/deepcloud-client/android/app/.cxx/Debug/351y1d41/armeabi-v7a",
+  "command": "D:\\android-sdk\\ndk\\27.0.12077973\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang++.exe --target=armv7-none-linux-androideabi23 --sysroot=D:/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/sysroot -Dcatvod_node_bridge_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security   -fno-limit-debug-info  -fPIC -std=gnu++17 -o CMakeFiles\\catvod_node_bridge.dir\\node_bridge.cpp.o -c D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\src\\main\\cpp\\node_bridge.cpp",
+  "file": "D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\src\\main\\cpp\\node_bridge.cpp"
+}
+]

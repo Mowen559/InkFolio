@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/device/device_profile.dart';
-import '../../../core/engine/episode_cluster.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_action_parser.dart';
@@ -15,6 +14,7 @@ import '../../components/hiker_rich_text.dart';
 import '../player/docked_cinema_poster_stage.dart';
 import '../player/docked_player_stage.dart';
 import '../player/inline_player_bridge.dart';
+import '../../components/col_types/media_webview_tile.dart';
 import '../player_page.dart';
 
 /// 主页详情栈帧内嵌顶部/左栏影院剧场宿主容器 (支持首帧预览平滑淡入播放与宽屏左右分栏)
@@ -48,50 +48,15 @@ class HomeInlinePlayerHost extends StatelessWidget {
     required this.child,
   });
 
-  /// 解析独立占满视口的内嵌 WebView 条目（单条目 x5_webview_single、float/100%/full 悬浮网页或沉浸式无正文子页）
+  /// 解析独立占满视口的内嵌 WebView 条目（委托 [MediaWebviewTile] 统一过滤空白分割符与 0 高度占位）
   static RuleItem? resolveStandaloneWebviewItem(
     List<RuleItem> displayItems, {
     bool isImmersiveSubpage = false,
-  }) {
-    if (displayItems.isEmpty) return null;
-    final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
-    final hasContentItems = displayItems.any((it) =>
-        it.colType != ArticleColType.x5WebviewSingle &&
-        it.colType != ArticleColType.scrollButton &&
-        it.colType != ArticleColType.flexButton &&
-        it.colType != ArticleColType.input &&
-        it.colType != ArticleColType.blankBlock);
-    final isFloatWebview = !hasContentItems &&
-        displayItems.any((it) =>
-            it.colType == ArticleColType.x5WebviewSingle &&
-            it.desc != null &&
-            (it.desc!.contains('float') ||
-                it.desc!.contains('100%') ||
-                it.desc!.contains('screen') ||
-                it.desc!.contains('flex') ||
-                it.desc!.contains('full')));
-    final webItem = isSingleWebview
-        ? displayItems.first
-        : displayItems.cast<RuleItem?>().firstWhere(
-              (it) => it?.colType == ArticleColType.x5WebviewSingle,
-              orElse: () => null,
-            );
-    if (webItem == null) return null;
-    final webUrl = (webItem.url ?? '').trim();
-    final hasWebSource = webUrl.isNotEmpty ||
-        (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
-        (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
-    final isInlineListBanner = (webItem.desc?.contains('list&&') ?? false) ||
-        webItem.extra['id'] == 'detailid' ||
-        webItem.extra['id'] == 'x5新样式' ||
-        webUrl.contains('二级X5样式') ||
-        webUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F');
-    final allowImmersiveFullscreen = isImmersiveSubpage && !hasContentItems && !isInlineListBanner;
-    if (!(isSingleWebview || isFloatWebview || allowImmersiveFullscreen) || !hasWebSource) {
-      return null;
-    }
-    return webItem;
-  }
+  }) =>
+      MediaWebviewTile.resolveStandaloneWebviewItem(
+        displayItems,
+        isImmersiveSubpage: isImmersiveSubpage,
+      );
 
   /// 判断栈帧是否为纯独立全屏 WebView 容器（不含常规选集流）
   static bool isFullscreenWebviewFrame(PageFrame? frame, List<RuleItem> items) {
@@ -238,10 +203,10 @@ class HomeInlinePlayerHost extends StatelessWidget {
   static Map<String, dynamic>? buildDetailExtra(PageFrame? topFrame, bool isDetailFrame) {
     final rawCover = (topFrame?.parentItem?.img ?? '').trim();
     final dramaHint = extractDramaTitleFromItems(topFrame?.items);
-    final baseExtra = (isDetailFrame &&
-            ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
-                (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
-        ? (topFrame.pageParams ?? topFrame.parentItem!.extra)
+    final hasPageParams = topFrame?.pageParams != null && topFrame!.pageParams!.isNotEmpty;
+    final hasItemExtra = topFrame?.parentItem != null && topFrame!.parentItem!.extra.isNotEmpty;
+    final baseExtra = (isDetailFrame && (hasPageParams || hasItemExtra))
+        ? (hasPageParams ? topFrame.pageParams : topFrame.parentItem!.extra)
         : null;
     if ((rawCover.isNotEmpty && !rawCover.startsWith('hiker://')) || dramaHint.isNotEmpty) {
       return <String, dynamic>{
@@ -296,13 +261,16 @@ class HomeInlinePlayerHost extends StatelessWidget {
     return false;
   }
 
-  /// 在帧列表中探测首个可直接内嵌起播的分集与总集数
+  /// 在帧列表中探测首个可直接内嵌起播的分集与总集数（优先复用已预热缓存，淘汰双轨重复聚类）
   static ({RuleItem item, int count})? findFirstAutoPlayableEpisode(
     List<RuleItem> items, {
     required bool multiLineAggregation,
+    List<FusedEpisodeItem>? precomputedFusedEpisodes,
   }) {
     if (items.isEmpty) return null;
-    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items, enabled: multiLineAggregation);
+    final clustered = (precomputedFusedEpisodes != null && precomputedFusedEpisodes.isNotEmpty)
+        ? precomputedFusedEpisodes
+        : MultiLineAggregator.aggregateAndCollapseEpisodes(items, enabled: multiLineAggregation);
     for (final ep in clustered) {
       if (_isDirectAutoPlayableCandidate(ep.primaryItem)) return (item: ep.primaryItem, count: clustered.length);
     }
