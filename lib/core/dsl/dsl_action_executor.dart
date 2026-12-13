@@ -19,6 +19,7 @@ import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_modal_dialog_helper.dart';
+import 'dsl_play_payload_helper.dart';
 import 'dsl_protocol_router_helper.dart';
 import 'dsl_v2_action_helper.dart';
 import 'dsl_web_embed_controller.dart';
@@ -290,74 +291,24 @@ class DslActionExecutor {
     }
   }
 
-  static String encodeMultiSourcePayload(dynamic rawUrls, String fallbackUrl, {Map<String, String> fallbackHeaders = const {}}) =>
-      DslHikerInteropHelper.encodeMultiSourcePayload(rawUrls, fallbackUrl, fallbackHeaders: fallbackHeaders);
-
-  static Map? _pickActivePlaylist(List rawPlaylists, Map<String, dynamic> scope) {
-    final clicked = scope['item'] is Map ? scope['item'] as Map : null;
-    final itemId = '${clicked?['id'] ?? ''}'.trim();
-    final itemUrl = '${clicked?['url'] ?? ''}'.trim();
-    final itemFlag = '${clicked?['flag'] ?? ''}'.trim();
-    final itemName = '${clicked?['name'] ?? ''}'.trim();
-    Map? fallback;
-    for (final pl in rawPlaylists) {
-      if (pl is! Map || pl['episodes'] is! List || (pl['episodes'] as List).isEmpty) continue;
-      fallback ??= pl;
-      if (clicked == null) break;
-      final plName = '${pl['sourceName'] ?? ''}'.trim();
-      for (final ep in (pl['episodes'] as List).whereType<Map>()) {
-        if (itemId.isNotEmpty && '${ep['id'] ?? ''}'.trim() == itemId) return pl;
-        if (itemUrl.isNotEmpty && '${ep['url'] ?? ''}'.trim() == itemUrl) return pl;
-        if (itemFlag.isNotEmpty &&
-            ('${ep['flag'] ?? plName}'.trim() == itemFlag) &&
-            itemName.isNotEmpty &&
-            '${ep['name'] ?? ''}'.trim() == itemName) {
-          return pl;
-        }
-      }
-    }
-    return fallback;
-  }
+  static String encodeMultiSourcePayload(
+    dynamic rawUrls,
+    String fallbackUrl, {
+    Map<String, String> fallbackHeaders = const {},
+    bool prependFallback = false,
+    String removeRawUrl = '',
+  }) =>
+      DslHikerInteropHelper.encodeMultiSourcePayload(
+        rawUrls,
+        fallbackUrl,
+        fallbackHeaders: fallbackHeaders,
+        prependFallback: prependFallback,
+        removeRawUrl: removeRawUrl,
+      );
 
   @visibleForTesting
-  static List<Map<String, String>>? extractDrawerEpisodes(Map<String, dynamic> scope) {
-    final rawPlaylists = DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
-        DslExpressionAndExtractors.readPath(scope, 'route.playlists') ??
-        DslExpressionAndExtractors.readPath(scope, 'item.playlists');
-    if (rawPlaylists is! List || rawPlaylists.isEmpty) return null;
-    final activePl = _pickActivePlaylist(rawPlaylists, scope);
-    final eps = activePl?['episodes'];
-    if (eps is! List || eps.isEmpty) return null;
-    final plFlag = '${activePl?['sourceName'] ?? ''}'.trim();
-    final out = <Map<String, String>>[];
-    for (var i = 0; i < eps.length; i++) {
-      final ep = eps[i];
-      if (ep is! Map) continue;
-      final rawUrl = '${ep['url'] ?? ''}'.trim();
-      final payload = encodeMultiSourcePayload(ep['urls'], rawUrl);
-      if (payload.isEmpty) continue;
-      final epFlag = '${ep['flag'] ?? plFlag}'.trim();
-      final urlFlags = <String, String>{};
-      if (ep['urlFlags'] is Map) {
-        (ep['urlFlags'] as Map).forEach((k, v) {
-          final key = '$k'.trim();
-          final val = '$v'.trim();
-          if (key.isNotEmpty && val.isNotEmpty) urlFlags[key] = val;
-        });
-      }
-      if (rawUrl.isNotEmpty && epFlag.isNotEmpty && !urlFlags.containsKey(rawUrl)) {
-        urlFlags[rawUrl] = epFlag;
-      }
-      out.add(DslEpisodePlayResolver.buildDrawerEpisodeEntry(
-        ep,
-        index: i,
-        payload: payload,
-        flag: epFlag,
-        urlFlags: urlFlags,
-      ));
-    }
-    return out.isNotEmpty ? out : null;
-  }
+  static List<Map<String, String>>? extractDrawerEpisodes(Map<String, dynamic> scope) =>
+      DslPlayPayloadHelper.extractDrawerEpisodes(scope);
 
   Future<void> _handlePlayMedia(
     BuildContext context,
@@ -371,11 +322,13 @@ class DslActionExecutor {
     await PlayerLaunchGuard.runGuardedAction(
       dedupeKey: 'dsl:${pkg.id}:${act['url'] ?? act['episodeTitle'] ?? ''}',
       () async {
-        var streamUrl = act['url']?.toString() ?? '';
+        final initialRawUrl = act['url']?.toString() ?? '';
+        var streamUrl = initialRawUrl;
         dynamic candidateUrls = act['urls'] ?? (scope['item'] is Map ? (scope['item'] as Map)['urls'] : null);
         var actionHeaders = DslHikerInteropHelper.coerceHeaderMap(act['headers'] ?? act['header']);
         final resolvePipe = act['resolvePlayPipeline']?.toString();
-        if (resolvePipe != null && resolvePipe.isNotEmpty) {
+        final didResolvePlay = resolvePipe != null && resolvePipe.isNotEmpty;
+        if (didResolvePlay) {
           final res = await pipelineExecutor.execute(
             pkg,
             resolvePipe,
@@ -408,7 +361,13 @@ class DslActionExecutor {
         actionHeaders = Map<String, String>.from(DslCredentialBroker.resolve(actionHeaders, DslIsolateExecutor.principalFor(pkg)) as Map);
         streamUrl = DslHikerInteropHelper.packHeadersIntoUrl(streamUrl, actionHeaders);
 
-        final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl, fallbackHeaders: actionHeaders);
+        final playPayload = encodeMultiSourcePayload(
+          candidateUrls,
+          streamUrl,
+          fallbackHeaders: actionHeaders,
+          prependFallback: didResolvePlay && streamUrl.trim().isNotEmpty,
+          removeRawUrl: didResolvePlay ? initialRawUrl : '',
+        );
         if (!context.mounted) return;
         if (playPayload.isEmpty) {
           DslHikerInteropHelper.showPlayErrorSnackBar(context, '当前线路未返回有效播放地址，请切换其他线路或检查网盘登录状态');

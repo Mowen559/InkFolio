@@ -5,7 +5,9 @@ import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_episode_play_resolver.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_expression_and_extractors.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_hiker_interop_helper.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_play_payload_helper.dart';
 import 'package:deepcloud_mobile/core/engine/python/tvbox_spider_adapter.dart';
+import 'package:deepcloud_mobile/core/player/multi_line_racing_engine.dart';
 import 'package:deepcloud_mobile/core/player/racing_quality_policy.dart';
 import 'package:deepcloud_mobile/core/router/parser/hiker_action_models.dart';
 import 'package:deepcloud_mobile/core/toolkits/local_credential_vault_service.dart';
@@ -153,6 +155,32 @@ void main() {
         headers: const {},
       );
       expect(fallbackOutcome.streamUrl, tokenJson);
+    });
+
+    test('encodeMultiSourcePayload 前置已解析环回代理直链，且 MultiLineRacingEngine 直接短路不抢跑覆盖', () async {
+      final payload = DslPlayPayloadHelper.encodeMultiSourcePayload(
+        ['raw-id-1', 'raw-id-2'],
+        'http://127.0.0.1:19983/proxy?do=quark',
+        prependFallback: true,
+        removeRawUrl: 'raw-id-1',
+      );
+      final decoded = jsonDecode(payload) as Map<String, dynamic>;
+      expect(decoded['urls'], ['http://127.0.0.1:19983/proxy?do=quark', 'raw-id-2']);
+      expect(decoded['names'], ['优选直连', '优选源 1']);
+
+      var probeCalled = false;
+      MultiLineRacingEngine.instance.debugHttpProbeOverride = (url, hdrs, tok) async {
+        probeCalled = true;
+        return (statusCode: 200, data: <int>[1, 2, 3], contentType: 'video/mp4');
+      };
+      try {
+        final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(rawPlayUrl: payload);
+        expect(winner.playUrl, 'http://127.0.0.1:19983/proxy?do=quark');
+        expect(winner.isDirectlyPlayable, isTrue);
+        expect(probeCalled, isFalse);
+      } finally {
+        MultiLineRacingEngine.instance.debugHttpProbeOverride = null;
+      }
     });
   });
 }

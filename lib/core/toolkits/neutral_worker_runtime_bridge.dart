@@ -263,6 +263,7 @@ class NeutralWorkerRuntimeBridge {
     return [
       step['sourceTitle'],
       step['title'],
+      step['flag'],
       step['className'],
       step['sourceId'],
       step['pyPath'],

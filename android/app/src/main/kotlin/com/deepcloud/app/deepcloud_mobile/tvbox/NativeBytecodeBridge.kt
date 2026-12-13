@@ -133,6 +133,7 @@ object NativeBytecodeBridge {
             "jarPath, classCandidates/className, method are required"
         }
         val appCtx = context.applicationContext ?: context
+        AndroidTvboxLocalProxy.ensureStarted()
         val credDigest = AndroidTvboxCredentialSync.sync(appCtx, driveCredentials)
         val depFiles = depJars.distinct().mapNotNull { dep ->
             runCatching { ensureArtifactFile(context, dep) }
@@ -166,6 +167,7 @@ object NativeBytecodeBridge {
                 obj
             }
         }
+        AndroidTvboxLocalProxy.registerHolder(loader, instance)
         if (methodName == "init") return true
 
         val cls = instance.javaClass

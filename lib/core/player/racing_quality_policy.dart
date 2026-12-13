@@ -8,6 +8,7 @@ import '../toolkits/netdisk_tvbox_extend_helper.dart';
 import 'line_aggregator_helpers.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
+import 'm3u8_quality_service.dart';
 import 'player_stall_watchdog.dart';
 
 /// 多线路并发赛马画质评估、响应体净化与宽限裁定工具
@@ -384,4 +385,23 @@ extension RacingAuthFilter on RacingQualityPolicy {
         .toList();
     return usable.isNotEmpty ? usable : entries;
   }
+
+  static bool isLoopbackProxyUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+    final host = uri.host.toLowerCase();
+    return host == '127.0.0.1' || host == 'localhost' || host == '::1' || host == '10.0.2.2';
+  }
+
+  static List<M3u8Track> toCandidateTracks(List<HikerPlaybackEntry> entries) => [
+        for (var i = 0; i < entries.length; i++)
+          M3u8Track(
+            label: entries[i].label,
+            url: entries[i].url,
+            bandwidth: 0,
+            isDefault: i == 0,
+            headers: entries[i].headers,
+            audioUrl: entries[i].audioUrl,
+          ),
+      ];
 }

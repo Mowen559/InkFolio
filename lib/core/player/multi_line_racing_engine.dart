@@ -121,6 +121,10 @@ class MultiLineRacingEngine {
       );
     }
     entries = RacingAuthFilter.filterPreferredAuthEntries(entries);
+    if (entries.length > 1 && !needsHikerVideoResolution(entries.first.url, pageParams: pageParams) && RacingAuthFilter.isLoopbackProxyUrl(entries.first.url)) {
+      final firstClean = HikerActionParser.extractUrlAndHeaders(entries.first.url, initialHeaders: entries.first.headers);
+      return MultiLineRaceWinner(playUrl: firstClean.url, lineName: entries.first.label, headers: firstClean.headers, audioUrl: entries.first.audioUrl, candidateTracks: RacingAuthFilter.toCandidateTracks(entries), isMultiLine: true);
+    }
 
     if (entries.length == 1) {
       final single = entries.first;
@@ -400,10 +404,10 @@ class MultiLineRacingEngine {
             slotIdx,
             (index: targetSlot, entry: entry, url: finalUrl, headers: extracted.headers),
             resolvedScore,
-            unresolved: !(isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl)),
+            unresolved: !(isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl) || RacingAuthFilter.isLoopbackProxyUrl(finalUrl)),
           );
 
-          if (isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl)) {
+          if (isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl) || RacingAuthFilter.isLoopbackProxyUrl(finalUrl)) {
             arbiter.markSuccess(slotIdx);
             return;
           }

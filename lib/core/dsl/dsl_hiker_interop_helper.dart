@@ -7,12 +7,10 @@ import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
-import '../engine/python/tvbox_spider_adapter.dart';
-import '../player/hiker_media_action.dart';
 import '../router/subpage_rule_resolver.dart';
-import '../toolkits/netdisk_share_resolver.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_media_catalog_bridge.dart';
+import 'dsl_play_payload_helper.dart';
 
 /// 新 DSL 与存量海阔规则/子页面的兼容互操作辅助器（`openHikerPage` 与 `callHikerRule`）
 class DslHikerInteropHelper {
@@ -246,36 +244,16 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
     dynamic rawUrls,
     String fallbackUrl, {
     Map<String, String> fallbackHeaders = const {},
-  }) {
-    final urls = <String>[];
-    final names = <String>[];
-    if (rawUrls is List) {
-      for (final entry in rawUrls) {
-        final rawU = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
-        if (rawU.isEmpty) continue;
-        final mergedHdrs = <String, String>{
-          ...fallbackHeaders,
-          if (entry is Map) ...coerceHeaderMap(entry['headers'] ?? entry['header']),
-        };
-        final packed = packHeadersIntoUrl(rawU, mergedHdrs);
-        if (packed.isEmpty || urls.contains(packed)) continue;
-        final rawName = entry is Map ? '${entry['name'] ?? entry['label'] ?? ''}'.trim() : '';
-        urls.add(packed);
-        names.add(rawName.isNotEmpty ? rawName : '优选源 ${urls.length}');
-      }
-    }
-    final packedFallback = packHeadersIntoUrl(fallbackUrl.trim(), fallbackHeaders);
-    if (urls.isEmpty && packedFallback.isNotEmpty) {
-      urls.add(packedFallback);
-      names.add('默认');
-    }
-    if (urls.isEmpty) return '';
-    if (urls.length == 1 && (names.first == '默认' || names.first.startsWith('优选源'))) return urls.first;
-    return jsonEncode({
-      'names': names,
-      'urls': urls,
-    });
-  }
+    bool prependFallback = false,
+    String removeRawUrl = '',
+  }) =>
+      DslPlayPayloadHelper.encodeMultiSourcePayload(
+        rawUrls,
+        fallbackUrl,
+        fallbackHeaders: fallbackHeaders,
+        prependFallback: prependFallback,
+        removeRawUrl: removeRawUrl,
+      );
 
   static Map<String, String> coerceHeaderMap(dynamic raw) {
     if (raw is! Map) return const {};
@@ -305,7 +283,6 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
     return pr is Map ? '${pr['error'] ?? ''}'.trim() : '';
   }
 
-  /// 归一化 `resolvePlay` 返回载荷，兼容 `{ok, data}`、`url` 配对列表与 `toast://` / `msg` 错误提取，避免单线点击静默失效
   static ({
     String streamUrl,
     dynamic candidateUrls,
@@ -316,65 +293,16 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
     required String initialUrl,
     required dynamic candidateUrls,
     required Map<String, String> headers,
-  }) {
-    var outUrl = initialUrl;
-    var outCandidates = candidateUrls;
-    var outHeaders = Map<String, String>.from(headers);
-    var outErr = '';
+  }) =>
+      DslPlayPayloadHelper.applyResolvedPlayOutcome(
+        resolvedData: resolvedData,
+        initialUrl: initialUrl,
+        candidateUrls: candidateUrls,
+        headers: headers,
+      );
 
-    if (resolvedData is Map) {
-      var effective = Map<String, dynamic>.from(resolvedData);
-      if (effective['ok'] == true && effective.containsKey('data') && effective['url'] == null && effective['urls'] == null) {
-        final norm = TvBoxSpiderAdapter.normalizePlayerContent(effective);
-        if (norm.isNotEmpty) effective = {...effective, ...norm};
-      } else if (effective['url'] is List || '${effective['url'] ?? ''}'.trim().toLowerCase().startsWith('toast://')) {
-        final norm = TvBoxSpiderAdapter.normalizePlayerContent(effective);
-        effective = {...effective, ...norm};
-      }
-      if (effective['urls'] is List && (effective['urls'] as List).isNotEmpty) {
-        outCandidates = effective['urls'];
-      }
-      if (effective['url'] != null) {
-        outUrl = effective['url'].toString();
-      }
-      outHeaders = {...outHeaders, ...coerceHeaderMap(effective['headers'] ?? effective['header'])};
-      outErr = '${effective['error'] ?? effective['msg'] ?? effective['message'] ?? ''}'.trim();
-    } else if (resolvedData is String) {
-      final trimmed = resolvedData.trim();
-      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-        try {
-          return applyResolvedPlayOutcome(
-            resolvedData: jsonDecode(trimmed),
-            initialUrl: initialUrl,
-            candidateUrls: candidateUrls,
-            headers: headers,
-          );
-        } catch (_) {}
-      }
-      outUrl = resolvedData;
-    }
-
-    if (outUrl.trim().toLowerCase().startsWith('toast://')) {
-      final msg = outUrl.trim().substring(8).trim();
-      if (outErr.isEmpty && msg.isNotEmpty) outErr = msg;
-      outUrl = '';
-    } else if (isInvalidResolvedMediaUrl(outUrl)) {
-      outUrl = '';
-    }
-
-    if (outUrl.trim().isEmpty &&
-        outErr.isEmpty &&
-        (outCandidates is! List || outCandidates.isEmpty) &&
-        NetdiskShareResolver.detectProvider(initialUrl) != null) {
-      outUrl = initialUrl;
-    }
-    return (streamUrl: outUrl, candidateUrls: outCandidates, headers: outHeaders, error: outErr);
-  }
-
-  static void showPlayErrorSnackBar(BuildContext context, String message) {
-    if (!context.mounted || message.trim().isEmpty) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message.trim())));
-  }
+  static void showPlayErrorSnackBar(BuildContext context, String message) =>
+      DslPlayPayloadHelper.showPlayErrorSnackBar(context, message);
 
   /// 将海阔 `hiker://page/{path}?rule=...&realurl=...&sharePwd=...` 查询参数映射为 DeepPage DSL `routeParams`
   static Map<String, dynamic> buildDeepAppRouteParamsFromHikerUrl(
