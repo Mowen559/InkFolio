@@ -111,7 +111,7 @@ class MultiLineRacingEngine {
       return score;
     }
 
-    final entries = HikerActionParser.parsePlaybackPayload(rawPlayUrl);
+    var entries = HikerActionParser.parsePlaybackPayload(rawPlayUrl);
     if (entries.isEmpty) {
       final clean = HikerActionParser.extractUrlAndHeaders(rawPlayUrl);
       return MultiLineRaceWinner(
@@ -120,6 +120,7 @@ class MultiLineRacingEngine {
         isMultiLine: false,
       );
     }
+    entries = RacingAuthFilter.filterPreferredAuthEntries(entries);
 
     if (entries.length == 1) {
       final single = entries.first;

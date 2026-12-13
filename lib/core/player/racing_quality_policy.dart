@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../router/parser/hiker_action_models.dart';
+import '../toolkits/netdisk_account_store.dart';
+import '../toolkits/netdisk_tvbox_extend_helper.dart';
 import 'line_aggregator_helpers.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
@@ -361,5 +364,24 @@ class RaceQualityArbiter<T> {
     _completed = true;
     _graceTimer?.cancel();
     _graceTimer = null;
+  }
+}
+
+extension RacingAuthFilter on RacingQualityPolicy {
+  static List<HikerPlaybackEntry> filterPreferredAuthEntries(
+    List<HikerPlaybackEntry> entries,
+  ) {
+    if (entries.length <= 1 || !NetdiskAccountStore.hasLoadedMemoryCache) {
+      return entries;
+    }
+    final usable = entries
+        .where(
+          (e) => !NetdiskTvboxExtendHelper.isUnauthenticatedTarget(
+            label: e.label,
+            url: e.rawUrl ?? e.url,
+          ),
+        )
+        .toList();
+    return usable.isNotEmpty ? usable : entries;
   }
 }

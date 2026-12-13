@@ -384,23 +384,24 @@ class DslActionExecutor {
             bypassCache: true,
           );
           final resolvedData = DslCredentialBroker.resolve(res.data, DslIsolateExecutor.principalFor(pkg));
-          if (resolvedData is Map) {
-            if (resolvedData['urls'] is List) candidateUrls = resolvedData['urls'];
-            if (resolvedData['url'] != null) streamUrl = resolvedData['url'].toString();
-            actionHeaders = {...actionHeaders, ...DslHikerInteropHelper.coerceHeaderMap(resolvedData['headers'] ?? resolvedData['header'])};
-            final err = '${resolvedData['error'] ?? ''}'.trim();
-            if (err.isNotEmpty && streamUrl.trim().isEmpty && context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-              return;
-            }
-          } else if (resolvedData is String) {
-            streamUrl = resolvedData;
+          final outcome = DslHikerInteropHelper.applyResolvedPlayOutcome(
+            resolvedData: resolvedData,
+            initialUrl: streamUrl,
+            candidateUrls: candidateUrls,
+            headers: actionHeaders,
+          );
+          streamUrl = outcome.streamUrl;
+          candidateUrls = outcome.candidateUrls;
+          actionHeaders = outcome.headers;
+          if (outcome.error.isNotEmpty && streamUrl.trim().isEmpty) {
+            if (context.mounted) DslHikerInteropHelper.showPlayErrorSnackBar(context, outcome.error);
+            return;
           }
         }
-        if (streamUrl.trim().isEmpty && context.mounted) {
+        if (streamUrl.trim().isEmpty) {
           final playResErr = DslHikerInteropHelper.extractStatePlayError(scope);
           if (playResErr.isNotEmpty) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(playResErr)));
+            if (context.mounted) DslHikerInteropHelper.showPlayErrorSnackBar(context, playResErr);
             return;
           }
         }
@@ -408,40 +409,34 @@ class DslActionExecutor {
         streamUrl = DslHikerInteropHelper.packHeadersIntoUrl(streamUrl, actionHeaders);
 
         final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl, fallbackHeaders: actionHeaders);
-        if (playPayload.isEmpty || !context.mounted) return;
+        if (!context.mounted) return;
+        if (playPayload.isEmpty) {
+          DslHikerInteropHelper.showPlayErrorSnackBar(context, '当前线路未返回有效播放地址，请切换其他线路或检查网盘登录状态');
+          return;
+        }
 
         final isAudio = DslAudioQueueBuilder.isAudioPlayback(act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
         final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
         final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
         final fullTitle = '$seriesTitle $epTitle'.trim();
-        final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(
-          pkg: pkg,
-          act: act,
-          scope: scope,
-        );
+        final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope);
         final drawerEpisodes = extractDrawerEpisodes(scope);
-        final safeEpIndex = DslEpisodePlayResolver.resolveEpisodeIndex(
-          scope: scope,
-          drawerEpisodes: drawerEpisodes,
-          epTitle: epTitle,
-        );
+        final safeEpIndex = DslEpisodePlayResolver.resolveEpisodeIndex(scope: scope, drawerEpisodes: drawerEpisodes, epTitle: epTitle);
         final routeInitPos = scope['route'] is Map ? (scope['route']['initialProgress'] as num?)?.toInt() : null;
 
-        unawaited(
-          DslHistoryFavoriteBridge.recordInitialPlaybackHistory(
-            pkg: pkg,
-            seriesTitle: seriesTitle,
-            episodeTitle: epTitle,
-            detailUri: playbackCtx.detailUri,
-            videoUrl: isAudio && streamUrl.isNotEmpty ? streamUrl : playPayload,
-            coverUrl: playbackCtx.coverUrl,
-            mediaType: isAudio ? 'audio' : 'video',
-            sourceRef: playbackCtx.sourceRef,
-            detailExtra: playbackCtx.detailExtra,
-            episodes: drawerEpisodes,
-            episodeIndex: safeEpIndex,
-          ),
-        );
+        unawaited(DslHistoryFavoriteBridge.recordInitialPlaybackHistory(
+          pkg: pkg,
+          seriesTitle: seriesTitle,
+          episodeTitle: epTitle,
+          detailUri: playbackCtx.detailUri,
+          videoUrl: isAudio && streamUrl.isNotEmpty ? streamUrl : playPayload,
+          coverUrl: playbackCtx.coverUrl,
+          mediaType: isAudio ? 'audio' : 'video',
+          sourceRef: playbackCtx.sourceRef,
+          detailExtra: playbackCtx.detailExtra,
+          episodes: drawerEpisodes,
+          episodeIndex: safeEpIndex,
+        ));
 
         if (isAudio) {
           final queue = DslAudioQueueBuilder.buildQueue(

@@ -40,6 +40,127 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// 优先复用本地 Python 运行时缓存（避免 Gradle 每次从 GitHub 重复拉取）
+def resolveLocalPythonCacheRoot = {
+    def localAppData = System.getenv('LOCALAPPDATA')
+    if (localAppData != null && !localAppData.trim().isEmpty()) {
+        return new File(localAppData.trim(), 'deepcloud')
+    }
+    return new File(System.getProperty('user.home'), '.cache/deepcloud')
+}
+
+def hasCompletePythonDist = { File dir, Collection<String> abis ->
+    if (dir == null || !dir.isDirectory()) return false
+    return abis.every { abi ->
+        def abiDir = new File(dir, abi)
+        new File(abiDir, 'libpython3.12.so').isFile() &&
+            new File(abiDir, 'libpythonbundle.so').isFile() &&
+            new File(abiDir, 'libpythonsitepackages.so').isFile()
+    }
+}
+
+gradle.projectsEvaluated {
+    def sp = rootProject.findProject(':serious_python_android')
+    if (sp == null) return
+    def forceDownload = 'true'.equalsIgnoreCase(System.getenv('FORCE_PYTHON_DOWNLOAD') ?: '')
+    if (forceDownload) return
+
+    def cacheRoot = resolveLocalPythonCacheRoot()
+    def persistedDistDir = new File(cacheRoot, 'serious_python_dist')
+    def envDist = System.getenv('SERIOUS_PYTHON_BUILD_DIST')
+    def abis = (sp.android?.defaultConfig?.ndk?.abiFilters ?: ['arm64-v8a', 'armeabi-v7a', 'x86_64']) as List<String>
+
+    if (envDist == null || envDist.trim().isEmpty()) {
+        def distCandidates = [
+            new File(rootProject.buildDir, 'serious_python_dist'),
+            persistedDistDir,
+            new File(rootProject.buildDir, 'cached_python_dist'),
+        ]
+        def localDist = distCandidates.find { hasCompletePythonDist(it, abis) }
+        if (localDist != null) {
+            sp.logger.lifecycle("[MoHaiYunJi] 优先使用本地 Python 运行时缓存: ${localDist.absolutePath}")
+            if (localDist.absolutePath != persistedDistDir.absolutePath && !hasCompletePythonDist(persistedDistDir, abis)) {
+                sp.copy {
+                    from localDist
+                    into persistedDistDir
+                }
+            }
+            sp.tasks.named('copyBuildDist').configure { t ->
+                t.from(localDist)
+                t.into('src/main/jniLibs')
+            }
+            sp.tasks.named('copyOrUntar').configure { t ->
+                t.setDependsOn(['copyBuildDist'])
+            }
+            sp.tasks.matching {
+                it.name.startsWith('downloadDistArchive_') ||
+                    it.name.startsWith('untarFile_') ||
+                    it.name.startsWith('copyOpt_') ||
+                    it.name.startsWith('zipSitePackages_')
+            }.configureEach { t ->
+                t.onlyIf { false }
+            }
+            return
+        }
+
+        // 无预构建 dist 时，回退复用已校验完整的本地 .tar.gz 运行时压缩包，避免访问 GitHub
+        def persistedArchiveDir = new File(cacheRoot, 'serious_python_archives')
+        abis.each { abi ->
+            def dlTask = sp.tasks.findByName("downloadDistArchive_${abi}")
+            if (dlTask == null) return
+            def destFile = dlTask.dest as File
+            def cachedArchive = [destFile, new File(persistedArchiveDir, "python-android-${abi}.tar.gz")].find { File f ->
+                if (f == null || !f.isFile() || f.length() < 1024 * 1024) return false
+                try {
+                    new java.util.zip.GZIPInputStream(new FileInputStream(f)).withCloseable { gz ->
+                        byte[] buf = new byte[8192]
+                        while (gz.read(buf) != -1) {}
+                    }
+                    return true
+                } catch (Throwable ignored) {
+                    return false
+                }
+            }
+            if (cachedArchive != null) {
+                sp.logger.lifecycle("[MoHaiYunJi] 复用本地 Python 压缩包 (${abi}): ${cachedArchive.absolutePath}")
+                if (cachedArchive.absolutePath != destFile.absolutePath) {
+                    destFile.parentFile.mkdirs()
+                    java.nio.file.Files.copy(
+                        cachedArchive.toPath(),
+                        destFile.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+                dlTask.onlyIf { false }
+            } else {
+                dlTask.doLast {
+                    if (destFile.isFile() && destFile.length() > 1024 * 1024) {
+                        persistedArchiveDir.mkdirs()
+                        java.nio.file.Files.copy(
+                            destFile.toPath(),
+                            new File(persistedArchiveDir, "python-android-${abi}.tar.gz").toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 成功构建后将完整 jniLibs 持久化到本机用户缓存，防止 flutter clean 后重复下载
+    sp.tasks.named('copyOrUntar').configure { t ->
+        t.doLast {
+            def jniDir = sp.file('src/main/jniLibs')
+            if (hasCompletePythonDist(jniDir, abis) && !hasCompletePythonDist(persistedDistDir, abis)) {
+                sp.copy {
+                    from jniDir
+                    into persistedDistDir
+                }
+            }
+        }
+    }
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }

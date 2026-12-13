@@ -11,6 +11,7 @@ import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
 import '../toolkits/local_credential_vault_service.dart';
+import '../toolkits/netdisk_account_store.dart';
 import '../toolkits/neutral_js_eval_bridge.dart';
 import '../toolkits/neutral_lan_rpc_bridge.dart';
 import '../toolkits/neutral_sandbox_file_bridge.dart';
@@ -86,6 +87,9 @@ class DslHostBridge {
           activeSourceId: '${step['activeSourceId'] ?? ''}'.trim(),
         );
       case 'mediaCatalog':
+        if (step['stage'] == 'detail' && step['unifyPlaylists'] == true) {
+          await NetdiskAccountStore.ensureLoaded();
+        }
         final catalogRes = await DslMediaCatalogBridge.queryCatalog(step, hostAppId: appId, dio: dio, cancelToken: cancelToken);
         if (step['stage'] == 'detail' && step['unifyPlaylists'] == true && catalogRes is Map) {
           return DslDetailEnrichmentService.convergeDetailPlaylists(Map<String, dynamic>.from(catalogRes));

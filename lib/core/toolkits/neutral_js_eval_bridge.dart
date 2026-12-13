@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'netdisk_account_store.dart';
+import 'netdisk_share_resolver.dart';
+import 'neutral_worker_runtime_bridge.dart';
 
 /// 跨平台纯中立 JS 模块求值沙箱（Android/PC 使用 QuickJS，iOS/macOS 使用 JavaScriptCore）
 /// 仅执行 DSL 传入的脚本与方法名，零内置任何第三方站点或协议逻辑。
@@ -67,8 +69,18 @@ class NeutralJsEvalBridge {
     final codeOrUrl = '${step['code'] ?? step['url'] ?? step['path'] ?? ''}'.trim();
     final initMethod = '${step['initMethod'] ?? 'init'}'.trim();
     final method = '${step['method'] ?? ''}'.trim();
-    final ext = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
+    final rawExt = '${step['ext'] ?? ''}'.trim();
     final args = step['args'] is List ? step['args'] as List : const [];
+    final playTarget = '${step['url'] ?? (args.length > 1 ? args[1] : '')}'.trim();
+    final detected = playTarget.isEmpty ? null : NetdiskShareResolver.detectProvider(playTarget);
+    final baseHint = [
+      step['sourceTitle'],
+      step['title'],
+      sourceId,
+      playTarget,
+      detected,
+    ].where((v) => v != null && '$v'.trim().isNotEmpty).join(' ');
+    final ext = await NetdiskAccountStore.buildMergedTvboxExtend(rawExt, providerHint: baseHint);
     final exportExpr = '${step['exportExpr'] ?? ''}'.trim();
     if (codeOrUrl.isEmpty || method.isEmpty) return const <String, dynamic>{};
 
@@ -78,47 +90,60 @@ class NeutralJsEvalBridge {
     final modKey = jsonEncode(sourceId.isNotEmpty ? sourceId : '${codeOrUrl.hashCode}');
     final safeCode = jsonEncode(code);
     final safeInit = jsonEncode(initMethod);
-    final safeExt = jsonEncode(ext);
     final safeMethod = jsonEncode(method);
     final safeArgs = jsonEncode(args);
     final resolveExpr = exportExpr.isNotEmpty
         ? exportExpr
         : '(module.exports && module.exports.default ? module.exports.default : module.exports)';
 
-    final res = await rt.evaluateAsync('''
-      (async function() {
-        if (!__dcJsModules[$modKey]) {
-          var exports = {};
-          var module = { exports: exports };
-          var fn = new Function('module', 'exports', 'req', $safeCode + '\\nreturn ' + $resolveExpr + ';');
-          var inst = fn(module, exports, req);
-          if (inst && $safeInit && typeof inst[$safeInit] === 'function') {
-            await inst[$safeInit]($safeExt);
+    Future<dynamic> invokeWithExt(String effectiveExt) async {
+      final safeExt = jsonEncode(effectiveExt);
+      final res = await rt.evaluateAsync('''
+        (async function() {
+          if (!__dcJsModules[$modKey]) {
+            var exports = {};
+            var module = { exports: exports };
+            var fn = new Function('module', 'exports', 'req', $safeCode + '\\nreturn ' + $resolveExpr + ';');
+            var inst = fn(module, exports, req);
+            if (inst && $safeInit && typeof inst[$safeInit] === 'function') {
+              await inst[$safeInit]($safeExt);
+            }
+            __dcJsModules[$modKey] = inst || globalThis;
+            __dcJsModuleExts[$modKey] = $safeExt;
+          } else if (__dcJsModuleExts[$modKey] !== $safeExt) {
+            var existing = __dcJsModules[$modKey];
+            if (existing && $safeInit && typeof existing[$safeInit] === 'function') {
+              await existing[$safeInit]($safeExt);
+            }
+            __dcJsModuleExts[$modKey] = $safeExt;
           }
-          __dcJsModules[$modKey] = inst || globalThis;
-          __dcJsModuleExts[$modKey] = $safeExt;
-        } else if (__dcJsModuleExts[$modKey] !== $safeExt) {
-          var existing = __dcJsModules[$modKey];
-          if (existing && $safeInit && typeof existing[$safeInit] === 'function') {
-            await existing[$safeInit]($safeExt);
-          }
-          __dcJsModuleExts[$modKey] = $safeExt;
-        }
-        var target = __dcJsModules[$modKey];
-        var m = target && target[$safeMethod];
-        if (typeof m !== 'function') return null;
-        var out = await m.apply(target, $safeArgs);
-        return typeof out === 'string' ? out : JSON.stringify(out === undefined ? null : out);
-      })()
-    ''');
-
-    final raw = res.stringResult.trim();
-    if (raw.isEmpty || raw == 'null' || raw == 'undefined') return null;
-    try {
-      return jsonDecode(raw);
-    } catch (_) {
-      return raw;
+          var target = __dcJsModules[$modKey];
+          var m = target && target[$safeMethod];
+          if (typeof m !== 'function') return null;
+          var out = await m.apply(target, $safeArgs);
+          return typeof out === 'string' ? out : JSON.stringify(out === undefined ? null : out);
+        })()
+      ''');
+      final raw = res.stringResult.trim();
+      if (raw.isEmpty || raw == 'null' || raw == 'undefined') return null;
+      try {
+        return jsonDecode(raw);
+      } catch (_) {
+        return raw;
+      }
     }
+
+    final firstResult = await invokeWithExt(ext);
+    final authProvider = NetdiskAccountStore.providerFromAuthDiagnostic(
+      NeutralWorkerRuntimeBridge.diagnosticText(firstResult),
+    );
+    if (authProvider == null) return firstResult;
+    final retryExt = await NetdiskAccountStore.buildMergedTvboxExtend(
+      rawExt,
+      providerHint: '$baseHint $authProvider'.trim(),
+    );
+    if (retryExt == ext) return firstResult;
+    return invokeWithExt(retryExt);
   }
 
   static Future<String> _loadCode(Dio dio, String codeOrUrl) async {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
@@ -18,7 +19,7 @@ class LivePlaylistCatalogHelper {
   }) async {
     var channels = entry.cachedChannels;
     if (channels.isEmpty && (entry.baseUrl.startsWith('http://') || entry.baseUrl.startsWith('https://'))) {
-      final resp = await dio.get<String>(entry.baseUrl, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
+      final resp = await dio.get<String>(entry.baseUrl, cancelToken: cancelToken, options: Options(headers: _headers(entry.ext), validateStatus: (_) => true));
       if ((resp.statusCode ?? 0) >= 200 && (resp.statusCode ?? 0) < 300 && resp.data != null) {
         channels = TvBoxLiveParser.parseLivePlaylistText(resp.data!);
       }
@@ -38,7 +39,7 @@ class LivePlaylistCatalogHelper {
           {
             'name': '直播线路',
             'episodes': [
-              {'name': '立即播放', 'url': itemId}
+              {'name': '立即播放', 'url': itemId, ..._itemPlayback(channels, itemId)}
             ],
           }
         ],
@@ -59,8 +60,32 @@ class LivePlaylistCatalogHelper {
       'badge': '${ch['group'] ?? '直播'}',
       'subtitle': '${ch['url'] ?? ''}',
       'url': '${ch['url'] ?? ''}',
+      if (ch['altUrls'] is List) 'urls': ch['altUrls'],
+      if (ch['headers'] is Map) 'headers': ch['headers'],
       'sourceId': entry.id,
       'sourceType': entry.kind,
     }).toList();
+  }
+
+  static Map<String, String> _headers(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final headers = decoded['headers'] ?? decoded['header'];
+        if (headers is Map) return headers.map((k, v) => MapEntry('$k', '$v'));
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  static Map<String, dynamic> _itemPlayback(List<Map<String, dynamic>> channels, String url) {
+    for (final channel in channels) {
+      if ('${channel['url'] ?? ''}' != url) continue;
+      return {
+        if (channel['altUrls'] is List) 'urls': channel['altUrls'],
+        if (channel['headers'] is Map) 'headers': channel['headers'],
+      };
+    }
+    return const {};
   }
 }

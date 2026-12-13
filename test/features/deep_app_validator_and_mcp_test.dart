@@ -147,6 +147,36 @@ void main() {
       );
     });
 
+    test('DeepAppRuleValidator recognizes CapabilityProviders and still rejects unknown component types', () {
+      final valid = buildValidDeepApp();
+      final home = valid['pages'] as Map<String, dynamic>;
+      home['home']['root'] = {
+        'id': 'root',
+        'type': 'Page',
+        'children': [
+          {
+            'id': 'capabilities',
+            'type': 'CapabilityProviders',
+            'props': {
+              'title': '能力组件与依赖插件',
+              'dependencies': const [],
+            },
+          },
+        ],
+      };
+
+      final result = DeepAppRuleValidator.validatePackageMap(valid);
+      expect(result.valid, isTrue, reason: '${result.errors}');
+
+      (home['home'] as Map<String, dynamic>)['root'] = {
+        'id': 'unsupported',
+        'type': 'CapabilityProvider',
+      };
+      final invalid = DeepAppRuleValidator.validatePackageMap(valid);
+      expect(invalid.valid, isFalse);
+      expect(invalid.errors.any((e) => e.field == 'pages.home.root.type' && e.message.contains('未知组件类型')), isTrue);
+    });
+
     test('MCP list_rules, get_rule, validate_rule, test_rule_draft, save_rule and get_rule_dev_guide support DeepApp',
         () async {
       final listRes = await bus.dispatch(const AgentInvocation(tool: 'list_rules'));

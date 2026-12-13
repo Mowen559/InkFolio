@@ -19,19 +19,66 @@
 [CmdletBinding()]
 param(
     [ValidateSet('arm64', 'arm32', 'universal', 'split')]
-    [string]$Mode = 'arm64'
+    [string]$Mode = 'arm64',
+    [switch]$RefreshPythonDist
 )
 
 $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $ClientDir = Split-Path -Parent $ScriptDir
 
-# serious_python 插件所需的构建环境变量
+function Test-PythonDistComplete {
+    param([string]$DistDir)
+    if ([string]::IsNullOrWhiteSpace($DistDir) -or -not (Test-Path $DistDir)) { return $false }
+    foreach ($abi in @('arm64-v8a', 'armeabi-v7a', 'x86_64')) {
+        $abiDir = Join-Path $DistDir $abi
+        foreach ($lib in @('libpython3.12.so', 'libpythonbundle.so', 'libpythonsitepackages.so')) {
+            if (-not (Test-Path (Join-Path $abiDir $lib))) { return $false }
+        }
+    }
+    return $true
+}
+
+# serious_python 插件所需的构建环境变量（优先复用本地 Python 缓存，避免从 GitHub 重复下载）
+$LocalPythonCacheRoot = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    Join-Path $env:LOCALAPPDATA "deepcloud"
+} else {
+    Join-Path $HOME ".cache\deepcloud"
+}
+$PersistedPythonDist = Join-Path $LocalPythonCacheRoot "serious_python_dist"
+$PersistedSitePackages = Join-Path $LocalPythonCacheRoot "serious_python_site_packages"
+$BuildPythonDist = Join-Path $ClientDir "build\serious_python_dist"
+$BuildSitePackages = Join-Path $ClientDir "build\app\intermediates\serious_python_site_packages"
+
 if ([string]::IsNullOrWhiteSpace($env:SERIOUS_PYTHON_SITE_PACKAGES)) {
-    $env:SERIOUS_PYTHON_SITE_PACKAGES = "$ClientDir\build\app\intermediates\serious_python_site_packages"
+    if ((Test-Path $BuildSitePackages) -and (Get-ChildItem -Path $BuildSitePackages -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        $env:SERIOUS_PYTHON_SITE_PACKAGES = $BuildSitePackages
+    } elseif ((Test-Path $PersistedSitePackages) -and (Get-ChildItem -Path $PersistedSitePackages -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        $env:SERIOUS_PYTHON_SITE_PACKAGES = $PersistedSitePackages
+    } else {
+        $env:SERIOUS_PYTHON_SITE_PACKAGES = $BuildSitePackages
+    }
 }
 if (-not (Test-Path $env:SERIOUS_PYTHON_SITE_PACKAGES)) {
     New-Item -ItemType Directory -Path $env:SERIOUS_PYTHON_SITE_PACKAGES -Force | Out-Null
+}
+
+if ($RefreshPythonDist) {
+    $env:FORCE_PYTHON_DOWNLOAD = 'true'
+    Remove-Item Env:\SERIOUS_PYTHON_BUILD_DIST -ErrorAction SilentlyContinue
+    Write-Host "-> 已开启 -RefreshPythonDist，将忽略本地 Python 缓存并重新拉取" -ForegroundColor Yellow
+} elseif ([string]::IsNullOrWhiteSpace($env:SERIOUS_PYTHON_BUILD_DIST)) {
+    foreach ($candidate in @($BuildPythonDist, $PersistedPythonDist, (Join-Path $ClientDir "build\cached_python_dist"))) {
+        if (Test-PythonDistComplete $candidate) {
+            $env:SERIOUS_PYTHON_BUILD_DIST = $candidate
+            Write-Host "-> 优先复用本地 Python 运行时缓存: $candidate" -ForegroundColor Green
+            break
+        }
+    }
+    if ((Test-PythonDistComplete $BuildPythonDist) -and -not (Test-PythonDistComplete $PersistedPythonDist)) {
+        New-Item -ItemType Directory -Path $PersistedPythonDist -Force | Out-Null
+        Copy-Item -Path "$BuildPythonDist\*" -Destination $PersistedPythonDist -Recurse -Force
+    }
 }
 
 function Configure-GradleProxyFromEnv {

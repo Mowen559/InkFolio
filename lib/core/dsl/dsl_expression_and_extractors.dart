@@ -5,6 +5,7 @@ import 'package:encrypt/encrypt.dart' as enc;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import '../engine/html_parser.dart';
+import '../toolkits/netdisk_tvbox_extend_helper.dart';
 
 class DslExpressionAndExtractors {
   static final RegExp _exactExpr = RegExp(r'^\$\{([^}]+)\}$');
@@ -229,12 +230,19 @@ class DslExpressionAndExtractors {
     final valid = playlists.where((pl) => pl['episodes'] is List && (pl['episodes'] as List).isNotEmpty).toList();
     if (valid.isEmpty) return const [];
 
-    final ordered = List<Map<String, dynamic>>.from(valid)
-      ..sort((a, b) => ((b['episodes'] as List).length).compareTo((a['episodes'] as List).length));
+    final indexed = List.generate(valid.length, (i) => (idx: i, pl: valid[i], tier: NetdiskTvboxExtendHelper.authPriorityTierForPlaylist(valid[i])))
+      ..sort((a, b) {
+        final tierCmp = b.tier.compareTo(a.tier);
+        if (tierCmp != 0) return tierCmp;
+        final lenCmp = (b.pl['episodes'] as List).length.compareTo((a.pl['episodes'] as List).length);
+        return lenCmp != 0 ? lenCmp : a.idx.compareTo(b.idx);
+      });
     final epMap = <String, Map<String, dynamic>>{};
+    final epCandidates = <String, List<({String url, String flag, bool unauth, String? provider})>>{};
     final epOrder = <String>[];
 
-    for (final pl in ordered) {
+    for (final entry in indexed) {
+      final pl = entry.pl;
       final plFlag = pl['sourceName']?.toString().trim() ?? '';
       final eps = (pl['episodes'] as List).whereType<Map>().toList();
       for (var i = 0; i < eps.length; i++) {
@@ -247,25 +255,52 @@ class DslExpressionAndExtractors {
         final extraUrls = (ep['urls'] is List)
             ? (ep['urls'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
             : const <String>[];
-        final existing = epMap[key];
-        final target = existing ??
-            (epMap[key] = {
-              'id': 'u_${epOrder.length}',
-              'name': epName,
-              'url': url,
-              'urls': <String>[],
-              'urlFlags': <String, String>{},
-              if (epFlag.isNotEmpty) 'flag': epFlag,
-            });
-        if (existing == null) epOrder.add(key);
-        final urls = target['urls'] as List<String>;
-        final urlFlags = target['urlFlags'] as Map<String, String>;
-        for (final candidate in [url, ...extraUrls]) {
-          if (!urls.contains(candidate)) urls.add(candidate);
-          if (epFlag.isNotEmpty && !urlFlags.containsKey(candidate)) {
-            urlFlags[candidate] = epFlag;
-          }
+        if (!epMap.containsKey(key)) {
+          epMap[key] = {
+            'id': 'u_${epOrder.length}',
+            'name': epName,
+            'url': url,
+            'urls': <String>[],
+            'urlFlags': <String, String>{},
+            if (epFlag.isNotEmpty) 'flag': epFlag,
+          };
+          epCandidates[key] = [];
+          epOrder.add(key);
         }
+        final list = epCandidates[key]!;
+        for (final candidate in [url, ...extraUrls]) {
+          if (list.any((c) => c.url == candidate)) continue;
+          final prov = NetdiskTvboxExtendHelper.inferLineNetdiskProvider(label: epFlag, url: candidate);
+          final isUnauth = NetdiskTvboxExtendHelper.isExplicitlyUnauthenticatedProvider(prov);
+          list.add((url: candidate, flag: epFlag, unauth: isUnauth, provider: prov));
+        }
+      }
+    }
+
+    for (final key in epOrder) {
+      final target = epMap[key]!;
+      final all = epCandidates[key]!;
+      final usable = all.where((c) => !c.unauth).toList();
+      final chosen = usable.isNotEmpty ? usable : all;
+      final urls = target['urls'] as List<String>;
+      final urlFlags = target['urlFlags'] as Map<String, String>;
+      for (final c in chosen) {
+        urls.add(c.url);
+        if (c.flag.isNotEmpty && !urlFlags.containsKey(c.url)) {
+          urlFlags[c.url] = c.flag;
+        }
+      }
+      if (chosen.isNotEmpty) {
+        target['url'] = chosen.first.url;
+        if (chosen.first.flag.isNotEmpty) {
+          target['flag'] = chosen.first.flag;
+        } else {
+          target.remove('flag');
+        }
+      }
+      if (usable.isEmpty) {
+        final unauthProvs = all.map((c) => c.provider).whereType<String>().toSet().toList();
+        if (unauthProvs.isNotEmpty) target['unauthenticatedProviders'] = unauthProvs;
       }
     }
 

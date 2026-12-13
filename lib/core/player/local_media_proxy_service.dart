@@ -77,6 +77,7 @@ class LocalMediaProxyService {
 
     final completer = _starting = Completer<int>();
     try {
+      await NetdiskAccountStore.ensureLoaded();
       try {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, preferredPort);
       } catch (_) {
@@ -275,6 +276,9 @@ class LocalMediaProxyService {
       }
 
       // 提取待注入的自定义请求头，并叠加本机凭据池动态规则、网盘账号及已注册的 WebProxyRule 请求头
+      if (!NetdiskAccountStore.hasLoadedMemoryCache) {
+        await NetdiskAccountStore.ensureLoaded();
+      }
       final Map<String, String> requestHeaders = {};
       final vaultHeaders = LocalCredentialVaultService.matchStreamHeadersSync(targetUrl);
       if (vaultHeaders.isNotEmpty) {

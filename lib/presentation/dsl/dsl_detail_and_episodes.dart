@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/toolkits/netdisk_account_store.dart';
+import '../../core/toolkits/netdisk_tvbox_extend_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
@@ -332,7 +334,15 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                                   : null,
                             ),
                             child: Text(
-                              (activePlaylists[i]['sourceName'] ?? activePlaylists[i]['name'] ?? '线路 ${i + 1}').toString(),
+                              () {
+                                final baseLabel = (activePlaylists[i]['sourceName'] ?? activePlaylists[i]['name'] ?? '线路 ${i + 1}').toString();
+                                final inferredProv = NetdiskAccountStore.hasLoadedMemoryCache
+                                    ? NetdiskTvboxExtendHelper.inferPlaylistProvider(activePlaylists[i])
+                                    : null;
+                                return NetdiskTvboxExtendHelper.isExplicitlyUnauthenticatedProvider(inferredProv)
+                                    ? '$baseLabel · 未登录'
+                                    : baseLabel;
+                              }(),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,

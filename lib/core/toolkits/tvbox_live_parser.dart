@@ -265,9 +265,11 @@ class TvBoxLiveParser {
     String pendingTitle = '';
     String pendingGroup = '全部频道';
     String pendingLogo = '';
+    final pendingHeaders = <String, String>{};
 
     for (final line in lines) {
       if (line.startsWith('#EXTINF')) {
+        pendingHeaders.clear();
         final logoMatch = RegExp(r'tvg-logo="([^"]*)"', caseSensitive: false).firstMatch(line);
         final grpMatch = RegExp(r'group-title="([^"]*)"', caseSensitive: false).firstMatch(line);
         pendingLogo = logoMatch?.group(1)?.trim() ?? '';
@@ -277,16 +279,42 @@ class TvBoxLiveParser {
         pendingTitle = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : '';
         continue;
       }
+      if (line.startsWith('#EXTVLCOPT:')) {
+        final option = line.substring('#EXTVLCOPT:'.length);
+        final split = option.indexOf('=');
+        if (split > 0) {
+          final key = option.substring(0, split).trim().toLowerCase();
+          final value = option.substring(split + 1).trim();
+          if (key == 'http-user-agent') pendingHeaders['User-Agent'] = value;
+          if (key == 'http-referrer' || key == 'http-referer') {
+            pendingHeaders['Referer'] = value;
+          }
+        }
+        continue;
+      }
+      if (line.startsWith('#EXTHTTP:')) {
+        try {
+          final decoded = jsonDecode(line.substring('#EXTHTTP:'.length));
+          if (decoded is Map) {
+            pendingHeaders.addAll(decoded.map((k, v) => MapEntry('$k', '$v')));
+          }
+        } catch (_) {}
+        continue;
+      }
       if (line.startsWith('#')) continue;
       if (line.contains('://')) {
+        final alternatives = line.split('#').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
         out.add({
           'title': pendingTitle.isNotEmpty ? pendingTitle : line.split('/').last,
           'group': pendingGroup,
           'cover': pendingLogo,
-          'url': line,
+          'url': alternatives.first,
+          'altUrls': alternatives,
+          if (pendingHeaders.isNotEmpty) 'headers': Map<String, String>.from(pendingHeaders),
         });
         pendingTitle = '';
         pendingLogo = '';
+        pendingHeaders.clear();
       }
     }
     return out;

@@ -75,8 +75,12 @@ class TvBoxSpiderAdapter {
 
   /// 归一化播放地址与解析配置 (playerContent)
   static Map<String, dynamic> normalizePlayerContent(dynamic raw) {
-    final map = safeMap(raw);
-    final rawHeader = map['header'];
+    var map = safeMap(raw);
+    if (map['ok'] == true && map.containsKey('data')) {
+      final inner = safeMap(map['data']);
+      if (inner.isNotEmpty) map = inner;
+    }
+    final rawHeader = map['header'] ?? map['headers'];
     var headerStr = '';
     if (rawHeader is Map) {
       final clean = <String, String>{};
@@ -89,10 +93,65 @@ class TvBoxSpiderAdapter {
     } else if (rawHeader != null) {
       headerStr = rawHeader.toString().trim();
     }
+
+    final rawUrlField = map['url'];
+    final extractedUrls = <Map<String, dynamic>>[];
+    var primaryUrl = '';
+    var extractedErr = '${map['error'] ?? map['msg'] ?? map['message'] ?? ''}'.trim();
+
+    if (rawUrlField is List) {
+      final isPaired = rawUrlField.length >= 2 &&
+          rawUrlField.length % 2 == 0 &&
+          rawUrlField[0] is String &&
+          rawUrlField[1] is String;
+      if (isPaired) {
+        for (var i = 0; i < rawUrlField.length; i += 2) {
+          final label = '${rawUrlField[i] ?? ''}'.trim();
+          final u = '${rawUrlField[i + 1] ?? ''}'.trim();
+          if (u.isEmpty) continue;
+          extractedUrls.add({
+            'name': label.isNotEmpty ? label : '线路${extractedUrls.length + 1}',
+            'url': u,
+          });
+        }
+      } else {
+        for (var i = 0; i < rawUrlField.length; i++) {
+          final item = rawUrlField[i];
+          if (item is Map) {
+            final u = '${item['url'] ?? item['playUrl'] ?? ''}'.trim();
+            final lbl = '${item['name'] ?? item['label'] ?? ''}'.trim();
+            if (u.isNotEmpty) {
+              extractedUrls.add({'name': lbl.isNotEmpty ? lbl : '线路${extractedUrls.length + 1}', 'url': u});
+            }
+          } else {
+            final u = '${item ?? ''}'.trim();
+            if (u.isNotEmpty) {
+              extractedUrls.add({'name': '线路${extractedUrls.length + 1}', 'url': u});
+            }
+          }
+        }
+      }
+      if (extractedUrls.isNotEmpty) {
+        primaryUrl = '${extractedUrls.first['url'] ?? ''}'.trim();
+      }
+    } else if (rawUrlField != null) {
+      primaryUrl = rawUrlField.toString().trim();
+    }
+
+    if (primaryUrl.toLowerCase().startsWith('toast://')) {
+      final toastText = primaryUrl.substring(8).trim();
+      if (extractedErr.isEmpty && toastText.isNotEmpty) extractedErr = toastText;
+      primaryUrl = '';
+    } else if (primaryUrl.toLowerCase() == 'hiker://empty') {
+      primaryUrl = '';
+    }
+
     return {
-      'parse': map['parse'] ?? 0,
+      'parse': primaryUrl.isEmpty ? 0 : (map['parse'] ?? 0),
       'playUrl': map['playUrl']?.toString() ?? '',
-      'url': map['url']?.toString() ?? '',
+      'url': primaryUrl,
+      if (extractedUrls.length > 1) 'urls': extractedUrls,
+      if (extractedErr.isNotEmpty && primaryUrl.isEmpty) 'error': extractedErr,
       'header': headerStr,
     };
   }

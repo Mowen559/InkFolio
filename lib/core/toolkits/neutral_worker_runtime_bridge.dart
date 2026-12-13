@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
 import 'netdisk_account_store.dart';
+import 'netdisk_share_resolver.dart';
 import 'pc_jar_runtime_bridge.dart';
 
 /// 中立沙箱语言运行时原语（nodeWorker / pythonSpider / androidJarBridge）
@@ -16,10 +18,16 @@ class NeutralWorkerRuntimeBridge {
   static const MethodChannel _jarChannel = MethodChannel('deepcloud/tvbox_jar');
 
   @visibleForTesting
-  static Future<dynamic> Function(Map<String, dynamic> payload)? debugPythonRunnerOverride;
+  static Future<dynamic> Function(Map<String, dynamic> payload)?
+      debugPythonRunnerOverride;
 
   @visibleForTesting
-  static Future<dynamic> Function(Map<String, dynamic> req)? debugNodeRpcOverride;
+  static Future<dynamic> Function(Map<String, dynamic> req)?
+      debugNodeRpcOverride;
+
+  @visibleForTesting
+  static Future<dynamic> Function(Map<String, dynamic> req)?
+      debugAndroidJarInvokeOverride;
 
   static Future<dynamic> executeNodeWorker(
     Map<String, dynamic> step,
@@ -28,11 +36,14 @@ class NeutralWorkerRuntimeBridge {
   }) async {
     final action = '${step['action'] ?? 'call'}'.trim();
     final sourceId = '${step['sourceId'] ?? ''}'.trim();
-    var dirPath = '${step['dirPath'] ?? step['dir'] ?? step['baseUrl'] ?? ''}'.trim();
+    var dirPath =
+        '${step['dirPath'] ?? step['dir'] ?? step['baseUrl'] ?? ''}'.trim();
     if (dirPath.isEmpty && sourceId.isNotEmpty) {
-      dirPath = (await DslResourceSourceStore.findById(sourceId))?.baseUrl ?? '';
+      dirPath =
+          (await DslResourceSourceStore.findById(sourceId))?.baseUrl ?? '';
     }
-    final effId = sourceId.isNotEmpty ? sourceId : 'node_worker_${dirPath.hashCode}';
+    final effId =
+        sourceId.isNotEmpty ? sourceId : 'node_worker_${dirPath.hashCode}';
 
     switch (action) {
       case 'checkSupport':
@@ -44,11 +55,17 @@ class NeutralWorkerRuntimeBridge {
         await CatVodNodeHostClient.instance.dispose();
         return const {'disposed': true};
       case 'load':
-        final loaded = await CatVodNodeHostClient.instance.loadSource(effId, dirPath, dio);
-        return {'ok': loaded.port != null, 'port': loaded.port, 'error': loaded.error};
+        final loaded =
+            await CatVodNodeHostClient.instance.loadSource(effId, dirPath, dio);
+        return {
+          'ok': loaded.port != null,
+          'port': loaded.port,
+          'error': loaded.error
+        };
       case 'probe':
         if (debugNodeRpcOverride != null) {
-          return debugNodeRpcOverride!({'action': 'probe', 'sourceId': effId, 'dirPath': dirPath});
+          return debugNodeRpcOverride!(
+              {'action': 'probe', 'sourceId': effId, 'dirPath': dirPath});
         }
         return CatVodNodeHostClient.instance.probeSource(effId, dirPath, dio);
       case 'rpc':
@@ -87,25 +104,53 @@ class NeutralWorkerRuntimeBridge {
     final baseExt = '${step['extend'] ?? step['ext'] ?? ''}'.trim();
     final vaultNs = '${step['vaultNamespace'] ?? ''}'.trim();
 
-    final effectiveAction = action == 'probe' ? 'probe' : (action == 'inspect' ? 'inspect' : 'invoke');
+    final effectiveAction = action == 'probe'
+        ? 'probe'
+        : (action == 'inspect' ? 'inspect' : 'invoke');
+    final hint = effectiveAction == 'invoke' ? _providerHintForStep(step) : '';
     final effectiveExt = effectiveAction == 'invoke'
         ? await NetdiskAccountStore.buildMergedTvboxExtend(
             baseExt,
             namespace: vaultNs,
+            providerHint: hint,
           )
         : baseExt;
 
-    final payload = <String, dynamic>{
-      'action': effectiveAction,
-      if (pyPath.isNotEmpty) 'pyPath': pyPath,
-      'method': method,
-      'args': args,
-      'extend': effectiveExt,
-    };
+    Map<String, dynamic> buildPayload(String ext) => <String, dynamic>{
+          'action': effectiveAction,
+          if (pyPath.isNotEmpty) 'pyPath': pyPath,
+          'method': method,
+          'args': args,
+          'extend': ext,
+        };
+
+    final payload = buildPayload(effectiveExt);
     if (debugPythonRunnerOverride != null) {
-      return debugPythonRunnerOverride!(payload);
+      final first = await debugPythonRunnerOverride!(payload);
+      if (effectiveAction != 'invoke') return first;
+      final provider =
+          NetdiskAccountStore.providerFromAuthDiagnostic(_jarDiagnosticText(first));
+      if (provider == null) return first;
+      final retryExt = await NetdiskAccountStore.buildMergedTvboxExtend(
+        baseExt,
+        namespace: vaultNs,
+        providerHint: _providerHintForStep(step, providerOverride: provider),
+      );
+      if (retryExt == effectiveExt) return first;
+      return debugPythonRunnerOverride!(buildPayload(retryExt));
     }
-    return HikerPythonRunner.dispatch(payload);
+    final first = await HikerPythonRunner.dispatch(payload);
+    if (effectiveAction != 'invoke') return first;
+    final provider =
+        NetdiskAccountStore.providerFromAuthDiagnostic(_jarDiagnosticText(first));
+    if (provider == null) return first;
+    final retryExt = await NetdiskAccountStore.buildMergedTvboxExtend(
+      baseExt,
+      namespace: vaultNs,
+      providerHint: _providerHintForStep(step, providerOverride: provider),
+    );
+    if (retryExt == effectiveExt) return first;
+    return HikerPythonRunner.dispatch(buildPayload(retryExt));
   }
 
   static Future<dynamic> executeAndroidJarBridge(
@@ -114,38 +159,58 @@ class NeutralWorkerRuntimeBridge {
   }) async {
     final action = '${step['action'] ?? 'checkSupport'}'.trim();
     final rawCandidates = step['classCandidates'] is List
-        ? (step['classCandidates'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        ? (step['classCandidates'] as List)
+            .map((e) => '$e'.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
     final rawDepJars = step['depJars'] is List
-        ? (step['depJars'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        ? (step['depJars'] as List)
+            .map((e) => '$e'.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
     final rawBootstrap = step['bootstrapClasses'] is List
-        ? (step['bootstrapClasses'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        ? (step['bootstrapClasses'] as List)
+            .map((e) => '$e'.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
     final bootstrapMethod = '${step['bootstrapMethod'] ?? ''}'.trim();
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && (Platform.isAndroid || debugAndroidJarInvokeOverride != null)) {
       try {
         if (action == 'probeDeps') {
           return await _jarChannel.invokeMethod<dynamic>('probeDeps', {
             'depJars': rawDepJars,
-            'download': step['download'] == true || '${step['download']}' == 'true',
+            'download':
+                step['download'] == true || '${step['download']}' == 'true',
           });
         }
         if (action == 'invoke') {
-          final mergedExt = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
-          return await _jarChannel.invokeMethod<dynamic>('invoke', {
-            'jarPath': '${step['jarPath'] ?? step['path'] ?? ''}',
-            'depJars': rawDepJars,
-            'className': '${step['className'] ?? ''}',
-            'classCandidates': rawCandidates,
-            'bootstrapClasses': rawBootstrap,
-            if (bootstrapMethod.isNotEmpty) 'bootstrapMethod': bootstrapMethod,
-            'method': '${step['method'] ?? ''}',
-            'ext': mergedExt,
-            'args': step['args'] is List ? step['args'] : const [],
-          });
+          return _invokeJarWithCredentialFallback(
+              step,
+              (mergedExt, driveCredentials, resetInstance) {
+                final channelArgs = <String, dynamic>{
+                  'jarPath': '${step['jarPath'] ?? step['path'] ?? ''}',
+                  'depJars': rawDepJars,
+                  'className': '${step['className'] ?? ''}',
+                  'classCandidates': rawCandidates,
+                  'bootstrapClasses': rawBootstrap,
+                  if (bootstrapMethod.isNotEmpty)
+                    'bootstrapMethod': bootstrapMethod,
+                  'method': '${step['method'] ?? ''}',
+                  'ext': mergedExt,
+                  'args': step['args'] is List ? step['args'] : const [],
+                  'driveCredentials': driveCredentials,
+                  'resetInstance': resetInstance,
+                };
+                final override = debugAndroidJarInvokeOverride;
+                if (override != null) return override(channelArgs);
+                return _jarChannel.invokeMethod<dynamic>('invoke', channelArgs);
+              });
         }
-        final res = await _jarChannel.invokeMapMethod<String, dynamic>('checkSupport');
+        final res =
+            await _jarChannel.invokeMapMethod<String, dynamic>('checkSupport');
         if (res != null) return res;
       } catch (e) {
         return {'supported': false, 'platform': 'android', 'error': '$e'};
@@ -161,17 +226,18 @@ class NeutralWorkerRuntimeBridge {
         );
       }
       if (action == 'invoke') {
-        final mergedExt = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
-        return PcJarRuntimeBridge.invoke(
-          dio ?? Dio(),
-          jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
-          depJars: rawDepJars,
-          className: '${step['className'] ?? ''}',
-          classCandidates: rawCandidates,
-          method: '${step['method'] ?? ''}',
-          ext: mergedExt,
-          args: step['args'] is List ? step['args'] as List : const [],
-        );
+        return _invokeJarWithCredentialFallback(
+            step,
+            (mergedExt, _, __) => PcJarRuntimeBridge.invoke(
+                  dio ?? Dio(),
+                  jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
+                  depJars: rawDepJars,
+                  className: '${step['className'] ?? ''}',
+                  classCandidates: rawCandidates,
+                  method: '${step['method'] ?? ''}',
+                  ext: mergedExt,
+                  args: step['args'] is List ? step['args'] as List : const [],
+                ));
       }
       return PcJarRuntimeBridge.checkSupport();
     }
@@ -181,4 +247,193 @@ class NeutralWorkerRuntimeBridge {
       'reason': '当前平台不支持本机运行 .jar，请配置局域网 RemoteSpider 或改用 CMS/JS 源。',
     };
   }
+
+  static String _providerHintForStep(
+    Map<String, dynamic> step, {
+    String providerOverride = '',
+  }) {
+    final args = step['args'] is List ? step['args'] as List : const [];
+    final playTarget =
+        '${step['url'] ?? (args.length > 1 ? args[1] : '')}'.trim();
+    final provider = providerOverride.trim().isNotEmpty
+        ? providerOverride.trim()
+        : (playTarget.isEmpty
+            ? null
+            : NetdiskShareResolver.detectProvider(playTarget));
+    return [
+      step['sourceTitle'],
+      step['title'],
+      step['className'],
+      step['sourceId'],
+      step['pyPath'],
+      step['path'],
+      step['url'],
+      playTarget,
+      provider,
+    ].where((value) => value != null && '$value'.trim().isNotEmpty).join(' ');
+  }
+
+  @visibleForTesting
+  static Future<String> buildTvboxJarExtend(Map<String, dynamic> step,
+      {String providerOverride = ''}) {
+    final rawExt = '${step['ext'] ?? step['extend'] ?? ''}'.trim();
+    return NetdiskAccountStore.buildMergedTvboxExtend(
+      rawExt,
+      providerHint: _providerHintForStep(step, providerOverride: providerOverride),
+    );
+  }
+
+  @visibleForTesting
+  static Future<Map<String, String>> collectTvboxJarCredentials(
+    Map<String, dynamic> step, {
+    String providerOverride = '',
+  }) {
+    final rawExt = '${step['ext'] ?? step['extend'] ?? ''}'.trim();
+    return NetdiskAccountStore.collectScopedTvboxCredentials(
+      rawExt,
+      providerHint: _providerHintForStep(step, providerOverride: providerOverride),
+    );
+  }
+
+  static Future<dynamic> _invokeJarWithCredentialFallback(
+    Map<String, dynamic> step,
+    Future<dynamic> Function(
+      String ext,
+      Map<String, String> driveCredentials,
+      bool resetInstance,
+    ) invoke,
+  ) async {
+    final firstExt = await buildTvboxJarExtend(step);
+    final firstCredentials = await collectTvboxJarCredentials(step);
+    final args = step['args'] is List ? step['args'] as List : const [];
+    final target = '${step['url'] ?? (args.length > 1 ? args[1] : '')}'.trim();
+    final targetProvider =
+        target.isEmpty ? null : NetdiskShareResolver.detectProvider(target);
+    debugPrint(
+        '[TVBoxAuthBridge] method=${step['method'] ?? ''} targetProvider=${targetProvider ?? 'unknown'} quarkCredentialPresent=${_hasProviderCredential(firstExt, 'quark') || firstCredentials.containsKey('quark')}');
+    dynamic firstResult;
+    try {
+      firstResult = await invoke(firstExt, firstCredentials, false);
+    } catch (error) {
+      debugPrint('[TVBoxAuthBridge] invokeFailed type=${error.runtimeType}');
+      rethrow;
+    }
+    final provider = NetdiskAccountStore.providerFromAuthDiagnostic(
+        _jarDiagnosticText(firstResult));
+    if (provider == null) {
+      debugPrint(
+          '[TVBoxAuthBridge] result=${firstResult.runtimeType} authProvider=none retry=false shape=${_safeResultShape(firstResult)}');
+      return firstResult;
+    }
+    final retryExt =
+        await buildTvboxJarExtend(step, providerOverride: provider);
+    final retryCredentials =
+        await collectTvboxJarCredentials(step, providerOverride: provider);
+    final willRetry = retryExt != firstExt ||
+        !mapEquals(retryCredentials, firstCredentials);
+    debugPrint(
+        '[TVBoxAuthBridge] authProvider=$provider retry=$willRetry ${provider}CredentialPresent=${_hasProviderCredential(retryExt, provider) || retryCredentials.containsKey(provider)}');
+    if (!willRetry) return firstResult;
+    return invoke(retryExt, retryCredentials, true);
+  }
+
+  static bool _hasProviderCredential(String ext, String provider) {
+    try {
+      final decoded = jsonDecode(ext);
+      if (decoded is! Map) return false;
+      return NetdiskAccountStore.metaOf(provider).tvboxExtendKeys.any(
+            (key) => '${decoded[key] ?? ''}'.trim().isNotEmpty,
+          );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String _jarDiagnosticText(dynamic value) {
+    if (value is String) {
+      final text = value.trim();
+      if ((text.startsWith('{') && text.endsWith('}')) ||
+          (text.startsWith('[') && text.endsWith(']'))) {
+        try {
+          return _jarDiagnosticText(jsonDecode(text));
+        } catch (_) {
+          // Keep the original diagnostic text for provider matching.
+        }
+      }
+      return text;
+    }
+    if (value is List) {
+      return value
+          .map(_jarDiagnosticText)
+          .where((text) => text.isNotEmpty)
+          .join(' ');
+    }
+    if (value is! Map) return '';
+    final fields = <String>[];
+    for (final field in value.values) {
+      if (field is String || field is Map || field is List) {
+        fields.add(_jarDiagnosticText(field));
+      }
+    }
+    return fields.where((field) => field.isNotEmpty).join(' ');
+  }
+
+  static String _safeResultShape(dynamic value, {int depth = 0}) {
+    if (depth >= 2) return value.runtimeType.toString();
+    if (value is Map) {
+      final entries = value.entries.take(20).map((entry) {
+        if (depth == 0 && entry.key == 'data' && entry.value is String) {
+          return 'data:${_safeJsonStringSummary('${entry.value}')}';
+        }
+        return '${entry.key}:${_safeResultShape(entry.value, depth: depth + 1)}';
+      });
+      return '{${entries.join(',')}}';
+    }
+    if (value is List) {
+      return '[${value.take(5).map((item) => _safeResultShape(item, depth: depth + 1)).join(',')}]';
+    }
+    return value.runtimeType.toString();
+  }
+
+  static String _safeJsonStringSummary(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'String(empty)';
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      return 'String(len=${trimmed.length})';
+    }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final keys = decoded.keys.take(12).map((k) => '$k').join(',');
+        final rawUrl = decoded['url'];
+        final urlKind = rawUrl == null
+            ? 'none'
+            : rawUrl is List
+                ? 'list(${rawUrl.length})'
+                : rawUrl is String
+                    ? _classifySafeUrlKind(rawUrl)
+                    : rawUrl.runtimeType.toString();
+        final parseVal = decoded['parse'];
+        return 'JsonMap(keys=[$keys],urlKind=$urlKind${parseVal != null ? ',parse=$parseVal' : ''})';
+      }
+      if (decoded is List) return 'JsonList(len=${decoded.length})';
+    } catch (_) {}
+    return 'String(len=${trimmed.length})';
+  }
+
+  static String _classifySafeUrlKind(String url) {
+    final u = url.trim();
+    if (u.isEmpty) return 'empty';
+    final lower = u.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      final scheme = Uri.tryParse(u)?.host.isNotEmpty == true ? 'http' : 'http_malformed';
+      return scheme;
+    }
+    if (lower.startsWith('toast://')) return 'toast';
+    if (lower.startsWith('push://')) return 'push';
+    if (NetdiskShareResolver.tryDecodeNetdiskToken(u) != null) return 'netdisk_token';
+    return 'other(len=${u.length})';
+  }
+
+  static String diagnosticText(dynamic result) => _jarDiagnosticText(result);
 }

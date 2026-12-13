@@ -56,6 +56,7 @@ class DeepAppDevGuide {
     'ActionButton',
     'Pagination',
     'BlockRef',
+    'CapabilityProviders',
   };
 
   static const Set<String> desktopSupersetComponents = {

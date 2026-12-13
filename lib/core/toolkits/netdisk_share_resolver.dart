@@ -89,15 +89,20 @@ class NetdiskShareResolver {
       final padded = base64.normalize(token.replaceAll('-', '+').replaceAll('_', '/'));
       final decoded = jsonDecode(utf8.decode(base64Decode(padded)));
       if (decoded is! Map) return null;
-      final providerId = '${decoded['providerId'] ?? decoded['provider'] ?? ''}'.trim().toLowerCase();
+      final explicitProvider = '${decoded['providerId'] ?? decoded['provider'] ?? ''}'.trim().toLowerCase();
+      final shortProvider = '${decoded['a'] ?? ''}'.trim().toLowerCase();
+      final isShortSchema = explicitProvider.isEmpty && kNetdiskProviderCatalog.containsKey(shortProvider);
+      final providerId = explicitProvider.isNotEmpty ? explicitProvider : (isShortSchema ? shortProvider : '');
       if (providerId.isEmpty) return null;
-      dynamic innerPlay = decoded['playToken'];
+      dynamic innerPlay = decoded['playToken'] ?? (isShortSchema ? decoded['b'] : null);
       if (innerPlay is String && innerPlay.trim().startsWith('{')) {
         try { innerPlay = jsonDecode(innerPlay); } catch (_) {}
       }
       final playMap = innerPlay is Map ? innerPlay : const <String, dynamic>{};
-      final shareId = '${playMap['shareId'] ?? decoded['shareId'] ?? ''}'.trim();
-      final fid = '${playMap['fid'] ?? decoded['fileId'] ?? decoded['fid'] ?? ''}'.trim();
+      final shortShareCand = isShortSchema ? '${playMap['c'] ?? ''}'.trim() : '';
+      final isShortQuarkStyle = isShortSchema && RegExp(r'^[A-Za-z0-9]{8,24}$').hasMatch(shortShareCand);
+      final shareId = '${playMap['shareId'] ?? decoded['shareId'] ?? (isShortQuarkStyle ? shortShareCand : '')}'.trim();
+      final fid = '${playMap['fid'] ?? decoded['fileId'] ?? decoded['fid'] ?? (isShortSchema ? (playMap['b'] ?? playMap['a'] ?? '') : '')}'.trim();
       if (shareId.isEmpty && fid.isEmpty) return null;
       final shareUrl = shareId.isNotEmpty
           ? (providerId == 'uc'
@@ -106,13 +111,15 @@ class NetdiskShareResolver {
                   ? 'https://www.alipan.com/s/$shareId'
                   : 'https://pan.quark.cn/s/$shareId')
           : '';
+      final defaultPdir = isShortSchema && '${playMap['b'] ?? ''}'.trim().isNotEmpty ? '${playMap['a'] ?? ''}'.trim() : '';
+      final defaultShareFidToken = isShortSchema ? '${playMap['d'] ?? ''}'.trim() : '';
       return (
         providerId: providerId,
         shareUrl: shareUrl,
         fid: fid,
-        shareFidToken: '${playMap['shareFidToken'] ?? decoded['shareFidToken'] ?? ''}'.trim(),
+        shareFidToken: '${playMap['shareFidToken'] ?? decoded['shareFidToken'] ?? defaultShareFidToken}'.trim(),
         stoken: '${playMap['stoken'] ?? decoded['stoken'] ?? ''}'.trim(),
-        pdirFid: '${playMap['pdirFid'] ?? decoded['pdirFid'] ?? ''}'.trim(),
+        pdirFid: '${playMap['pdirFid'] ?? decoded['pdirFid'] ?? defaultPdir}'.trim(),
         pwd: '${playMap['pwd'] ?? decoded['pwd'] ?? decoded['passcode'] ?? ''}'.trim(),
       );
     } catch (_) {

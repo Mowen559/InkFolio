@@ -7,7 +7,10 @@ import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../engine/python/tvbox_spider_adapter.dart';
+import '../player/hiker_media_action.dart';
 import '../router/subpage_rule_resolver.dart';
+import '../toolkits/netdisk_share_resolver.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_media_catalog_bridge.dart';
 
@@ -300,6 +303,77 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
     if (state is! Map) return '';
     final pr = state['playResult'];
     return pr is Map ? '${pr['error'] ?? ''}'.trim() : '';
+  }
+
+  /// 归一化 `resolvePlay` 返回载荷，兼容 `{ok, data}`、`url` 配对列表与 `toast://` / `msg` 错误提取，避免单线点击静默失效
+  static ({
+    String streamUrl,
+    dynamic candidateUrls,
+    Map<String, String> headers,
+    String error,
+  }) applyResolvedPlayOutcome({
+    required dynamic resolvedData,
+    required String initialUrl,
+    required dynamic candidateUrls,
+    required Map<String, String> headers,
+  }) {
+    var outUrl = initialUrl;
+    var outCandidates = candidateUrls;
+    var outHeaders = Map<String, String>.from(headers);
+    var outErr = '';
+
+    if (resolvedData is Map) {
+      var effective = Map<String, dynamic>.from(resolvedData);
+      if (effective['ok'] == true && effective.containsKey('data') && effective['url'] == null && effective['urls'] == null) {
+        final norm = TvBoxSpiderAdapter.normalizePlayerContent(effective);
+        if (norm.isNotEmpty) effective = {...effective, ...norm};
+      } else if (effective['url'] is List || '${effective['url'] ?? ''}'.trim().toLowerCase().startsWith('toast://')) {
+        final norm = TvBoxSpiderAdapter.normalizePlayerContent(effective);
+        effective = {...effective, ...norm};
+      }
+      if (effective['urls'] is List && (effective['urls'] as List).isNotEmpty) {
+        outCandidates = effective['urls'];
+      }
+      if (effective['url'] != null) {
+        outUrl = effective['url'].toString();
+      }
+      outHeaders = {...outHeaders, ...coerceHeaderMap(effective['headers'] ?? effective['header'])};
+      outErr = '${effective['error'] ?? effective['msg'] ?? effective['message'] ?? ''}'.trim();
+    } else if (resolvedData is String) {
+      final trimmed = resolvedData.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          return applyResolvedPlayOutcome(
+            resolvedData: jsonDecode(trimmed),
+            initialUrl: initialUrl,
+            candidateUrls: candidateUrls,
+            headers: headers,
+          );
+        } catch (_) {}
+      }
+      outUrl = resolvedData;
+    }
+
+    if (outUrl.trim().toLowerCase().startsWith('toast://')) {
+      final msg = outUrl.trim().substring(8).trim();
+      if (outErr.isEmpty && msg.isNotEmpty) outErr = msg;
+      outUrl = '';
+    } else if (isInvalidResolvedMediaUrl(outUrl)) {
+      outUrl = '';
+    }
+
+    if (outUrl.trim().isEmpty &&
+        outErr.isEmpty &&
+        (outCandidates is! List || outCandidates.isEmpty) &&
+        NetdiskShareResolver.detectProvider(initialUrl) != null) {
+      outUrl = initialUrl;
+    }
+    return (streamUrl: outUrl, candidateUrls: outCandidates, headers: outHeaders, error: outErr);
+  }
+
+  static void showPlayErrorSnackBar(BuildContext context, String message) {
+    if (!context.mounted || message.trim().isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message.trim())));
   }
 
   /// 将海阔 `hiker://page/{path}?rule=...&realurl=...&sharePwd=...` 查询参数映射为 DeepPage DSL `routeParams`

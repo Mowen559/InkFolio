@@ -1,6 +1,5 @@
 package com.deepcloud.app.deepcloud_mobile.tvbox
 
-import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -29,6 +28,7 @@ object NativeBytecodeBridge {
     private val classLoaders = ConcurrentHashMap<String, DexClassLoader>()
     private val bootstrappedLoaders = ConcurrentHashMap<String, Boolean>()
     private val instances = ConcurrentHashMap<String, Any>()
+    private val lastCredDigests = ConcurrentHashMap<String, String>()
 
     fun registerWith(messenger: BinaryMessenger, context: Context) {
         val handler = MethodChannel.MethodCallHandler { call, result ->
@@ -83,6 +83,8 @@ object NativeBytecodeBridge {
                         ?.filter { it.isNotEmpty() }
                         ?: emptyList()
                     val bootstrapMethod = call.argument<String>("bootstrapMethod")?.trim().orEmpty().ifEmpty { "init" }
+                    val driveCredentials = call.argument<Map<*, *>>("driveCredentials") ?: emptyMap<Any, Any>()
+                    val resetInstance = call.argument<Boolean>("resetInstance") ?: false
                     val candidates = (classCandidates + listOf(className)).filter { it.isNotEmpty() }.distinct()
                     executor.execute {
                         val response = try {
@@ -96,6 +98,8 @@ object NativeBytecodeBridge {
                                 args,
                                 bootstrapClasses,
                                 bootstrapMethod,
+                                driveCredentials,
+                                resetInstance,
                             )
                             mapOf("ok" to true, "data" to out)
                         } catch (t: Throwable) {
@@ -122,10 +126,14 @@ object NativeBytecodeBridge {
         args: List<Any?>,
         bootstrapClasses: List<String> = emptyList(),
         bootstrapMethod: String = "init",
+        driveCredentials: Map<*, *> = emptyMap<Any, Any>(),
+        resetInstance: Boolean = false,
     ): Any? {
         require(rawArtifact.isNotEmpty() && classCandidates.isNotEmpty() && methodName.isNotEmpty()) {
             "jarPath, classCandidates/className, method are required"
         }
+        val appCtx = context.applicationContext ?: context
+        val credDigest = AndroidTvboxCredentialSync.sync(appCtx, driveCredentials)
         val depFiles = depJars.distinct().mapNotNull { dep ->
             runCatching { ensureArtifactFile(context, dep) }
                 .onFailure { Log.w("NativeBytecodeBridge", "optional depJar skipped ($dep): ${formatError(it)}") }
@@ -133,13 +141,19 @@ object NativeBytecodeBridge {
         }
         val file = ensureArtifactFile(context, rawArtifact)
         val dexPaths = (depFiles + file).joinToString(File.pathSeparator) { it.absolutePath }
+        val prevDigest = lastCredDigests.put(dexPaths, credDigest)
+        val shouldReset = resetInstance || (prevDigest != null && prevDigest != credDigest)
         val loader = classLoaders.getOrPut(dexPaths) {
             val optDir = File(context.codeCacheDir, "dc_dex_opt").apply { mkdirs() }
             val libDir = extractNativeLibs(context, depFiles + file, sha256(dexPaths))
             DexClassLoader(dexPaths, optDir.absolutePath, libDir?.absolutePath, context.classLoader)
         }
-        val sandboxCtx = SandboxApplication(context.applicationContext ?: context, loader)
+        val sandboxCtx = SandboxApplication(appCtx, loader)
         synchronized(loader) {
+            if (shouldReset) {
+                instances.keys.removeAll { it.startsWith("$dexPaths|") }
+                bootstrappedLoaders.keys.removeAll { it.startsWith("$dexPaths|") }
+            }
             runBootstrapIfNeeded(loader, dexPaths, sandboxCtx, bootstrapClasses, bootstrapMethod)
         }
 
@@ -158,7 +172,16 @@ object NativeBytecodeBridge {
         val targetMethod = findMatchingMethod(cls, methodName, args.size)
             ?: throw NoSuchMethodException("${cls.name}.$methodName(${args.size} args)")
         val converted = convertArgs(targetMethod.parameterTypes, args)
-        return targetMethod.invoke(instance, *converted)
+        val out = targetMethod.invoke(instance, *converted)
+        if (methodName == "playerContent") {
+            val fileNames = runCatching {
+                (sandboxCtx.filesDir.list()?.toList().orEmpty() +
+                    sandboxCtx.cacheDir.list()?.filter { !it.startsWith(".wex") }.orEmpty())
+                    .take(20)
+            }.getOrDefault(emptyList())
+            Log.i("NativeBytecodeBridge", "playerContent cls=${cls.simpleName} extLen=${ext.length} sandboxFiles=$fileNames")
+        }
+        return out
     }
 
     private fun findCachedArtifact(context: Context, rawArtifact: String): File? {
@@ -421,17 +444,4 @@ object NativeBytecodeBridge {
         MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun md5File(file: File): String = md5Bytes(file.readBytes())
-
-    private class SandboxApplication(
-        base: Context,
-        private val customLoader: ClassLoader,
-    ) : Application() {
-        init {
-            attachBaseContext(base)
-        }
-
-        override fun getClassLoader(): ClassLoader = customLoader
-
-        override fun getApplicationContext(): Context = this
-    }
 }

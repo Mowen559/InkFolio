@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import '../engine/python/tvbox_spider_adapter.dart';
 import 'dsl_resource_source_store.dart';
 import 'netdisk_share_resolver.dart';
 import 'toolkit_models.dart';
@@ -42,8 +43,21 @@ class TvBoxParseResolver {
     CancelToken? cancelToken,
     String flag = '',
   }) async {
+    dynamic normalizedInput = rawOut;
+    if (rawOut is Map &&
+        ((rawOut['ok'] == true && rawOut.containsKey('data')) ||
+            rawOut['url'] is List ||
+            '${rawOut['url'] ?? ''}'.trim().toLowerCase().startsWith('toast://'))) {
+      final norm = TvBoxSpiderAdapter.normalizePlayerContent(rawOut);
+      normalizedInput = {
+        ...rawOut,
+        ...norm,
+        if ('${norm['header'] ?? ''}'.trim().isEmpty && rawOut['header'] != null)
+          'header': rawOut['header'],
+      };
+    }
     final shareOut = await NetdiskShareResolver.resolveIfShareResult(
-      rawOut,
+      normalizedInput,
       dio,
       cancelToken: cancelToken,
     );

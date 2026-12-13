@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
-import '../dsl/dsl_capability_policy.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import 'local_credential_vault_service.dart';
 import 'netdisk_provider_catalog.dart';
+import 'netdisk_tvbox_extend_helper.dart';
 
 export 'netdisk_provider_catalog.dart' show NetdiskProviderMeta, kNetdiskProviderCatalog;
 
@@ -62,7 +62,19 @@ class NetdiskAccountStore {
   static const Map<String, NetdiskProviderMeta> providers = kNetdiskProviderCatalog;
 
   static final Map<String, NetdiskAccountRecord> _memoryCache = {};
+  static bool _memoryLoaded = false;
+  static Future<Map<String, NetdiskAccountRecord>>? _loadingAll;
   static bool _isSyncingBridge = false;
+
+  static bool get hasLoadedMemoryCache => _memoryLoaded;
+
+  static bool hasLoggedInMemory(String provider) =>
+      _memoryCache[normalizeProvider(provider)]?.isLoggedIn ?? false;
+
+  static Future<void> ensureLoaded() async {
+    if (_memoryLoaded) return;
+    await (_loadingAll ??= loadAll().whenComplete(() => _loadingAll = null));
+  }
 
   static String? matchProviderByHost(String host, {bool includeStreamDomains = false}) {
     for (final meta in kNetdiskProviderCatalog.values) {
@@ -112,6 +124,29 @@ class NetdiskAccountStore {
     return 'quark';
   }
 
+  /// Recognizes an explicit provider-auth diagnostic without exposing credentials.
+  static String? providerFromAuthDiagnostic(String diagnostic) {
+    final text = diagnostic.toLowerCase();
+    if (!text.contains('auth') &&
+        !text.contains('cookie') &&
+        !text.contains('token') &&
+        !text.contains('认证') &&
+        !text.contains('登录')) {
+      return null;
+    }
+    for (final meta in kNetdiskProviderCatalog.values) {
+      for (final rawAlias in meta.aliases) {
+        final alias = rawAlias.toLowerCase();
+        final matches = RegExp(r'^[a-z0-9]+$').hasMatch(alias)
+            ? RegExp('(^|[^a-z0-9])${RegExp.escape(alias)}([^a-z0-9]|\$)')
+                .hasMatch(text)
+            : text.contains(alias);
+        if (matches) return meta.provider;
+      }
+    }
+    return null;
+  }
+
   static NetdiskProviderMeta metaOf(String provider) =>
       providers[normalizeProvider(provider)]!;
 
@@ -152,6 +187,7 @@ class NetdiskAccountStore {
     _memoryCache
       ..clear()
       ..addAll(result);
+    _memoryLoaded = true;
     return result;
   }
 
@@ -287,6 +323,7 @@ class NetdiskAccountStore {
     _memoryCache
       ..clear()
       ..addAll(all);
+    _memoryLoaded = true;
     final payload = <String, dynamic>{
       for (final entry in all.entries)
         if (entry.value.isLoggedIn) entry.key: entry.value.toJson(),
@@ -328,48 +365,39 @@ class NetdiskAccountStore {
   }
 
   /// 将本机已登录网盘 Cookie / Token 非覆盖式合并到 TVBox Spider extend 配置中
-  static Future<String> buildTvboxExtend(String rawExt) async {
-    final all = await loadAll();
-    final cookies = <String, String>{};
-    for (final meta in kNetdiskProviderCatalog.values) {
-      final cred = all[meta.provider]?.cookie.trim() ?? '';
-      if (cred.isEmpty) continue;
-      for (final extKey in meta.tvboxExtendKeys) {
-        cookies[extKey] = cred;
-      }
-    }
-    if (cookies.isEmpty) return rawExt;
-
-    final trimmed = rawExt.trim();
-    if (trimmed.isEmpty) return jsonEncode(cookies);
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        if (decoded is Map) {
-          final merged = Map<String, dynamic>.from(decoded);
-          cookies.forEach((k, v) => merged.putIfAbsent(k, () => v));
-          return jsonEncode(merged);
-        }
-      } catch (_) {}
-    }
-    return rawExt;
-  }
+  static Future<String> buildTvboxExtend(
+    String rawExt, {
+    String providerHint = '',
+  }) =>
+      NetdiskTvboxExtendHelper.buildTvboxExtend(
+        rawExt,
+        providerHint: providerHint,
+      );
 
   /// 统一合并动态凭据规则库（LocalCredentialVaultService）与内置网盘目录（NetdiskAccountStore）的 extend 配置
   static Future<String> buildMergedTvboxExtend(
     String rawExt, {
     String namespace = 'netdisk',
-  }) async {
-    if (DslCapabilityPolicy.hasActiveScope) {
-      final scopeNs = namespace.trim().isEmpty ? 'netdisk' : namespace.trim();
-      await DslCapabilityPolicy.require('credential', '$scopeNs:use');
-    }
-    final withVault = await LocalCredentialVaultService.buildMergedExtend(
-      rawExt,
-      namespace: namespace,
-    );
-    return buildTvboxExtend(withVault);
-  }
+    String providerHint = '',
+  }) =>
+      NetdiskTvboxExtendHelper.buildMergedTvboxExtend(
+        rawExt,
+        namespace: namespace,
+        providerHint: providerHint,
+      );
+
+  /// 提取当前作用域命中提供方的本机凭据映射（仅供原生沙箱同步，严格按提供方隔离）
+  static Future<Map<String, String>> collectScopedTvboxCredentials(
+    String rawExt, {
+    String namespace = 'netdisk',
+    String providerHint = '',
+  }) =>
+      NetdiskTvboxExtendHelper.collectScopedCredentials(
+        rawExt,
+        namespace: namespace,
+        providerHint: providerHint,
+        credentialOverride: debugCredentialOverride,
+      );
 
   /// 同步查询内存缓存中的网盘请求头，供 LocalMediaProxyService 补齐防盗链头
   static Map<String, String> matchCloudStreamHeadersSync(String streamUrl) {
