@@ -23,8 +23,9 @@ class EmbeddedWebviewBridge {
 
   EmbeddedWebviewBridge({this.ruleTitle});
 
-  /// 构造页面内注入脚本（`fy_bridge_app` / `fba` 全量桥接 + XHR/Fetch 流嗅探钩子）
-  static String buildInjectionScript() => EmbeddedWebviewScripts.bridgeAndSniffHook;
+  /// 构造页面内注入脚本（`fy_bridge_app` / `fba` 全量桥接 + XHR/Fetch 流嗅探钩子 + TV D-Pad 导航）
+  static String buildInjectionScript() =>
+      '${EmbeddedWebviewScripts.bridgeAndSniffHook}\n${EmbeddedWebviewScripts.tvDpadNavigationScript}';
 
   /// 安全包裹外部规则注入脚本（避免异常污染全局上下文）
   static String wrapUserScript(String script) => EmbeddedWebviewScripts.wrapUserScript(script);

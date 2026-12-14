@@ -34,9 +34,11 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
     setState(() => _isLoading = true);
     try {
       final list = await AppDatabase.instance.getRuleSources();
+      final active = list.where((s) => s.isActive).toList();
+      final single = list.isEmpty ? <RuleSource>[] : [active.isNotEmpty ? active.first : list.first];
       if (mounted) {
         setState(() {
-          _sources = list;
+          _sources = single;
           _isLoading = false;
         });
       }
@@ -129,13 +131,12 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final urlCtrl = TextEditingController(text: existing?.url ?? '');
     final descCtrl = TextEditingController(text: existing?.description ?? '');
-    bool isActive = existing?.isActive ?? _sources.isEmpty;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? '添加规则仓库' : '编辑规则仓库'),
+          title: Text(existing == null ? '添加规则仓库' : '更换订阅链接'),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -182,13 +183,6 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('设为当前使用的规则仓库', style: TextStyle(fontSize: 13.5)),
-                    value: isActive,
-                    onChanged: (val) => setDialogState(() => isActive = val),
-                  ),
                 ],
               ),
             ),
@@ -206,29 +200,38 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
                   return;
                 }
 
+                final allStored = await AppDatabase.instance.getRuleSources();
                 final newSource = RuleSource(
                   id: existing?.id ?? 'src_${DateTime.now().millisecondsSinceEpoch}',
                   name: name,
                   url: url,
                   description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
-                  isActive: isActive,
+                  isActive: true,
                   createdAt: existing?.createdAt ?? DateTime.now().millisecondsSinceEpoch,
                 );
 
-                if (existing == null) {
+                // 严格保障单订阅仓库：清理多余历史项并确保唯一仓库处于启用态
+                for (final item in allStored) {
+                  if (item.id != newSource.id) {
+                    await AppDatabase.instance.deleteRuleSource(item.id);
+                  }
+                }
+                if (existing == null || !allStored.any((item) => item.id == newSource.id)) {
                   await AppDatabase.instance.addRuleSource(newSource);
                 } else {
                   await AppDatabase.instance.updateRuleSource(newSource);
                 }
-
-                if (isActive) {
-                  await MarketService.instance.setSubscriptionUrl(url);
-                } else if (existing?.isActive == true && !isActive) {
-                  await MarketService.instance.setSubscriptionUrl(null);
-                }
+                await AppDatabase.instance.setActiveRuleSource(newSource.id);
+                await MarketService.instance.setSubscriptionUrl(url);
 
                 if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) await _loadSources();
+                if (mounted) {
+                  if (widget.initialSources != null) {
+                    setState(() => _sources = [newSource]);
+                  } else {
+                    await _loadSources();
+                  }
+                }
               },
               child: const Text('保存'),
             ),
@@ -241,6 +244,7 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasSource = _sources.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -248,11 +252,19 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: FilledButton.tonalIcon(
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('添加'),
-              onPressed: () => _showAddOrEditDialog(),
-            ),
+            child: hasSource
+                ? FilledButton.tonalIcon(
+                    key: const ValueKey('rule_source_replace_btn'),
+                    icon: const Icon(Icons.edit_rounded, size: 17),
+                    label: const Text('更换订阅链接'),
+                    onPressed: () => _showAddOrEditDialog(_sources.first),
+                  )
+                : FilledButton.tonalIcon(
+                    key: const ValueKey('rule_source_add_btn'),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('添加'),
+                    onPressed: () => _showAddOrEditDialog(),
+                  ),
           ),
         ],
       ),
@@ -452,6 +464,16 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
                   label: const Text('测试连接'),
                   onPressed: isTesting ? null : () => _testSource(source),
                 ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    textStyle: const TextStyle(fontSize: 12),
+                  ),
+                  icon: const Icon(Icons.edit_rounded, size: 14),
+                  label: const Text('更换链接'),
+                  onPressed: () => _showAddOrEditDialog(source),
+                ),
                 if (!source.isActive) ...[
                   const SizedBox(width: 8),
                   FilledButton.tonalIcon(
@@ -460,7 +482,7 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
                       textStyle: const TextStyle(fontSize: 12),
                     ),
                     icon: const Icon(Icons.check_rounded, size: 14),
-                    label: const Text('设为当前源'),
+                    label: const Text('启用'),
                     onPressed: () => _setActive(source),
                   ),
                 ],

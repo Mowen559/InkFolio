@@ -305,7 +305,7 @@ class RuleGroupRecommender {
     }
     if (RegExp(r'影视|影院|电影|视频|追剧|短剧|美剧|韩剧|日剧|泰剧|动漫|番剧|弹幕|蓝光|4k|vod|直播|电视|全看|毒舌|枫叶|瓜子')
             .hasMatch(title) ||
-        RegExp(r'^(?:video|movie|vod|live|tv)$').hasMatch(type)) {
+        RegExp(r'^(?:video|movie|vod|live|tv|short_drama|short-drama|drama|duanju)$').hasMatch(type)) {
       add('影视', 6, '识别为视频影视源');
     }
     if (RegExp(r'电影|电视剧|连续剧|综艺|动漫|短剧|纪录片').hasMatch(cls)) add('影视', 4, '检测到影视分类维度');

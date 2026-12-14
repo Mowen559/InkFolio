@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../player/models/music_track.dart';
 
 /// 播放足迹全集选集快照与详情页上下文序列化工具
 ///
@@ -56,6 +57,100 @@ class HistoryEpisodeSnapshot {
     }
 
     return jsonEncode(payload);
+  }
+
+  /// 将音频/听书播放队列切片压缩入 `extra_json` 供离线或直连回溯恢复完整队列
+  static Map<String, dynamic> encodeAudioPlaylistSlice(
+    List<AudioTrack> playlist, {
+    int currentIndex = 0,
+  }) {
+    if (playlist.length <= 1) return const {};
+    final safeIdx = currentIndex.clamp(0, playlist.length - 1);
+    final int start = playlist.length <= maxPersistedEpisodes
+        ? 0
+        : (safeIdx - (maxPersistedEpisodes ~/ 2))
+            .clamp(0, playlist.length - maxPersistedEpisodes);
+    final int end = (start + maxPersistedEpisodes).clamp(0, playlist.length);
+    final items = <Map<String, dynamic>>[];
+    for (var i = start; i < end; i++) {
+      final t = playlist[i];
+      final rawUrl = (t.sourceUrl != null && t.sourceUrl!.trim().isNotEmpty)
+          ? t.sourceUrl!.trim()
+          : t.url.trim();
+      if (rawUrl.isEmpty) continue;
+      items.add({
+        'title': t.title,
+        'url': rawUrl,
+        if (t.chapterIndex != null) 'ch': t.chapterIndex,
+        if (t.coverUrl != null && t.coverUrl!.trim().isNotEmpty) 'pic': t.coverUrl!.trim(),
+        if (t.artist.trim().isNotEmpty && t.artist != '未知歌手') 'artist': t.artist.trim(),
+      });
+    }
+    if (items.isEmpty) return const {};
+    return {
+      'episodeIndex': (safeIdx - start).clamp(0, items.length - 1),
+      'episodes': items,
+    };
+  }
+
+  /// 从持久化快照还原完整音频队列并定位当前曲目
+  static ({List<AudioTrack> playlist, AudioTrack activeTrack}) restoreAudioPlaylist(
+    Map<String, dynamic> extra, {
+    required AudioTrack activeTrack,
+    HikerRule? matchedRule,
+    String? ruleTitle,
+    String? detailUrl,
+    String? cleanSeries,
+    String? picUrl,
+    required bool isAudiobook,
+  }) {
+    final raw = extra['episodes'];
+    if (raw is! List || raw.isEmpty) {
+      return (playlist: const <AudioTrack>[], activeTrack: activeTrack);
+    }
+    final cleanDetail = detailUrl?.trim() ?? '';
+    final bookId = (isAudiobook && cleanDetail.isNotEmpty) ? cleanDetail : activeTrack.bookId;
+    final list = <AudioTrack>[];
+    final epMaps = <Map<String, String>>[];
+    for (final entry in raw.whereType<Map>()) {
+      final url = entry['url']?.toString().trim() ?? '';
+      if (url.isEmpty) continue;
+      final title = entry['title']?.toString().trim() ?? '第${list.length + 1}集';
+      final ch = (entry['ch'] as num?)?.toInt() ?? list.length;
+      final itemPic = entry['pic']?.toString().trim();
+      final artist = entry['artist']?.toString().trim();
+      list.add(AudioTrack(
+        id: url,
+        title: title,
+        artist: (artist != null && artist.isNotEmpty) ? artist : activeTrack.artist,
+        album: isAudiobook ? (cleanSeries ?? activeTrack.album) : activeTrack.album,
+        url: url,
+        coverUrl: (itemPic != null && itemPic.isNotEmpty) ? itemPic : picUrl,
+        isAudiobook: isAudiobook,
+        bookId: bookId,
+        chapterIndex: ch,
+        ruleTitle: ruleTitle?.isNotEmpty == true ? ruleTitle : activeTrack.ruleTitle,
+        detailUrl: cleanDetail.isNotEmpty ? cleanDetail : activeTrack.detailUrl,
+        sourceUrl: url,
+        rule: matchedRule ?? activeTrack.rule,
+        pageParams: activeTrack.pageParams,
+      ));
+      epMaps.add({'title': title, 'url': url});
+    }
+    if (list.isEmpty) return (playlist: const <AudioTrack>[], activeTrack: activeTrack);
+    final idx = resolveEpisodeIndex(
+      extra,
+      episodes: epMaps,
+      episodeTitle: activeTrack.title,
+      sourceUrl: activeTrack.sourceUrl ?? activeTrack.url,
+    ).clamp(0, list.length - 1);
+    final aligned = activeTrack.copyWith(
+      id: list[idx].id,
+      bookId: list[idx].bookId,
+      chapterIndex: list[idx].chapterIndex,
+    );
+    list[idx] = aligned;
+    return (playlist: list, activeTrack: aligned);
   }
 
   /// 从 `extra` 字典提取持久化的全集选集列表

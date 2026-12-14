@@ -153,74 +153,79 @@ class RuleManagerCard extends StatelessWidget {
     final groupLabel = (rule.group != null && rule.group!.trim().isNotEmpty) ? rule.group!.trim() : '默认';
     final highlightBorder = (isBatchMode && isSelected) || isActive;
     final isTv = DeviceProfile.isTv(context);
-    final isCompactMobile = !isTv && MediaQuery.sizeOf(context).width < 600;
     final visual = _resolveVisualStyle(cs, groupLabel);
     final authorText = rule.author.trim().isNotEmpty ? rule.author.trim() : '官方内置';
     final metaLine = rule.version.trim().isNotEmpty ? '$authorText · v${rule.version}' : authorText;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: (isBatchMode && isSelected)
-            ? cs.primary.withOpacity(0.11)
-            : (isActive ? cs.primary.withOpacity(0.06) : cs.surfaceContainerLowest),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: highlightBorder ? cs.primary.withOpacity(0.65) : cs.outlineVariant.withOpacity(0.32),
-          width: highlightBorder ? 1.2 : 0.75,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.16 : 0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 2.5),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompactMobile = !isTv && (constraints.maxWidth < 340 || MediaQuery.sizeOf(context).width < 600);
+        final isUltraNarrow = !isTv && constraints.maxWidth < 230;
+        final avatarSize = isUltraNarrow ? 32.0 : 42.0;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: (isBatchMode && isSelected)
+                ? cs.primary.withOpacity(0.11)
+                : (isActive ? cs.primary.withOpacity(0.06) : cs.surfaceContainerLowest),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: highlightBorder ? cs.primary.withOpacity(0.65) : cs.outlineVariant.withOpacity(0.32),
+              width: highlightBorder ? 1.2 : 0.75,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.16 : 0.035),
+                blurRadius: 10,
+                offset: const Offset(0, 2.5),
+              ),
+            ],
           ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: TvFocusable(
-                onTap: onSelect,
-                onLongPress: onLongPress,
-                borderRadius: BorderRadius.circular(12),
-                scaleMultiplier: 1.005,
-                showFocusShadow: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                  child: Row(
-                    children: [
-                      if (isBatchMode) ...[
-                        Checkbox(
-                          value: isSelected,
-                          activeColor: cs.primary,
-                          visualDensity: VisualDensity.compact,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                          onChanged: onSelectionChanged,
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      HikerRuleAvatar(
-                        rule: rule,
-                        size: 42,
-                        borderRadius: 12,
-                        fallback: Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: isActive ? cs.primary : visual.tint.withOpacity(0.11),
-                            borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: isUltraNarrow ? 6 : 10, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TvFocusable(
+                    onTap: onSelect,
+                    onLongPress: onLongPress,
+                    borderRadius: BorderRadius.circular(12),
+                    scaleMultiplier: 1.005,
+                    showFocusShadow: false,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: isUltraNarrow ? 2 : 4, vertical: 4),
+                      child: Row(
+                        children: [
+                          if (isBatchMode) ...[
+                            Checkbox(
+                              value: isSelected,
+                              activeColor: cs.primary,
+                              visualDensity: VisualDensity.compact,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                              onChanged: onSelectionChanged,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          HikerRuleAvatar(
+                            rule: rule,
+                            size: avatarSize,
+                            borderRadius: isUltraNarrow ? 9 : 12,
+                            fallback: Container(
+                              width: avatarSize,
+                              height: avatarSize,
+                              decoration: BoxDecoration(
+                                color: isActive ? cs.primary : visual.tint.withOpacity(0.11),
+                                borderRadius: BorderRadius.circular(isUltraNarrow ? 9 : 12),
+                              ),
+                              child: Icon(
+                                visual.icon,
+                                size: isUltraNarrow ? 17 : 21,
+                                color: isActive ? cs.onPrimary : visual.tint,
+                              ),
+                            ),
                           ),
-                          child: Icon(
-                            visual.icon,
-                            size: 21,
-                            color: isActive ? cs.onPrimary : visual.tint,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
+                          SizedBox(width: isUltraNarrow ? 8 : 12),
                       Expanded(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -275,27 +280,31 @@ class RuleManagerCard extends StatelessWidget {
                             const SizedBox(height: 5),
                             Row(
                               children: [
-                                InkWell(
-                                  canRequestFocus: false,
-                                  onTap: onChangeGroup,
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(
-                                      color: visual.tint.withOpacity(0.1),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      groupLabel,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: visual.tint,
+                                Flexible(
+                                  child: InkWell(
+                                    canRequestFocus: false,
+                                    onTap: onChangeGroup,
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: visual.tint.withOpacity(0.1),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        groupLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: visual.tint,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
                                     metaLine,
@@ -345,16 +354,18 @@ class RuleManagerCard extends StatelessWidget {
                     onPressed: isCopying ? null : onCopyShortCommand,
                   ),
                 _RuleCardActionButton(
-                  tooltip: '删除规则',
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
-                  focusBorderColor: Colors.redAccent,
-                  onPressed: onDelete,
-                ),
+                    tooltip: '删除规则',
+                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                    focusBorderColor: Colors.redAccent,
+                    onPressed: onDelete,
+                  ),
+                ],
               ],
             ],
-          ],
+          ),
         ),
-      ),
+      );
+      },
     );
   }
 }

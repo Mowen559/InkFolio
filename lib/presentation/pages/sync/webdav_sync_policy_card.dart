@@ -162,45 +162,61 @@ class WebDavSyncPolicySection extends StatelessWidget {
           onChanged: busy ? null : onAutoPushChanged,
         ),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<int>(
-                value: const [0, 5, 15, 30, 60].contains(syncIntervalMinutes) ? syncIntervalMinutes : 15,
-                decoration: const InputDecoration(
-                  labelText: '自动同步频率',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: const [
-                  DropdownMenuItem(value: 0, child: Text('实时防抖 (3秒)')),
-                  DropdownMenuItem(value: 5, child: Text('每 5 分钟')),
-                  DropdownMenuItem(value: 15, child: Text('每 15 分钟 (省流)')),
-                  DropdownMenuItem(value: 30, child: Text('每 30 分钟')),
-                  DropdownMenuItem(value: 60, child: Text('每 1 小时')),
-                ],
-                onChanged: busy ? null : (v) => v != null ? onSyncIntervalChanged(v) : null,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final syncField = DropdownButtonFormField<int>(
+              value: const [0, 5, 15, 30, 60].contains(syncIntervalMinutes) ? syncIntervalMinutes : 15,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '自动同步频率',
+                border: OutlineInputBorder(),
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: DropdownButtonFormField<int>(
-                value: const [0, 24, 72, 168].contains(snapshotIntervalHours) ? snapshotIntervalHours : 24,
-                decoration: const InputDecoration(
-                  labelText: '全量兜底周期',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: const [
-                  DropdownMenuItem(value: 0, child: Text('仅手动推送快照')),
-                  DropdownMenuItem(value: 24, child: Text('每 24 小时')),
-                  DropdownMenuItem(value: 72, child: Text('每 3 天')),
-                  DropdownMenuItem(value: 168, child: Text('每 7 天')),
-                ],
-                onChanged: busy ? null : (v) => v != null ? onSnapshotIntervalChanged(v) : null,
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('实时防抖 (3秒)', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 5, child: Text('每 5 分钟', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 15, child: Text('每 15 分钟 (省流)', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 30, child: Text('每 30 分钟', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 60, child: Text('每 1 小时', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: busy ? null : (v) => v != null ? onSyncIntervalChanged(v) : null,
+            );
+            final snapshotField = DropdownButtonFormField<int>(
+              value: const [0, 24, 72, 168].contains(snapshotIntervalHours) ? snapshotIntervalHours : 24,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '全量兜底周期',
+                border: OutlineInputBorder(),
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               ),
-            ),
-          ],
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('仅手动推送快照', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 24, child: Text('每 24 小时', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 72, child: Text('每 3 天', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 168, child: Text('每 7 天', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: busy ? null : (v) => v != null ? onSnapshotIntervalChanged(v) : null,
+            );
+
+            if (constraints.maxWidth < 340) {
+              return Column(
+                children: [
+                  syncField,
+                  const SizedBox(height: 10),
+                  snapshotField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: syncField),
+                const SizedBox(width: 10),
+                Expanded(child: snapshotField),
+              ],
+            );
+          },
         ),
       ],
     );

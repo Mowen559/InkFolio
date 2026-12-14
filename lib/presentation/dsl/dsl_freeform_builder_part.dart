@@ -445,27 +445,14 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
                   final subText = pickText('subtitle', ['subtitle', 'desc']);
                   final badgeText = pickText('badge', ['badge']);
                   final trailingText = pickText('trailing', ['trailing']);
-                  final numAvatar = CircleAvatar(radius: 12, backgroundColor: theme.colorScheme.primary.withOpacity(0.16), child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)));
-                  final leadingWidget = coverUrl.startsWith('http')
-                      ? ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(coverUrl, width: 42, height: 54, fit: BoxFit.cover, errorBuilder: (_, __, ___) => numAvatar))
-                      : numAvatar;
-                  return ListTile(
+                  return DslDataListTile(
+                    index: i,
+                    coverUrl: coverUrl,
+                    titleText: titleText,
+                    subText: subText,
+                    badgeText: badgeText,
+                    trailingText: trailingText,
                     dense: variant == 'compact' && !coverUrl.startsWith('http'),
-                    leading: leadingWidget,
-                    title: Text(titleText, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                    subtitle: subText.isNotEmpty ? Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)) : null,
-                    trailing: (trailingText.isNotEmpty || badgeText.isNotEmpty)
-                        ? Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (trailingText.isNotEmpty) Text(trailingText, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
-                            if (trailingText.isNotEmpty && badgeText.isNotEmpty) const SizedBox(width: 8),
-                            if (badgeText.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(color: theme.colorScheme.primary.withOpacity(0.1), borderRadius: BorderRadius.circular(999)),
-                                child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
-                              ),
-                          ])
-                        : null,
                   );
                 },
               ),

@@ -6,6 +6,7 @@ import '../bridge/js_code_sanitizer.dart';
 import 'module_loader/module_eval_guard_script.dart';
 import 'module_loader/module_loader_prelude_script.dart';
 import 'module_loader/module_resolver_api_script.dart';
+import 'module_loader/rule_dependency_history_script.dart';
 
 /// 海阔视界模块加载器与动态求值中枢 (HikerModuleLoader)
 ///
@@ -68,6 +69,7 @@ class HikerModuleLoader {
         rawPagesJson: rawPagesJson,
         dynamicVaultKeysJson: dynamicVaultKeysJson,
       ),
+      RuleDependencyHistoryScript.build(),
       ModuleEvalGuardScript.build(),
       ModuleResolverApiScript.build(),
     ].join('\n');

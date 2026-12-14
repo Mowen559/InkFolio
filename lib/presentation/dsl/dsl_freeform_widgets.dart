@@ -343,3 +343,106 @@ class DslHorizontalRail extends StatelessWidget {
   }
 }
 
+/// DataList 响应式列表行：通过比例封顶与省略截断防止超长 trailing/badge 撑满整行或横向溢出。
+class DslDataListTile extends StatelessWidget {
+  final int index;
+  final String coverUrl;
+  final String titleText;
+  final String subText;
+  final String badgeText;
+  final String trailingText;
+  final bool dense;
+
+  const DslDataListTile({
+    super.key,
+    required this.index,
+    required this.coverUrl,
+    required this.titleText,
+    required this.subText,
+    required this.badgeText,
+    required this.trailingText,
+    this.dense = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasCover = coverUrl.startsWith('http');
+    final numAvatar = CircleAvatar(
+      radius: 12,
+      backgroundColor: theme.colorScheme.primary.withOpacity(0.16),
+      child: Text('${index + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+    );
+    final leadingWidget = hasCover
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.network(coverUrl, width: 42, height: 54, fit: BoxFit.cover, errorBuilder: (_, __, ___) => numAvatar),
+          )
+        : numAvatar;
+    return LayoutBuilder(
+      builder: (_, rowC) {
+        final maxW = rowC.maxWidth.isFinite ? rowC.maxWidth : 360.0;
+        final avail = (maxW - 32.0 - (hasCover ? 42.0 : 24.0) - 14.0).clamp(0.0, double.infinity);
+        final trailingCap = (avail * 0.42).clamp(0.0, 180.0);
+        final showTrailing = (trailingText.isNotEmpty || badgeText.isNotEmpty) && trailingCap >= 24.0;
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: dense ? 8 : 10),
+          child: Row(
+            children: [
+              leadingWidget,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(titleText, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    if (subText.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                    ],
+                  ],
+                ),
+              ),
+              if (showTrailing) ...[
+                const SizedBox(width: 10),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: trailingCap),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (trailingText.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            trailingText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                          ),
+                        ),
+                      if (trailingText.isNotEmpty && badgeText.isNotEmpty) const SizedBox(width: 8),
+                      if (badgeText.isNotEmpty)
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(color: theme.colorScheme.primary.withOpacity(0.1), borderRadius: BorderRadius.circular(999)),
+                            child: Text(
+                              badgeText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+

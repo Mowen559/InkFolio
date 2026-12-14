@@ -13,17 +13,21 @@ import com.deepcloud.app.deepcloud_mobile.R
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Android 原生智能体通信桥梁：负责 DeepLink、动态快捷方式、AppFunctions 与 MediaSession 转发
+ * Android 原生智能体通信桥梁：负责 DeepLink、系统文件打开方式、动态快捷方式、AppFunctions 与 MediaSession 转发
  */
 object AgentBridge {
     private const val CHANNEL_NAME = "deepcloud/agent"
     private var channel: MethodChannel? = null
     private var pendingDeepLink: String? = null
+    @Volatile
+    private var pendingOpenFile: String? = null
     private var mediaSessionManager: AgentMediaSessionManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val fileCopyExecutor = Executors.newSingleThreadExecutor()
 
     fun registerWith(messenger: BinaryMessenger, context: Context) {
         mediaSessionManager?.release()
@@ -37,6 +41,11 @@ object AgentBridge {
                     val uri = pendingDeepLink
                     pendingDeepLink = null
                     result.success(uri)
+                }
+                "consumePendingOpenFile" -> {
+                    val filePath = pendingOpenFile
+                    pendingOpenFile = null
+                    result.success(filePath)
                 }
                 "syncDynamicShortcuts" -> {
                     val raw = call.argument<List<Map<String, Any?>>>("shortcuts") ?: emptyList()
@@ -58,16 +67,29 @@ object AgentBridge {
         }
     }
 
-    fun handleIncomingIntent(intent: Intent?) {
-        val data = intent?.dataString ?: return
-        if (!data.startsWith("deepcloud://agent")) return
-        val ch = channel
-        if (ch != null) {
-            mainHandler.post {
-                ch.invokeMethod("onDeepLink", data)
+    fun handleIncomingIntent(intent: Intent?, context: Context? = null) {
+        if (intent == null) return
+        val data = intent.dataString
+        if (data != null && data.startsWith("deepcloud://agent")) {
+            val ch = channel
+            if (ch != null) {
+                mainHandler.post { ch.invokeMethod("onDeepLink", data) }
+            } else {
+                pendingDeepLink = data
             }
-        } else {
-            pendingDeepLink = data
+            return
+        }
+        val appCtx = context?.applicationContext
+        fileCopyExecutor.execute {
+            val resolvedPath = AndroidFileOpenHelper.resolveReadableFilePath(appCtx, intent) ?: return@execute
+            mainHandler.post {
+                val ch = channel
+                if (ch != null) {
+                    ch.invokeMethod("onOpenFile", resolvedPath)
+                } else {
+                    pendingOpenFile = resolvedPath
+                }
+            }
         }
     }
 

@@ -216,6 +216,7 @@ class ModuleResolverApiScript {
             }
           }
           propagateExportsToParent(_cached, \$.exports, global.module, isInlineRequire);
+          if (typeof global.__reattachCachedExports === 'function') global.__reattachCachedExports(_cached, isInlineRequire);
           return _cached;
         }
 

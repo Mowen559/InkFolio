@@ -240,14 +240,16 @@ Future<HikerUrlWithHeaders?> resolveHikerAudioSource(
     final source =
         HikerActionParser.extractUrlAndHeaders(raw, initialHeaders: headers);
     final uri = Uri.tryParse(source.url);
-    if (uri == null ||
-        source.url.isEmpty ||
-        RegExp(r'\.(?:html?|php|jsp)$', caseSensitive: false)
-            .hasMatch(uri.path)) {
-      return null;
-    }
     final knownMedia =
         HikerActionParser.parseMediaNavigation(raw, preferAudio: true);
+    final hasExplicitAudioKind = knownMedia?.kind == HikerNavKind.audio;
+    if (uri == null ||
+        source.url.isEmpty ||
+        (!hasExplicitAudioKind &&
+            RegExp(r'\.(?:html?|php|jsp)$', caseSensitive: false)
+                .hasMatch(uri.path))) {
+      return null;
+    }
     final isLocal = source.url.startsWith('/') ||
         RegExp(r'^[a-z]:[/\\]', caseSensitive: false).hasMatch(source.url);
     return knownMedia?.kind != HikerNavKind.video &&

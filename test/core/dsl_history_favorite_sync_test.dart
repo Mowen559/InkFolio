@@ -6,13 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_favorite_replay_helper.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_history_favorite_bridge.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_host_bridge.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
+import 'package:deepcloud_mobile/core/player/models/music_track.dart';
 import 'package:deepcloud_mobile/core/toolkits/series_tracker_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
+import 'package:deepcloud_mobile/presentation/pages/favorites/favorites_grid_tab_view.dart';
 
 DeepAppPackage _buildMockYingkePkg() => DeepAppPackage.fromJson({
       'kind': 'DeepApp',
@@ -138,7 +142,10 @@ void main() {
 
   test('2. 影客收藏读写直通墨海 hk_favorites 且绕过 90s 缓存实时生效', () async {
     final pkg = _buildMockYingkePkg();
-    final executor = DslIsolateExecutor(dio: Dio());
+    final executor = DslIsolateExecutor(
+      dio: Dio(),
+      capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+    );
     final route = {
       'sourceId': 'src-vod-1',
       'sourceType': 'cms-json',
@@ -246,12 +253,16 @@ void main() {
     expect(nativeHistory.first['pic_url'], equals('https://img.example/3body.jpg'));
 
     // 影客拉取历史列表：返回的 url/detailUrl 应是详情源地址而非过期 m3u8
-    final dslHistory = await DslHostBridge.executeHostQuery(
-      const {'op': 'hostQuery', 'target': 'history'},
-      const {},
-      appId: pkg.id,
-      appName: pkg.name,
-      dio: Dio(),
+    final policy = DslCapabilityPolicy(prompt: (_, __, ___) async => true);
+    final dslHistory = await policy.run(
+      pkg.id,
+      () => DslHostBridge.executeHostQuery(
+        const {'op': 'hostQuery', 'target': 'history'},
+        const {},
+        appId: pkg.id,
+        appName: pkg.name,
+        dio: Dio(),
+      ),
     ) as List;
     expect(dslHistory.length, equals(1));
     expect(dslHistory.first['sourceId'], equals('ysc-vod-matrix'));
@@ -530,5 +541,226 @@ void main() {
     await tester.pump();
     expect(find.text('裸路径收藏片'), findsOneWidget);
     expect(find.text('插值路径历史片'), findsOneWidget);
+  });
+
+  testWidgets('9. 枕音无 detail 页时歌单收藏回退至 playlist 页、单曲收藏直达音频舞台并展示音符兜底封面', (tester) async {
+    final zhenyinJson = jsonEncode({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'engine': 'deep-dsl-v1',
+      'app': {'id': 'zhenyin-music', 'name': '枕音', 'version': 3, 'entryPage': 'home'},
+      'styleRecipe': {'preset': 'editorial', 'chrome': 'app-shell', 'surfaceMode': 'auto'},
+      'pipelines': {
+        'resolveSongUrl': {'steps': []},
+      },
+      'pages': {
+        'home': {
+          'title': '枕音首页',
+          'targets': ['mobile'],
+          'state': {},
+          'root': {
+            'id': 'home_root',
+            'type': 'Page',
+            'children': [
+              {
+                'id': 'song_row',
+                'type': 'ListTile',
+                'onClick': [
+                  {'type': 'playMedia', 'resolvePlayPipeline': 'resolveSongUrl'}
+                ],
+              },
+            ],
+          },
+        },
+        'playlist': {
+          'title': '歌单详情',
+          'targets': ['mobile'],
+          'state': {},
+          'root': {
+            'id': 'pl_root',
+            'type': 'Page',
+            'children': [
+              {'id': 'pl_title', 'type': 'DetailHeader', 'props': {'title': r'${route.title}'}},
+            ],
+          },
+        },
+      },
+    });
+    final lightRule = HikerRule(
+      id: 'tool:zhenyin-music',
+      title: '枕音',
+      url: 'deepapp://zhenyin-music',
+      type: 'deep_dsl',
+    );
+    await tester.runAsync(() async {
+      await AppDatabase.instance.insertOrUpdateRule(
+        HikerRule(
+          id: 'tool:zhenyin-music',
+          title: '枕音',
+          url: 'deepapp://zhenyin-music',
+          type: 'deep_dsl',
+          sourceJson: zhenyinJson,
+        ),
+      );
+    });
+
+    // 9a. FavoritesGridTabView 对音频收藏在无封面时展示音符图标而非电影打板兜底
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FavoritesGridTabView(
+            favorites: const [
+              {
+                'title': '风言风语 (空灵版) - 庄东茹',
+                'rule_title': '枕音',
+                'detail_url': 'deepapp://zhenyin-music/detail?id=228908&kwRid=228908&artist=%E5%BA%84%E4%B8%9C%E8%8C%B9&mediaType=audio',
+                'pic_url': '',
+              },
+            ],
+            rulesByTitle: {'枕音': lightRule},
+            onRemoveFavorite: (_) {},
+            onRefresh: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
+
+    // 9b. 单曲收藏点击后直达音频舞台构曲并保留 resolveSongUrl 管线与 kwRid 参数
+    AudioTrack? launchedTrack;
+    DslFavoriteReplayHelper.debugAudioTrackLauncher = (_, track) async {
+      launchedTrack = track;
+    };
+    addTearDown(() => DslFavoriteReplayHelper.debugAudioTrackLauncher = null);
+
+    late BuildContext hostCtx;
+    await tester.pumpWidget(
+      MaterialApp(
+        routes: {
+          '/detail': (_) => const Scaffold(body: Text('SHOULD_NOT_OPEN_HIKER_DETAIL')),
+        },
+        home: Builder(
+          builder: (ctx) {
+            hostCtx = ctx;
+            return const Scaffold(body: Text('收藏宿主'));
+          },
+        ),
+      ),
+    );
+
+    await tester.runAsync(() async {
+      await DslFavoriteReplayHelper.openFavoriteEntry(
+        hostCtx,
+        const {},
+        title: '风言风语 (空灵版)',
+        ruleTitle: '枕音',
+        detailUrl: 'deepapp://zhenyin-music/detail?id=228908&kwRid=228908&artist=%E5%BA%84%E4%B8%9C%E8%8C%B9&mediaType=audio',
+        matchedRule: lightRule,
+      );
+    });
+    expect(launchedTrack, isNotNull);
+    expect(launchedTrack!.title, contains('风言风语'));
+    expect(launchedTrack!.artist, equals('庄东茹'));
+    expect(launchedTrack!.pageParams?['__dslResolvePlayPipeline'], equals('resolveSongUrl'));
+    expect(launchedTrack!.pageParams?['__dslResolvePlayParams']?['kwRid'], equals('228908'));
+    expect(find.text('SHOULD_NOT_OPEN_HIKER_DETAIL'), findsNothing);
+
+    // 9c. 歌单收藏（无 mediaType=audio，仅带 id）回退至 playlist 页而非报错
+    await tester.runAsync(() async {
+      unawaited(
+        DslFavoriteReplayHelper.openFavoriteEntry(
+          hostCtx,
+          const {},
+          title: '深夜助眠歌单',
+          ruleTitle: '枕音',
+          detailUrl: 'deepapp://zhenyin-music/detail?id=3779629',
+          matchedRule: lightRule,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(DeepAppHostPage), findsOneWidget);
+    expect(find.text('深夜助眠歌单'), findsOneWidget);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('10. 未安装小程序的 deepapp:// 收藏不强跳视频详情页，而是提示未安装；海阔规则收藏自动补全完整规则脚本', (tester) async {
+    await tester.runAsync(() async {
+      await AppDatabase.instance.insertOrUpdateRule(
+        HikerRule(
+          id: 'hiker_full_1',
+          title: '海阔测试影视',
+          url: 'https://hiker.example/home',
+          type: 'video',
+          findRule: 'js:setResult([])',
+        ),
+      );
+    });
+
+    final lightHikerRule = HikerRule(
+      id: 'hiker_full_1',
+      title: '海阔测试影视',
+      url: 'https://hiker.example/home',
+      type: 'video',
+    );
+    HikerRule? receivedRule;
+    late BuildContext hostCtx;
+    await tester.pumpWidget(
+      MaterialApp(
+        routes: {
+          '/detail': (ctx) {
+            final args = ModalRoute.of(ctx)?.settings.arguments as Map<String, dynamic>?;
+            receivedRule = args?['rule'] as HikerRule?;
+            return const Scaffold(body: Text('HIKER_DETAIL_OPENED'));
+          },
+        },
+        home: Builder(
+          builder: (ctx) {
+            hostCtx = ctx;
+            return const Scaffold(body: Text('收藏宿主'));
+          },
+        ),
+      ),
+    );
+
+    // 10a. 未安装的 deepapp:// 给出提示而不跳 /detail
+    await tester.runAsync(() async {
+      await DslFavoriteReplayHelper.openFavoriteEntry(
+        hostCtx,
+        const {},
+        title: '未知小程序条目',
+        ruleTitle: '未知小程序',
+        detailUrl: 'deepapp://uninstalled-app/detail?id=99',
+      );
+    });
+    await tester.pump();
+    expect(find.text('该收藏所属小程序尚未安装或无可回溯页面'), findsOneWidget);
+    expect(find.text('HIKER_DETAIL_OPENED'), findsNothing);
+
+    // 10b. 仅持轻量元数据的海阔规则收藏会自动补全 findRule 后再进入 /detail
+    await tester.runAsync(() async {
+      unawaited(
+        DslFavoriteReplayHelper.openFavoriteEntry(
+          hostCtx,
+          const {},
+          title: '测试影片',
+          ruleTitle: '海阔测试影视',
+          detailUrl: 'https://hiker.example/vod/1',
+          matchedRule: lightHikerRule,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('HIKER_DETAIL_OPENED'), findsOneWidget);
+    expect(receivedRule?.findRule, equals('js:setResult([])'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

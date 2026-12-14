@@ -286,7 +286,6 @@ class CloudShareDriveService {
     final parsed = parseShareUri(rawInput);
     final code = parsed?.code ?? rawInput.trim().toUpperCase();
     final effectivePwd = (password != null && password.isNotEmpty) ? password : parsed?.password;
-    final auth = CloudAuthService.instance;
 
     final meta = await fetchPublicMeta(code);
     if (meta.expired) {
@@ -296,6 +295,7 @@ class CloudShareDriveService {
       throw CloudSharePasswordRequiredException(code, meta: meta);
     }
 
+    final auth = CloudAuthService.instance;
     try {
       final resp = await auth.dio.post(
         '${auth.serverBaseUrl}$_base/public/$code/pull',
@@ -308,8 +308,12 @@ class CloudShareDriveService {
       final pulled = CloudSharePullResult.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
       return await hydrateDirectDownloadIfNeeded(pulled);
     } on DioException catch (e) {
+      final data = e.response?.data;
+      if (data is Map && data['code']?.toString() == 'INK_BALANCE_INSUFFICIENT') {
+        throw Exception((data['message'] ?? data['msg'])?.toString() ?? '墨水余额不足，请先签到或公开分享规则获取墨水');
+      }
       if (e.response?.statusCode == 403 ||
-          (e.response?.data is Map && e.response?.data['code']?.toString() == '403')) {
+          (data is Map && data['code']?.toString() == '403')) {
         throw CloudSharePasswordRequiredException(code, meta: meta);
       }
       throw Exception(_extractDioMsg(e));
@@ -428,6 +432,10 @@ class CloudShareDriveService {
       deliveryMode: pulled.deliveryMode,
       downloadUrl: pulled.downloadUrl,
       compression: pulled.compression,
+      inkCharged: pulled.inkCharged,
+      unlockedByMe: pulled.unlockedByMe,
+      staleWarning: pulled.staleWarning,
+      staleDays: pulled.staleDays,
     );
   }
 

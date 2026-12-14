@@ -46,7 +46,9 @@ class RuleRepoContributionService {
 
   static const List<({String value, String label})> categories = [
     (value: 'video', label: '影视娱乐'),
-    (value: 'audio', label: '听书音频'),
+    (value: 'short_drama', label: '短剧剧场'),
+    (value: 'audio', label: '音乐音频'),
+    (value: 'audiobook', label: '有声听书'),
     (value: 'comic', label: '漫画小说'),
     (value: 'tool', label: '实用工具'),
     (value: 'crawler', label: '数据采集'),
@@ -69,7 +71,13 @@ class RuleRepoContributionService {
   static String inferCategory(HikerRule rule) {
     if (rule.isDeepApp) return 'tool';
     final text = '${rule.group} ${rule.type} ${rule.title}'.toLowerCase();
-    if (text.contains('听书') || text.contains('音频') || text.contains('音乐') || text.contains('audio')) {
+    if (text.contains('短剧') || text.contains('short_drama') || text.contains('short-drama')) {
+      return 'short_drama';
+    }
+    if (text.contains('听书') || text.contains('有声') || text.contains('评书') || text.contains('audiobook')) {
+      return 'audiobook';
+    }
+    if (text.contains('音频') || text.contains('音乐') || text.contains('audio') || text.contains('music')) {
       return 'audio';
     }
     if (text.contains('漫画') || text.contains('小说') || text.contains('阅读') || text.contains('comic')) {

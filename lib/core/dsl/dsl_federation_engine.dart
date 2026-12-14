@@ -203,11 +203,13 @@ class DslFederationEngine {
             mergedOrder.add(key);
           } else {
             final existing = mergedMap[key]!;
-            for (final f in const ['cover', 'banner', 'badge', 'subtitle', 'description', 'year', 'region']) {
-              if ((existing.item[f] == null || '${existing.item[f]}'.trim().isEmpty) &&
-                  rec[f] != null &&
-                  '${rec[f]}'.trim().isNotEmpty) {
-                existing.item[f] = rec[f];
+            for (final entry in rec.entries) {
+              final field = entry.key.toString();
+              if (field == 'playlists' || field == 'playFrom' || field == 'playUrl' || field == 'typeName') continue;
+              final val = entry.value;
+              if (val == null || val is List || val is Map) continue;
+              if ('${existing.item[field] ?? ''}'.trim().isEmpty && '$val'.trim().isNotEmpty) {
+                existing.item[field] = val;
               }
             }
             final newRating = double.tryParse('${rec['rating'] ?? 0}') ?? 0;

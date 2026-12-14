@@ -36,7 +36,11 @@ public final class PcJavaReflectHost {
                 Map<String, Object> caps = new LinkedHashMap<>();
                 caps.put("nativeJvm", true);
                 caps.put("nativeClassBridge", true);
-                caps.put("dexExecution", false); caps.put("nativeJavaEnhancement", enhancementReady());
+                boolean unidbgReady = hasUnidbgBridge();
+                boolean d2jReady = !System.getProperty("tvbox.d2j.cp", "").trim().isEmpty();
+                caps.put("dexExecution", unidbgReady || d2jReady);
+                caps.put("unidbgNativeExecution", unidbgReady);
+                caps.put("nativeJavaEnhancement", enhancementReady());
                 return caps;
             }
             if (enhanced && "release".equals(op)) return objects.remove(((Number) req.get("handle")).intValue()) != null;
@@ -54,7 +58,8 @@ public final class PcJavaReflectHost {
                 if (!path.isEmpty() && !"null".equals(path) && path.toLowerCase().endsWith(".jar")) {
                     File jar = new File(path);
                     if (jar.isFile()) {
-                        loader = new URLClassLoader(new URL[]{jar.toURI().toURL()}, loader);
+                        loader = openJarClassLoader(jar, loader);
+                        Thread.currentThread().setContextClassLoader(loader);
                     }
                 }
                 return encode(Class.forName(name, true, loader), 0);
@@ -197,6 +202,70 @@ public final class PcJavaReflectHost {
             if (v instanceof Number && (t == int.class || t == Integer.class || t == long.class || t == double.class)) return 1;
             if (t == Object.class) return 3;
             return 2;
+        }
+
+        private static boolean hasUnidbgBridge() {
+            try { Class.forName("com.winbox.nativebridge.NativeBridgeMain"); return true; }
+            catch (Throwable ignored) { return false; }
+        }
+
+        private static ClassLoader openJarClassLoader(File jar, ClassLoader parent) throws Exception {
+            initAndroidRuntimeEnv(parent);
+            if (!hasUnidbgBridge()) return new URLClassLoader(new URL[]{jar.toURI().toURL()}, parent);
+            String patchRoot = System.getProperty("tvbox.native.patch", "").trim();
+            String workRoot = System.getProperty("tvbox.native.work", "").trim();
+            if (workRoot.isEmpty()) return new URLClassLoader(new URL[]{jar.toURI().toURL()}, parent);
+            Class<?> facade = Class.forName("com.winbox.nativebridge.NativeBridgeMain");
+            File workDir = new File(workRoot, jar.getName());
+            File patchedDir = null;
+            boolean armedNative = false;
+            URLClassLoader resolver = new URLClassLoader(new URL[]{jar.toURI().toURL()}, parent);
+            try {
+                boolean hasNative = Boolean.TRUE.equals(facade.getMethod("hasNativeMethods", File.class).invoke(null, jar));
+                if (hasNative && !patchRoot.isEmpty()) {
+                    patchedDir = new File(patchRoot, jar.getName() + ".patched");
+                    patchedDir.mkdirs();
+                    facade.getMethod("prepare", File.class, File.class, File.class, ClassLoader.class)
+                        .invoke(null, jar, workDir, patchedDir, resolver);
+                    armedNative = true;
+                } else {
+                    patchedDir = (File) facade.getMethod("prepareDynamic", File.class, File.class, ClassLoader.class)
+                        .invoke(null, jar, workDir, resolver);
+                }
+            } catch (Throwable ignored) {
+                patchedDir = null;
+                armedNative = false;
+            } finally {
+                try { resolver.close(); } catch (Throwable ignored) {}
+            }
+            URL[] urls = patchedDir != null ? new URL[]{patchedDir.toURI().toURL(), jar.toURI().toURL()} : new URL[]{jar.toURI().toURL()};
+            URLClassLoader cl = new URLClassLoader(urls, parent);
+            try {
+                if (armedNative) {
+                    facade.getMethod("arm", File.class, File.class, ClassLoader.class).invoke(null, jar, workDir, cl);
+                    facade.getMethod("rebind", File.class, File.class, ClassLoader.class).invoke(null, jar, workDir, cl);
+                } else if (patchedDir != null) {
+                    facade.getMethod("arm", File.class, File.class, ClassLoader.class).invoke(null, jar, workDir, cl);
+                }
+            } catch (Throwable ignored) {}
+            initAndroidRuntimeEnv(cl);
+            return cl;
+        }
+
+        private static void initAndroidRuntimeEnv(ClassLoader cl) {
+            try {
+                String base = System.getProperty("tvbox.spiderCacheDir", "").trim();
+                if (!base.isEmpty()) {
+                    Class<?> ctxCls = Class.forName("android.content.Context");
+                    ctxCls.getMethod("setBaseDir", File.class).invoke(null, new File(base));
+                }
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> appCls = Class.forName("android.app.Application");
+                Object app = appCls.getDeclaredConstructor().newInstance();
+                appCls.getMethod("setClassLoader", ClassLoader.class).invoke(app, cl);
+                Class.forName("android.app.ActivityThread").getMethod("setCurrentApplication", appCls).invoke(null, app);
+            } catch (Throwable ignored) {}
         }
     }
 

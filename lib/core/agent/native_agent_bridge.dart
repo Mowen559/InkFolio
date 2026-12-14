@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import '../database/app_database.dart';
+import '../market/os_file_open_coordinator.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
 
@@ -48,6 +50,11 @@ class NativeAgentBridge {
         });
         final res = await bus.dispatch(inv);
         return res.toJson();
+
+      case 'onOpenFile':
+        final filePath = call.arguments?.toString() ?? '';
+        OsFileOpenCoordinator.instance.enqueueFilePath(filePath);
+        return {'status': 'OK'};
 
       case 'onMediaCommand':
         final map = call.arguments is Map
@@ -201,8 +208,8 @@ class NativeAgentBridge {
     } catch (_) {}
   }
 
-  /// 通知原生引擎就绪，拉取冷启动积压 DeepLink
-  Future<void> notifyDartReady() async {
+  /// 通知原生引擎就绪，拉取冷启动积压 DeepLink 与系统打开文件
+  Future<void> notifyDartReady({GlobalKey<NavigatorState>? navigatorKey}) async {
     try {
       final initialUri = await channel.invokeMethod<String>('consumePendingDeepLink');
       if (initialUri != null && initialUri.isNotEmpty) {
@@ -212,5 +219,17 @@ class NativeAgentBridge {
         }
       }
     } catch (_) {}
+    try {
+      final initialFile = await channel.invokeMethod<String>('consumePendingOpenFile');
+      if (initialFile != null && initialFile.isNotEmpty) {
+        OsFileOpenCoordinator.instance.enqueueFilePath(initialFile);
+      }
+    } catch (_) {}
+    if (navigatorKey != null) {
+      OsFileOpenCoordinator.instance.markUiReady(navigatorKey);
+    }
   }
+
+  static void enqueueStartupArgs(List<String> args) =>
+      OsFileOpenCoordinator.instance.enqueueLaunchArgs(args);
 }

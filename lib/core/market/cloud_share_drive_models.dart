@@ -31,6 +31,14 @@ class CloudShareFileEntry {
   final int downloadCount;
   final int resetCount;
   final String? updatedAt;
+  final String visibility;
+  final String category;
+  final int authorPrice;
+  final int totalInkCost;
+  final int likeCount;
+  final int commentCount;
+  final bool staleWarning;
+  final int staleDays;
 
   const CloudShareFileEntry({
     required this.id,
@@ -49,26 +57,46 @@ class CloudShareFileEntry {
     required this.downloadCount,
     required this.resetCount,
     this.updatedAt,
+    this.visibility = 'PRIVATE',
+    this.category = 'tool',
+    this.authorPrice = 0,
+    this.totalInkCost = 1,
+    this.likeCount = 0,
+    this.commentCount = 0,
+    this.staleWarning = false,
+    this.staleDays = 0,
   });
 
-  factory CloudShareFileEntry.fromJson(Map<String, dynamic> j) => CloudShareFileEntry(
-        id: _asInt(j['id']),
-        fileType: j['fileType']?.toString() ?? 'NATIVE_RULE',
-        appId: j['appId']?.toString(),
-        title: j['title']?.toString() ?? '未命名文件',
-        summary: j['summary']?.toString(),
-        initialShareCode: j['initialShareCode']?.toString() ?? '',
-        activeShareCode: j['activeShareCode']?.toString() ?? '',
-        shareUri: j['shareUri']?.toString() ?? 'dccloud://${j['activeShareCode'] ?? ''}',
-        passwordProtected: j['passwordProtected'] == true,
-        expireAt: j['expireAt']?.toString(),
-        expired: j['expired'] == true,
-        rawSizeBytes: _asInt(j['rawSizeBytes']),
-        billedSizeBytes: _asInt(j['billedSizeBytes']),
-        downloadCount: _asInt(j['downloadCount']),
-        resetCount: _asInt(j['resetCount']),
-        updatedAt: j['updatedAt']?.toString(),
-      );
+  factory CloudShareFileEntry.fromJson(Map<String, dynamic> j) {
+    final authorPrice = _asInt(j['authorPrice']);
+    final rawTotal = _asInt(j['totalInkCost'], authorPrice + 1);
+    return CloudShareFileEntry(
+      id: _asInt(j['id']),
+      fileType: j['fileType']?.toString() ?? 'NATIVE_RULE',
+      appId: j['appId']?.toString(),
+      title: j['title']?.toString() ?? '未命名文件',
+      summary: j['summary']?.toString(),
+      initialShareCode: j['initialShareCode']?.toString() ?? '',
+      activeShareCode: j['activeShareCode']?.toString() ?? '',
+      shareUri: j['shareUri']?.toString() ?? 'dccloud://${j['activeShareCode'] ?? ''}',
+      passwordProtected: j['passwordProtected'] == true,
+      expireAt: j['expireAt']?.toString(),
+      expired: j['expired'] == true,
+      rawSizeBytes: _asInt(j['rawSizeBytes']),
+      billedSizeBytes: _asInt(j['billedSizeBytes']),
+      downloadCount: _asInt(j['downloadCount']),
+      resetCount: _asInt(j['resetCount']),
+      updatedAt: j['updatedAt']?.toString(),
+      visibility: j['visibility']?.toString() ?? 'PRIVATE',
+      category: j['category']?.toString() ?? 'tool',
+      authorPrice: authorPrice,
+      totalInkCost: rawTotal > 0 ? rawTotal : (authorPrice + 1),
+      likeCount: _asInt(j['likeCount']),
+      commentCount: _asInt(j['commentCount']),
+      staleWarning: j['staleWarning'] == true,
+      staleDays: _asInt(j['staleDays']),
+    );
+  }
 }
 
 class CloudShareDriveSummary {
@@ -133,6 +161,13 @@ class CloudSharePublicMeta {
   final int rawSizeBytes;
   final int billedSizeBytes;
   final int downloadCount;
+  final int? ownerUserId;
+  final String visibility;
+  final String category;
+  final int authorPrice;
+  final int totalInkCost;
+  final bool staleWarning;
+  final int staleDays;
 
   const CloudSharePublicMeta({
     required this.fileType,
@@ -147,6 +182,13 @@ class CloudSharePublicMeta {
     required this.rawSizeBytes,
     required this.billedSizeBytes,
     required this.downloadCount,
+    this.ownerUserId,
+    this.visibility = 'PRIVATE',
+    this.category = 'tool',
+    this.authorPrice = 0,
+    this.totalInkCost = 1,
+    this.staleWarning = false,
+    this.staleDays = 0,
   });
 
   factory CloudSharePublicMeta.fromJson(Map<String, dynamic> j) => CloudSharePublicMeta(
@@ -162,6 +204,13 @@ class CloudSharePublicMeta {
         rawSizeBytes: _asInt(j['rawSizeBytes']),
         billedSizeBytes: _asInt(j['billedSizeBytes']),
         downloadCount: _asInt(j['downloadCount']),
+        ownerUserId: j['ownerUserId'] is num ? (j['ownerUserId'] as num).toInt() : null,
+        visibility: j['visibility']?.toString() ?? 'PRIVATE',
+        category: j['category']?.toString() ?? 'tool',
+        authorPrice: _asInt(j['authorPrice']),
+        totalInkCost: _asInt(j['totalInkCost'], _asInt(j['authorPrice']) + 1),
+        staleWarning: j['staleWarning'] == true,
+        staleDays: _asInt(j['staleDays']),
       );
 }
 
@@ -181,6 +230,10 @@ class CloudSharePullResult {
   final String? deliveryMode;
   final String? downloadUrl;
   final String? compression;
+  final int inkCharged;
+  final bool unlockedByMe;
+  final bool staleWarning;
+  final int staleDays;
 
   const CloudSharePullResult({
     required this.fileId,
@@ -198,6 +251,10 @@ class CloudSharePullResult {
     this.deliveryMode,
     this.downloadUrl,
     this.compression,
+    this.inkCharged = 0,
+    this.unlockedByMe = false,
+    this.staleWarning = false,
+    this.staleDays = 0,
   });
 
   factory CloudSharePullResult.fromJson(Map<String, dynamic> j) => CloudSharePullResult(
@@ -216,5 +273,11 @@ class CloudSharePullResult {
         deliveryMode: j['deliveryMode']?.toString(),
         downloadUrl: j['downloadUrl']?.toString(),
         compression: j['compression']?.toString(),
+        inkCharged: _toPullInt(j['inkCharged']),
+        unlockedByMe: j['unlockedByMe'] == true,
+        staleWarning: j['staleWarning'] == true,
+        staleDays: _toPullInt(j['staleDays']),
       );
 }
+
+int _toPullInt(dynamic v) => v is num ? v.toInt() : int.tryParse(v?.toString() ?? '') ?? 0;

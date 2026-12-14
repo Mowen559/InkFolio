@@ -27,6 +27,7 @@ import 'core/auth/cloud_auth_service.dart';
 import 'core/auth/cloud_auth_vault_store.dart';
 import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
+import 'core/toolkits/capability_base_registry.dart';
 import 'core/toolkits/lan_rpc_host_helper.dart';
 import 'core/toolkits/neutral_lan_rpc_bridge.dart';
 import 'core/player/audio_service.dart';
@@ -64,13 +65,15 @@ import 'presentation/components/device_simulator_wrapper.dart';
 import 'presentation/components/tv_remote_input_host.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
+import 'presentation/components/cloud_login_gate.dart';
 import 'presentation/components/user_agreement_gate.dart';
 import 'presentation/components/post_update_changelog_gate.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
-void main() async {
+void main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  NativeAgentBridge.enqueueStartupArgs(args);
   LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
   // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
@@ -133,6 +136,7 @@ void main() async {
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
+    await CapabilityBaseRegistry.instance.ensureLoaded();
     await ImageEnhancementService.loadConfig();
     LocalMediaProxyService.instance.start();
     await CloudAuthService.instance.hydrateLocalSession();
@@ -183,7 +187,7 @@ void _initServicesAsync() async {
       isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null,
     );
     await AppCommandBus.instance.markSystemReady();
-    await NativeAgentBridge.instance.notifyDartReady();
+    await NativeAgentBridge.instance.notifyDartReady(navigatorKey: rootNavigatorKey);
     NativeAgentBridge.instance.syncDynamicShortcuts();
   } catch (e) {
     debugPrint('AgentServerLifecycle init ignored: $e');
@@ -304,11 +308,13 @@ class DeepCloudMobileApp extends StatelessWidget {
               child: TvRemoteInputHost(
                 child: DeviceSimulatorWrapper(
                   child: UserAgreementGate(
-                    child: PostUpdateChangelogGate(
-                      navigatorKey: rootNavigatorKey,
-                      child: FloatingOverlayFocusHost(
-                        navigatorChild: child ?? const SizedBox.shrink(),
-                        overlays: [GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey), GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)],
+                    child: CloudLoginGate(
+                      child: PostUpdateChangelogGate(
+                        navigatorKey: rootNavigatorKey,
+                        child: FloatingOverlayFocusHost(
+                          navigatorChild: child ?? const SizedBox.shrink(),
+                          overlays: [GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey), GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)],
+                        ),
                       ),
                     ),
                   ),
@@ -449,31 +455,21 @@ class DeepCloudMobileApp extends StatelessWidget {
               bookTitle: args['bookTitle'] as String? ?? '小说阅读',
               chapterTitle: args['chapterTitle'] as String? ?? '',
               initialContent: args['content'] as String? ?? '',
-              chapters: (args['chapters'] as List<dynamic>?)
-                      ?.map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList() ??
-                  const [],
+              chapters: (args['chapters'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? const [],
               initialChapterIndex: args['initialIndex'] as int? ?? 0,
               rule: args['rule'] as HikerRule?,
               detailUrl: args['detailUrl'] as String?,
             ),
           );
         }
-
         if (settings.name == '/comic_reader') {
           final args = settings.arguments as Map<String, dynamic>;
           return MaterialPageRoute(
             builder: (_) => ComicReaderPage(
               comicTitle: args['comicTitle'] as String? ?? '漫画阅览',
               episodeTitle: args['episodeTitle'] as String? ?? '',
-              images: (args['images'] as List<dynamic>?)
-                      ?.map((e) => e.toString())
-                      .toList() ??
-                  const [],
-              episodes: (args['episodes'] as List<dynamic>?)
-                      ?.map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList() ??
-                  const [],
+              images: (args['images'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
+              episodes: (args['episodes'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? const [],
               initialEpisodeIndex: args['initialIndex'] as int? ?? 0,
               rule: args['rule'] as HikerRule?,
               detailUrl: args['detailUrl'] as String?,

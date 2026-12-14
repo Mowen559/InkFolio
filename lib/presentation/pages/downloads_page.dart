@@ -8,11 +8,13 @@ import '../../core/util/cache_manager_service.dart';
 import 'downloads/download_series_group_card.dart';
 import 'downloads/download_series_grouping.dart';
 import 'downloads/download_task_card.dart';
+import 'downloads/downloads_search_filter_bar.dart';
 import 'settings/download_settings_sheet.dart';
 
 /// 全品类离线下载与缓存管理中心（视频 / 音乐 / 听书 / 小说 / 图片）
 class DownloadsPage extends StatefulWidget {
-  const DownloadsPage({super.key});
+  final bool embedded;
+  const DownloadsPage({super.key, this.embedded = false});
 
   @override
   State<DownloadsPage> createState() => _DownloadsPageState();
@@ -43,8 +45,10 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   }
 
   Future<void> _loadMergePref() async {
-    final enabled = await DownloadHlsMerger.isMergeEnabled();
-    if (mounted) setState(() => _mergeHlsToVideo = enabled);
+    try {
+      final enabled = await DownloadHlsMerger.isMergeEnabled();
+      if (mounted) setState(() => _mergeHlsToVideo = enabled);
+    } catch (_) {}
   }
 
   Future<void> _toggleMergePref() async {
@@ -101,6 +105,8 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
           _isLoading = false;
         });
       }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     } finally {
       _isReloadingTasks = false;
       if (_pendingReload && mounted) {
@@ -145,10 +151,113 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
       .where((t) => DownloadService.instance.getStatus(t['id'] as String, t['status'] as String? ?? '') == 'completed')
       .toList();
 
+  List<Widget> _buildHeaderActions(BuildContext context, {bool compact = false}) => [
+        IconButton(
+          icon: Icon(Icons.tune_rounded, size: compact ? 18 : 19),
+          visualDensity: compact ? VisualDensity.compact : null,
+          tooltip: '下载管理与并发设置',
+          onPressed: () async {
+            await DownloadSettingsSheet.show(context);
+            await _loadMergePref();
+          },
+        ),
+        IconButton(
+          icon: Icon(_mergeHlsToVideo ? Icons.movie_creation_outlined : Icons.playlist_play_rounded, size: compact ? 18 : 19),
+          visualDensity: compact ? VisualDensity.compact : null,
+          tooltip: _mergeHlsToVideo ? '当前：M3U8 合并为原视频（点击切为保留 M3U8）' : '当前：保留 M3U8 切片（点击切为合并原视频）',
+          onPressed: _toggleMergePref,
+        ),
+        if (_filteredAll.isNotEmpty) ...[
+          IconButton(
+            icon: Icon(_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: compact ? 18 : 19),
+            visualDensity: compact ? VisualDensity.compact : null,
+            tooltip: _sortAscending ? '剧集从小到大（点击切为倒序）' : '剧集从大到小（点击切为正序）',
+            onPressed: () => setState(() => _sortAscending = !_sortAscending),
+          ),
+          IconButton(
+            icon: Icon(_groupBySeries ? Icons.folder_copy_outlined : Icons.view_agenda_outlined, size: compact ? 18 : 19),
+            visualDensity: compact ? VisualDensity.compact : null,
+            tooltip: _groupBySeries ? '按剧统合（点击切为平铺）' : '平铺列表（点击切为按剧统合）',
+            onPressed: () => setState(() => _groupBySeries = !_groupBySeries),
+          ),
+          if (!compact)
+            TextButton.icon(
+              icon: const Icon(Icons.delete_sweep_outlined, size: 19),
+              label: Text(_selectedType == null ? '清理已完成' : '清理${_selectedType!.label}'),
+              onPressed: _selectedType == null ? _confirmClearCompleted : _confirmClearCurrentType,
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              visualDensity: VisualDensity.compact,
+              tooltip: _selectedType == null ? '清理已完成' : '清理${_selectedType!.label}',
+              onPressed: _selectedType == null ? _confirmClearCompleted : _confirmClearCurrentType,
+            ),
+        ],
+      ];
+
   @override
   Widget build(BuildContext context) {
     final totalBytes = _filteredAll.fold<int>(0, (sum, t) => sum + _bytesOf(t));
     final typeLabel = _selectedType?.label ?? '全部品类';
+    final searchAndTypeBar = DownloadsSearchFilterBar(
+      embedded: widget.embedded,
+      selectedType: _selectedType,
+      allTasks: _allTasks,
+      typeResolver: _typeOf,
+      onSearchChanged: (v) => setState(() => _searchQuery = v),
+      onSelectType: (val) => setState(() => _selectedType = val),
+    );
+    final tabBar = TabBar(
+      controller: _tabController,
+      isScrollable: widget.embedded,
+      tabAlignment: widget.embedded ? TabAlignment.start : null,
+      labelStyle: TextStyle(fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
+      tabs: [
+        Tab(text: '全部 (${_filteredAll.length})'),
+        Tab(text: '进行中 (${_filteredActive.length})'),
+        Tab(text: '已完成 (${_filteredCompleted.length})'),
+      ],
+    );
+    final taskTabsView = _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : TabBarView(
+            controller: _tabController,
+            children: [
+              _buildTaskList(_filteredAll),
+              _buildTaskList(_filteredActive),
+              _buildTaskList(_filteredCompleted),
+            ],
+          );
+
+    if (widget.embedded) {
+      final theme = Theme.of(context);
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 2),
+            child: Row(
+              children: [
+                Icon(Icons.download_for_offline_outlined, size: 17, color: theme.colorScheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '离线缓存 · ${CacheManagerService.formatBytes(totalBytes)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                ..._buildHeaderActions(context, compact: true),
+              ],
+            ),
+          ),
+          searchAndTypeBar,
+          tabBar,
+          Expanded(child: taskTabsView),
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -159,108 +268,18 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
             Text('$typeLabel · ${_filteredAll.length} 项 · ${CacheManagerService.formatBytes(totalBytes)}', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.tune_rounded, size: 19),
-            tooltip: '下载管理与并发设置',
-            onPressed: () async {
-              await DownloadSettingsSheet.show(context);
-              await _loadMergePref();
-            },
-          ),
-          IconButton(
-            icon: Icon(_mergeHlsToVideo ? Icons.movie_creation_outlined : Icons.playlist_play_rounded, size: 19),
-            tooltip: _mergeHlsToVideo ? '当前：M3U8 合并为原视频（点击切为保留 M3U8）' : '当前：保留 M3U8 切片（点击切为合并原视频）',
-            onPressed: _toggleMergePref,
-          ),
-          if (_filteredAll.isNotEmpty) ...[
-            IconButton(
-              icon: Icon(_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 19),
-              tooltip: _sortAscending ? '剧集从小到大（点击切为倒序）' : '剧集从大到小（点击切为正序）',
-              onPressed: () => setState(() => _sortAscending = !_sortAscending),
-            ),
-            IconButton(
-              icon: Icon(_groupBySeries ? Icons.folder_copy_outlined : Icons.view_agenda_outlined, size: 19),
-              tooltip: _groupBySeries ? '按剧统合（点击切为平铺）' : '平铺列表（点击切为按剧统合）',
-              onPressed: () => setState(() => _groupBySeries = !_groupBySeries),
-            ),
-            TextButton.icon(
-              icon: const Icon(Icons.delete_sweep_outlined, size: 19),
-              label: Text(_selectedType == null ? '清理已完成' : '清理${_selectedType!.label}'),
-              onPressed: _selectedType == null ? _confirmClearCompleted : _confirmClearCurrentType,
-            ),
-          ],
-        ],
+        actions: _buildHeaderActions(context),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(132),
+          preferredSize: const Size.fromHeight(92),
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: '搜索作品名称、章节或来源规则...',
-                    prefixIcon: const Icon(Icons.search, size: 19),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onChanged: (v) => setState(() => _searchQuery = v.trim()),
-                ),
-              ),
-              SizedBox(
-                height: 40,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _buildCategoryChip(null, '全部', _allTasks.length),
-                    for (final type in [
-                      DownloadMediaType.video,
-                      DownloadMediaType.music,
-                      DownloadMediaType.audiobook,
-                      DownloadMediaType.novel,
-                      DownloadMediaType.image,
-                    ])
-                      _buildCategoryChip(type, type.label, _allTasks.where((t) => _typeOf(t) == type).length),
-                  ],
-                ),
-              ),
-              TabBar(
-                controller: _tabController,
-                tabs: [
-                  Tab(text: '全部 (${_filteredAll.length})'),
-                  Tab(text: '进行中 (${_filteredActive.length})'),
-                  Tab(text: '已完成 (${_filteredCompleted.length})'),
-                ],
-              ),
+              searchAndTypeBar,
+              tabBar,
             ],
           ),
         ),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildTaskList(_filteredAll),
-                _buildTaskList(_filteredActive),
-                _buildTaskList(_filteredCompleted),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildCategoryChip(DownloadMediaType? type, String label, int count) {
-    final selected = _selectedType == type;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ChoiceChip(
-        label: Text('$label ($count)', style: const TextStyle(fontSize: 12)),
-        selected: selected,
-        visualDensity: VisualDensity.compact,
-        onSelected: (_) => setState(() => _selectedType = type),
-      ),
+      body: taskTabsView,
     );
   }
 
@@ -388,44 +407,34 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   }
 
   Future<void> _confirmDeleteSeriesGroup(DownloadSeriesGroup group) async {
-    final ok = await _confirmDialog(
-      '删除整剧缓存',
-      '确定要删除“${group.seriesName}”全部 ${group.tasks.length} 集任务并清理本地文件吗？',
-    );
-    if (ok) {
-      for (final t in group.tasks) {
-        await DownloadService.instance.deleteTask(t['id'] as String);
-      }
-      _loadTasks(showLoading: false);
+    final msg = '确定要删除“${group.seriesName}”全部 ${group.tasks.length} 集任务并清理本地文件吗？';
+    if (!await _confirmDialog('删除整剧缓存', msg)) return;
+    for (final t in group.tasks) {
+      await DownloadService.instance.deleteTask(t['id'] as String);
     }
+    _loadTasks(showLoading: false);
   }
 
   Future<void> _confirmDeleteTask(String id, String title) async {
-    final ok = await _confirmDialog('确认删除', '确定要删除“$title”并彻底清理本地缓存文件吗？');
-    if (ok) {
-      await DownloadService.instance.deleteTask(id);
-      _loadTasks(showLoading: false);
-    }
+    if (!await _confirmDialog('确认删除', '确定要删除“$title”并彻底清理本地缓存文件吗？')) return;
+    await DownloadService.instance.deleteTask(id);
+    _loadTasks(showLoading: false);
   }
 
   Future<void> _confirmClearCurrentType() async {
     final t = _selectedType;
     if (t == null) return;
-    final ok = await _confirmDialog('清理${t.label}', '确定清理所有“${t.label}”离线任务及其本地文件吗？');
-    if (ok) {
-      await DownloadService.instance.deleteTasksByMediaType(t);
-      _loadTasks(showLoading: false);
-    }
+    if (!await _confirmDialog('清理${t.label}', '确定清理所有“${t.label}”离线任务及其本地文件吗？')) return;
+    await DownloadService.instance.deleteTasksByMediaType(t);
+    _loadTasks(showLoading: false);
   }
 
   Future<void> _confirmClearCompleted() async {
-    final ok = await _confirmDialog('清理全部已完成', '确定清理所有已完成的离线任务与本地文件吗？');
-    if (ok) {
-      for (final t in _filteredCompleted) {
-        await DownloadService.instance.deleteTask(t['id'] as String);
-      }
-      _loadTasks(showLoading: false);
+    if (!await _confirmDialog('清理全部已完成', '确定清理所有已完成的离线任务与本地文件吗？')) return;
+    for (final t in _filteredCompleted) {
+      await DownloadService.instance.deleteTask(t['id'] as String);
     }
+    _loadTasks(showLoading: false);
   }
 
   Future<bool> _confirmDialog(String title, String content) async {

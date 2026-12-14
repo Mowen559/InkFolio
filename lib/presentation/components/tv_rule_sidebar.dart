@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/auth/cloud_auth_service.dart';
+import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
 import 'tv_focusable_card.dart';
 import 'tv_focus_navigation.dart';
 import 'tv_focus_reveal.dart';
+import 'hiker_sidebar_quick_actions.dart';
+import 'hiker_sidebar_profile_entry.dart';
 
 typedef _RuleRow = ({String id, String title, HikerRule? rule});
 
@@ -14,7 +18,10 @@ class TvRuleSidebar extends StatefulWidget {
   final String Function(HikerRule) groupName, categoryName;
   final ValueChanged<HikerRule> onSelectRule;
   final VoidCallback onRefresh, onManage;
-  final VoidCallback? onDownloads, onClose;
+  final VoidCallback onOpenCloudPassport;
+  final VoidCallback onSettings, onHistory;
+  final VoidCallback onDownloads;
+  final VoidCallback? onClose;
   final bool autofocus;
   const TvRuleSidebar(
       {super.key,
@@ -25,7 +32,10 @@ class TvRuleSidebar extends StatefulWidget {
       required this.onSelectRule,
       required this.onRefresh,
       required this.onManage,
-      this.onDownloads,
+      required this.onOpenCloudPassport,
+      required this.onSettings,
+      required this.onHistory,
+      required this.onDownloads,
       this.onClose,
       this.autofocus = false});
   @override
@@ -36,7 +46,7 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
   final _scroll = ScrollController();
   final _search = FocusNode(debugLabel: 'sidebar-search');
   final _close = FocusNode(debugLabel: 'sidebar-close');
-  final _manage = FocusNode(debugLabel: 'sidebar-manage');
+  final _actionNodes = List.generate(4, (i) => FocusNode(debugLabel: 'sidebar-action-$i'));
   final _nodes = <String, FocusNode>{};
   final _collapsed = <String>{};
   String _query = '', _category = '全部';
@@ -47,6 +57,7 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
     final groups = <String, List<HikerRule>>{};
     for (final rule in widget.rules) {
       if (rule.type == 'rule_interface' || rule.type == 'sub_rule') continue;
+      if (CapabilityBaseRegistry.instance.isHiddenCapabilityRule(rule)) continue;
       if (_category != '全部' && widget.categoryName(rule) != _category) continue;
       if (!'${rule.title} ${rule.author} ${rule.group}'.toLowerCase().contains(_query.toLowerCase().trim())) continue;
       groups.putIfAbsent(widget.groupName(rule), () => []).add(rule);
@@ -68,7 +79,7 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
         if (!mounted || _epoch != 0) return;
         final index = _rows.indexWhere((row) => row.rule?.id == widget.currentRule?.id && row.rule != null);
         if (_rows.isEmpty) {
-          TvFocusReveal.request(_manage, intent: TvFocusIntent.initial);
+          TvFocusReveal.request(_actionNodes.first, intent: TvFocusIntent.initial);
         } else {
           _focusRow(index < 0 ? _rows.indexWhere((r) => r.rule != null).clamp(0, _rows.length - 1) : index);
         }
@@ -82,7 +93,9 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
     _scroll.dispose();
     _search.dispose();
     _close.dispose();
-    _manage.dispose();
+    for (final node in _actionNodes) {
+      node.dispose();
+    }
     for (final node in _nodes.values) {
       node.dispose();
     }
@@ -133,7 +146,7 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
       if (index + 1 < _rows.length) {
         _focusRow(index + 1);
       } else {
-        TvFocusReveal.request(_manage);
+        TvFocusReveal.request(_close);
       }
     }
     return KeyEventResult.handled;
@@ -148,10 +161,10 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
       if (_rows.isNotEmpty) {
         _focusRow(0);
       } else {
-        TvFocusReveal.request(_manage);
+        TvFocusReveal.request(_actionNodes.first);
       }
     } else if (key == LogicalKeyboardKey.arrowUp) {
-      TvFocusReveal.request(_search);
+      TvFocusReveal.request(_actionNodes.last);
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
       final next = index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
       if (next >= 0 && next < categories.length) {
@@ -225,6 +238,18 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
     final rows = _rows;
     return TvNavigationScope(
         child: Column(children: [
+      AnimatedBuilder(
+        animation: CloudAuthService.instance,
+        builder: (context, _) {
+          if (CloudAuthService.instance.isOfflineOnlyMode) {
+            return const SizedBox.shrink();
+          }
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+            child: HikerSidebarProfileEntry(onTap: widget.onOpenCloudPassport),
+          );
+        },
+      ),
       Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: Row(children: [
@@ -242,6 +267,15 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
             TvFocusable(
                 onTap: widget.onRefresh, child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.refresh))),
           ])),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          child: HikerSidebarQuickActions(
+            focusNodes: _actionNodes,
+            onOpenRuleManager: widget.onManage,
+            onOpenHistory: widget.onHistory,
+            onOpenSettings: widget.onSettings,
+            onOpenDownloads: widget.onDownloads,
+          )),
       _categoryBar(_categories),
       Expanded(
           child: rows.isEmpty
@@ -257,13 +291,6 @@ class _TvRuleSidebarState extends State<TvRuleSidebar> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('已就绪 ${widget.rules.length} 款小程序', style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 10),
-            TvFocusable(
-                focusNode: _manage,
-                onTap: widget.onManage,
-                child: const Padding(padding: EdgeInsets.all(8), child: Text('导入 / 管理小程序'))),
-            if (widget.onDownloads != null)
-              TvFocusable(
-                  onTap: widget.onDownloads, child: const Padding(padding: EdgeInsets.all(8), child: Text('离线缓存'))),
             if (widget.onClose != null)
               TvFocusable(
                   focusNode: _close,

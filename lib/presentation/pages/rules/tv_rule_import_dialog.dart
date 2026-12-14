@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/tv_focusable_card.dart';
@@ -177,15 +178,17 @@ class _TvRuleImportHubDialog extends StatelessWidget {
                 subtitle: '免输入口令，直接接收手机或电脑发送的规则',
                 onTap: () => _openLanSync(context),
               ),
-              const SizedBox(height: 10),
-              _buildOptionCard(
-                context,
-                icon: Icons.cloud_done_outlined,
-                color: Colors.indigo,
-                title: '从我的规则云空间导入',
-                subtitle: '登录或输入云空间分享码快速同步规则',
-                onTap: () => _openCloudDrive(context),
-              ),
+              if (!CloudAuthService.instance.isOfflineOnlyMode) ...[
+                const SizedBox(height: 10),
+                _buildOptionCard(
+                  context,
+                  icon: Icons.cloud_done_outlined,
+                  color: Colors.indigo,
+                  title: '从我的规则云空间导入',
+                  subtitle: '登录或输入云空间分享码快速同步规则',
+                  onTap: () => _openCloudDrive(context),
+                ),
+              ],
               const SizedBox(height: 10),
               _buildOptionCard(
                 context,

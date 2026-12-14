@@ -112,7 +112,7 @@ class RuntimeEnvPlatformProbes {
     final label = RuntimeEnvItem.formatPlatformLabel(plat);
     final summary = switch (plat) {
       'ohos' => '$label：HarmonyOS NEXT 不支持本机 JVM 或移动端 DEX 插件加载，请使用局域网协同或远端执行。',
-      'ios' => '$label：受 iOS 系统限制不支持本地 JVM 与 Android .jar 字节码加载，建议使用远端执行器。',
+      'ios' => '$label：iOS 沙箱严格禁止下载任何未签名原生二进制（JRE/Node/unidbg/py-embed），仅允许拉取纯文本 JS 垫片并通过 lanRpc 协同运行 JAR/CatVod。',
       _ => '$label：当前平台受系统限制不支持本地 Java 与 .jar 运行，建议使用远端执行器。',
     };
     return RuntimeEnvItem(
@@ -121,10 +121,76 @@ class RuntimeEnvPlatformProbes {
       category: '系统边界受限',
       available: false,
       platform: plat,
-      requiredFor: '桌面 Java 工具 & Android TVBox .jar',
+      requiredFor: '桌面 Java 工具 & TVBox .jar',
       capabilitySummary: summary,
-      note: '当前平台受系统限制不支持本地 Java 与 .jar 运行，建议使用远端执行器。',
+      note: plat == 'ios' ? '仅允许纯文本 JS 垫片热更；TVBox JAR 请配对局域网桌面或 Android 协同节点。' : '当前平台受系统限制不支持本地 Java 与 .jar 运行，建议使用远端执行器。',
       canDownloadLocal: false,
+      extras: plat == 'ios' ? const {'textOnlyAllowed': true, 'binaryDownloadsDisabled': true} : const {},
+    );
+  }
+
+  static RuntimeEnvItem buildDesktopJavaItem({
+    required String plat,
+    required String javaBin,
+    required String javaRawVer,
+    required String javacRawVer,
+    required bool hasJava,
+    required bool hasJavac,
+    required bool hasManagedShims,
+    required bool hasDex2Jar,
+    required bool hasDepsJar,
+    bool hasUnidbgPack = false,
+  }) {
+    final tvboxReady = hasJava && (hasJavac || hasManagedShims) && hasDex2Jar && hasDepsJar;
+    final verNum = RegExp(r'(\d+(?:\.\d+)+)').firstMatch(javaRawVer)?.group(1) ?? '';
+    final shortVer = !hasJava
+        ? ''
+        : hasJavac
+            ? 'JDK ${verNum.isNotEmpty ? verNum : "已就绪"}'
+            : hasManagedShims
+                ? '外置受管 JRE · 免 javac'
+                : 'JRE ${verNum.isNotEmpty ? verNum : "已就绪"}';
+    final verDisplay = [
+      if (javaRawVer.isNotEmpty) javaRawVer,
+      if (javacRawVer.isNotEmpty) 'javac: $javacRawVer',
+      if (!hasJavac && hasManagedShims) 'tvbox-jar-shims 已就绪',
+      if (hasUnidbgPack) 'unidbg 原生桥已就绪',
+    ].join(' · ');
+    final missing = [
+      if (!hasJava) 'java',
+      if (!hasJavac && !hasManagedShims) 'javac 或 tvbox-jar-shims',
+      if (!hasDex2Jar) 'dex2jar(.dex转换)',
+      if (!hasDepsJar) 'tvbox-runtime-deps-jvm(公共库)',
+      if (!hasUnidbgPack) 'tvbox-unidbg-pack(ARM加固壳模拟)',
+    ];
+    final jarHint = tvboxReady
+        ? (hasUnidbgPack ? 'TVBox 全套 (.jar/.dex/.guard/unidbg) 与海阔反射已完备' : '基础 TVBox (.jar/.dex) 与海阔反射已就绪（待补 unidbg 原生壳模拟）')
+        : (hasJava ? '基础 Java 就绪（待补齐: ${missing.join(" / ")}）' : '未检测到 java');
+    return RuntimeEnvItem(
+      id: 'java',
+      name: 'Java / Jar 运行时',
+      category: '外部按需依赖',
+      available: hasJava,
+      platform: plat,
+      requiredFor: 'TVBox .jar/.dex/.guard 全套本地沙箱与海阔反射（推荐拉取 Mowen559/lib 受管全套包）',
+      binaryPath: javaBin,
+      version: shortVer,
+      installedItems: [
+        if (hasJava) 'java 运行时',
+        if (hasJavac) 'javac 编译器',
+        if (hasManagedShims) 'tvbox-jar-shims 预编译垫片',
+        if (hasDex2Jar) 'dex2jar 转换器',
+        if (hasDepsJar) 'tvbox-runtime-deps-jvm 依赖库',
+        if (hasUnidbgPack) 'tvbox-unidbg-pack (完整 Android 桩 + ARM .so 模拟)',
+      ],
+      missingItems: missing,
+      capabilitySummary: '${verDisplay.isNotEmpty ? "$verDisplay · " : ""}$jarHint',
+      note: !hasJava
+          ? '未检测到本机 java，请使用下方「TVBox / Hiker 受管全套包」一键校验安装'
+          : tvboxReady && hasUnidbgPack
+              ? '全套 JRE + 垫片 + dex2jar + 依赖库 + unidbg 原生桥全就绪，支持加固壳与普通源'
+              : '缺少 ${missing.join("、")}，点击下方默认清单即可一键补齐 TVBox 全套环境',
+      canConfigurePath: true,
     );
   }
 

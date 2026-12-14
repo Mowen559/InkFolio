@@ -261,14 +261,51 @@ class JsEngineCodeExecutor {
 
           global.__hasSetResult = false;
           global.__hasPreResult = false;
+          global.__depRecoveryAttempted = false;
           global.d_ = [];
           global.__uiActions = [];
           d = [];
 
           var __hkSrc = $encodedSource;
-          var __ret = $evalExpr;
-          if (typeof __ret === 'function') {
-            try { __ret = __ret(); } catch (_) {}
+          var __runEval = function() {
+            var r = $evalExpr;
+            if (typeof r === 'function') {
+              try { r = r(); } catch (_) {}
+            }
+            return r;
+          };
+          var __ret;
+          try {
+            __ret = __runEval();
+          } catch (__firstErr) {
+            var __errStr = (__firstErr && __firstErr.message) ? String(__firstErr.message) : String(__firstErr || '');
+            var __refM = __errStr.match(/['"]?([A-Za-z_\x24][A-Za-z0-9_\x24]*)['"]?\\s+is not defined/);
+            if (__refM && __refM[1] && !global.__depRecoveryAttempted &&
+                typeof global.__getRuleTopRequires === 'function' && typeof global.require === 'function') {
+              var __missId = __refM[1];
+              var __hasLocalDecl = new RegExp('\\\\b(?:function|var|let|const|class)\\\\s+' + __missId + '\\\\b').test(__hkSrc);
+              var __isFnCall = new RegExp('\\\\b' + __missId + '\\\\s*\\\\(').test(__hkSrc);
+              var __deps = (!__hasLocalDecl && __isFnCall) ? global.__getRuleTopRequires() : [];
+              if (Array.isArray(__deps) && __deps.length > 0) {
+                global.__depRecoveryAttempted = true;
+                for (var __di = 0; __di < __deps.length; __di++) {
+                  try {
+                    if (global.__moduleCache) delete global.__moduleCache[__deps[__di]];
+                    global.require(__deps[__di]);
+                  } catch (_) {}
+                }
+                global.__hasSetResult = false;
+                global.__hasPreResult = false;
+                global.d_ = [];
+                global.__uiActions = [];
+                d = [];
+                __ret = __runEval();
+              } else {
+                throw __firstErr;
+              }
+            } else {
+              throw __firstErr;
+            }
           }
           sendMessage('__native_log', '__ret 求值完成: 类型=' + typeof __ret + ', 值=' + String(__ret));
 
@@ -327,11 +364,22 @@ class JsEngineCodeExecutor {
               }
             }
             var errDesc = lineNum > 0 ? ('位置: 第 ' + lineNum + ' 行') : '请检查网络连接或规则脚本';
-            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + lineCtx);
+            var modDiag = '';
+            if (global.__moduleEvalErrors && typeof global.__moduleEvalErrors === 'object') {
+              var mk = Object.keys(global.__moduleEvalErrors);
+              if (mk.length > 0) {
+                var items = [];
+                for (var mi = 0; mi < Math.min(3, mk.length); mi++) {
+                  items.push(mk[mi] + ' => ' + String(global.__moduleEvalErrors[mk[mi]] || ''));
+                }
+                modDiag = '\\n[模块初始化异常摘要]\\n' + items.join('\\n');
+              }
+            }
+            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + lineCtx + modDiag);
             setResult([{
               title: '⚠️ 规则执行异常: ' + errMsg,
               col_type: 'long_text',
-              desc: errDesc + errStack + lineCtx
+              desc: errDesc + errStack + lineCtx + modDiag
             }]);
           } catch(_) {}
         }

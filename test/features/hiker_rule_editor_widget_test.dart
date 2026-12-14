@@ -18,6 +18,7 @@ import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_code_fulls
 import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_editor_live_adjust_pane.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_editor_live_preview_pane.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/hiker_rule_editor_page.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules/rule_manager_more_sheet.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules_manager_page.dart';
 
 void main() {
@@ -155,10 +156,10 @@ void main() {
 
       expect(find.text('管理'), findsOneWidget);
       expect(find.byTooltip('编辑规则'), findsOneWidget);
-      await tester.tap(find.byTooltip('更多管理与工具'));
+      await tester.tap(find.byTooltip('新建与导入'));
       await tester.pumpAndSettle();
       expect(find.text('新建规则'), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭'));
+      await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
 
       // 验证 open_rule_editor MCP 动作总线路由跳转
@@ -233,8 +234,15 @@ void main() {
       await tester.tap(find.text('知道了'));
       await tester.pumpAndSettle();
 
-      // 验证 Web IDE 地址弹窗可通过「更多管理与工具」菜单弹出
-      await tester.tap(find.byTooltip('更多管理与工具'));
+      // 验证 Web IDE 地址弹窗可通过侧边栏「更多」面板（RuleMoreToolsEmbeddedPane）弹出
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: RuleMoreToolsEmbeddedPane(
+            rules: [deepRule],
+            onRefreshRules: () {},
+          ),
+        ),
+      ));
       await tester.pumpAndSettle();
       final webIdeFinder = find.text('网页规则编辑器 (Web IDE)');
       await tester.ensureVisible(webIdeFinder);

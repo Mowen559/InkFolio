@@ -56,6 +56,51 @@ class CloudAuthEmailHelper {
     _ensureSuccess(resp.data, fallback: '重置密码失败');
   }
 
+  static Future<Map<String, dynamic>> completeGuidedEmailBind({
+    required Dio dio,
+    required String serverBaseUrl,
+    required String bindTicket,
+    required String email,
+    required String code,
+  }) async {
+    final resp = await dio.post(
+      '$serverBaseUrl/api/v1/auth/email/bind',
+      data: {'bindTicket': bindTicket, 'email': email.trim(), 'code': code.trim()},
+    );
+    _ensureSuccess(resp.data, fallback: '引导绑定邮箱失败');
+    final raw = resp.data;
+    if (raw is Map && raw['data'] is Map) {
+      return Map<String, dynamic>.from(raw['data'] as Map);
+    }
+    return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+  }
+
+  static Future<String?> fetchUserEmail({
+    required Future<Response<dynamic>?> Function(String method, String path, {dynamic data}) executeRequest,
+  }) async {
+    final res = await executeRequest('GET', '/api/v1/auth/userinfo');
+    final raw = res?.data;
+    final data = (raw is Map && raw['data'] is Map) ? raw['data'] as Map : (raw is Map ? raw : null);
+    final email = data?['email']?.toString().trim();
+    return (email == null || email.isEmpty) ? null : email;
+  }
+
+  static Future<({bool ok, String? error})> bindAccountEmail({
+    required Future<Response<dynamic>?> Function(String method, String path, {dynamic data}) executeRequest,
+    required String serverBaseUrl,
+    required String email,
+    required String code,
+  }) async {
+    try {
+      final res = await executeRequest('PUT', '/api/v1/user/email', data: {'email': email.trim(), 'code': code.trim()});
+      if (res == null) return (ok: false, error: '请求失败，请检查登录状态');
+      _ensureSuccess(res.data, fallback: '邮箱绑定失败');
+      return (ok: true, error: null);
+    } catch (e) {
+      return (ok: false, error: extractErrorMessage(e, serverBaseUrl: serverBaseUrl, fallback: '邮箱绑定失败'));
+    }
+  }
+
   static void _ensureSuccess(dynamic respData, {required String fallback}) {
     if (respData is Map) {
       final code = respData['code'];

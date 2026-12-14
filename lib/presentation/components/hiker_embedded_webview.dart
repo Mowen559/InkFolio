@@ -17,6 +17,7 @@ import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
 import 'webview/embedded_webview_content_resolver.dart';
 import 'webview/embedded_webview_scroll_support.dart';
+import 'webview/embedded_webview_tv_focus.dart';
 import 'webview/hiker_x5_bridge_script.dart';
 import 'player/immersive_back_button.dart';
 
@@ -483,17 +484,12 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         : layeredWeb;
 
     if (effectiveHeight != null && !_fullscreenHelper.isHtmlFullscreen) {
-      if (effectiveHeight <= 0) return const SizedBox.shrink();
-      return EmbeddedWebviewCardFrame(
-        height: effectiveHeight,
-        flushEdge: widget.flushEdge,
-        child: content,
-      );
+      return effectiveHeight <= 0
+          ? const SizedBox.shrink()
+          : EmbeddedWebviewTvFocusFrame(
+              height: effectiveHeight, flushEdge: widget.flushEdge, controller: _webViewController, child: content);
     }
     return EmbeddedWebviewFullscreenHelper.wrapStandaloneFocus(
-      controller: _webViewController,
-      canGoBack: _canGoBack,
-      child: content,
-    );
+        controller: _webViewController, canGoBack: _canGoBack, child: content);
   }
 }

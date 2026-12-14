@@ -17,6 +17,7 @@ import 'dsl_function_runner.dart';
 import 'dsl_hiker_interop_helper.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
+import 'dsl_http_failover.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_modal_dialog_helper.dart';
 import 'dsl_play_payload_helper.dart';
@@ -329,13 +330,23 @@ class DslActionExecutor {
         final resolvePipe = act['resolvePlayPipeline']?.toString();
         final didResolvePlay = resolvePipe != null && resolvePipe.isNotEmpty;
         if (didResolvePlay) {
-          final res = await pipelineExecutor.execute(
-            pkg,
-            resolvePipe,
-            {...scope, 'params': act['params'] ?? const {}},
-            cancelToken: cancelToken,
-            bypassCache: true,
-          );
+          late final DslPipelineOutcome res;
+          try {
+            res = await pipelineExecutor.execute(
+              pkg,
+              resolvePipe,
+              {...scope, 'params': act['params'] ?? const {}},
+              cancelToken: cancelToken,
+              bypassCache: true,
+            );
+          } catch (e) {
+            if (cancelToken?.isCancelled == true) rethrow;
+            if (context.mounted) {
+              final reason = DslHttpFailover.describeFailure(error: e);
+              DslHikerInteropHelper.showPlayErrorSnackBar(context, '$reason，请重试或切换其他搜索结果');
+            }
+            return;
+          }
           final resolvedData = DslCredentialBroker.resolve(res.data, DslIsolateExecutor.principalFor(pkg));
           final outcome = DslHikerInteropHelper.applyResolvedPlayOutcome(
             resolvedData: resolvedData,

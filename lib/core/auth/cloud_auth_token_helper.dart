@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import '../device/device_profile.dart';
 import 'device_hardware_id.dart';
@@ -9,6 +10,26 @@ import 'device_proof_signer.dart';
 /// 云端 JWT 过期探测与 `/api/v1/auth/refresh` 续期辅助器
 class CloudAuthTokenHelper {
   CloudAuthTokenHelper._();
+
+  static String encryptPasswordWithPublicKey(String rawPassword, String publicKeyOrPem) {
+    final trimmed = publicKeyOrPem.trim();
+    final pem = trimmed.contains('BEGIN PUBLIC KEY')
+        ? trimmed
+        : '-----BEGIN PUBLIC KEY-----\n$trimmed\n-----END PUBLIC KEY-----';
+    final dynamic parsedKey = enc.RSAKeyParser().parse(pem);
+    return enc.Encrypter(enc.RSA(publicKey: parsedKey)).encrypt(rawPassword).base64;
+  }
+
+  static Future<String> fetchAndEncryptPassword({
+    required Dio dio,
+    required String serverBaseUrl,
+    required String rawPassword,
+  }) async {
+    final body = (await dio.get('$serverBaseUrl/api/v1/auth/public-key')).data;
+    final key = body is Map ? body['data']?.toString() : (body is String ? body : null);
+    if (key == null || key.trim().isEmpty) throw Exception('获取云端加密公钥失败');
+    return encryptPasswordWithPublicKey(rawPassword, key);
+  }
 
   static String resolveClientHeader({bool? isTv}) {
     final tvMode = isTv ?? (DeviceProfile.overrideMode == FormFactorOverride.tv);

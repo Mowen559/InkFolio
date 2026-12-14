@@ -228,7 +228,7 @@ class NeutralWorkerRuntimeBridge {
       if (action == 'invoke') {
         return _invokeJarWithCredentialFallback(
             step,
-            (mergedExt, _, __) => PcJarRuntimeBridge.invoke(
+            (mergedExt, driveCredentials, resetInstance) => PcJarRuntimeBridge.invoke(
                   dio ?? Dio(),
                   jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
                   depJars: rawDepJars,
@@ -237,6 +237,8 @@ class NeutralWorkerRuntimeBridge {
                   method: '${step['method'] ?? ''}',
                   ext: mergedExt,
                   args: step['args'] is List ? step['args'] as List : const [],
+                  driveCredentials: driveCredentials,
+                  resetInstance: resetInstance,
                 ));
       }
       return PcJarRuntimeBridge.checkSupport();

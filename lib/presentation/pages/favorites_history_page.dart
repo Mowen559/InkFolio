@@ -12,12 +12,14 @@ class FavoritesHistoryPage extends StatefulWidget {
   final int initialTabIndex;
   final String? currentRuleId;
   final ValueChanged<HikerRule>? onSelectRule;
+  final bool embedded;
 
   const FavoritesHistoryPage({
     super.key,
     this.initialTabIndex = 0,
     this.currentRuleId,
     this.onSelectRule,
+    this.embedded = false,
   });
 
   @override
@@ -78,23 +80,27 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
-    final favs = await AppDatabase.instance.getAllFavorites();
-    final hist = await AppDatabase.instance.getHistoryList(limit: 100);
-    final rules = await AppDatabase.instance.getAllRuleMetadata();
-    final recent = await RecentRulesStore.instance.resolveRecentRules(rules);
-    final ruleMap = <String, HikerRule>{};
-    for (final r in rules) {
-      ruleMap[r.title] = r;
-    }
+    try {
+      final favs = await AppDatabase.instance.getAllFavorites();
+      final hist = await AppDatabase.instance.getHistoryList(limit: 100);
+      final rules = await AppDatabase.instance.getAllRuleMetadata();
+      final recent = await RecentRulesStore.instance.resolveRecentRules(rules);
+      final ruleMap = <String, HikerRule>{};
+      for (final r in rules) {
+        ruleMap[r.title] = r;
+      }
 
-    if (mounted) {
-      setState(() {
-        _recentRules = recent;
-        _favorites = favs;
-        _history = hist;
-        _rulesByTitle = ruleMap;
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _recentRules = recent;
+          _favorites = favs;
+          _history = hist;
+          _rulesByTitle = ruleMap;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -217,68 +223,108 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     super.dispose();
   }
 
+  List<Widget> _buildActions() => [
+        IconButton(
+          icon: const Icon(Icons.refresh, size: 19),
+          tooltip: '刷新',
+          onPressed: _loadData,
+          visualDensity: VisualDensity.compact,
+        ),
+        if (_tabController.index == 0 && _recentRules.isNotEmpty)
+          IconButton(
+            icon: const Icon(Icons.delete_sweep, size: 19),
+            tooltip: '清空最近小程序',
+            onPressed: _clearAllRecentRules,
+            visualDensity: VisualDensity.compact,
+          ),
+        if (_tabController.index == 1 && _history.isNotEmpty)
+          IconButton(
+            icon: const Icon(Icons.delete_sweep, size: 19),
+            tooltip: '清空足迹',
+            onPressed: _clearAllHistory,
+            visualDensity: VisualDensity.compact,
+          ),
+      ];
+
   @override
   Widget build(BuildContext context) {
+    final tabBar = TabBar(
+      controller: _tabController,
+      isScrollable: widget.embedded,
+      tabAlignment: widget.embedded ? TabAlignment.start : null,
+      labelStyle: TextStyle(fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
+      tabs: [
+        Tab(text: '最近小程序 (${_recentRules.length})'),
+        Tab(text: '播放足迹 (${_history.length})'),
+        Tab(text: '我的收藏 (${_favorites.length})'),
+      ],
+    );
+
+    final body = _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : TabBarView(
+            controller: _tabController,
+            children: [
+              RecentRulesTabView(
+                entries: _recentRules,
+                currentRuleId: widget.currentRuleId,
+                onSelectRule: _selectRecentRule,
+                onRemoveRule: _removeRecentRule,
+              ),
+              HistoryListTabView(
+                history: _history,
+                historyRules: _historyRules,
+                historyRuleCounts: _historyRuleCounts,
+                displayList: _filteredHistory,
+                selectedHistoryRule: _selectedHistoryRule,
+                rulesByTitle: _rulesByTitle,
+                onSelectHistoryRule: (r) => setState(() => _selectedHistoryRule = r),
+                onOpenHistoryItem: _openHistoryItem,
+              ),
+              FavoritesGridTabView(
+                favorites: _favorites,
+                rulesByTitle: _rulesByTitle,
+                onRemoveFavorite: _removeFavorite,
+                onRefresh: _loadData,
+              ),
+            ],
+          );
+
+    if (widget.embedded) {
+      final theme = Theme.of(context);
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
+            child: Row(
+              children: [
+                Icon(Icons.history_rounded, size: 17, color: theme.colorScheme.primary),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text(
+                    '最近与收藏',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                ..._buildActions(),
+              ],
+            ),
+          ),
+          tabBar,
+          Expanded(child: body),
+        ],
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('最近与收藏'),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: '最近小程序 (${_recentRules.length})'),
-            Tab(text: '播放足迹 (${_history.length})'),
-            Tab(text: '我的收藏 (${_favorites.length})'),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '刷新',
-            onPressed: _loadData,
-          ),
-          if (_tabController.index == 0 && _recentRules.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep),
-              tooltip: '清空最近小程序',
-              onPressed: _clearAllRecentRules,
-            ),
-          if (_tabController.index == 1 && _history.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep),
-              tooltip: '清空足迹',
-              onPressed: _clearAllHistory,
-            ),
-        ],
+        bottom: tabBar,
+        actions: _buildActions(),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                RecentRulesTabView(
-                  entries: _recentRules,
-                  currentRuleId: widget.currentRuleId,
-                  onSelectRule: _selectRecentRule,
-                  onRemoveRule: _removeRecentRule,
-                ),
-                HistoryListTabView(
-                  history: _history,
-                  historyRules: _historyRules,
-                  historyRuleCounts: _historyRuleCounts,
-                  displayList: _filteredHistory,
-                  selectedHistoryRule: _selectedHistoryRule,
-                  rulesByTitle: _rulesByTitle,
-                  onSelectHistoryRule: (r) => setState(() => _selectedHistoryRule = r),
-                  onOpenHistoryItem: _openHistoryItem,
-                ),
-                FavoritesGridTabView(
-                  favorites: _favorites,
-                  rulesByTitle: _rulesByTitle,
-                  onRemoveFavorite: _removeFavorite,
-                  onRefresh: _loadData,
-                ),
-              ],
-            ),
+      body: body,
     );
   }
 }

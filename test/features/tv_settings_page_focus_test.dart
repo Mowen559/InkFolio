@@ -57,7 +57,7 @@ void main() {
     expect(find.text('多端协同与中枢设置'), findsOneWidget);
     expect(find.text('云端通行证'), findsOneWidget);
     expect(find.text('WebDAV 私有时光机'), findsOneWidget);
-    expect(find.text('规则仓库与订阅源'), findsOneWidget);
+    expect(find.text('规则仓库与订阅源'), findsNothing);
     expect(find.text('局域网极速互传'), findsOneWidget);
     expect(find.text('隐藏小程序自带搜索框'), findsOneWidget);
 

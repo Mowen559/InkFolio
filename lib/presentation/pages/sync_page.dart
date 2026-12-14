@@ -2,14 +2,12 @@ import 'package:flutter/material.dart';
 import '../../core/auth/cloud_auth_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/config/download_preferences.dart';
-import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/sync/lan_sync_service.dart';
 import '../../core/sync/sync_manager.dart';
 import '../components/tv_focusable_card.dart';
 import 'sync/cloud_auth_subpage.dart';
 import 'sync/lan_sync_subpage.dart';
-import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
@@ -18,7 +16,6 @@ import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/app_update_tile.dart';
 import 'sync/developer_workbench_tile.dart';
-import 'sync/feedback_dialog.dart';
 import 'sync/storage_cache_section.dart';
 import 'sync/user_agreement_tile.dart';
 import 'rules/hiker_file_export_helper.dart';
@@ -39,8 +36,6 @@ class SyncPage extends StatefulWidget {
 }
 
 class _SyncPageState extends State<SyncPage> {
-  int _ruleSourceCount = 0;
-  String? _activeRuleSourceName;
   AppDeviceInfo? _deviceInfo;
   CacheReport? _cacheReport;
   bool _isScanningCache = false;
@@ -79,13 +74,9 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> _refreshState() async {
     try {
-      final sources = await AppDatabase.instance.getRuleSources();
-      final active = await AppDatabase.instance.getActiveRuleSource();
       final dev = await AppDeviceInfoService.instance.getDeviceInfo();
       if (mounted) {
         setState(() {
-          _ruleSourceCount = sources.length;
-          _activeRuleSourceName = active?.name;
           _deviceInfo = dev;
         });
       }
@@ -157,8 +148,6 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 14 : 12),
         _buildWebDavTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
-        _buildRuleSourcesTile(theme, isDark),
-        SizedBox(height: isTv ? 14 : 12),
         _buildLanSyncTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
         _buildAgentBridgeTile(),
@@ -195,11 +184,11 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 14 : 12),
         AppUpdateTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
-        _buildFeedbackTile(theme, isDark),
-        SizedBox(height: isTv ? 14 : 12),
         UserAgreementTile(isDark: isDark),
-        SizedBox(height: isTv ? 14 : 12),
-        DeveloperWorkbenchTile(isDark: isDark),
+        if (!CloudAuthService.instance.isOfflineOnlyMode) ...[
+          SizedBox(height: isTv ? 14 : 12),
+          DeveloperWorkbenchTile(isDark: isDark),
+        ],
         SizedBox(height: isTv ? 32 : 24),
       ],
     );
@@ -338,14 +327,18 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildCloudAuthTile(ThemeData theme, bool isDark) {
-    final isLoggedIn = CloudAuthService.instance.isLoggedIn;
+    final auth = CloudAuthService.instance;
+    final isLoggedIn = auth.isLoggedIn;
+    final offlineOnly = auth.isOfflineOnlyMode;
     return _buildNavTile(
       context: context,
       icon: Icons.cloud_outlined,
       iconColor: Colors.blue,
       title: '云端通行证',
-      subtitle: isLoggedIn ? '已登录: ${CloudAuthService.instance.username ?? "用户"}' : '未登录 (点击登录或注册账号)',
-      badgeText: isLoggedIn ? '已连接' : '未登录',
+      subtitle: isLoggedIn
+          ? '已登录: ${auth.username ?? "用户"}'
+          : (offlineOnly ? '当前为离线模式（点击登录或切换云端账号）' : '未登录 (点击登录或注册账号)'),
+      badgeText: isLoggedIn ? '已连接' : (offlineOnly ? '离线模式' : '未登录'),
       badgeColor: isLoggedIn ? Colors.green : Colors.grey,
       targetPage: const CloudAuthSubpage(),
     );
@@ -371,21 +364,6 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Widget _buildRuleSourcesTile(ThemeData theme, bool isDark) {
-    return _buildNavTile(
-      context: context,
-      icon: Icons.hub_outlined,
-      iconColor: Colors.indigo,
-      title: '规则仓库与订阅源',
-      subtitle: _ruleSourceCount == 0
-          ? '纯白盒中立沙箱 (点击添加规则仓库)'
-          : '共 $_ruleSourceCount 个仓库 · 当前: ${_activeRuleSourceName ?? "未指定"}',
-      badgeText: _ruleSourceCount > 0 ? '$_ruleSourceCount 个仓库' : '未配置',
-      badgeColor: _activeRuleSourceName != null ? Colors.indigo : Colors.grey,
-      targetPage: const RuleSourcesSubpage(),
-    );
-  }
-
   Widget _buildLanSyncTile(ThemeData theme, bool isDark) {
     final isRunning = LanSyncService.instance.isRunning;
     return _buildNavTile(
@@ -401,6 +379,4 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent, title: '应用与设备信息', subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号', badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent, onTap: () => AppInfoDialog.show(context));
-
-  Widget _buildFeedbackTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.feedback_outlined, iconColor: Colors.pinkAccent, title: '问题反馈与建议', subtitle: '对齐发版仓库，提交缺陷工单与功能需求', badgeText: '官方工单', badgeColor: Colors.pinkAccent, onTap: () => FeedbackDialog.show(context));
 }

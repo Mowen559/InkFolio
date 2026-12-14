@@ -2,13 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
-import '../../domain/models/rule_item.dart';
-import '../../presentation/dsl/deep_app_host_page.dart';
 import '../database/app_database.dart';
 import '../history/history_episode_snapshot.dart';
 import '../history/history_replay_service.dart';
 import 'dsl_app_scope_filter.dart';
 import 'dsl_detail_uri_codec.dart';
+import 'dsl_favorite_replay_helper.dart';
 import 'dsl_isolate_executor.dart';
 
 export 'dsl_detail_uri_codec.dart';
@@ -371,7 +370,7 @@ class DslHistoryFavoriteBridge {
     } catch (_) {}
   }
 
-  /// 从墨海「收藏与足迹」或历史回溯无缝打开 DeepApp 详情页（如影客）
+  /// 从墨海「收藏与足迹」或历史回溯无缝打开 DeepApp 详情页（如影客 / 枕音歌单）
   static Future<bool> tryOpenDslDetail(
     NavigatorState navigator, {
     required String detailUrl,
@@ -382,46 +381,20 @@ class DslHistoryFavoriteBridge {
     String? cover,
     String? autoPlayEpisodeTitle,
     int? progressSec,
-  }) async {
-    final ref = resolveDetailRef(
-      detailUrl: detailUrl,
-      sourceUrl: sourceUrl,
-      extra: extra,
-      matchedRule: matchedRule,
-      title: title,
-      cover: cover,
-    );
-    if (ref == null) return false;
+  }) =>
+      DslFavoriteReplayHelper.tryOpenDslDetail(
+        navigator,
+        detailUrl: detailUrl,
+        sourceUrl: sourceUrl,
+        extra: extra,
+        matchedRule: matchedRule,
+        title: title,
+        cover: cover,
+        autoPlayEpisodeTitle: autoPlayEpisodeTitle,
+        progressSec: progressSec,
+      );
 
-    DeepAppPackage? pkg = await DslAppRepository.resolveAppById(ref.appId);
-    if (pkg == null && matchedRule != null && matchedRule.isDeepApp) {
-      var sourceJson = matchedRule.sourceJson;
-      if (sourceJson == null || sourceJson.trim().isEmpty) {
-        final fullRule = await AppDatabase.instance.getRuleById(matchedRule.id);
-        sourceJson = fullRule?.sourceJson;
-      }
-      if (sourceJson != null && sourceJson.trim().isNotEmpty) {
-        try {
-          pkg = DeepAppPackage.fromJson(jsonDecode(sourceJson) as Map<String, dynamic>);
-        } catch (_) {}
-      }
-    }
-    if (pkg == null || !pkg.mobilePages.containsKey(ref.page)) return false;
-
-    final routeParams = <String, dynamic>{
-      ...ref.routeParams,
-      if ((autoPlayEpisodeTitle ?? '').trim().isNotEmpty) 'autoPlayEpisodeTitle': autoPlayEpisodeTitle!.trim(),
-      if ((progressSec ?? 0) > 3) 'initialProgress': progressSec,
-    };
-    await navigator.push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(pkg: pkg!, initialPage: ref.page, routeParams: routeParams),
-      ),
-    );
-    return true;
-  }
-
-  /// 墨海「我的收藏」统一点击入口：DeepApp 收藏回跳至 `DeepAppHostPage`，海阔收藏走 `/detail`
+  /// 墨海「我的收藏」统一点击入口：DeepApp 收藏回跳至音频舞台或 `DeepAppHostPage`，海阔收藏走 `/detail`
   static Future<void> openFavoriteEntry(
     BuildContext context,
     Map<String, dynamic> item, {
@@ -431,24 +404,17 @@ class DslHistoryFavoriteBridge {
     String? picUrl,
     HikerRule? matchedRule,
     int fallbackIndex = 0,
-  }) async {
-    final nav = Navigator.of(context);
-    final openedDsl = await tryOpenDslDetail(
-      nav,
-      detailUrl: detailUrl,
-      matchedRule: matchedRule,
-      title: title,
-      cover: picUrl,
-    );
-    if (openedDsl || !context.mounted) return;
-    final effectiveRule = matchedRule ??
-        HikerRule(id: 'fav_$fallbackIndex', title: ruleTitle, author: '', version: '1.0', url: detailUrl);
-    await nav.pushNamed('/detail', arguments: {
-      'rule': effectiveRule,
-      'item': RuleItem(title: title, img: picUrl, url: detailUrl),
-      'targetUrl': detailUrl,
-    });
-  }
+  }) =>
+      DslFavoriteReplayHelper.openFavoriteEntry(
+        context,
+        item,
+        title: title,
+        ruleTitle: ruleTitle,
+        detailUrl: detailUrl,
+        picUrl: picUrl,
+        matchedRule: matchedRule,
+        fallbackIndex: fallbackIndex,
+      );
 
   static String _resolveFavoriteId(String appId, Map<String, dynamic> step) {
     final explicit = _str(step['favoriteId']);

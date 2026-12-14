@@ -7,6 +7,7 @@ import '../hiker_embedded_webview.dart';
 import '../hiker_banner_carousel.dart';
 import '../tv_focusable_card.dart';
 import '../webview/embedded_webview_content_resolver.dart';
+import '../webview/embedded_webview_tv_focus.dart';
 import 'hero_poster_banner_tile.dart';
 
 /// 媒体与内嵌 Web 容器组件构建器 (MediaWebviewTile)
@@ -439,9 +440,10 @@ class MediaWebviewTile {
     final isWideScreen = MediaQuery.of(context).size.width >= 600;
     final flushEdge = isFullViewport;
     Widget webviewWidget = debugWebviewBuilderOverride != null
-        ? EmbeddedWebviewCardFrame(
+        ? EmbeddedWebviewTvFocusFrame(
             height: itemHeight,
             flushEdge: flushEdge,
+            onActivateFallback: onItemTap != null ? () => onItemTap(item) : null,
             child: debugWebviewBuilderOverride!(context, item, itemHeight),
           )
         : HikerEmbeddedWebview(

@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../presentation/toolkits/widget_repo_hub_page.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/device_profile.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/rules/secret_space_service.dart';
+import '../../core/toolkits/capability_base_registry.dart';
 import '../../core/market/rule_share_service.dart';
 import '../../domain/models/rule.dart';
 import 'market_page.dart';
 import 'rules/editor/deep_app_studio_guide_dialog.dart';
-import 'rules/editor/web_editor_access_dialog.dart';
 import 'rules/hiker_file_import_helper.dart';
 import 'rules/hiker_rule_editor_page.dart';
 import 'rules/rule_batch_views.dart';
@@ -17,7 +17,6 @@ import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
 import 'rules/rule_manager_card.dart';
 import 'rules/rule_manager_more_sheet.dart';
-import 'rules/rule_health_check_sheet.dart';
 import 'rules/rule_single_share_sheet.dart';
 import 'sync/cloud_share_drive_page.dart';
 
@@ -25,7 +24,16 @@ import 'sync/cloud_share_drive_page.dart';
 class RulesManagerPage extends StatefulWidget {
   final ValueChanged<HikerRule>? onRuleSelected;
   final List<HikerRule>? initialRules;
-  const RulesManagerPage({super.key, this.onRuleSelected, this.initialRules});
+  final bool embedded;
+  final VoidCallback? onRulesMutated;
+
+  const RulesManagerPage({
+    super.key,
+    this.onRuleSelected,
+    this.initialRules,
+    this.embedded = false,
+    this.onRulesMutated,
+  });
 
   @override
   State<RulesManagerPage> createState() => _RulesManagerPageState();
@@ -49,12 +57,14 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     _loadRules();
     RuleImportService.changeNotifier.addListener(_onRulesChanged);
     SecretSpaceService.instance.addListener(_onRulesChanged);
+    CapabilityBaseRegistry.instance.addListener(_onRulesChanged);
   }
 
   @override
   void dispose() {
     RuleImportService.changeNotifier.removeListener(_onRulesChanged);
     SecretSpaceService.instance.removeListener(_onRulesChanged);
+    CapabilityBaseRegistry.instance.removeListener(_onRulesChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -63,22 +73,43 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     if (mounted) _loadRules(silent: true);
   }
 
+  void _seedFromInitialRules() {
+    final mainRules = SecretSpaceService.instance.filterVisibleRules(
+      widget.initialRules!
+          .where((r) =>
+              r.type != 'rule_interface' &&
+              r.type != 'sub_rule' &&
+              !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
+          .toList(),
+    );
+    final groups = mainRules.map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim()).toSet().toList();
+    _rules = mainRules;
+    _activeRuleId = mainRules.isNotEmpty ? mainRules.first.id : null;
+    _availableGroups = groups;
+    _isLoading = false;
+  }
+
   Future<void> _loadRules({bool silent = false}) async {
-    if (widget.initialRules != null) {
-      final mainRules = SecretSpaceService.instance.filterVisibleRules(widget.initialRules!.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList());
-      final groups = mainRules.map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim()).toSet().toList();
+    if (widget.initialRules != null && !widget.embedded) {
       if (!mounted) return;
-      setState(() { _rules = mainRules; _activeRuleId = mainRules.isNotEmpty ? mainRules.first.id : null; _availableGroups = groups; _isLoading = false; });
+      setState(_seedFromInitialRules);
       return;
     }
-    if (mounted && !silent && _rules.isEmpty) {
+    if (widget.initialRules != null && _rules.isEmpty) {
+      _seedFromInitialRules();
+    } else if (mounted && !silent && _rules.isEmpty) {
       setState(() => _isLoading = true);
     }
     try {
       final rules = await AppDatabase.instance.getAllRuleMetadata();
       final loadWarn = AppDatabase.lastRuleLoadWarning;
       final mainRules = SecretSpaceService.instance.filterVisibleRules(
-        rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList(),
+        rules
+            .where((r) =>
+                r.type != 'rule_interface' &&
+                r.type != 'sub_rule' &&
+                !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
+            .toList(),
       );
       final activeId = await AppDatabase.instance.getActiveRuleId();
       final groups = await AppDatabase.instance.getAllRuleGroups();
@@ -91,12 +122,13 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           _selectedGroup = '全部';
         }
       });
+      widget.onRulesMutated?.call();
       if (!silent && loadWarn != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('⚠️ $loadWarn')));
       }
     } catch (e) {
       debugPrint('[RulesManagerPage] 加载规则失败: $e');
-      if (mounted && !silent) {
+      if (mounted && !silent && widget.initialRules == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(backgroundColor: Colors.red.shade700, content: Text('⚠️ 加载小程序列表失败: $e')),
         );
@@ -216,21 +248,15 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   Future<void> _selectAndApplyRule(HikerRule rule) async {
     final fullRule = await _hydrateFullRule(rule);
     if (!mounted) return;
-    await AppDatabase.instance.setActiveRuleId(fullRule.id);
+    try { await AppDatabase.instance.setActiveRuleId(fullRule.id); } catch (_) {}
     setState(() => _activeRuleId = fullRule.id);
     RuleImportService.changeNotifier.requestOpenRule(fullRule);
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        content: Text('已成功切换为小程序「${fullRule.title}」'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Theme.of(context).colorScheme.primary, content: Text('已成功切换为小程序「${fullRule.title}」'), duration: const Duration(seconds: 2)));
     if (widget.onRuleSelected != null) {
       widget.onRuleSelected!(fullRule);
-    } else if (Navigator.of(context).canPop()) {
+    } else if (!widget.embedded && Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
   }
@@ -265,11 +291,6 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     RuleManagerMoreSheet.show(
       context: context,
       hasRules: _rules.isNotEmpty,
-      onEnterBatchMode: () => setState(() {
-        _isBatchMode = true;
-        _selectedRuleIds.clear();
-      }),
-      onHealthCheck: () => RuleHealthCheckSheet.show(context, rules: _rules, onRulesChanged: () => _loadRules(silent: true)),
       onManageGroups: () => RuleGroupDialogs.showGroupManagementDialog(
         context: context,
         availableGroupsProvider: () => _availableGroups,
@@ -279,23 +300,11 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           if (mounted) setState(() => _selectedGroup = g);
         },
       ),
-      onImportPackageFile: () => HikerFileImportHelper.pickAndImportFile(
-        context: context,
-        onImported: () => _loadRules(silent: true),
-        onOpenRule: _selectAndApplyRule,
-      ),
       onOpenCloudDrive: () {
         Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => const CloudShareDrivePage()))
             .then((_) => _loadRules(silent: true));
       },
-      onCreateRule: () => _openRuleEditor(),
-      onOpenWidgetHub: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
-        );
-      },
-      onOpenWebIde: () => WebEditorAccessDialog.show(context),
     );
   }
 
@@ -354,143 +363,108 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   Widget build(BuildContext context) {
     final filtered = _filteredRules;
     final allFilteredSelected = filtered.isNotEmpty && _selectedRuleIds.containsAll(filtered.map((r) => r.id));
+    void showImport() => RuleImportDialog.showImportDialog(context: context, onReloadRules: () => _loadRules(silent: true), onOpenRule: _selectAndApplyRule);
+    final bodyContent = _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : _rules.isEmpty
+            ? RuleEmptyStateView(onOpenRuleRepo: _openRuleRepo, onCreateRule: () => _openRuleEditor(), onShowImportDialog: showImport)
+            : Column(children: [
+                RuleSearchBar(
+                  controller: _searchController,
+                  query: _searchQuery,
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                  onClear: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                  totalCount: _rules.length,
+                  availableGroups: _availableGroups,
+                  selectedGroup: _selectedGroup,
+                  countRulesInGroup: _countRulesInGroup,
+                  onSelectGroup: (g) => setState(() => _selectedGroup = g),
+                ),
+                Expanded(
+                  child: filtered.isEmpty
+                      ? RuleEmptyGroupView(selectedGroup: _selectedGroup, searchQuery: _searchQuery, onShowAll: () => setState(() => _selectedGroup = '全部'), onClearSearch: () { _searchController.clear(); setState(() => _searchQuery = ''); })
+                      : LayoutBuilder(builder: (_, constraints) {
+                          final useTwoColumns = constraints.maxWidth >= 760;
+                          return Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1080),
+                              child: useTwoColumns
+                                  ? GridView.builder(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, mainAxisExtent: 82), itemCount: filtered.length, itemBuilder: (_, index) => _buildRuleCard(filtered[index]))
+                                  : ListView.separated(itemCount: filtered.length, padding: const EdgeInsets.fromLTRB(10, 6, 10, 16), separatorBuilder: (_, __) => const SizedBox(height: 8), itemBuilder: (_, index) => _buildRuleCard(filtered[index])),
+                            ),
+                          );
+                        }),
+                ),
+              ]);
+
+    if (widget.embedded) {
+      return Column(children: [
+        RuleManagerEmbeddedHeader(
+          isBatchMode: _isBatchMode,
+          selectedCount: _selectedRuleIds.length,
+          allFilteredSelected: allFilteredSelected,
+          onExitBatch: _exitBatchMode,
+          onToggleSelectAll: _toggleSelectAll,
+          onDeleteSelected: _selectedRuleIds.isEmpty ? null : _deleteSelectedRules,
+          onShowImportDialog: showImport,
+          onEnterBatchMode: () => setState(() { _isBatchMode = true; _selectedRuleIds.clear(); }),
+        ),
+        Expanded(child: bodyContent),
+        if (_isBatchMode) RuleBatchBottomBar(selectedCount: _selectedRuleIds.length, onCancel: _exitBatchMode, onDeleteSelected: _deleteSelectedRules),
+      ]);
+    }
 
     return Scaffold(
       appBar: AppBar(
         scrolledUnderElevation: 0,
-        leading: _isBatchMode
-            ? IconButton(
-                icon: const Icon(Icons.close_rounded),
-                tooltip: '退出批量管理',
-                onPressed: _exitBatchMode,
-              )
-            : null,
-        title: _isBatchMode
-            ? Text('已选择 ${_selectedRuleIds.length} 项', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold))
-            : const Text('管理', style: TextStyle(fontWeight: FontWeight.w700)),
+        leading: _isBatchMode ? IconButton(icon: const Icon(Icons.close_rounded), tooltip: '退出批量管理', onPressed: _exitBatchMode) : null,
+        title: _isBatchMode ? Text('已选择 ${_selectedRuleIds.length} 项', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)) : const Text('管理', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: _isBatchMode
             ? [
-                TextButton.icon(
-                  onPressed: _toggleSelectAll,
-                  icon: Icon(allFilteredSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18),
-                  label: Text(allFilteredSelected ? '取消全选' : '全选'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent),
-                  tooltip: '批量删除已选项',
-                  onPressed: _selectedRuleIds.isEmpty ? null : _deleteSelectedRules,
-                ),
+                TextButton.icon(onPressed: _toggleSelectAll, icon: Icon(allFilteredSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18), label: Text(allFilteredSelected ? '取消全选' : '全选')),
+                IconButton(icon: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent), tooltip: '批量删除已选项', onPressed: _selectedRuleIds.isEmpty ? null : _deleteSelectedRules),
               ]
             : [
                 IconButton(
-                  icon: const Icon(Icons.cloud_download_outlined, size: 22),
-                  tooltip: '规则仓库',
-                  onPressed: _openRuleRepo,
+                  icon: const Icon(Icons.checklist_rounded, size: 22),
+                  tooltip: '批量管理',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  onPressed: _rules.isEmpty ? null : () => setState(() { _isBatchMode = true; _selectedRuleIds.clear(); }),
                 ),
-                IconButton(
+                PopupMenuButton<String>(
+                  tooltip: '新建与导入',
                   icon: const Icon(Icons.add_rounded, size: 24),
-                  tooltip: '导入规则口令',
-                  onPressed: () => RuleImportDialog.showImportDialog(
-                    context: context,
-                    onReloadRules: () => _loadRules(silent: true),
-                    onOpenRule: _selectAndApplyRule,
-                  ),
+                  onSelected: (action) {
+                    if (action == 'import_cmd') {
+                      showImport();
+                    } else if (action == 'import_pkg') {
+                      HikerFileImportHelper.pickAndImportFile(context: context, onImported: () => _loadRules(silent: true), onOpenRule: _selectAndApplyRule);
+                    } else if (action == 'create_group') {
+                      RuleGroupDialogs.showCreateGroupDialog(context: context, availableGroups: _availableGroups, onReloadRules: _loadRules, onGroupCreated: (g) { if (mounted) setState(() => _selectedGroup = g); });
+                    } else if (action == 'create_rule') {
+                      _openRuleEditor();
+                    }
+                  },
+                  itemBuilder: (ctx) {
+                    final isTv = DeviceProfile.isTv(ctx);
+                    return [
+                      const PopupMenuItem(value: 'import_cmd', child: Row(children: [Icon(Icons.add_link_rounded, size: 18), SizedBox(width: 10), Text('导入规则口令')])),
+                      if (!isTv)
+                        const PopupMenuItem(value: 'import_pkg', child: Row(children: [Icon(Icons.folder_zip_outlined, size: 18), SizedBox(width: 10), Text('导入本地压缩包')])),
+                      const PopupMenuDivider(height: 8),
+                      const PopupMenuItem(value: 'create_group', child: Row(children: [Icon(Icons.create_new_folder_outlined, size: 18), SizedBox(width: 10), Text('新建分组')])),
+                      if (!isTv)
+                        const PopupMenuItem(value: 'create_rule', child: Row(children: [Icon(Icons.edit_note_rounded, size: 18), SizedBox(width: 10), Text('新建规则')])),
+                    ];
+                  },
                 ),
-                IconButton(
-                  icon: const Icon(Icons.more_horiz_rounded, size: 22),
-                  tooltip: '更多管理与工具',
-                  onPressed: _openMoreToolsSheet,
-                ),
+                IconButton(icon: const Icon(Icons.more_horiz_rounded, size: 22), tooltip: '更多管理与工具', onPressed: _openMoreToolsSheet),
                 const SizedBox(width: 4),
               ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _rules.isEmpty
-              ? RuleEmptyStateView(
-                  onOpenRuleRepo: _openRuleRepo,
-                  onCreateRule: () => _openRuleEditor(),
-                  onShowImportDialog: () => RuleImportDialog.showImportDialog(
-                    context: context,
-                    onReloadRules: () => _loadRules(silent: true),
-                    onOpenRule: _selectAndApplyRule,
-                  ),
-                )
-              : Column(
-                  children: [
-                    RuleSearchBar(
-                      controller: _searchController,
-                      query: _searchQuery,
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      onClear: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    ),
-                    RuleGroupFilterBar(
-                      totalCount: _rules.length,
-                      availableGroups: _availableGroups,
-                      selectedGroup: _selectedGroup,
-                      countRulesInGroup: _countRulesInGroup,
-                      onSelectGroup: (g) => setState(() => _selectedGroup = g),
-                      onCreateGroup: () => RuleGroupDialogs.showCreateGroupDialog(
-                        context: context,
-                        availableGroups: _availableGroups,
-                        onReloadRules: _loadRules,
-                        onGroupCreated: (g) {
-                          if (mounted) setState(() => _selectedGroup = g);
-                        },
-                      ),
-                    ),
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? RuleEmptyGroupView(
-                              selectedGroup: _selectedGroup,
-                              searchQuery: _searchQuery,
-                              onShowAll: () => setState(() => _selectedGroup = '全部'),
-                              onClearSearch: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : LayoutBuilder(
-                              builder: (ctx, constraints) {
-                                final useTwoColumns = constraints.maxWidth >= 760;
-                                return Center(
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(maxWidth: 1080),
-                                    child: useTwoColumns
-                                        ? GridView.builder(
-                                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                              crossAxisCount: 2,
-                                              mainAxisSpacing: 12,
-                                              crossAxisSpacing: 12,
-                                              mainAxisExtent: 82,
-                                            ),
-                                            itemCount: filtered.length,
-                                            itemBuilder: (_, index) => _buildRuleCard(filtered[index]),
-                                          )
-                                        : ListView.separated(
-                                            itemCount: filtered.length,
-                                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 20),
-                                            separatorBuilder: (_, __) => const SizedBox(height: 10),
-                                            itemBuilder: (_, index) => _buildRuleCard(filtered[index]),
-                                          ),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-      bottomNavigationBar: _isBatchMode
-          ? RuleBatchBottomBar(
-              selectedCount: _selectedRuleIds.length,
-              onCancel: _exitBatchMode,
-              onDeleteSelected: _deleteSelectedRules,
-            )
-          : null,
+      body: bodyContent,
+      bottomNavigationBar: _isBatchMode ? RuleBatchBottomBar(selectedCount: _selectedRuleIds.length, onCancel: _exitBatchMode, onDeleteSelected: _deleteSelectedRules) : null,
     );
   }
 }

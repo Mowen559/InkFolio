@@ -337,6 +337,23 @@ class AppDatabase {
         ),
       );
 
+  Future<void> updateHistoryProgress({
+    required String ruleTitle,
+    required String seriesTitle,
+    required String episodeTitle,
+    required String detailUrl,
+    required int progress,
+    int duration = 0,
+  }) =>
+      runWithDb((_) => _favoriteHistoryDao.updateHistoryProgress(
+            ruleTitle: ruleTitle,
+            seriesTitle: seriesTitle,
+            episodeTitle: episodeTitle,
+            detailUrl: detailUrl,
+            progress: progress,
+            duration: duration,
+          ));
+
   Future<Map<String, dynamic>?> getDetailHistory(String ruleTitle, String detailUrl) =>
       runWithDb((_) => _favoriteHistoryDao.getDetailHistory(ruleTitle, detailUrl));
 

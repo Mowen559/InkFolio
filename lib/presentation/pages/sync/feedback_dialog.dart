@@ -5,18 +5,17 @@ import 'package:flutter/services.dart';
 import '../../../core/device/app_device_info_service.dart';
 import '../../../core/feedback/app_feedback_service.dart';
 
-/// 问题反馈与建议表单弹窗 (FeedbackDialog)
+/// 问题反馈与建议表单 (支持弹窗或内嵌于负一屏第二栏)
 /// 100% 对齐 PC 桌面端 (FeedbackDialog.tsx) 交互与工单提交协议
 class FeedbackDialog extends StatefulWidget {
-  const FeedbackDialog({super.key});
+  final bool embedded;
+  const FeedbackDialog({super.key, this.embedded = false});
 
-  static Future<void> show(BuildContext context) {
-    return showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const FeedbackDialog(),
-    );
-  }
+  static Future<void> show(BuildContext context) => showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const FeedbackDialog(),
+      );
 
   @override
   State<FeedbackDialog> createState() => _FeedbackDialogState();
@@ -42,14 +41,16 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
   }
 
   Future<void> _loadInitial() async {
-    final dev = await AppDeviceInfoService.instance.getDeviceInfo();
-    final token = await AppFeedbackService.instance.getStoredBotToken();
-    if (mounted) {
-      setState(() {
-        _deviceInfo = dev;
-        if (token != null) _tokenController.text = token;
-      });
-    }
+    try {
+      final dev = await AppDeviceInfoService.instance.getDeviceInfo();
+      final token = await AppFeedbackService.instance.getStoredBotToken();
+      if (mounted) {
+        setState(() {
+          _deviceInfo = dev;
+          if (token != null) _tokenController.text = token;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _pickImages() async {
@@ -141,56 +142,75 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
     );
   }
 
+  Widget _buildHeaderRow(ThemeData theme, bool isDark, {bool compact = false}) {
+    return Row(
+      children: [
+        Container(
+          padding: EdgeInsets.all(compact ? 6 : 8),
+          decoration: BoxDecoration(
+            color: Colors.indigo.withAlpha(isDark ? 50 : 25),
+            borderRadius: BorderRadius.circular(compact ? 8 : 10),
+          ),
+          child: Icon(Icons.message_outlined, color: Colors.indigo, size: compact ? 16 : 22),
+        ),
+        SizedBox(width: compact ? 8 : 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('问题反馈与建议', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: compact ? 13.5 : 17, fontWeight: FontWeight.bold)),
+              Text('直连发版仓库 ${AppFeedbackService.repoName}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: compact ? 10 : 11, color: theme.colorScheme.onSurface.withAlpha(140))),
+            ],
+          ),
+        ),
+        IconButton(
+          icon: Icon(Icons.key_outlined, size: compact ? 18 : 20,
+              color: _tokenController.text.isNotEmpty ? Colors.indigo : theme.hintColor),
+          visualDensity: compact ? VisualDensity.compact : null,
+          tooltip: '配置 GitHub 凭据',
+          onPressed: () => setState(() => _showTokenSetting = !_showTokenSetting),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final body = _result != null ? _buildResultView(theme, isDark) : _buildFormView(theme, isDark);
+
+    if (widget.embedded) {
+      return Column(
+        children: [
+          Padding(padding: const EdgeInsets.fromLTRB(10, 8, 4, 6), child: _buildHeaderRow(theme, isDark, compact: true)),
+          Container(height: 1, color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.04)),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  body,
+                  const SizedBox(height: 12),
+                  ..._buildActions(embeddedMode: true),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 10),
       contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.indigo.withAlpha(isDark ? 50 : 25),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.message_outlined, color: Colors.indigo, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('问题反馈与建议', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                Text(
-                  '直连发版仓库 ${AppFeedbackService.repoName}',
-                  style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withAlpha(140)),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            icon: Icon(
-              Icons.key_outlined,
-              size: 20,
-              color: _tokenController.text.isNotEmpty ? Colors.indigo : theme.hintColor,
-            ),
-            tooltip: '配置 GitHub 凭据',
-            onPressed: () => setState(() => _showTokenSetting = !_showTokenSetting),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: _result != null ? _buildResultView(theme, isDark) : _buildFormView(theme, isDark),
-        ),
-      ),
+      title: _buildHeaderRow(theme, isDark),
+      content: SizedBox(width: 480, child: SingleChildScrollView(child: body)),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       actions: _buildActions(),
     );
@@ -202,62 +222,40 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (_showTokenSetting) _buildTokenSettingCard(theme, isDark),
-        _buildCategorySelector(theme),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: FeedbackCategory.values.map((cat) {
+            return ChoiceChip(
+              label: Text(cat.label, style: const TextStyle(fontSize: 12)),
+              selected: _category == cat,
+              onSelected: (selected) { if (selected) setState(() => _category = cat); },
+            );
+          }).toList(),
+        ),
         const SizedBox(height: 12),
         TextField(
           controller: _titleController,
           maxLength: 80,
-          decoration: const InputDecoration(
-            labelText: '反馈简述',
-            hintText: '一句话说明遇到的现象或诉求',
-            border: OutlineInputBorder(),
-            isDense: true,
-            counterText: '',
-          ),
+          decoration: const InputDecoration(labelText: '反馈简述', hintText: '一句话说明遇到的现象或诉求', border: OutlineInputBorder(), isDense: true, counterText: ''),
         ),
         const SizedBox(height: 10),
         TextField(
           controller: _contentController,
           maxLines: 4,
           maxLength: 1000,
-          decoration: const InputDecoration(
-            labelText: '详细描述',
-            hintText: '请详述复现步骤、报错信息或改进想法...',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
+          decoration: const InputDecoration(labelText: '详细描述', hintText: '请详述复现步骤、报错信息或改进想法...', border: OutlineInputBorder(), isDense: true),
         ),
         const SizedBox(height: 10),
         _buildScreenshotSection(theme, isDark),
         const SizedBox(height: 10),
         TextField(
           controller: _contactController,
-          decoration: const InputDecoration(
-            labelText: '联系方式 (选填)',
-            hintText: '微信/QQ/邮箱，便于跟进与答复',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
+          decoration: const InputDecoration(labelText: '联系方式 (选填)', hintText: '微信/QQ/邮箱，便于跟进与答复', border: OutlineInputBorder(), isDense: true),
         ),
         const SizedBox(height: 10),
         if (_deviceInfo != null) _buildEnvFootprint(theme, isDark),
       ],
-    );
-  }
-
-  Widget _buildCategorySelector(ThemeData theme) {
-    return Wrap(
-      spacing: 8,
-      children: FeedbackCategory.values.map((cat) {
-        final isSelected = _category == cat;
-        return ChoiceChip(
-          label: Text(cat.label, style: const TextStyle(fontSize: 12)),
-          selected: isSelected,
-          onSelected: (selected) {
-            if (selected) setState(() => _category = cat);
-          },
-        );
-      }).toList(),
     );
   }
 
@@ -337,16 +335,16 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
           children: [
             Icon(Icons.photo_library_outlined, size: 15, color: theme.colorScheme.primary),
             const SizedBox(width: 6),
-            const Text(
-              '问题截图 (最多3张，选填)',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            const Spacer(),
-            if (_selectedImages.isNotEmpty)
-              Text(
-                '${_selectedImages.length}/3',
-                style: TextStyle(fontSize: 11, color: theme.hintColor),
+            const Expanded(
+              child: Text(
+                '问题截图 (最多3张，选填)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
               ),
+            ),
+            if (_selectedImages.isNotEmpty)
+              Text('${_selectedImages.length}/3', style: TextStyle(fontSize: 11, color: theme.hintColor)),
           ],
         ),
         const SizedBox(height: 8),
@@ -354,41 +352,32 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            ..._selectedImages.asMap().entries.map((entry) {
-              final idx = entry.key;
-              final img = entry.value;
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(120)),
-                      ),
-                      child: Image.memory(img.bytes, fit: BoxFit.cover),
-                    ),
-                  ),
-                  Positioned(
-                    top: -5,
-                    right: -5,
-                    child: GestureDetector(
-                      onTap: () => setState(() => _selectedImages.removeAt(idx)),
+            ..._selectedImages.asMap().entries.map((entry) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: const BoxDecoration(
-                          color: Colors.redAccent,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.close, size: 11, color: Colors.white),
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(120))),
+                        child: Image.memory(entry.value.bytes, fit: BoxFit.cover),
                       ),
                     ),
-                  ),
-                ],
-              );
-            }),
+                    Positioned(
+                      top: -5,
+                      right: -5,
+                      child: GestureDetector(
+                        onTap: () => setState(() => _selectedImages.removeAt(entry.key)),
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle),
+                          child: const Icon(Icons.close, size: 11, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                )),
             if (_selectedImages.length < 3)
               InkWell(
                 onTap: _pickImages,
@@ -399,19 +388,14 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
                   decoration: BoxDecoration(
                     color: isDark ? Colors.white.withAlpha(10) : Colors.black.withAlpha(5),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: isDark ? Colors.white.withAlpha(30) : Colors.black.withAlpha(25),
-                    ),
+                    border: Border.all(color: isDark ? Colors.white.withAlpha(30) : Colors.black.withAlpha(25)),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(Icons.add_photo_alternate_outlined, size: 22, color: theme.colorScheme.primary),
                       const SizedBox(height: 3),
-                      Text(
-                        '添加截图',
-                        style: TextStyle(fontSize: 10, color: theme.colorScheme.primary),
-                      ),
+                      Text('添加截图', style: TextStyle(fontSize: 10, color: theme.colorScheme.primary)),
                     ],
                   ),
                 ),
@@ -470,20 +454,24 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
     );
   }
 
-  List<Widget> _buildActions() {
+  List<Widget> _buildActions({bool embeddedMode = false}) {
     if (_result != null) {
       return [
         FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          onPressed: () {
+            if (embeddedMode) {
+              setState(() { _result = null; _titleController.clear(); _contentController.clear(); _selectedImages.clear(); });
+            } else {
+              Navigator.pop(context);
+            }
+          },
+          child: Text(embeddedMode ? '继续反馈' : '完成'),
         ),
       ];
     }
     return [
-      TextButton(
-        onPressed: _submitting ? null : () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
+      if (!embeddedMode)
+        TextButton(onPressed: _submitting ? null : () => Navigator.pop(context), child: const Text('取消')),
       FilledButton.icon(
         onPressed: _submitting ? null : _handleSubmit,
         icon: _submitting

@@ -58,6 +58,25 @@ class CloudShareImportCoordinator {
 
     while (context.mounted) {
       try {
+        final meta = await CloudShareDriveService.instance.fetchPublicMeta(code);
+        if (meta.staleWarning && meta.fileType != 'FULL_BACKUP' && context.mounted) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('导入确认'),
+              content: Text(
+                '规则名称：${meta.title}\n'
+                '⚠️ 该规则已超过 ${meta.staleDays} 天未更新，可能存在接口或短口令失效风险。\n\n'
+                '通过分享码提取导入不扣墨水，是否继续导入？',
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+                FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('继续导入')),
+              ],
+            ),
+          );
+          if (proceed != true || !context.mounted) return null;
+        }
         return await CloudShareDriveService.instance.pullPublicFile(
           code,
           password: password,

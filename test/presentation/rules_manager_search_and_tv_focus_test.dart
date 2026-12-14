@@ -161,13 +161,35 @@ void main() {
 
       expect(find.text('管理'), findsOneWidget);
       expect(find.text('小程序与规则管理'), findsNothing);
-      expect(find.byTooltip('规则仓库'), findsOneWidget);
-      expect(find.byTooltip('导入规则口令'), findsOneWidget);
+      expect(find.byTooltip('规则仓库'), findsNothing);
+      expect(find.byTooltip('批量管理'), findsOneWidget);
+      expect(find.byTooltip('新建与导入'), findsOneWidget);
       expect(find.byTooltip('更多管理与工具'), findsOneWidget);
+      expect(find.byKey(const ValueKey('manage_group_dropdown')), findsOneWidget);
 
       // 手机窄屏下每张卡片仅展示单个「更多操作」按钮，点击后弹出完整操作表
       expect(find.byTooltip('更多操作'), findsNWidgets(3));
       expect(find.byTooltip('删除规则'), findsNothing);
+
+      // 统一「+ 新建与导入」菜单汇总导入规则口令/本地压缩包/新建分组/新建规则
+      await tester.tap(find.byTooltip('新建与导入'));
+      await tester.pumpAndSettle();
+      expect(find.text('导入规则口令'), findsOneWidget);
+      expect(find.text('导入本地压缩包'), findsOneWidget);
+      expect(find.text('新建分组'), findsOneWidget);
+      expect(find.text('新建规则'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // 「更多管理与工具」已去除与侧边栏重复的工具项，仅保留管理页专属能力
+      await tester.tap(find.byTooltip('更多管理与工具'));
+      await tester.pumpAndSettle();
+      expect(find.text('管理分组'), findsOneWidget);
+      expect(find.text('我的规则云空间'), findsOneWidget);
+      expect(find.text('Java 兼容设置'), findsNothing);
+      expect(find.text('网页规则编辑器 (Web IDE)'), findsNothing);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('更多操作').first);
       await tester.pumpAndSettle();
       expect(find.text('编辑规则'), findsOneWidget);

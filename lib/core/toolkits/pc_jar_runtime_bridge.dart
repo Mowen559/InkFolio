@@ -5,33 +5,85 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import '../config/app_directory_resolver.dart';
+import '../engine/bridge/engine_filesystem_bridge.dart';
+import 'pc_tvbox_credential_sync.dart';
+import 'pc_unidbg_spider_runner.dart';
 
-/// PC 端纯中立离线 Jar 运行时桥接（探测本机 JVM + 可插拔 dex2jar + 中立 Android Shim，零内置第三方规则）
+/// PC 端纯中立离线 Jar 运行时桥接（外置受管 JRE + 预编译 JAR Shims + 断点 dex2jar + 可选 P2 unidbg 熔断，零内置第三方规则）
 class PcJarRuntimeBridge {
   PcJarRuntimeBridge._();
 
   static Process? _proc;
+  static String _activeCtxDir = '';
   static StreamSubscription<String>? _stdoutSub;
+  static StreamSubscription<List<int>>? _stderrSub;
   static final Map<String, Completer<Map<String, dynamic>>> _pending = {};
   static int _seq = 0;
+  static int _activeProxyPort = 0;
+  static DateTime _pinnedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static int get activeProxyPort => _activeProxyPort;
+  static bool get isSessionPinned => DateTime.now().isBefore(_pinnedUntil);
 
   static bool get isDesktopSupported =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  static Future<String?> findManagedJavaExe() async {
+    final exe = Platform.isWindows ? 'java.exe' : 'java';
+    final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
+    for (final cand in [
+      p.join(root, 'tvbox_runtime', 'tvbox-jvm', 'bin', exe),
+      p.join(root, 'tvbox_runtime', 'tvbox-jvm-${Platform.operatingSystem}-x64', 'bin', exe),
+      p.join(root, 'runtimes', 'java', 'bin', exe),
+    ]) {
+      if (await File(cand).exists()) return cand;
+    }
+    return PcUnidbgSpiderRunner.findExecutable(exe, envVar: 'JAVA_HOME');
+  }
+
+  static Future<String?> findManagedDepsJar() async {
+    final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
+    for (final cand in [
+      p.join(root, 'tvbox_runtime', 'tvbox-runtime-deps-jvm.jar'),
+      p.join(root, 'tvbox_runtime', 'tvbox-jar-shims', 'tvbox-runtime-deps-jvm.jar'),
+      p.join(root, 'runtimes', 'java', 'tvbox-runtime-deps-jvm.jar'),
+    ]) {
+      final f = File(cand);
+      if (await f.exists() && await f.length() > 0) return f.path;
+    }
+    return null;
+  }
+
+  static Future<String?> findManagedShimsJar() async {
+    final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
+    for (final cand in [
+      p.join(root, 'tvbox_runtime', 'tvbox-jar-shims', 'tvbox-jar-shims.jar'),
+      p.join(root, 'runtimes', 'java', 'tvbox-jar-shims.jar'),
+      p.join(Directory.current.path, 'packages', 'tvbox-jar-shim', 'dist', 'tvbox-jar-shims.jar'),
+    ]) {
+      final f = File(cand);
+      if (await f.exists() && await f.length() > 0) return f.path;
+    }
+    return null;
+  }
 
   static Future<Map<String, dynamic>> checkSupport() async {
     if (!isDesktopSupported) {
       return {'supported': false, 'reason': 'not_desktop'};
     }
-    final javaExe = await _findExecutable(Platform.isWindows ? 'java.exe' : 'java', envVar: 'JAVA_HOME');
-    final dex2jar = await _findDex2Jar();
+    final javaExe = await findManagedJavaExe();
+    final shimsJar = await findManagedShimsJar();
+    final dex2jar = await findManagedDex2Jar();
     return {
-      'supported': javaExe != null,
+      'supported': javaExe != null && (shimsJar != null || await PcUnidbgSpiderRunner.findExecutable(Platform.isWindows ? 'javac.exe' : 'javac', envVar: 'JAVA_HOME') != null),
       'platform': Platform.operatingSystem,
       'javaPath': javaExe ?? '',
+      'shimsJar': shimsJar ?? '',
       'dex2jarPath': dex2jar ?? '',
+      'managedNoJavac': javaExe != null && shimsJar != null,
+      'proxyPort': _activeProxyPort,
     };
   }
 
@@ -82,6 +134,8 @@ class PcJarRuntimeBridge {
     required String method,
     String ext = '',
     List<dynamic> args = const [],
+    Map<String, String> driveCredentials = const {},
+    bool resetInstance = false,
   }) async {
     if (!isDesktopSupported) {
       return {'supported': false, 'reason': '当前平台不支持 PC JVM Jar 运行时'};
@@ -89,14 +143,22 @@ class PcJarRuntimeBridge {
     if (jarPathOrUrl.trim().isEmpty) {
       return {'supported': false, 'reason': '未配置 Spider Jar 地址'};
     }
-    final javaExe = await _findExecutable(Platform.isWindows ? 'java.exe' : 'java', envVar: 'JAVA_HOME');
+    final javaExe = await findManagedJavaExe();
     if (javaExe == null) {
-      return {'supported': false, 'reason': '未检测到本机 Java (JDK/JRE)，请安装 Java 11+ 或配置 JAVA_HOME'};
+      return {'supported': false, 'reason': '未检测到受管 JRE 或本机 Java，请在「运行环境检测」安装外置依赖包或导入离线包'};
     }
 
     final cacheDir = await _cacheRoot();
+    final credSync = await PcTvboxCredentialSync.sync(
+      cacheDir: cacheDir,
+      credentials: driveCredentials,
+    );
+    final effectiveReset = resetInstance || credSync.changed;
     final depPaths = <String>[];
+    final managedDeps = await findManagedDepsJar();
+    if (managedDeps != null) depPaths.add(managedDeps);
     for (final dep in depJars) {
+      if (managedDeps != null && dep.contains('tvbox-runtime-deps-android.jar')) continue;
       try {
         final dRaw = await _ensureJarCached(dio, dep, cacheDir);
         final dJvm = await _ensureJvmJar(dRaw, cacheDir);
@@ -112,12 +174,51 @@ class PcJarRuntimeBridge {
       };
     }
 
-    final shimDir = await _ensureShimCompiled(cacheDir);
-    if (shimDir == null) {
-      return {'supported': false, 'reason': 'PC Jar Shim 编译失败或未检测到 javac'};
+    final root = EngineFileSystemBridge.persistentRootDirectory ?? cacheDir.parent.path;
+    final unidbgPaths = await PcUnidbgSpiderRunner.resolveUnidbgPaths(
+      persistentRoot: root,
+      findDex2Jar: findManagedDex2Jar,
+      findDepsJar: findManagedDepsJar,
+    );
+    if (unidbgPaths != null) {
+      return PcUnidbgSpiderRunner.invoke(
+        javaExe: javaExe,
+        paths: unidbgPaths,
+        jvmJarPath: jvmJar.path,
+        depJars: depPaths,
+        className: className,
+        classCandidates: classCandidates,
+        method: method,
+        ext: ext,
+        args: args,
+        cacheDir: cacheDir,
+        resetInstance: effectiveReset,
+        onProxyPort: (port) {
+          _activeProxyPort = port;
+          if (method == 'playerContent' || method == 'play') {
+            _pinnedUntil = DateTime.now().add(const Duration(minutes: 5));
+          }
+        },
+      );
     }
 
-    await _ensureProcess(javaExe, shimDir);
+    final nativeHint = await detectAndroidNativeShellFile(rawJar);
+    if (nativeHint != null) {
+      return {
+        'ok': false,
+        'supported': false,
+        'requiresAndroidNative': true,
+        'error': '该 Spider JAR 内含 Android 原生加密壳（$nativeHint），请前往「运行环境检测」安装全套 unidbg 依赖包或连接局域网 Android 节点协同执行',
+      };
+    }
+
+    final shimClasspath = await _ensureShimClasspath(cacheDir);
+    if (shimClasspath == null) {
+      return {'supported': false, 'reason': '未找到预编译 tvbox-jar-shims.jar 且本机无 javac，请先在环境面板安装外置依赖包'};
+    }
+
+    final ctxDir = Directory(p.join(cacheDir.path, 'pc_ctx'))..createSync(recursive: true);
+    await _ensureProcess(javaExe, shimClasspath, ctxDir.path);
     final id = 'rpc_${++_seq}';
     final completer = Completer<Map<String, dynamic>>();
     _pending[id] = completer;
@@ -132,6 +233,7 @@ class PcJarRuntimeBridge {
       'method': method,
       'ext': ext,
       'args': args,
+      'resetInstance': effectiveReset,
     }));
     await _proc!.stdin.flush();
 
@@ -142,8 +244,32 @@ class PcJarRuntimeBridge {
         return {'ok': false, 'error': 'JVM Spider 执行超时'};
       },
     );
-    if (resp['ok'] == true) return {'ok': true, 'data': resp['data']};
-    return {'ok': false, 'error': '${resp['error'] ?? 'JVM 执行失败'}'};
+    if (resp['ok'] == true) {
+      final rawData = resp['data'];
+      if (rawData is Map && rawData.containsKey('result')) {
+        final pPort = int.tryParse('${rawData['proxyPort'] ?? 0}') ?? 0;
+        if (pPort > 0) _activeProxyPort = pPort;
+        if (method == 'playerContent' || method == 'play') {
+          _pinnedUntil = DateTime.now().add(const Duration(minutes: 5));
+        }
+        return {'ok': true, 'data': rawData['result'], 'proxyPort': _activeProxyPort};
+      }
+      return {'ok': true, 'data': rawData, 'proxyPort': _activeProxyPort};
+    }
+    final errMsg = '${resp['error'] ?? 'JVM 执行失败'}';
+    final isAndroidNativeErr = errMsg.contains('UnsatisfiedLinkError') ||
+        errMsg.contains('BaseSpiderGuard') ||
+        errMsg.contains('DexNative') ||
+        errMsg.contains('wexguard') ||
+        errMsg.contains('oOoOoOo');
+    return {
+      'ok': false,
+      if (isAndroidNativeErr) 'supported': false,
+      if (isAndroidNativeErr) 'requiresAndroidNative': true,
+      'error': isAndroidNativeErr
+          ? '该 Spider JAR 依赖 Android 原生 .so/加固壳（$errMsg），请连接局域网 Android 节点协同执行'
+          : errMsg,
+    };
   }
 
   static Future<File> _ensureJarCached(Dio dio, String rawJar, Directory cacheRoot) async {
@@ -189,8 +315,21 @@ class PcJarRuntimeBridge {
     final m = RegExp(r'^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$').firstMatch(location);
     if (m == null) return [location];
     final raw = 'https://raw.githubusercontent.com/${m.group(1)}/${m.group(2)}/${m.group(3)}/${m.group(4)}';
-    return ['https://ghproxy.net/$raw', 'https://gh-proxy.com/$raw', raw];
+    return ['https://gh-proxy.com/$raw', raw, 'https://ghfast.top/$raw'];
   }
+
+  static Future<String> resolveJvmReadableJar(String inputPath) async {
+    final trimmed = inputPath.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final rawFile = File(trimmed);
+    if (!await rawFile.exists()) return trimmed;
+    final cacheRoot = await _cacheRoot();
+    final converted = await _ensureJvmJar(rawFile, cacheRoot);
+    return converted?.path ?? trimmed;
+  }
+
+  static Future<String?> detectAndroidNativeShellFile(File rawJar) =>
+      PcUnidbgSpiderRunner.detectAndroidNativeShellFile(rawJar);
 
   static Future<File?> _ensureJvmJar(File rawJar, Directory cacheRoot) async {
     final bytes = await rawJar.readAsBytes();
@@ -199,28 +338,48 @@ class PcJarRuntimeBridge {
     final hasDex = archive.files.any((f) => f.name.endsWith('.dex'));
     if (hasClass || !hasDex) return rawJar;
 
-    final outJar = File(p.join(cacheRoot.path, 'jvm_${p.basename(rawJar.path)}'));
+    final outJar = File(p.join(cacheRoot.path, 'jvm_v2_${p.basename(rawJar.path)}'));
     if (await outJar.exists() && await outJar.length() > 0) return outJar;
 
-    final d2j = await _findDex2Jar();
+    final d2j = await findManagedDex2Jar();
     if (d2j == null) return null;
-    final res = await Process.run(
-      d2j,
-      ['-f', '-o', outJar.path, rawJar.path],
-      runInShell: Platform.isWindows,
-    );
-    if (res.exitCode == 0 && await outJar.exists()) return outJar;
-    return null;
+    final partJar = File('${outJar.path}.part.jar');
+    final lockFile = File('${outJar.path}.lock');
+    if (await lockFile.exists()) {
+      final stat = await lockFile.stat();
+      if (DateTime.now().difference(stat.modified).inSeconds < 60) return null;
+      await lockFile.delete();
+    }
+    await lockFile.writeAsString('$pid', flush: true);
+    try {
+      if (await partJar.exists()) await partJar.delete();
+      final res = await Process.run(
+        d2j,
+        ['-f', '-o', partJar.path, rawJar.path],
+        runInShell: Platform.isWindows,
+      );
+      if (res.exitCode == 0 && await partJar.exists() && await partJar.length() > 0) {
+        await PcUnidbgSpiderRunner.mergeRawAssetsIntoJar(rawJar, partJar);
+        await partJar.rename(outJar.path);
+        return outJar;
+      }
+      return null;
+    } finally {
+      if (await lockFile.exists()) await lockFile.delete().catchError((_) => lockFile);
+      if (await partJar.exists()) await partJar.delete().catchError((_) => partJar);
+    }
   }
 
-  static Future<String?> _ensureShimCompiled(Directory cacheRoot) async {
+  static Future<String?> _ensureShimClasspath(Directory cacheRoot) async {
+    final precompiled = await findManagedShimsJar();
+    if (precompiled != null) return precompiled;
     final outDir = Directory(p.join(cacheRoot.path, 'shim_classes'));
     final runnerClass = File(p.join(outDir.path, 'com', 'deepcloud', 'tvbox', 'PcSpiderRunner.class'));
     if (await runnerClass.exists()) return outDir.path;
 
-    final javac = await _findExecutable(Platform.isWindows ? 'javac.exe' : 'javac', envVar: 'JAVA_HOME');
+    final javac = await PcUnidbgSpiderRunner.findExecutable(Platform.isWindows ? 'javac.exe' : 'javac', envVar: 'JAVA_HOME');
     if (javac == null) return null;
-    final srcRoot = _locateShimSrcDir() ?? await _materializeBundledShimSrc(cacheRoot);
+    final srcRoot = PcUnidbgSpiderRunner.locateShimSrcDir();
     if (srcRoot == null) return null;
 
     await outDir.create(recursive: true);
@@ -236,51 +395,64 @@ class PcJarRuntimeBridge {
     return res.exitCode == 0 ? outDir.path : null;
   }
 
-  static String? _locateShimSrcDir() {
-    var cur = Directory.current;
-    for (var i = 0; i < 4; i++) {
-      final candidate = Directory(p.join(cur.path, 'packages', 'tvbox-jar-shim', 'src'));
-      if (candidate.existsSync()) return candidate.path;
-      cur = cur.parent;
-    }
-    return null;
+  /// 单并发槽位 + 超时强杀看门狗运行 unidbg
+  static Future<Map<String, dynamic>> runOptionalUnidbg({
+    required String jarPath,
+    String targetSo = '',
+    Duration timeout = const Duration(seconds: 35),
+  }) async {
+    final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
+    return PcUnidbgSpiderRunner.runOptionalUnidbg(
+      isDesktopSupported: isDesktopSupported,
+      findJavaExe: findManagedJavaExe,
+      rootPath: root,
+      jarPath: jarPath,
+      targetSo: targetSo,
+      timeout: timeout,
+    );
   }
 
-  static Future<String?> _materializeBundledShimSrc(Directory cacheRoot) async {
-    const relPaths = [
-      'android/content/Context.java',
-      'com/deepcloud/tvbox/PcSpiderRunner.java',
-      'com/github/catvod/crawler/Spider.java',
-    ];
-    final stageDir = Directory(p.join(cacheRoot.path, 'shim_src'));
-    try {
-      for (final rel in relPaths) {
-        final content = await rootBundle.loadString('assets/shims/tvbox-jar-shim/$rel');
-        final outFile = File(p.join(stageDir.path, rel));
-        await outFile.parent.create(recursive: true);
-        await outFile.writeAsString(content);
-      }
-      return stageDir.path;
-    } catch (_) {
-      return null;
+  static Future<void> _ensureProcess(String javaExe, String shimDir, String ctxDir) async {
+    if (_proc != null && _activeCtxDir == ctxDir) return;
+    if (_proc != null) {
+      await dispose();
     }
-  }
-
-  static Future<void> _ensureProcess(String javaExe, String shimDir) async {
-    if (_proc != null) return;
-    final proc = await Process.start(javaExe, ['-cp', shimDir, 'com.deepcloud.tvbox.PcSpiderRunner']);
+    _activeCtxDir = ctxDir;
+    final proc = await Process.start(javaExe, [
+      '-XX:+UnlockDiagnosticVMOptions',
+      '-XX:-BytecodeVerificationRemote',
+      '-XX:-BytecodeVerificationLocal',
+      '-Dfile.encoding=UTF-8',
+      '-Dstdout.encoding=UTF-8',
+      '-Dstderr.encoding=UTF-8',
+      '-Dsun.stdout.encoding=UTF-8',
+      '-Dsun.stderr.encoding=UTF-8',
+      '-Ddeepcloud.tvbox.ctxDir=$ctxDir',
+      '-Dtvbox.spiderCacheDir=$ctxDir',
+      '-cp',
+      shimDir,
+      'com.deepcloud.tvbox.PcSpiderRunner',
+    ]);
     _proc = proc;
-    _stdoutSub = proc.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      if (line.trim().isEmpty) return;
-      try {
-        final msg = jsonDecode(line) as Map<String, dynamic>;
-        final id = '${msg['id'] ?? ''}';
-        _pending.remove(id)?.complete(msg);
-      } catch (_) {}
-    });
+    _stderrSub = proc.stderr.listen((_) {}, onError: (_) {});
+    _stdoutSub = proc.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(
+      (line) {
+        if (line.trim().isEmpty) return;
+        try {
+          final msg = jsonDecode(line) as Map<String, dynamic>;
+          final id = '${msg['id'] ?? ''}';
+          _pending.remove(id)?.complete(msg);
+        } catch (_) {}
+      },
+      onError: (_) {},
+    );
     proc.exitCode.then((_) {
       _proc = null;
       _stdoutSub?.cancel();
+      _stderrSub?.cancel();
       for (final c in _pending.values) {
         if (!c.isCompleted) c.complete({'ok': false, 'error': 'JVM 进程已退出'});
       }
@@ -297,37 +469,21 @@ class PcJarRuntimeBridge {
     }
   }
 
-  static Future<String?> _findExecutable(String name, {String? envVar}) async {
-    if (envVar != null) {
-      final home = Platform.environment[envVar]?.trim() ?? '';
-      if (home.isNotEmpty) {
-        final f = File(p.join(home, 'bin', name));
-        if (await f.exists()) return f.path;
-      }
-    }
-    final pathEnv = Platform.environment['PATH'] ?? '';
-    for (final dir in pathEnv.split(Platform.isWindows ? ';' : ':')) {
-      if (dir.trim().isEmpty) continue;
-      final f = File(p.join(dir.trim(), name));
-      if (await f.exists()) return f.path;
-    }
-    return null;
-  }
-
-  static Future<String?> _findDex2Jar() async {
-    final env = Platform.environment['TVBOX_DEX2JAR_PATH']?.trim() ?? '';
-    if (env.isNotEmpty && await File(env).exists()) return env;
-    final names = Platform.isWindows ? ['d2j-dex2jar.bat', 'd2j-dex2jar.cmd'] : ['d2j-dex2jar.sh', 'd2j-dex2jar'];
-    for (final n in names) {
-      final found = await _findExecutable(n);
-      if (found != null) return found;
-    }
-    return null;
+  static Future<String?> findManagedDex2Jar() async {
+    final fallback = (await _cacheRoot()).parent.path;
+    return PcUnidbgSpiderRunner.findManagedDex2Jar(fallbackRoot: fallback);
   }
 
   static Future<void> dispose() async {
+    await PcUnidbgSpiderRunner.dispose();
+    try {
+      _proc?.stdin.writeln('{"id":"shutdown","op":"shutdown"}');
+      await _proc?.stdin.flush();
+    } catch (_) {}
     await _stdoutSub?.cancel();
+    await _stderrSub?.cancel();
     _proc?.kill();
     _proc = null;
+    _activeProxyPort = 0;
   }
 }

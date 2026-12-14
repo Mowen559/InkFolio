@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'engine_filesystem_bridge.dart';
 import 'hiker_java_resources.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart' show rootBundle;
+import '../../toolkits/pc_jar_runtime_bridge.dart';
+import '../../toolkits/pc_unidbg_spider_runner.dart';
 
 /// 桌面端按需懒启动本地 JVM 反射守护进程桥接器（支持发布态资产释放与长连接复用，无 JRE 时静默不可用）
 class PcJvmReflectBridge {
@@ -13,6 +16,7 @@ class PcJvmReflectBridge {
   static Socket? _socket;
   static StreamIterator<String>? _lineIterator;
   static bool _unavailable = false;
+  static bool _startedWithUnidbg = false;
   static Future<int?>? _starting;
   static Future<void> _rpcQueue = Future<void>.value();
 
@@ -54,7 +58,14 @@ class PcJvmReflectBridge {
         if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
         await HikerJavaResources.materialize(cacheDir);
         final srcPath = await _materializeJavaSource(cacheDir);
-        if (srcPath == null) {
+        final shimsJar = await PcJarRuntimeBridge.findManagedShimsJar();
+        final depsJar = await PcJarRuntimeBridge.findManagedDepsJar();
+        final unidbgPaths = await PcUnidbgSpiderRunner.resolveUnidbgPaths(
+          persistentRoot: EngineFileSystemBridge.persistentRootDirectory,
+          findDex2Jar: PcJarRuntimeBridge.findManagedDex2Jar,
+          findDepsJar: PcJarRuntimeBridge.findManagedDepsJar,
+        );
+        if (srcPath == null && shimsJar == null && unidbgPaths == null) {
           _unavailable = true;
           return null;
         }
@@ -65,35 +76,75 @@ class PcJvmReflectBridge {
             : exeName;
 
         final classFile = File('${cacheDir.path}${Platform.pathSeparator}PcJavaReflectHost.class');
+        final cpSep = Platform.isWindows ? ';' : ':';
+        final classPath = [
+          cacheDir.path,
+          if (unidbgPaths != null) ...[
+            unidbgPaths.stubsJar,
+            unidbgPaths.bridgeJar,
+            ...unidbgPaths.unidbgJars,
+          ],
+          if (shimsJar != null) shimsJar,
+          if (depsJar != null) depsJar,
+        ].join(cpSep);
+        final workDir = Directory('${cacheDir.path}${Platform.pathSeparator}unidbg_work')..createSync(recursive: true);
+        final patchDir = Directory('${cacheDir.path}${Platform.pathSeparator}unidbg_patch')..createSync(recursive: true);
+        final d2jCache = Directory('${cacheDir.path}${Platform.pathSeparator}unidbg_d2j')..createSync(recursive: true);
+        final ctxDir = Directory('${cacheDir.path}${Platform.pathSeparator}unidbg_ctx')..createSync(recursive: true);
+        final jvmFlags = <String>[
+          '-XX:+UnlockDiagnosticVMOptions',
+          '-XX:-BytecodeVerificationRemote',
+          '-XX:-BytecodeVerificationLocal',
+          '--add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED',
+          '--add-opens=java.base/java.io=ALL-UNNAMED',
+          '--add-opens=java.base/java.lang=ALL-UNNAMED',
+          '-Dfile.encoding=UTF-8',
+          '-Dstdout.encoding=UTF-8',
+          '-Dstderr.encoding=UTF-8',
+          '-Dsun.stdout.encoding=UTF-8',
+          '-Dsun.stderr.encoding=UTF-8',
+          '-Dtvbox.native.work=${workDir.path}',
+          '-Dtvbox.native.patch=${patchDir.path}',
+          '-Dtvbox.spiderCacheDir=${ctxDir.path}',
+          '-Ddeepcloud.tvbox.ctxDir=${ctxDir.path}',
+          '-Dtvbox.d2j.java=$javaExe',
+          if (unidbgPaths != null && unidbgPaths.d2jCp.isNotEmpty) '-Dtvbox.d2j.cp=${unidbgPaths.d2jCp}',
+          '-Dtvbox.d2j.cache=${d2jCache.path}',
+        ];
         List<String> runArgs;
-        if (classFile.existsSync() &&
+        if (srcPath == null) {
+          runArgs = [...jvmFlags, '-cp', classPath, 'PcJavaReflectHost'];
+        } else if (classFile.existsSync() &&
             classFile.lastModifiedSync().isAfter(File(srcPath).lastModifiedSync())) {
-          runArgs = ['-cp', cacheDir.path, 'PcJavaReflectHost'];
+          runArgs = [...jvmFlags, '-cp', classPath, 'PcJavaReflectHost'];
         } else {
           final javacName = Platform.isWindows ? 'javac.exe' : 'javac';
           final javacExe = (javaHome != null && javaHome.isNotEmpty)
               ? '$javaHome${Platform.pathSeparator}bin${Platform.pathSeparator}$javacName'
               : javacName;
           ProcessResult? comp;
-          try { comp = await Process.run(javacExe, ['-d', cacheDir.path, srcPath]).timeout(const Duration(seconds: 10)); } catch (_) {}
-          if (comp?.exitCode == 0 && classFile.existsSync()) {
-            runArgs = ['-cp', cacheDir.path, 'PcJavaReflectHost'];
+          try { comp = await Process.run(javacExe, ['-encoding', 'UTF-8', '-cp', classPath, '-d', cacheDir.path, srcPath]).timeout(const Duration(seconds: 10)); } catch (_) {}
+          if ((comp?.exitCode == 0 && classFile.existsSync()) || shimsJar != null || unidbgPaths != null) {
+            runArgs = [...jvmFlags, '-cp', classPath, 'PcJavaReflectHost'];
           } else {
-            runArgs = ['--class-path', cacheDir.path, srcPath];
+            runArgs = [...jvmFlags, '--class-path', classPath, srcPath];
           }
         }
 
+        _startedWithUnidbg = unidbgPaths != null;
         final proc = await Process.start(javaExe, runArgs);
         _proc = proc;
+        proc.stderr.listen((_) {}, onError: (_) {});
         proc.exitCode.then((_) {
           _proc = null;
           _port = null;
+          _startedWithUnidbg = false;
           _resetSocket();
         });
 
         final completer = Completer<int?>();
         proc.stdout
-            .transform(utf8.decoder)
+            .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter())
             .listen((line) {
           if (line.startsWith('READY ') && !completer.isCompleted) {
@@ -142,7 +193,7 @@ class PcJvmReflectBridge {
       sock.setOption(SocketOption.tcpNoDelay, true);
       _socket = sock;
       _lineIterator = StreamIterator<String>(
-        sock.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()),
+        sock.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()),
       );
       return true;
     } catch (_) {
@@ -155,7 +206,22 @@ class PcJvmReflectBridge {
     Map<String, dynamic> payload, {
     required String session,
     bool enhanced = false,
-  }) {
+  }) async {
+    var effectivePayload = payload;
+    if (payload['op'] == 'load' && payload['path'] is String) {
+      final resolvedJar = await PcJarRuntimeBridge.resolveJvmReadableJar('${payload['path']}');
+      if (resolvedJar != payload['path']) {
+        effectivePayload = {...payload, 'path': resolvedJar};
+      }
+    }
+    if (_proc != null && !_startedWithUnidbg) {
+      final hasUnidbg = await PcUnidbgSpiderRunner.resolveUnidbgPaths(
+        persistentRoot: EngineFileSystemBridge.persistentRootDirectory,
+        findDex2Jar: PcJarRuntimeBridge.findManagedDex2Jar,
+        findDepsJar: PcJarRuntimeBridge.findManagedDepsJar,
+      );
+      if (hasUnidbg != null) dispose();
+    }
     final completer = Completer<Map<String, dynamic>>();
     _rpcQueue = _rpcQueue.then((_) async {
       try {
@@ -163,7 +229,7 @@ class PcJvmReflectBridge {
           'method': 'invoke',
           'enhanced': enhanced,
           'session': session,
-          'request': payload,
+          'request': effectivePayload,
         });
         completer.complete(res);
       } catch (e) {

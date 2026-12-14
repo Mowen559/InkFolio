@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
 import 'market_index_cache.dart';
 import 'market_rule_item.dart';
@@ -371,6 +372,14 @@ class MarketService {
     finalRule = finalRule.copyWith(group: resolvedGroup);
 
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
+    if (item.isCapabilityBase) {
+      await CapabilityBaseRegistry.instance.registerRule(
+        finalRule,
+        extraRoles: item.roles,
+        description: item.description,
+        source: 'market',
+      );
+    }
     HikerIsolateWarmPool.instance.invalidateRule(finalRule.title);
     if (finalRule.isDeepApp) {
       DslIsolateExecutor().evictPipelineCache(finalRule.id);

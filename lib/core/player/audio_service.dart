@@ -5,7 +5,6 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' hide AudioTrack;
 import '../database/app_database.dart';
-import '../download/download_media_classifier.dart';
 import '../history/history_replay_service.dart';
 import 'player_config.dart';
 import 'models/music_track.dart';
@@ -15,7 +14,9 @@ import 'models/audio_metadata_cleaner.dart';
 import 'lyric_plugin_provider.dart';
 import 'lyrics/lyric_match_engine.dart';
 import 'active_media_coordinator.dart';
-import 'audio_error_breaker.dart'; import 'audio_sound_effect_service.dart';
+import 'audio_error_breaker.dart';
+import 'audio_queue_preloader.dart';
+import 'audio_sound_effect_service.dart';
 import 'sleep_timer_service.dart';
 
 export 'models/music_track.dart';
@@ -61,6 +62,7 @@ class AudioService extends ChangeNotifier {
   // 听书与定时器特化状态 (睡眠定时委托至全端统一 SleepTimerService)
   bool _audiobookAscOrder = true;
   Timer? _breakpointDebounceTimer;
+  DateTime _lastHistorySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   VoidCallback? _sleepSyncListener;
 
   /// 大舞台全屏页面打开状态通知器 (用于通知全局悬浮小条自动隐匿，避免重叠)
@@ -133,6 +135,7 @@ class AudioService extends ChangeNotifier {
 
   /// 播放指定曲目 (支持单曲与批量替换列表)
   Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition, bool resetErrorBreaker = true}) async {
+    if (_currentTrack != null && _position.inSeconds > 3) unawaited(_flushPlaybackProgress(force: true));
     init();
     ActiveMediaCoordinator.instance.claimAudioSlot();
     if (resetErrorBreaker) _errorBreaker.reset();
@@ -170,16 +173,8 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final resolved = await DownloadMediaClassifier.resolveAudioPreferOffline(
-        rawUrl: cleanTrack.url,
-        album: cleanTrack.album,
-        title: cleanTrack.title,
-        ruleTitle: cleanTrack.ruleTitle,
-        rule: cleanTrack.rule,
-        detailUrl: cleanTrack.detailUrl,
-        position: _currentIndex,
-        pageParams: cleanTrack.pageParams,
-        cancelled: cancellation.future,
+      final resolved = await AudioQueuePreloader.instance.resolvePreferCached(
+        track: cleanTrack, position: _currentIndex, cancelled: cancellation.future,
       );
       if (request != _playRequest || resolved == null || resolved.url.isEmpty) return;
       _currentTrack = cleanTrack.copyWith(url: resolved.url);
@@ -203,6 +198,10 @@ class AudioService extends ChangeNotifier {
       } else {
         await _restoreAudiobookBreakpoint(cleanTrack);
       }
+      AudioQueuePreloader.instance.scheduleNextTrack(
+        playlist: _playlist, currentIndex: _currentIndex, loopMode: _loopMode,
+        isStillCurrent: () => request == _playRequest && _currentTrack?.id == cleanTrack.id,
+      );
     } catch (e) {
       if (request == _playRequest) debugPrint('[AudioService] 播放音轨失败: $e');
     } finally {
@@ -327,24 +326,19 @@ class AudioService extends ChangeNotifier {
 
   /// 重新排列队列曲目
   void reorderQueue(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= _playlist.length) return;
-    if (newIndex < 0 || newIndex > _playlist.length) return;
-    if (oldIndex == newIndex) return;
-
+    if (oldIndex < 0 || oldIndex >= _playlist.length || newIndex < 0 || newIndex > _playlist.length || oldIndex == newIndex) return;
     final targetIndex = oldIndex < newIndex ? newIndex - 1 : newIndex;
     final item = _playlist.removeAt(oldIndex);
     _playlist.insert(targetIndex, item);
-
-    if (_currentTrack != null) {
-      _currentIndex = _playlist.indexWhere((t) => t.id == _currentTrack!.id);
-    }
+    if (_currentTrack != null) _currentIndex = _playlist.indexWhere((t) => t.id == _currentTrack!.id);
     notifyListeners();
   }
 
   Future<void> resume() async { ActiveMediaCoordinator.instance.claimAudioSlot(); await _player?.play().timeout(const Duration(seconds: 3), onTimeout: () {}); }
-  Future<void> pause() async => await _player?.pause().timeout(const Duration(seconds: 3), onTimeout: () {});
+  Future<void> pause() async { unawaited(_flushPlaybackProgress(force: true)); await _player?.pause().timeout(const Duration(seconds: 3), onTimeout: () {}); }
 
   Future<void> stop() async {
+    unawaited(_flushPlaybackProgress(force: true));
     ++_playRequest; _cancelResolution?.complete(); _cancelResolution = null;
     _currentTrack = null; _currentIndex = -1;
     _parsedLyrics = []; _currentLyricLine = ''; _nextLyricLine = '';
@@ -352,19 +346,8 @@ class AudioService extends ChangeNotifier {
     await _player?.stop().timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
-  Future<void> togglePlayPause() async {
-    if (_isPlaying) {
-      await pause();
-    } else {
-      await resume();
-    }
-  }
-
-  Future<void> seek(Duration target) async {
-    if (_player != null) {
-      await _player!.seek(target).timeout(const Duration(seconds: 5), onTimeout: () {});
-    }
-  }
+  Future<void> togglePlayPause() async => _isPlaying ? await pause() : await resume();
+  Future<void> seek(Duration target) async { if (_player != null) await _player!.seek(target).timeout(const Duration(seconds: 5), onTimeout: () {}); }
 
   /// 手动切换下一首
   Future<void> next({bool resetErrorBreaker = true}) async {
@@ -416,49 +399,22 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setLoopMode(AudioLoopMode mode) {
-    _loopMode = mode;
-    notifyListeners();
-  }
-
+  void setLoopMode(AudioLoopMode mode) { _loopMode = mode; notifyListeners(); }
   Future<void> setPlaybackRate(double rate) async {
     _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
     await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);
     notifyListeners();
   }
-
-  /// 外部设置或更新当前曲目歌词
   void setLyric(String lrcText, {String? sourceLabel}) {
-    if (_currentTrack != null && sourceLabel != null) {
-      _currentTrack = _currentTrack!.copyWith(lyricSource: sourceLabel);
-    }
+    if (_currentTrack != null && sourceLabel != null) _currentTrack = _currentTrack!.copyWith(lyricSource: sourceLabel);
     _updateLyrics(lrcText);
     _updateCurrentLyric();
     notifyListeners();
   }
-
-  void adjustLyricOffset(int deltaMs) {
-    _lyricOffsetMs += deltaMs;
-    _updateCurrentLyric();
-    notifyListeners();
-  }
-
-  void resetLyricOffset() {
-    _lyricOffsetMs = 0;
-    _updateCurrentLyric();
-    notifyListeners();
-  }
-
-  void seekToLyric(LyricLine line) {
-    final targetMs = max(0, line.timeMs - _lyricOffsetMs);
-    seek(Duration(milliseconds: targetMs));
-  }
-
-  void setAudiobookAscOrder(bool asc) {
-    _audiobookAscOrder = asc;
-    notifyListeners();
-  }
-
+  void adjustLyricOffset(int deltaMs) { _lyricOffsetMs += deltaMs; _updateCurrentLyric(); notifyListeners(); }
+  void resetLyricOffset() { _lyricOffsetMs = 0; _updateCurrentLyric(); notifyListeners(); }
+  void seekToLyric(LyricLine line) => seek(Duration(milliseconds: max(0, line.timeMs - _lyricOffsetMs)));
+  void setAudiobookAscOrder(bool asc) { _audiobookAscOrder = asc; notifyListeners(); }
   void setStopAfterCurrent(bool enable) => SleepTimerService.instance.setStopAfterCurrent(enable);
 
   void setSleepTimer(int minutes) {
@@ -494,6 +450,7 @@ class AudioService extends ChangeNotifier {
 
   void _handlePlaybackError(String err) {
     if (_currentTrack == null || _openedRequest != _playRequest || AudioSoundEffectService.instance.shouldIgnorePlaybackError(err)) return;
+    AudioQueuePreloader.instance.invalidate(_currentTrack!, _currentIndex);
     debugPrint('[AudioService] 播放异常: $err');
     if (_playlist.length > 1 && _errorBreaker.recordFailureAndShouldAutoAdvance()) {
       unawaited(next(resetErrorBreaker: false));
@@ -533,16 +490,26 @@ class AudioService extends ChangeNotifier {
 
   void _debounceSaveBreakpoint() {
     final track = _currentTrack;
-    if (track == null || !track.isAudiobook || track.bookId == null) return;
-    final chIdx = track.chapterIndex ?? _currentIndex;
+    if (track == null) return;
     _breakpointDebounceTimer?.cancel();
-    _breakpointDebounceTimer = Timer(const Duration(seconds: 3), () {
-      AppDatabase.instance.saveAudiobookProgress(
-        track.bookId!,
-        chIdx,
-        _position.inMilliseconds,
+    _breakpointDebounceTimer = Timer(const Duration(seconds: 3), () => unawaited(_flushPlaybackProgress()));
+  }
+
+  Future<void> _flushPlaybackProgress({bool force = false}) async {
+    final track = _currentTrack;
+    if (track == null || _position.inMilliseconds <= 1000) return;
+    if (track.isAudiobook && track.bookId != null) {
+      await AppDatabase.instance.saveAudiobookProgress(track.bookId!, track.chapterIndex ?? _currentIndex, _position.inMilliseconds);
+    }
+    final now = DateTime.now();
+    if (_position.inSeconds > 3 && (force || now.difference(_lastHistorySyncAt).inSeconds >= 5)) {
+      _lastHistorySyncAt = now;
+      final series = (track.album != null && track.album!.isNotEmpty) ? track.album! : track.artist;
+      await AppDatabase.instance.updateHistoryProgress(
+        ruleTitle: track.ruleTitle ?? '音频', seriesTitle: series, episodeTitle: track.title,
+        detailUrl: track.detailUrl ?? '', progress: _position.inSeconds, duration: _duration.inSeconds,
       );
-    });
+    }
   }
 
   Future<void> _restoreAudiobookBreakpoint(AudioTrack track) async {
@@ -565,9 +532,10 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> _recordHistory(AudioTrack track) {
-    final m = HistoryReplayService.buildAudioHistoryMetadata(track);
+    final m = HistoryReplayService.buildAudioHistoryMetadata(track, playlist: _playlist, currentIndex: _currentIndex);
+    final series = (track.album != null && track.album!.isNotEmpty) ? track.album! : track.artist;
     return AppDatabase.instance.addHistory(
-      ruleTitle: track.ruleTitle ?? '音频', seriesTitle: track.artist,
+      ruleTitle: track.ruleTitle ?? '音频', seriesTitle: series,
       episodeTitle: track.title, detailUrl: track.detailUrl ?? '',
       videoUrl: track.url, picUrl: track.coverUrl, mediaType: m.mediaType,
       sourceUrl: m.sourceUrl, extraJson: m.extraJson,

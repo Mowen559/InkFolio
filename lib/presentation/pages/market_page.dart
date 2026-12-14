@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import '../../core/market/market_service.dart';
 import '../../domain/models/rule.dart';
 import '../components/tv_focusable_card.dart';
+import 'market_top_filter_bar.dart';
+import 'market/market_capability_tags.dart';
+import 'market/market_plaza_tab_view.dart';
 import 'market_update_banner.dart';
+import 'market_version_history_sheet.dart';
 import 'rules/rule_import_group_selector.dart';
 import 'rules/rule_import_post_prompt.dart';
 import 'sync/rule_sources_subpage.dart';
@@ -10,8 +14,15 @@ import 'sync/rule_sources_subpage.dart';
 /// 规则仓库与生态市场中心 (MarketPage)
 class MarketPage extends StatefulWidget {
   final String? initialCategory;
+  final bool embedded;
+  final ValueChanged<HikerRule>? onOpenRule;
 
-  const MarketPage({super.key, this.initialCategory});
+  const MarketPage({
+    super.key,
+    this.initialCategory,
+    this.embedded = false,
+    this.onOpenRule,
+  });
 
   @override
   State<MarketPage> createState() => _MarketPageState();
@@ -31,6 +42,7 @@ class _MarketPageState extends State<MarketPage> {
   int _batchDone = 0;
   int _batchTotal = 0;
   String? _installingId;
+  int _marketTab = 0;
 
   /// 从远程市场返回的数据动态聚合分类，绝对不硬编码静态分类
   List<String> get _categories {
@@ -56,24 +68,23 @@ class _MarketPageState extends State<MarketPage> {
     if (p.isEmpty) return '全部';
     if (cats.contains(p)) return p;
     if (p == 'tool' && cats.contains('工具')) return '工具';
+    if (p == 'capability' && cats.contains('能力底座')) return '能力底座';
+    if (p == '能力底座' && cats.contains('capability')) return 'capability';
     return (p == '工具' && cats.contains('tool')) ? 'tool' : '全部';
   }
 
   Future<void> _loadMarketData({bool forceRefresh = false}) async {
     setState(() => _isLoading = true);
-    final activeUrl = await MarketService.instance.getSubscriptionUrl();
-    final hasSource = activeUrl != null && activeUrl.trim().isNotEmpty;
-    final rules = hasSource
-        ? await MarketService.instance.fetchMarketRules(
-            subscriptionUrl: activeUrl,
-            forceRefresh: forceRefresh,
-          )
-        : const <MarketRuleItem>[];
-    final installed = await MarketService.instance.getInstalledRuleMap();
-    final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
-    final installedHashes = await MarketService.instance.getInstalledHashes();
-
-    if (mounted) {
+    try {
+      final activeUrl = await MarketService.instance.getSubscriptionUrl();
+      final hasSource = activeUrl != null && activeUrl.trim().isNotEmpty;
+      final rules = hasSource
+          ? await MarketService.instance.fetchMarketRules(subscriptionUrl: activeUrl, forceRefresh: forceRefresh)
+          : const <MarketRuleItem>[];
+      final installed = await MarketService.instance.getInstalledRuleMap();
+      final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+      final installedHashes = await MarketService.instance.getInstalledHashes();
+      if (!mounted) return;
       setState(() {
         _hasConfiguredSource = hasSource;
         _allMarketRules = rules;
@@ -88,6 +99,8 @@ class _MarketPageState extends State<MarketPage> {
           _selectedCategory = '全部';
         }
       });
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -157,78 +170,53 @@ class _MarketPageState extends State<MarketPage> {
     return [...updatable, ...others];
   }
 
+  List<Widget> _marketActions(BuildContext context) => [
+        IconButton(
+          icon: const Icon(Icons.source_outlined),
+          tooltip: '管理规则仓库源',
+          onPressed: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
+                .then((_) => _loadMarketData(forceRefresh: true));
+          },
+        ),
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: '强制同步最新规则索引',
+          onPressed: () => _loadMarketData(forceRefresh: true),
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('规则仓库'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.source_outlined),
-            tooltip: '管理规则仓库源',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
-              ).then((_) => _loadMarketData(forceRefresh: true));
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '强制同步最新规则索引',
-            onPressed: () => _loadMarketData(forceRefresh: true),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // 1. 顶部搜索栏
+    final body = Column(
+      children: [
+        if (!widget.embedded)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: '搜索精选小程序、规则作者或关键词...',
-                prefixIcon: const Icon(Icons.search),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: theme.dividerColor),
-                ),
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('官方仓库'), icon: Icon(Icons.inventory_2_outlined, size: 15)),
+                  ButtonSegment(value: 1, label: Text('社区广场'), icon: Icon(Icons.forum_outlined, size: 15)),
+                ],
+                selected: {_marketTab},
+                onSelectionChanged: (v) => setState(() => _marketTab = v.first),
               ),
-              onChanged: (val) {
-                setState(() => _searchKeyword = val.trim());
-              },
             ),
           ),
-
-          // 2. 分类筛选胶囊栏
-          SizedBox(
-            height: 48,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              scrollDirection: Axis.horizontal,
-              itemCount: _categories.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (ctx, idx) {
-                final cat = _categories[idx];
-                final isSelected = cat == _selectedCategory;
-                return ChoiceChip(
-                  label: Text(cat),
-                  selected: isSelected,
-                  onSelected: (selected) {
-                    if (selected) {
-                      setState(() => _selectedCategory = cat);
-                    }
-                  },
-                );
-              },
-            ),
+        if (!widget.embedded && _marketTab == 1)
+          Expanded(child: MarketPlazaTabView(embedded: widget.embedded, onOpenRule: widget.onOpenRule))
+        else ...[
+          MarketTopFilterBar(
+            embedded: widget.embedded,
+            selectedCategory: _selectedCategory,
+            categories: _categories,
+            allRules: _allMarketRules,
+            onSearchChanged: (val) => setState(() => _searchKeyword = val),
+            onSelectCategory: (cat) => setState(() => _selectedCategory = cat),
           ),
-          const SizedBox(height: 8),
           MarketUpdateBanner(
             updatableCount: _updatableRules.length,
             isBatchUpdating: _isBatchUpdating,
@@ -236,8 +224,6 @@ class _MarketPageState extends State<MarketPage> {
             totalCount: _batchTotal,
             onBatchUpdate: () => _handleBatchUpdate(_updatableRules),
           ),
-
-          // 3. 市场规则卡片列表
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -246,149 +232,132 @@ class _MarketPageState extends State<MarketPage> {
                         hasConfiguredSource: _hasConfiguredSource,
                         hasAnyRemoteRules: _allMarketRules.isNotEmpty,
                         onManageSources: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
-                          ).then((_) => _loadMarketData(forceRefresh: true));
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
+                              .then((_) => _loadMarketData(forceRefresh: true));
                         },
                       )
                     : ListView.separated(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
+                        padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 10 : 16, vertical: 10),
                         itemCount: _filteredRules.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 12),
-                        itemBuilder: (ctx, idx) {
-                          final item = _filteredRules[idx];
-                          return _buildMarketCard(item);
-                        },
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, idx) => _buildMarketCard(_filteredRules[idx]),
                       ),
           ),
         ],
-      ),
+      ],
     );
+
+    if (widget.embedded) {
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 2),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_download_outlined, size: 17, color: theme.colorScheme.primary),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text('规则仓库', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                ),
+                ..._marketActions(context),
+              ],
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      );
+    }
+
+    return Scaffold(appBar: AppBar(title: const Text('规则仓库'), actions: _marketActions(context)), body: body);
   }
 
   Widget _buildMarketCard(MarketRuleItem item) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final isInstalled = _isItemInstalled(item);
     final hasUpdate = _hasItemUpdate(item);
     final canTriggerAction = (!isInstalled || hasUpdate) && _installingId == null;
 
     return TvFocusableCard(
       onTap: canTriggerAction ? () => _handleInstall(item) : null,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.35),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: Theme.of(context).dividerColor.withOpacity(0.12),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 290;
+          final actionButton = _buildActionButton(item: item, isInstalled: isInstalled, hasUpdate: hasUpdate);
+          final iconBox = Container(
+            width: isNarrow ? 34 : 42,
+            height: isNarrow ? 34 : 42,
+            decoration: BoxDecoration(color: cs.primary.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
+            child: Center(
+              child: Text(
+                item.category.trim().isNotEmpty ? item.category.trim().characters.first : '规',
+                style: TextStyle(fontSize: isNarrow ? 15 : 18, fontWeight: FontWeight.bold, color: cs.primary),
+              ),
+            ),
+          );
+          final metaCol = Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 规则图标/分类徽标
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .primary
-                        .withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(12),
+                Row(children: [
+                  Flexible(child: Text(item.title, style: TextStyle(fontSize: isNarrow ? 13.5 : 15, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(6)),
+                    child: Text('v${item.version}', style: TextStyle(fontSize: 10.5, color: cs.onSecondaryContainer)),
                   ),
-                  child: Center(
-                    child: Text(
-                      item.category.trim().isNotEmpty
-                          ? item.category.trim().characters.first
-                          : '规',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              item.title,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .secondaryContainer,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'v${item.version}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSecondaryContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '作者: ${item.author} · 分类: ${item.category}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.color
-                              ?.withOpacity(0.7),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _buildActionButton(
-                  item: item,
-                  isInstalled: isInstalled,
-                  hasUpdate: hasUpdate,
-                ),
+                ]),
+                const SizedBox(height: 3),
+                Text('作者: ${item.author} · 分类: ${item.category}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: theme.hintColor)),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              item.description,
-              style: TextStyle(fontSize: 13, color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+          );
+
+          return Container(
+            padding: EdgeInsets.all(isNarrow ? 10 : 14),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withOpacity(0.35),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: theme.dividerColor.withOpacity(0.12)),
             ),
-          ],
-        ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  iconBox,
+                  SizedBox(width: isNarrow ? 8 : 12),
+                  metaCol,
+                  if (!isNarrow) ...[const SizedBox(width: 8), actionButton],
+                ]),
+                const SizedBox(height: 6),
+                Text(item.description, style: TextStyle(fontSize: 12, color: theme.textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35), maxLines: 2, overflow: TextOverflow.ellipsis),
+                if (item.roles.isNotEmpty || item.isCapabilityBase) ...[
+                  const SizedBox(height: 6),
+                  MarketCapabilityTags(roles: item.roles, isCapabilityBase: item.isCapabilityBase),
+                ],
+                if (item.versions.length > 1 || isNarrow) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (item.versions.length > 1)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), minimumSize: const Size(0, 28)),
+                          icon: const Icon(Icons.history_rounded, size: 15),
+                          label: Text('历史版本 (${item.versions.length})', style: const TextStyle(fontSize: 11.5)),
+                          onPressed: _installingId != null ? null : () => _pickAndInstallHistoryVersion(item),
+                        ),
+                      if (isNarrow) actionButton,
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -431,12 +400,19 @@ class _MarketPageState extends State<MarketPage> {
     );
   }
 
-  Future<void> _handleInstall(MarketRuleItem item) async {
+  Future<void> _pickAndInstallHistoryVersion(MarketRuleItem item) async {
+    final installedVer = _installedMap[item.title]?.version ?? _installedInterfaces[item.id];
+    final chosen = await MarketVersionHistorySheet.show(context, item: item, installedVersion: installedVer);
+    if (chosen == null || !mounted) return;
+    await _handleInstall(item.withVersionSnapshot(chosen), forceVersionInstall: true);
+  }
+
+  Future<void> _handleInstall(MarketRuleItem item, {bool forceVersionInstall = false}) async {
     final alreadyInstalled = _isItemInstalled(item);
     final hasUpdate = _hasItemUpdate(item);
-    if (alreadyInstalled && !hasUpdate) return;
+    if (alreadyInstalled && !hasUpdate && !forceVersionInstall) return;
     PreImportGroupChoice? groupChoice;
-    if (!alreadyInstalled) {
+    if (!alreadyInstalled && !item.isCapabilityBase) {
       final previewRule = item.toHikerRule();
       groupChoice = await RuleImportGroupSelector.showPreImportGroupDialog(
         context: context,
@@ -465,6 +441,12 @@ class _MarketPageState extends State<MarketPage> {
           _installedHashes = installedHashes;
           _installingId = null;
         });
+        if (item.isCapabilityBase) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
+          );
+          return;
+        }
         final isSubRuleInjection = importedRule.title != item.title;
         await RuleImportPostPrompt.showAndMaybeOpen(
           context: context,
@@ -473,7 +455,12 @@ class _MarketPageState extends State<MarketPage> {
               ? '已将子规则「${item.title}」导入至主程序「${importedRule.title}」'
               : '成功导入小程序: ${importedRule.title}',
           onOpenRule: (rule) {
-            if (mounted) Navigator.of(context).pop(rule);
+            if (!mounted) return;
+            if (widget.embedded) {
+              widget.onOpenRule?.call(rule);
+            } else {
+              Navigator.of(context).pop(rule);
+            }
           },
         );
       }

@@ -39,14 +39,16 @@ class DslAudioQueueBuilder {
     required Map<String, dynamic> act,
     required Map<String, dynamic> scope,
     required String streamUrl,
-    required List<dynamic> candidateUrls,
+    dynamic candidateUrls,
   }) {
     final mediaType = _str(act['mediaType']).toLowerCase();
     if (const {'audio', 'music', 'audiobook'}.contains(mediaType)) return true;
     if (_isAudioUrlOrName(streamUrl)) return true;
-    for (final c in candidateUrls) {
-      final raw = c is Map ? _str(c['url']) : _str(c);
-      if (_isAudioUrlOrName(raw)) return true;
+    if (candidateUrls is Iterable) {
+      for (final c in candidateUrls) {
+        final raw = c is Map ? _str(c['url']) : _str(c);
+        if (_isAudioUrlOrName(raw)) return true;
+      }
     }
     final item = scope['item'] is Map ? scope['item'] as Map : const {};
     return _audioExtRe.hasMatch(_str(item['fileName'] ?? item['name'] ?? act['episodeTitle']));

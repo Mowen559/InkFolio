@@ -11,6 +11,7 @@ import 'package:deepcloud_mobile/core/player/audio_service.dart';
 import 'package:deepcloud_mobile/core/player/hiker_media_action.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/presentation/components/audio/audio_stage_track_actions.dart';
+import 'package:deepcloud_mobile/presentation/components/audio/playlist_drawer.dart';
 import 'package:deepcloud_mobile/presentation/pages/audio_stage_page.dart';
 
 void main() {
@@ -244,5 +245,48 @@ void main() {
     await tester.tap(find.byKey(const Key('audio_stage_loop_mode_button')));
     await tester.pump();
     expect(audio.loopMode, AudioLoopMode.shuffle);
+  });
+
+  testWidgets('PlaylistDrawer auto-scrolls to current chapter and supports quick locate button', (tester) async {
+    tester.view.physicalSize = const Size(900, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final audio = AudioService.instance;
+    final chapters = List.generate(
+      80,
+      (i) => AudioTrack(
+        id: 'book_ch_$i',
+        title: '第${(i + 1).toString().padLeft(4, '0')}集 章节测试',
+        artist: '书音FM听书',
+        album: '测试全本',
+        url: 'https://example.invalid/$i.mp3',
+        isAudiobook: true,
+        bookId: 'https://book.invalid/detail/1',
+        chapterIndex: i,
+        ruleTitle: '书音FM听书',
+      ),
+    );
+    await tester.runAsync(() => audio.playTrack(chapters[55], playlist: chapters));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlaylistDrawer(audio: audio)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.my_location_rounded), findsOneWidget);
+    expect(find.text('第0056集 章节测试'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 2000));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.my_location_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('第0056集 章节测试'), findsOneWidget);
   });
 }

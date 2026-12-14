@@ -61,7 +61,7 @@ class JsEngineSandboxInitializer {
     required Future<void> Function(String key, String? value)? persistVariable,
     required ({String crypto, String shims, String template})? assets,
     required void Function(Map<String, String> preloadedVars) registerChannels,
-    required Future<void> Function() executePreRule,
+    required Future<void> Function({bool force}) executePreRule,
     bool isWarmReuse = false,
     List<String> removedVarKeys = const <String>[],
     bool prefetchUrl = true,
@@ -173,6 +173,13 @@ class JsEngineSandboxInitializer {
         persistVariable: persistVariable,
         isWarmReuse: true,
       );
+      final curPreSig = '${rule.title}|${(rule.preRule ?? '').trim().hashCode}|${(rule.preRule ?? '').trim().length}';
+      final sigCheck = jsRuntime.evaluate('String(globalThis.__basePreRuleSig || "")').stringResult;
+      if (sigCheck != curPreSig) {
+        await executePreRule(force: true);
+        final safeSig = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(curPreSig));
+        jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $safeSig; } catch(_) {}');
+      }
       JsEngineWarmReset.injectInitialItems(jsRuntime, initialItems);
       return SandboxInitSnapshot(
         preloadedHtml: resolved.preloadedHtml,
@@ -240,7 +247,10 @@ class JsEngineSandboxInitializer {
     ''');
 
     await executePreRule();
-    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); } catch(_) {}');
+    final coldPreSig = JsCodeSanitizer.sanitizeJsonForJs(
+      jsonEncode('${rule.title}|${(rule.preRule ?? '').trim().hashCode}|${(rule.preRule ?? '').trim().length}'),
+    );
+    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $coldPreSig; } catch(_) {}');
     JsEngineWarmReset.injectInitialItems(jsRuntime, initialItems);
 
     return SandboxInitSnapshot(

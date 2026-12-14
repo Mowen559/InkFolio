@@ -63,9 +63,22 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
     if (!vertical || _history.target != currentNode) {
       _history.column = rect.center.dx;
     }
-    final candidates =
+    var candidates =
         nodes.where((n) => _ahead(rect, n.rect, direction)).toList();
     if (candidates.isEmpty) return false;
+    if (vertical && currentNode.context != null) {
+      final scroll = Scrollable.maybeOf(currentNode.context!, axis: Axis.vertical);
+      if (scroll != null) {
+        final sameScroll = candidates
+            .where((n) =>
+                n.context != null &&
+                Scrollable.maybeOf(n.context!, axis: Axis.vertical) == scroll)
+            .toList();
+        if (sameScroll.isNotEmpty) {
+          candidates = sameScroll;
+        }
+      }
+    }
     if (vertical) {
       final down = direction == TraversalDirection.down;
       final edge = candidates

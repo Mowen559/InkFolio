@@ -47,25 +47,26 @@ class DslRoleDispatcher {
     );
   }
 
-  static String roleDisplayName(String role) {
-    const names = {
-      'stream-resolver': '网盘与直链解析服务',
-      'pan-search-source': '网盘资源检索源',
-      'netdisk-provider': '网盘浏览与剧集解析服务',
-      'magnet-provider': '磁力解析与选集服务',
-      'tracker-provider': '剧集追更服务',
-      'metadata-provider': '影视元数据刮削',
-      'icon-provider': '应用图标服务',
-      'widget-provider': '通用组件与扩展服务',
-      'catalog-provider': '媒体目录与源解析服务',
-      'searchable-source': '影视资源检索源',
-      'danmaku-provider': '弹幕服务',
-      'lyrics-provider': '歌词服务',
-      'subtitle-provider': '字幕服务',
-      'system-utility': '系统环境与画面工具',
-    };
-    return names[role] ?? role;
-  }
+  static const Map<String, String> knownRoleNames = {
+    'stream-resolver': '网盘与直链解析服务',
+    'pan-search-source': '网盘资源检索源',
+    'netdisk-provider': '网盘浏览与剧集解析服务',
+    'magnet-provider': '磁力解析与选集服务',
+    'tracker-provider': '剧集追更服务',
+    'metadata-provider': '影视元数据刮削',
+    'icon-provider': '应用图标服务',
+    'widget-provider': '通用组件与扩展服务',
+    'catalog-provider': '媒体目录与源解析服务',
+    'searchable-source': '影视资源检索源',
+    'search-discovery': '搜索发现与热榜',
+    'trending-provider': '热搜榜单提供服务',
+    'danmaku-provider': '弹幕服务',
+    'lyrics-provider': '歌词服务',
+    'subtitle-provider': '字幕服务',
+    'system-utility': '系统环境与画面工具',
+  };
+
+  static String roleDisplayName(String role) => knownRoleNames[role] ?? role;
 
   static bool _exportsPipeline(DeepAppPackage pkg, String targetPipe) {
     if (targetPipe.isEmpty || !pkg.pipelines.containsKey(targetPipe)) return false;

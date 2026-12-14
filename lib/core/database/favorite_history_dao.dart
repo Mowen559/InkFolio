@@ -152,6 +152,34 @@ class FavoriteHistoryDao {
     onUserDataChanged?.call();
   }
 
+  /// 播放途中轻量更新足迹秒级进度与单集断点
+  Future<void> updateHistoryProgress({
+    required String ruleTitle, required String seriesTitle, required String episodeTitle,
+    required String detailUrl, required int progress, int duration = 0,
+  }) async {
+    if (progress <= 3) return;
+    final db = await _getDb();
+    final effectiveDetail = detailUrl.trim(), effectiveRule = ruleTitle.trim();
+    final hasDetail = HistoryDedupeHelper.isRealDetailUrl(effectiveDetail);
+    final norm = HistoryDedupeHelper.normalizeIncomingTitles(
+      seriesTitle: seriesTitle, episodeTitle: episodeTitle, ruleTitle: effectiveRule, isStandaloneAudio: !hasDetail,
+    );
+    final ep = norm.episodeTitle.isNotEmpty ? norm.episodeTitle : episodeTitle.trim();
+    final series = norm.seriesTitle.isNotEmpty ? norm.seriesTitle : seriesTitle.trim();
+    final saved = (duration > 30 && (progress / duration >= 0.92 || (duration - progress) <= 15)) ? 0 : progress;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.update(
+      'hk_history',
+      {'progress': saved, if (duration > 0) 'duration': duration, if (ep.isNotEmpty) 'episode_title': ep, 'update_time': now},
+      where: hasDetail ? 'detail_url = ? AND rule_title = ?' : 'series_title = ? AND episode_title = ? AND rule_title = ?',
+      whereArgs: hasDetail ? [effectiveDetail, effectiveRule] : [series, ep, effectiveRule],
+    );
+    final putVar = _putVar;
+    if (hasDetail && ep.isNotEmpty && putVar != null) {
+      await putVar('play_pos:$effectiveDetail#${_cleanTitleText(ep)}', '$saved|$duration|$now').catchError((_) {});
+    }
+  }
+
   /// 获取整部剧的最后观看历史足迹
   Future<Map<String, dynamic>?> getDetailHistory(String ruleTitle, String detailUrl) async {
     if (detailUrl.isEmpty) return null;

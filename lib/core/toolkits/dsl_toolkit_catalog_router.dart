@@ -148,6 +148,18 @@ class DslToolkitCatalogRouter {
             cancelToken: cancelToken,
             flag: '${step['flag'] ?? ''}');
       }
+      final isRestrictedBin = LanTvboxRelayHelper.isIosOrRestricted &&
+          (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_cat');
+      if (isRestrictedBin && !relay.handled) {
+        return LanTvboxRelayHelper.buildDesktopGuidance(
+          stage: stage,
+          itemId: itemId,
+          title: title,
+          hasConfiguredPeer: relay.hasPeer,
+          remoteError: relay.error,
+          isIos: true,
+        );
+      }
       if (entry.kind == 'tvbox_jar' &&
           LanTvboxRelayHelper.isDesktopNonAndroid &&
           relay.hasPeer) {
@@ -190,15 +202,32 @@ class DslToolkitCatalogRouter {
           );
         }
       }
-      if (entry.kind == 'tvbox_jar' &&
-          LanTvboxRelayHelper.isDesktopNonAndroid &&
-          LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
-        return LanTvboxRelayHelper.buildDesktopGuidance(
+      if ((entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid) ||
+          (LanTvboxRelayHelper.isIosOrRestricted && entry.kind == 'tvbox_py')) {
+        if (LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
+          final fallbackRelay = await LanTvboxRelayHelper.tryRelayOnDesktop(
+            entry,
             stage: stage,
-            itemId: itemId,
-            title: title,
-            hasConfiguredPeer: relay.hasPeer,
-            remoteError: relay.error);
+            step: step,
+            dio: dio,
+            cancelToken: cancelToken,
+            forceRelay: true,
+          );
+          if (fallbackRelay.handled) {
+            return TvBoxParseResolver.finalizeIfPlayStage(stage, fallbackRelay.data,
+                entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
+          }
+          if (entry.kind == 'tvbox_jar' || fallbackRelay.hasPeer) {
+            return LanTvboxRelayHelper.buildDesktopGuidance(
+                stage: stage,
+                itemId: itemId,
+                title: title,
+                hasConfiguredPeer: fallbackRelay.hasPeer || relay.hasPeer,
+                remoteError: fallbackRelay.error ?? relay.error,
+                localError: LanTvboxRelayHelper.extractLocalDiagnostic(out),
+                isIos: LanTvboxRelayHelper.isIosOrRestricted);
+          }
+        }
       }
       return TvBoxParseResolver.finalizeIfPlayStage(stage, out,
           entry: entry,

@@ -11,6 +11,7 @@ import 'package:deepcloud_mobile/core/sync/webdav_sync_service.dart';
 import 'package:deepcloud_mobile/core/sync/webdav_restore_helper.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/webdav_subpage.dart';
+import 'package:deepcloud_mobile/presentation/pages/sync/webdav_sync_policy_card.dart';
 
 void main() {
   setUpAll(() {
@@ -287,5 +288,44 @@ void main() {
     );
     expect(mergedUpgraded.sourceJson, equals(upgradedJson));
     expect(mergedUpgraded.pages, equals('{"home":{"title":"新首页"}}'));
+  });
+
+  testWidgets('7. WebDavSyncPolicySection 在 375px 与 340px 手机窄屏下零像素溢出', (tester) async {
+    for (final width in [375.0, 340.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 760));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: WebDavSyncPolicySection(
+                key: ValueKey('policy_$width'),
+                busy: false,
+                autoSyncOnStartup: false,
+                autoPushEnabled: true,
+                wifiOnly: true,
+                allowSelfSignedCert: false,
+                syncIntervalMinutes: 15,
+                snapshotIntervalHours: 0,
+                showCloudDeletedBanner: false,
+                onAutoSyncChanged: (_) {},
+                onAutoPushChanged: (_) {},
+                onWifiOnlyChanged: (_) {},
+                onAllowSelfSignedCertChanged: (_) {},
+                onSyncIntervalChanged: (_) {},
+                onSnapshotIntervalChanged: (_) {},
+                onReuploadSnapshot: () {},
+                onResetSyncState: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('自动同步频率'), findsOneWidget);
+      expect(find.text('全量兜底周期'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    addTearDown(() => tester.binding.setSurfaceSize(null));
   });
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/dsl/dsl_favorite_replay_helper.dart';
 import '../../../core/dsl/dsl_history_favorite_bridge.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_image.dart';
@@ -54,19 +55,21 @@ class FavoritesGridTabView extends StatelessWidget {
     }
 
     final isExpanded = DeviceProfile.isExpanded(context);
-    final isMedium = DeviceProfile.isMedium(context);
     final isTv = DeviceProfile.isTv(context);
-    final crossCount = isTv ? 6 : (isExpanded ? 5 : (isMedium ? 4 : 3));
 
-    return GridView.builder(
-      padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 12, vertical: 12),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: crossCount,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.65,
-      ),
-      itemCount: favorites.length,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final crossCount = w < 260 ? 2 : (w < 460 ? 3 : (w < 700 ? 4 : (isTv ? 6 : 5)));
+        return GridView.builder(
+          padding: EdgeInsets.symmetric(horizontal: w < 260 ? 10 : (isExpanded ? 20 : 12), vertical: 12),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossCount,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 0.65,
+          ),
+          itemCount: favorites.length,
       itemBuilder: (ctx, idx) {
         final item = favorites[idx];
         final title = HikerRichText.getPlainText(item['title']?.toString() ?? '未知影片');
@@ -94,10 +97,26 @@ class FavoritesGridTabView extends StatelessWidget {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: HikerImage(
-                        imageUrl: picUrl,
-                        fit: BoxFit.cover,
-                      ),
+                      child: (picUrl == null || picUrl.trim().isEmpty) &&
+                              DslFavoriteReplayHelper.isAudioFavoriteEntry(
+                                detailUrl: detailUrl,
+                                title: title,
+                                matchedRule: rulesByTitle[ruleTitle],
+                              )
+                          ? Container(
+                              color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.45),
+                              child: Center(
+                                child: Icon(
+                                  Icons.music_note_rounded,
+                                  size: 32,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                            )
+                          : HikerImage(
+                              imageUrl: picUrl,
+                              fit: BoxFit.cover,
+                            ),
                     ),
                     Positioned(
                       top: 6,
@@ -133,6 +152,8 @@ class FavoritesGridTabView extends StatelessWidget {
               ),
             ],
           ),
+        );
+      },
         );
       },
     );

@@ -39,23 +39,15 @@ class HistoryReplayPlan {
   final int progressSec;
   final HikerRule? matchedRule;
   final AudioTrack? audioTrack;
+  final List<AudioTrack> audioPlaylist;
   final Map<String, dynamic> extra;
 
   const HistoryReplayPlan({
-    required this.kind,
-    required this.strategy,
-    required this.targetUrl,
-    required this.displayTitle,
-    required this.seriesTitle,
-    required this.episodeTitle,
-    required this.ruleTitle,
-    required this.detailUrl,
-    required this.sourceUrl,
-    this.picUrl,
-    this.progressSec = 0,
-    this.matchedRule,
-    this.audioTrack,
-    this.extra = const {},
+    required this.kind, required this.strategy, required this.targetUrl,
+    required this.displayTitle, required this.seriesTitle, required this.episodeTitle,
+    required this.ruleTitle, required this.detailUrl, required this.sourceUrl,
+    this.picUrl, this.progressSec = 0, this.matchedRule, this.audioTrack,
+    this.audioPlaylist = const [], this.extra = const {},
   });
 }
 
@@ -95,21 +87,27 @@ class HistoryReplayService {
 
   /// 构建音频历史落盘元数据（供 AudioService 复用）
   static ({String mediaType, String sourceUrl, String extraJson}) buildAudioHistoryMetadata(
-    AudioTrack track,
-  ) {
+    AudioTrack track, {
+    List<AudioTrack> playlist = const [],
+    int currentIndex = -1,
+  }) {
     final mediaType = track.isAudiobook ? 'audiobook' : 'audio';
     final rawCandidate = (track.sourceUrl ?? '').trim();
     final sourceUrl = rawCandidate.isNotEmpty
         ? rawCandidate
         : (isResolvableMediaAction(track.url) ? track.url.trim() : '');
+    final playlistSlice = HistoryEpisodeSnapshot.encodeAudioPlaylistSlice(
+      playlist,
+      currentIndex: currentIndex >= 0 ? currentIndex : (track.chapterIndex ?? 0),
+    );
     final extra = <String, dynamic>{
-      'mediaType': mediaType,
-      'isAudio': true,
-      'isAudiobook': track.isAudiobook,
-      'artist': track.artist,
+      'mediaType': mediaType, 'isAudio': true, 'isAudiobook': track.isAudiobook, 'artist': track.artist,
+      if (track.bookId != null && track.bookId!.isNotEmpty) 'bookId': track.bookId,
+      if (track.chapterIndex != null) 'chapterIndex': track.chapterIndex,
       if (track.coverUrl != null && track.coverUrl!.isNotEmpty) 'coverUrl': track.coverUrl,
       if (track.lyricSource != null && track.lyricSource!.isNotEmpty) 'lyricSource': track.lyricSource,
       if (track.pageParams != null && track.pageParams!.isNotEmpty) 'pageParams': track.pageParams,
+      ...playlistSlice,
     };
     return (mediaType: mediaType, sourceUrl: sourceUrl, extraJson: jsonEncode(extra));
   }
@@ -184,7 +182,10 @@ class HistoryReplayService {
         return HistoryMediaKind.audiobook;
       case 'audio':
       case 'music':
-        return extra['isAudiobook'] == true ? HistoryMediaKind.audiobook : HistoryMediaKind.audio;
+        final hint = '${row['rule_title'] ?? ''} ${matchedRule?.group ?? ''} ${matchedRule?.title ?? ''} ${row['series_title'] ?? ''}';
+        return (extra['isAudiobook'] == true || _audiobookKeywordRegex.hasMatch(hint))
+            ? HistoryMediaKind.audiobook
+            : HistoryMediaKind.audio;
       case 'video':
         return HistoryMediaKind.video;
       case 'novel':
@@ -270,6 +271,10 @@ class HistoryReplayService {
             url: effectiveUrl,
             coverUrl: picUrl,
             isAudiobook: isAudiobook,
+            bookId: (extra['bookId']?.toString().trim().isNotEmpty == true)
+                ? extra['bookId'].toString().trim()
+                : (isAudiobook && hasRealDetail ? detailUrl : null),
+            chapterIndex: (extra['chapterIndex'] as num?)?.toInt(),
             ruleTitle: ruleTitle.isNotEmpty ? ruleTitle : null,
             detailUrl: detailUrl.isNotEmpty ? detailUrl : null,
             sourceUrl: sourceUrl.isNotEmpty ? sourceUrl : null,
@@ -277,28 +282,21 @@ class HistoryReplayService {
             pageParams: pageParams,
           );
 
-      HistoryReplayPlan audioPlan(HistoryReplayStrategy strategy, String url) => HistoryReplayPlan(
-            kind: kind,
-            strategy: strategy,
-            targetUrl: url,
-            displayTitle: displayTitle,
-            seriesTitle: cleanSeries,
-            episodeTitle: episode,
-            ruleTitle: ruleTitle,
-            detailUrl: detailUrl,
-            sourceUrl: sourceUrl,
-            picUrl: picUrl,
-            progressSec: progressSec,
-            matchedRule: matchedRule,
-            audioTrack: makeTrack(url),
-            extra: extra,
-          );
+      HistoryReplayPlan audioPlan(HistoryReplayStrategy strategy, String url) {
+        final restored = HistoryEpisodeSnapshot.restoreAudioPlaylist(
+          extra, activeTrack: makeTrack(url), matchedRule: matchedRule, ruleTitle: ruleTitle,
+          detailUrl: detailUrl, cleanSeries: cleanSeries, picUrl: picUrl, isAudiobook: isAudiobook,
+        );
+        return HistoryReplayPlan(
+          kind: kind, strategy: strategy, targetUrl: url, displayTitle: displayTitle,
+          seriesTitle: cleanSeries, episodeTitle: episode, ruleTitle: ruleTitle, detailUrl: detailUrl,
+          sourceUrl: sourceUrl, picUrl: picUrl, progressSec: progressSec, matchedRule: matchedRule,
+          audioTrack: restored.activeTrack, audioPlaylist: restored.playlist, extra: extra,
+        );
+      }
 
       if (isLocalVideoUrl) {
         return audioPlan(HistoryReplayStrategy.openAudioLocal, videoUrl);
-      }
-      if (isResolvableMediaAction(sourceUrl)) {
-        return audioPlan(HistoryReplayStrategy.openAudioResolvable, sourceUrl);
       }
       if (isAudiobook && hasRealDetail && matchedRule != null) {
         return HistoryReplayPlan(
@@ -316,6 +314,9 @@ class HistoryReplayService {
           matchedRule: matchedRule,
           extra: extra,
         );
+      }
+      if (isResolvableMediaAction(sourceUrl)) {
+        return audioPlan(HistoryReplayStrategy.openAudioResolvable, sourceUrl);
       }
       final fallbackUrl = videoUrl.isNotEmpty ? videoUrl : sourceUrl;
       if (fallbackUrl.isEmpty && hasRealDetail && matchedRule != null) {
@@ -465,7 +466,11 @@ class HistoryReplayService {
       case HistoryReplayStrategy.openAudioFallback:
         final track = plan.audioTrack;
         if (track == null || track.url.trim().isEmpty) return false;
-        await HikerMediaRouter.openAudioWithNavigator(navigator, track, initialPosition: initPos);
+        await HikerMediaRouter.openAudioWithNavigator(
+          navigator, track,
+          playlist: plan.audioPlaylist.isNotEmpty ? plan.audioPlaylist : null,
+          initialPosition: initPos,
+        );
         return true;
 
       case HistoryReplayStrategy.openDetailAutoPlay:

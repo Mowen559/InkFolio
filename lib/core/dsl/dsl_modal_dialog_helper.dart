@@ -125,9 +125,17 @@ class DslModalDialogHelper {
                                   )
                                 : null,
                             trailing: (normalized[i]['badge'] as String).isNotEmpty
-                                ? Chip(
-                                    label: Text(normalized[i]['badge'].toString(), style: const TextStyle(fontSize: 11)),
-                                    visualDensity: VisualDensity.compact,
+                                ? ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 120),
+                                    child: Chip(
+                                      label: Text(
+                                        normalized[i]['badge'].toString(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
                                   )
                                 : const Icon(Icons.chevron_right_rounded, size: 18),
                             onTap: () => Navigator.of(ctx).pop(i),

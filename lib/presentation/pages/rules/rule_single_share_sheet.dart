@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'rule_repo_share_dialog.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
@@ -12,6 +11,7 @@ import '../../../core/market/export/hiker_single_rule_exporter.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
 import '../../../core/market/rule_share_service.dart';
 import '../../../domain/models/rule.dart';
+import '../market/plaza_publish_dialog.dart';
 import '../sync/cloud_auth_subpage.dart';
 import '../sync/cloud_share_drive_dialogs.dart';
 import '../sync/cloud_share_drive_page.dart';
@@ -26,6 +26,7 @@ class RuleSingleShareSheet {
     required VoidCallback onCopyCloudShortCommand,
   }) {
     final isTv = DeviceProfile.isTv(context);
+    final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
     return showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -47,26 +48,51 @@ class RuleSingleShareSheet {
                   ),
                 ),
                 const SizedBox(height: 10),
-                ListTile(
-                  leading: const Icon(Icons.cloud_done_outlined, color: Colors.blue),
-                  title: const Text('上传至规则云空间 (dccloud://)'),
-                  subtitle: const Text('生成云端短码，支持密码、有效期与覆盖更新'),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _shareRuleToCloudDrive(context, rule);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.folder_shared_outlined, color: Colors.indigo),
-                  title: const Text('管理我的规则云空间'),
-                  subtitle: const Text('查看分享码、改密码或替换/删除规则'),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
-                    );
-                  },
-                ),
+                if (!offlineOnly && !rule.isDeepApp)
+                  ListTile(
+                    leading: const Icon(Icons.share_outlined, color: Colors.pink),
+                    title: const Text('发布到「规则分享」(+1 墨水)'),
+                    subtitle: const Text('仅上传轻量短口令至社区广场，不占云空间'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      if (!CloudAuthService.instance.isLoggedIn) {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage()));
+                        return;
+                      }
+                      final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                      if (!context.mounted) return;
+                      final outcome = await PlazaPublishDialog.show(context, initialRule: full);
+                      if (outcome != null && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(outcome.rewardNotice)));
+                      }
+                    },
+                  ),
+                if (!offlineOnly) ...[
+                  ListTile(
+                    leading: const Icon(Icons.cloud_done_outlined, color: Colors.blue),
+                    title: const Text('上传至规则云空间 (dccloud://)'),
+                    subtitle: const Text('生成云端短码，支持密码、有效期与覆盖更新'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _shareRuleToCloudDrive(context, rule);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.folder_shared_outlined, color: Colors.indigo),
+                    title: const Text('管理我的规则云空间'),
+                    subtitle: const Text('查看分享码、改密码或替换/删除规则'),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      if (!CloudAuthService.instance.isLoggedIn) {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage()));
+                        return;
+                      }
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
+                      );
+                    },
+                  ),
+                ],
                 if (!isTv && !rule.isDeepApp)
                   ListTile(
                     leading: const Icon(Icons.cloud_upload_outlined, color: Colors.lightBlue),
@@ -106,16 +132,6 @@ class RuleSingleShareSheet {
                       if (context.mounted) await _exportSingleHkZip(context, full);
                     },
                   ),
-                ListTile(
-                  leading: const Icon(Icons.publish_rounded, color: Colors.orange),
-                  title: const Text('提交到规则仓库'),
-                  subtitle: const Text('发布到社区仓库供订阅使用'),
-                  onTap: () async {
-                    Navigator.of(ctx).pop();
-                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
-                    if (context.mounted) RuleRepoShareDialog.show(context, full);
-                  },
-                ),
               ],
             ),
           ),

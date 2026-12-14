@@ -34,6 +34,9 @@ void main() {
       expect(item.category, '影视');
       expect(item.rawCategory, 'video');
       expect(item.ruleUrl, contains('fengye-cinema/rule.json'));
+
+      expect(MarketRuleItem.normalizeCategory('short_drama'), '短剧');
+      expect(MarketRuleItem.normalizeCategory('audiobook'), '听书');
     });
 
     test('compareVersions 正确比较版本号', () {
@@ -140,6 +143,64 @@ void main() {
       expect(find.text('仓库索引地址'), findsOneWidget);
       expect(find.textContaining('deepcloud-rules'), findsNothing);
       expect(find.textContaining('示例'), findsNothing);
+    });
+
+    testWidgets('RuleSourcesSubpage 仅允许单个订阅仓库，已有仓库时不展示添加并支持更换订阅链接', (tester) async {
+      late Database db;
+      await tester.runAsync(() async {
+        db = await databaseFactoryFfi.openDatabase(
+          inMemoryDatabasePath,
+          options: OpenDatabaseOptions(
+            version: 9,
+            onCreate: DatabaseSchemaMigrator.createDB,
+            onOpen: DatabaseSchemaMigrator.onOpen,
+          ),
+        );
+        AppDatabase.instance.setDatabaseForTesting(db);
+      });
+      addTearDown(() async {
+        await tester.runAsync(() async {
+          await MarketService.instance.setSubscriptionUrl(null);
+          AppDatabase.instance.setDatabaseForTesting(null);
+          await db.close();
+        });
+      });
+
+      const initial = RuleSource(
+        id: 'src_only',
+        name: '我的主仓库',
+        url: 'https://old.example/rules-index.json',
+        isActive: true,
+        createdAt: 1000,
+      );
+      await tester.runAsync(() => AppDatabase.instance.addRuleSource(initial));
+
+      await tester.pumpWidget(
+        const MaterialApp(home: RuleSourcesSubpage()),
+      );
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('rule_source_add_btn')), findsNothing);
+      expect(find.byKey(const ValueKey('rule_source_replace_btn')), findsOneWidget);
+      expect(find.text('更换订阅链接'), findsOneWidget);
+      expect(find.text('https://old.example/rules-index.json'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('rule_source_replace_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('更换订阅链接'), findsWidgets);
+
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(1), 'https://new.example/rules-index.json');
+      await tester.tap(find.text('保存'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+
+      final sources = await tester.runAsync(() => AppDatabase.instance.getRuleSources());
+      expect(sources?.length, 1);
+      expect(sources?.single.url, 'https://new.example/rules-index.json');
+      expect(sources?.single.isActive, isTrue);
+      expect(find.text('https://new.example/rules-index.json'), findsOneWidget);
     });
   });
 }

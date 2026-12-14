@@ -263,7 +263,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         activeInstance = WeakReference(this)
         applyDisplayCutoutSymmetry()
-        AgentBridge.handleIncomingIntent(intent)
+        AgentBridge.handleIncomingIntent(intent, this)
     }
 
     override fun onStart() {
@@ -315,7 +315,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        AgentBridge.handleIncomingIntent(intent)
+        AgentBridge.handleIncomingIntent(intent, this)
     }
 
     override fun onRequestPermissionsResult(

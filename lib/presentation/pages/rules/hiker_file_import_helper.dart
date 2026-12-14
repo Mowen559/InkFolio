@@ -45,6 +45,27 @@ class HikerFileImportHelper {
       }
 
       if (!context.mounted) return null;
+      return await importFileFromPath(
+        context,
+        path,
+        onImported: onImported,
+        onOpenRule: onOpenRule,
+      );
+    } finally {
+      RuleClipboardDetector.instance.endSuppress();
+    }
+  }
+
+  /// 直接导入已知本地文件路径（供系统「打开方式」或外部拖拽回调复用）
+  static Future<HikerArchiveImportResult?> importFileFromPath(
+    BuildContext context,
+    String path, {
+    Future<void> Function()? onImported,
+    ValueChanged<HikerRule>? onOpenRule,
+  }) async {
+    if (!context.mounted || path.trim().isEmpty) return null;
+    RuleClipboardDetector.instance.beginSuppress();
+    try {
       PreImportGroupChoice? groupChoice;
       final previewRules = await _tryPreviewPackageRules(path);
       if (!context.mounted) return null;

@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
-import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
 import 'cloud_auth_email_helper.dart';
+import 'cloud_auth_profile_helper.dart';
 import 'cloud_auth_token_helper.dart';
 import 'cloud_auth_vault_store.dart';
 import 'cloud_auth_webdav_helper.dart';
@@ -36,8 +36,23 @@ class CloudAuthService extends ChangeNotifier {
   set dioForTesting(Dio dio) => _dio = dio;
 
   @visibleForTesting
-  void setSessionForTesting({String token = '', String? refreshToken, String userId = '1', String username = 'test_user', bool loggedIn = true}) {
-    _token = token; _refreshToken = refreshToken; _userId = userId; _username = username; _isLoggedIn = loggedIn; _lastError = null;
+  void setSessionForTesting({
+    String token = '',
+    String? refreshToken,
+    String userId = '1',
+    String username = 'test_user',
+    bool loggedIn = true,
+    bool? hasLoggedInOnce,
+    bool? offlineGuestMode,
+    bool sessionHydrated = true,
+    bool notify = false,
+  }) {
+    _token = token; _refreshToken = refreshToken; _userId = userId; _username = username;
+    _isLoggedIn = loggedIn; _hasLoggedInOnce = hasLoggedInOnce ?? loggedIn;
+    _isOfflineGuestMode = offlineGuestMode ?? false;
+    _isSessionHydrated = sessionHydrated;
+    _lastError = null;
+    if (notify) notifyListeners();
   }
 
   static const String defaultCloudServerUrl = String.fromEnvironment(
@@ -45,15 +60,29 @@ class CloudAuthService extends ChangeNotifier {
     defaultValue: 'http://192.144.145.23:8080',
   );
   String _serverBaseUrl = defaultCloudServerUrl;
-  String? _token, _refreshToken, _userId, _username, _lastError, _lastWebDavSyncStatus;
-  bool _isLoggedIn = false;
+  String? _token, _refreshToken, _userId, _username, _pendingEmailBindTicket, _lastError, _lastWebDavSyncStatus;
+  CloudUserProfile _profile = const CloudUserProfile();
+  bool _isLoggedIn = false, _hasLoggedInOnce = false, _isOfflineGuestMode = false, _isSessionHydrated = false;
   Completer<bool>? _refreshCompleter;
 
   bool get isLoggedIn => _isLoggedIn;
+  bool get hasLoggedInOnce => _hasLoggedInOnce;
+  bool get isOfflineGuestMode => _isOfflineGuestMode;
+  bool get isOfflineOnlyMode => !_isLoggedIn && _isOfflineGuestMode;
+  bool get isSessionHydrated => _isSessionHydrated;
+  bool get canBypassLoginGate => _isLoggedIn || _hasLoggedInOnce || _isOfflineGuestMode;
   String? get token => _token;
   String? get refreshToken => _refreshToken;
   String? get userId => _userId;
   String? get username => _username;
+  String? get email => _profile.email;
+  String? get avatar => _profile.avatar;
+  String? get gender => _profile.gender;
+  int? get age => _profile.age;
+  String? get qq => _profile.qq;
+  String? get bio => _profile.bio;
+  CloudUserProfile get profile => _profile;
+  String? get pendingEmailBindTicket => _pendingEmailBindTicket;
   String? get lastError => _lastError;
   String? get lastWebDavSyncStatus => _lastWebDavSyncStatus;
   String get serverBaseUrl => _serverBaseUrl;
@@ -66,6 +95,8 @@ class CloudAuthService extends ChangeNotifier {
       getDbVar: AppDatabase.instance.getVar,
       putDbVar: AppDatabase.instance.putVar,
     );
+    _hasLoggedInOnce = stored.everLoggedIn;
+    _isOfflineGuestMode = stored.offlineGuestMode;
     if (stored.token.isNotEmpty || stored.refresh.isNotEmpty) {
       _token = stored.token.isNotEmpty ? stored.token : null;
       _refreshToken = stored.refresh.isNotEmpty ? stored.refresh : null;
@@ -76,6 +107,7 @@ class CloudAuthService extends ChangeNotifier {
           final userMap = jsonDecode(stored.userInfo) as Map<String, dynamic>;
           _userId = userMap['id']?.toString() ?? userMap['userId']?.toString();
           _username = userMap['username']?.toString() ?? '用户';
+          _profile = CloudUserProfile.fromJson(userMap);
         } catch (_) {}
       }
       if ((_userId == null || _username == '用户') && _token != null) {
@@ -83,8 +115,9 @@ class CloudAuthService extends ChangeNotifier {
         _userId ??= id.userId;
         if (id.username != null && id.username!.isNotEmpty) _username = id.username;
       }
-      notifyListeners();
     }
+    _isSessionHydrated = true;
+    notifyListeners();
   }
 
   /// 初始化本地持久化会话（先瞬间恢复本地态，令牌临期再静默刷新）
@@ -105,15 +138,10 @@ class CloudAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 清理已失效的云端登录凭据（保留本地 WebDAV 配置与设备私钥，仅退出失效会话）
   Future<void> _clearExpiredSession({String? errorMessage}) async {
     debugPrint('[CloudAuthService] 清理已失效云端会话: $errorMessage');
-    _token = null;
-    _refreshToken = null;
-    _userId = null;
-    _username = null;
-    _isLoggedIn = false;
-    _lastError = errorMessage;
+    _token = null; _refreshToken = null; _userId = null; _username = null;
+    _isLoggedIn = false; _lastError = errorMessage;
     await AppDatabase.instance.putVar('cloud_token', '');
     await AppDatabase.instance.putVar('cloud_refresh_token', '');
     await AppDatabase.instance.putVar('cloud_user_info', '');
@@ -126,40 +154,25 @@ class CloudAuthService extends ChangeNotifier {
     final currentRefresh = _refreshToken;
     if (currentRefresh == null || currentRefresh.isEmpty) return false;
     if (_refreshCompleter != null) return _refreshCompleter!.future;
-
     final completer = Completer<bool>();
     _refreshCompleter = completer;
     try {
       final res = await CloudAuthTokenHelper.refreshTokens(
-        dio: _dio,
-        serverBaseUrl: _serverBaseUrl,
-        refreshToken: currentRefresh,
-        currentAccessToken: _token,
-        clientHeader: _resolveClientHeader(),
+        dio: _dio, serverBaseUrl: _serverBaseUrl, refreshToken: currentRefresh,
+        currentAccessToken: _token, clientHeader: _resolveClientHeader(),
       );
       if (res.accessToken.isNotEmpty) {
-        _token = res.accessToken;
+        _token = res.accessToken; _isLoggedIn = true; _lastError = null;
         _refreshToken = res.refreshToken.isNotEmpty ? res.refreshToken : currentRefresh;
-        _isLoggedIn = true;
-        _lastError = null;
         await CloudAuthVaultStore.instance.persistSession(
-          putDbVar: AppDatabase.instance.putVar,
-          token: _token!,
-          refresh: _refreshToken!,
-        );
-        notifyListeners();
-        completer.complete(true);
-        return true;
+          putDbVar: AppDatabase.instance.putVar, token: _token!, refresh: _refreshToken!);
+        notifyListeners(); completer.complete(true); return true;
       }
-      if (res.authRejected) {
-        await _clearExpiredSession(errorMessage: res.errorMessage ?? '云端登录会话已失效，请重新登录');
-      }
-      completer.complete(false);
-      return false;
+      if (res.authRejected) await _clearExpiredSession(errorMessage: res.errorMessage ?? '云端登录会话已失效，请重新登录');
+      completer.complete(false); return false;
     } catch (e) {
       debugPrint('[CloudAuthService] 自动刷新令牌跳过: $e');
-      completer.complete(false);
-      return false;
+      completer.complete(false); return false;
     } finally {
       _refreshCompleter = null;
     }
@@ -171,24 +184,15 @@ class CloudAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 使用服务端 RSA 公钥对密码进行 PKCS1 加密
   @visibleForTesting
-  String encryptPasswordWithPublicKey(String rawPassword, String publicKeyOrPem) {
-    final trimmed = publicKeyOrPem.trim();
-    final pem = trimmed.contains('BEGIN PUBLIC KEY')
-        ? trimmed
-        : '-----BEGIN PUBLIC KEY-----\n$trimmed\n-----END PUBLIC KEY-----';
-    final dynamic parsedKey = enc.RSAKeyParser().parse(pem);
-    final encrypter = enc.Encrypter(enc.RSA(publicKey: parsedKey));
-    return encrypter.encrypt(rawPassword).base64;
-  }
+  String encryptPasswordWithPublicKey(String rawPassword, String publicKeyOrPem) =>
+      CloudAuthTokenHelper.encryptPasswordWithPublicKey(rawPassword, publicKeyOrPem);
 
-  Future<String> _fetchAndEncryptPassword(String rawPassword) async {
-    final body = (await _dio.get('$_serverBaseUrl/api/v1/auth/public-key')).data;
-    final key = body is Map ? body['data']?.toString() : (body is String ? body : null);
-    if (key == null || key.trim().isEmpty) throw Exception('获取云端加密公钥失败');
-    return encryptPasswordWithPublicKey(rawPassword, key);
-  }
+  Future<String> _fetchAndEncryptPassword(String rawPassword) => CloudAuthTokenHelper.fetchAndEncryptPassword(
+        dio: _dio,
+        serverBaseUrl: _serverBaseUrl,
+        rawPassword: rawPassword,
+      );
 
   /// 获取图形验证码（若服务端未启用验证码则返回 enabled=false）
   Future<CloudCaptchaPayload> fetchCaptcha() async {
@@ -236,155 +240,138 @@ class CloudAuthService extends ChangeNotifier {
     return code == null || code == 200 || code == '200';
   }
 
-  /// 云端账号密码登录（对齐 iam-service RSA + DeviceContext 契约）
   Future<bool> login({
-    required String username,
-    required String password,
-    String? captchaId,
-    String? captchaCode,
+    required String username, required String password, String? captchaId, String? captchaCode,
   }) async {
-    _lastError = null;
+    _lastError = null; _pendingEmailBindTicket = null;
     try {
-      final encryptedPassword = await _fetchAndEncryptPassword(password);
-      final devCtx = await _resolveDeviceContext();
-
+      final encryptedPassword = await _fetchAndEncryptPassword(password); final devCtx = await _resolveDeviceContext();
       final response = await _dio.post(
         '$_serverBaseUrl/api/v1/auth/login',
         data: {
-          'username': username,
-          'password': encryptedPassword,
+          'username': username, 'password': encryptedPassword,
           if (captchaId != null && captchaId.isNotEmpty) 'captchaId': captchaId,
-          if (captchaCode != null && captchaCode.isNotEmpty) 'captchaCode': captchaCode,
-          'device': devCtx.device,
+          if (captchaCode != null && captchaCode.isNotEmpty) 'captchaCode': captchaCode, 'device': devCtx.device,
         },
-        options: Options(
-          headers: {'X-DeepCloud-Client': devCtx.clientHeader},
-        ),
+        options: Options(headers: {'X-DeepCloud-Client': devCtx.clientHeader}),
       );
-
       final respData = response.data;
       if (_isResultSuccess(respData)) {
-        final Map<String, dynamic> data = (respData['data'] is Map)
-            ? Map<String, dynamic>.from(respData['data'] as Map)
-            : Map<String, dynamic>.from(respData as Map);
-        final token = data['accessToken']?.toString() ??
-            data['token']?.toString() ??
-            '';
-        final refresh = data['refreshToken']?.toString() ?? '';
-        final user = data['user'] is Map
-            ? Map<String, dynamic>.from(data['user'] as Map)
-            : <String, dynamic>{'username': username};
-
+        final data = (respData['data'] is Map) ? Map<String, dynamic>.from(respData['data'] as Map) : Map<String, dynamic>.from(respData as Map);
+        if (data['requiresEmailBind'] == true && (data['emailBindTicket']?.toString().isNotEmpty ?? false)) {
+          _pendingEmailBindTicket = data['emailBindTicket'].toString(); _lastError = '当前账号尚未绑定安全邮箱，请先完成引导绑定'; return false;
+        }
+        final token = data['accessToken']?.toString() ?? data['token']?.toString() ?? '';
+        final user = data['user'] is Map ? Map<String, dynamic>.from(data['user'] as Map) : <String, dynamic>{'username': username};
         if (token.isNotEmpty) {
-          await applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: username);
+          await applyLoginSession(token: token, refresh: data['refreshToken']?.toString() ?? '', user: user, fallbackUsername: username);
           return true;
         }
       }
-
-      if (respData is Map) {
-        _lastError = (respData['message'] ?? respData['msg'])?.toString() ?? '登录失败';
-      } else {
-        _lastError = '登录失败，请核对账号与密码';
-      }
+      _lastError = respData is Map ? ((respData['message'] ?? respData['msg'])?.toString() ?? '登录失败') : '登录失败，请核对账号与密码';
       return false;
-    } catch (e) {
-      _lastError = _extractErrorMessage(e, fallback: '登录失败，请核对云端账号与密码');
-      debugPrint('[CloudAuthService] 登录请求异常: $e');
-      return false;
-    }
+    } catch (e) { _lastError = _extractErrorMessage(e, fallback: '登录失败，请核对云端账号与密码'); return false; }
   }
 
-  /// 发送邮箱验证码 (purpose: login / register / reset_password / device_replace)
   Future<bool> sendEmailCode({required String email, required String purpose}) async {
     _lastError = null;
     try {
-      await CloudAuthEmailHelper.sendEmailCode(
-        dio: _dio,
-        serverBaseUrl: _serverBaseUrl,
-        email: email,
-        purpose: purpose,
-      );
+      await CloudAuthEmailHelper.sendEmailCode(dio: _dio, serverBaseUrl: _serverBaseUrl, email: email, purpose: purpose);
       return true;
-    } catch (e) {
-      _lastError = _extractErrorMessage(e, fallback: '发送邮箱验证码失败');
-      return false;
-    }
+    } catch (e) { _lastError = _extractErrorMessage(e, fallback: '发送邮箱验证码失败'); return false; }
   }
 
-  /// 邮箱验证码登录
   Future<bool> loginByEmail({required String email, required String code}) async {
     _lastError = null;
     try {
       final devCtx = await _resolveDeviceContext();
       final data = await CloudAuthEmailHelper.loginByEmail(
-        dio: _dio,
-        serverBaseUrl: _serverBaseUrl,
-        email: email,
-        code: code,
-        clientHeader: devCtx.clientHeader,
-        device: devCtx.device,
-      );
+        dio: _dio, serverBaseUrl: _serverBaseUrl, email: email, code: code, clientHeader: devCtx.clientHeader, device: devCtx.device);
       final token = data['accessToken']?.toString() ?? data['token']?.toString() ?? '';
-      if (token.isEmpty) {
-        _lastError = '登录响应缺少令牌';
-        return false;
-      }
-      final refresh = data['refreshToken']?.toString() ?? '';
+      if (token.isEmpty) { _lastError = '登录响应缺少令牌'; return false; }
       final user = data['user'] is Map ? Map<String, dynamic>.from(data['user'] as Map) : <String, dynamic>{'username': email};
-      await applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: email);
+      await applyLoginSession(token: token, refresh: data['refreshToken']?.toString() ?? '', user: user, fallbackUsername: email);
       return true;
-    } catch (e) {
-      _lastError = _extractErrorMessage(e, fallback: '邮箱验证码登录失败');
-      return false;
-    }
+    } catch (e) { _lastError = _extractErrorMessage(e, fallback: '邮箱验证码登录失败'); return false; }
   }
 
-  /// 忘记密码：通过邮箱验证码自助重置密码
-  Future<bool> resetPasswordByEmail({
-    required String email,
-    required String code,
-    required String newPassword,
-  }) async {
+  Future<bool> resetPasswordByEmail({required String email, required String code, required String newPassword}) async {
     _lastError = null;
     try {
       final encryptedPassword = await _fetchAndEncryptPassword(newPassword);
       await CloudAuthEmailHelper.resetPasswordByEmail(
-        dio: _dio,
-        serverBaseUrl: _serverBaseUrl,
-        email: email,
-        code: code,
-        encryptedPassword: encryptedPassword,
-      );
+        dio: _dio, serverBaseUrl: _serverBaseUrl, email: email, code: code, encryptedPassword: encryptedPassword);
       return true;
-    } catch (e) {
-      _lastError = _extractErrorMessage(e, fallback: '重置密码失败');
-      return false;
-    }
+    } catch (e) { _lastError = _extractErrorMessage(e, fallback: '重置密码失败'); return false; }
+  }
+
+  Future<bool> completeGuidedEmailBind({required String bindTicket, required String email, required String code}) async {
+    _lastError = null;
+    try {
+      final data = await CloudAuthEmailHelper.completeGuidedEmailBind(
+        dio: _dio, serverBaseUrl: _serverBaseUrl, bindTicket: bindTicket, email: email, code: code);
+      final token = data['accessToken']?.toString() ?? '';
+      if (token.isEmpty) { _lastError = '绑定响应缺少令牌'; return false; }
+      _pendingEmailBindTicket = null;
+      await applyLoginSession(
+        token: token, refresh: data['refreshToken']?.toString() ?? '',
+        user: {'id': _userId, 'username': _username ?? email, 'email': email.trim()}, fallbackUsername: email);
+      return true;
+    } catch (e) { _lastError = _extractErrorMessage(e, fallback: '引导绑定邮箱失败'); return false; }
+  }
+
+  Future<void> _commitProfile(CloudUserProfile next, {String? nextUsername}) async {
+    if (nextUsername != null && nextUsername.isNotEmpty) _username = nextUsername;
+    _profile = next;
+    await AppDatabase.instance.putVar('cloud_user_info', jsonEncode(_profile.toStorageMap(id: _userId, username: _username)));
+    notifyListeners();
+  }
+
+  Future<bool> bindAccountEmail({required String email, required String code}) async {
+    final res = await CloudAuthEmailHelper.bindAccountEmail(
+      executeRequest: executeAuthorizedRequest, serverBaseUrl: _serverBaseUrl, email: email, code: code);
+    _lastError = res.error;
+    if (!res.ok) return false;
+    await _commitProfile(_profile.copyWithEmail(email.trim().toLowerCase()));
+    return true;
+  }
+
+  Future<bool> updateUserProfile({
+    required String username, String? avatar, String? gender, int? age, String? qq, String? bio,
+  }) async {
+    final res = await CloudAuthProfileHelper.updateProfile(
+      executeRequest: executeAuthorizedRequest, serverBaseUrl: _serverBaseUrl,
+      username: username, avatar: avatar, gender: gender, age: age, qq: qq, bio: bio);
+    _lastError = res.error;
+    if (!res.ok) return false;
+    await _commitProfile(res.profile ?? _profile, nextUsername: res.username);
+    return true;
+  }
+
+  Future<void> refreshUserEmail() => refreshUserProfile();
+
+  Future<void> refreshUserProfile() async {
+    if (!_isLoggedIn || _token == null) return;
+    try {
+      final fetched = await CloudAuthProfileHelper.fetchProfile(executeRequest: executeAuthorizedRequest);
+      if (fetched != null) await _commitProfile(fetched.profile, nextUsername: fetched.username);
+    } catch (_) {}
   }
 
   Future<void> applyLoginSession({
-    required String token,
-    required String refresh,
-    required Map<String, dynamic> user,
-    required String fallbackUsername,
+    required String token, required String refresh, required Map<String, dynamic> user, required String fallbackUsername,
   }) async {
-    _token = token;
-    _refreshToken = refresh.isNotEmpty ? refresh : null;
+    _token = token; _refreshToken = refresh.isNotEmpty ? refresh : null;
     _userId = user['id']?.toString() ?? user['userId']?.toString() ?? '1';
-    _username = user['username']?.toString() ?? fallbackUsername;
-    _isLoggedIn = true;
-
+    _username = user['username']?.toString() ?? fallbackUsername; _profile = _profile.mergeFromUser(user);
+    _isLoggedIn = true; _hasLoggedInOnce = true; _isOfflineGuestMode = false; _isSessionHydrated = true;
     await CloudAuthVaultStore.instance.persistSession(
-      putDbVar: AppDatabase.instance.putVar,
-      token: token,
-      refresh: refresh,
-      userInfoJson: jsonEncode({'id': _userId, 'username': _username}),
+      putDbVar: AppDatabase.instance.putVar, token: token, refresh: refresh,
+      userInfoJson: jsonEncode(_profile.toStorageMap(id: _userId, username: _username)),
     );
-
+    unawaited(refreshUserProfile());
     final pulled = await pullWebDavConfigFromCloud();
-    if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) {
-      unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
-    }
+    if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
     notifyListeners();
   }
 
@@ -473,18 +460,27 @@ class CloudAuthService extends ChangeNotifier {
     return CloudAuthWebDavHelper.push(config: config, executeRequest: executeAuthorizedRequest);
   }
 
-  /// 退出云端登录 (同步清除本机登录态与 WebDAV 凭据，保留本地脱机规则与足迹)
-  Future<void> logout() async {
-    _token = null;
-    _refreshToken = null;
-    _userId = null;
-    _username = null;
+  /// 显式进入持久化离线模式（记住用户选择，冷启动不再重复弹窗拦截）
+  Future<void> enterOfflineGuestMode() async {
+    _isOfflineGuestMode = true;
+    _isSessionHydrated = true;
     _lastError = null;
-    _isLoggedIn = false;
+    notifyListeners();
+    try {
+      await AppDatabase.instance.putVar('cloud_offline_mode', '1');
+    } catch (_) {}
+    await CloudAuthVaultStore.instance.writeEntries({'cloud_offline_mode': '1'});
+  }
 
+  /// 退出云端登录 (同步清除本机登录态、一次登录与离线标志，保留本地脱机规则与足迹)
+  Future<void> logout() async {
+    _token = null; _refreshToken = null; _userId = null; _username = null; _profile = const CloudUserProfile(); _pendingEmailBindTicket = null; _lastError = null;
+    _isLoggedIn = false; _hasLoggedInOnce = false; _isOfflineGuestMode = false;
     await AppDatabase.instance.putVar('cloud_token', '');
     await AppDatabase.instance.putVar('cloud_refresh_token', '');
     await AppDatabase.instance.putVar('cloud_user_info', '');
+    await AppDatabase.instance.putVar('cloud_ever_logged_in', '');
+    await AppDatabase.instance.putVar('cloud_offline_mode', '');
     await CloudAuthVaultStore.instance.clearSessionEntries();
     await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();

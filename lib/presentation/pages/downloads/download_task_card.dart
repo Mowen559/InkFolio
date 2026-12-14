@@ -217,7 +217,11 @@ class DownloadTaskCard extends StatelessWidget {
     const compactMin = Size(0, 34);
     const compactText = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600);
 
-    return Row(
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (isCompleted)
           FilledButton.icon(
@@ -239,7 +243,6 @@ class DownloadTaskCard extends StatelessWidget {
             label: const Text('边下边播'),
             onPressed: () => DownloadItemOpener.streamWhileDownloading(context, task),
           ),
-        const Spacer(),
         if (!isCompleted)
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(padding: compactPad, minimumSize: compactMin, tapTargetSize: MaterialTapTargetSize.shrinkWrap, textStyle: compactText),
@@ -247,15 +250,13 @@ class DownloadTaskCard extends StatelessWidget {
             label: Text(isDownloading ? '暂停' : (isFailed ? '重试' : '继续')),
             onPressed: () => isDownloading ? DownloadService.instance.pauseTask(id) : DownloadService.instance.startTask(id),
           ),
-        if (taskDir.isNotEmpty && _isDesktop) ...[
-          const SizedBox(width: 6),
+        if (taskDir.isNotEmpty && _isDesktop)
           IconButton(
             icon: const Icon(Icons.folder_open_rounded, size: 19),
             tooltip: '打开所在目录',
             visualDensity: VisualDensity.compact,
             onPressed: () => DownloadItemOpener.revealFolder(context, taskDir),
           ),
-        ],
       ],
     );
   }

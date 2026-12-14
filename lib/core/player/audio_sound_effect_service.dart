@@ -28,20 +28,29 @@ class AudioSoundEffectService extends ChangeNotifier {
 
   AudioSoundEffectConfig get config => _config;
   double get basePlaybackRate => _basePlaybackRate;
-  double get effectivePlaybackRate =>
-      resolveRateAndPitchCorrection(playbackRate: _basePlaybackRate, pitchRate: _config.pitchRate).rate;
+  double get effectivePlaybackRate => _basePlaybackRate;
+  double get tempoCompensateScale =>
+      resolveRateAndPitchCorrection(playbackRate: _basePlaybackRate, pitchRate: _config.pitchRate)
+          .tempoCompensateScale;
   bool get isInGuardWindow => _guardWindowUntil != null && DateTime.now().isBefore(_guardWindowUntil!);
 
-  /// 精简内核下统一计算实际播放速率与音高修正开关，防止倍速与音调互相覆盖
-  static ({double rate, bool pitchCorrection}) resolveRateAndPitchCorrection({
+  /// 统一计算 libmpv 实际播放速率、音高修正开关与 `scaletempo` 音速补偿倍率：
+  /// 变调时关闭自动音高校正并将 `setRate` 设为目标音调，同时通过 `scaletempo=scale=(playback/pitch):speed=none`
+  /// 将实际听感音速补偿回目标 `playbackRate`，防止变调连带加速或减速。
+  static ({double rate, bool pitchCorrection, double tempoCompensateScale}) resolveRateAndPitchCorrection({
     required double playbackRate,
     required double pitchRate,
   }) {
     final safePlayback = playbackRate.isFinite ? playbackRate.clamp(0.25, 3.0) : 1.0;
     final safePitch = pitchRate.isFinite ? pitchRate.clamp(kMusicPitchMin, kMusicPitchMax) : 1.0;
     final isDefaultPitch = (safePitch - 1.0).abs() < 0.005;
-    final combined = isDefaultPitch ? safePlayback : (safePlayback * safePitch).clamp(0.25, 3.0);
-    return (rate: (combined * 100).round() / 100, pitchCorrection: isDefaultPitch);
+    final targetRate = isDefaultPitch ? safePlayback : safePitch;
+    final compScale = isDefaultPitch ? 1.0 : (safePlayback / safePitch).clamp(0.25, 4.0);
+    return (
+      rate: (targetRate * 100).round() / 100,
+      pitchCorrection: isDefaultPitch,
+      tempoCompensateScale: (compScale * 1000).round() / 1000,
+    );
   }
 
   bool shouldIgnorePlaybackError(String err) {
@@ -136,7 +145,7 @@ class AudioSoundEffectService extends ChangeNotifier {
         await player!.setRate(rate);
       }
 
-      final af = _config.buildLibmpvAfFilter();
+      final af = _config.buildLibmpvAfFilter(playbackRate: _basePlaybackRate);
       if (force || af != _lastAppliedAf) {
         await writeProp('af', af);
         _lastAppliedAf = af;

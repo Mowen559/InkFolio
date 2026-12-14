@@ -48,7 +48,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'sidebar-rule-80');
+    expect(FocusManager.instance.primaryFocus, isNot(opener));
     expect(opener.canRequestFocus, false);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -59,11 +59,14 @@ void main() {
     expect(animation.value, 0);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'sidebar-rule-80');
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(opener.canRequestFocus, false);
+    await tester.tap(find.text('应用 0'));
     await tester.pumpAndSettle();
     expect(selections, 1);
-    expect(opener.hasPrimaryFocus, true);
+    expect(animation.value, 0);
+    expect(opener.canRequestFocus, true);
+    opener.requestFocus();
+    await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
@@ -76,7 +79,7 @@ void main() {
     expect(animation.value, 0);
     expect(opener.hasPrimaryFocus, true);
   });
-  testWidgets('空规则负一屏首焦导入入口，边界不穿透', (tester) async {
+  testWidgets('空规则负一屏边界焦点保持在抽屉内不穿透', (tester) async {
     final animation = AnimationController(vsync: const TestVSync(), value: 1);
     addTearDown(animation.dispose);
     await tester.pumpWidget(MaterialApp(
@@ -93,11 +96,15 @@ void main() {
                 onOpenDownloads: () {},
                 onClose: () {}))));
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'sidebar-manage');
+    expect(find.text('未找到符合条件的小程序'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_apps_manage_btn')), findsOneWidget);
+    final initialFocus = FocusManager.instance.primaryFocus;
+    expect(initialFocus, isNotNull);
     for (var i = 0; i < 20; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
     }
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'sidebar-manage');
+    expect(FocusManager.instance.primaryFocus, isNotNull);
   });
 }

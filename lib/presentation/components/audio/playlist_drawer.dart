@@ -24,7 +24,61 @@ class PlaylistDrawer extends StatefulWidget {
 }
 
 class _PlaylistDrawerState extends State<PlaylistDrawer> {
+  static const double _listItemExtent = 64.0;
   bool _isGridView = false;
+  final ScrollController _listScrollController = ScrollController();
+  final ScrollController _gridScrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent(animate: false));
+  }
+
+  @override
+  void dispose() {
+    _listScrollController.dispose();
+    _gridScrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToCurrent({bool animate = true}) {
+    if (!mounted) return;
+    final audio = widget.audio;
+    final playlist = audio.playlist;
+    final isAudiobook = audio.currentTrack?.isAudiobook ?? false;
+    final displayList = isAudiobook && !audio.audiobookAscOrder
+        ? playlist.reversed.toList()
+        : playlist;
+    final currentIdx = displayList.indexWhere((t) => t.id == audio.currentTrack?.id);
+    if (currentIdx < 0) return;
+
+    final controller = (_isGridView && isAudiobook)
+        ? _gridScrollController
+        : _listScrollController;
+    if (!controller.hasClients) return;
+
+    final pos = controller.position;
+    final double targetOffset;
+    if (_isGridView && isAudiobook) {
+      const cols = 5;
+      const spacing = 10.0;
+      const padding = 14.0;
+      final viewportW = MediaQuery.of(context).size.width;
+      final tileW = ((viewportW - padding * 2 - spacing * (cols - 1)) / cols).clamp(40.0, 220.0);
+      final rowExtent = (tileW / 1.4) + spacing;
+      final rowIdx = currentIdx ~/ cols;
+      targetOffset = (rowIdx * rowExtent - pos.viewportDimension * 0.35).clamp(0.0, pos.maxScrollExtent);
+    } else {
+      targetOffset = (currentIdx * _listItemExtent - pos.viewportDimension * 0.35).clamp(0.0, pos.maxScrollExtent);
+    }
+
+    if (animate) {
+      controller.animateTo(targetOffset, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    } else {
+      controller.jumpTo(targetOffset);
+    }
+  }
 
   String _getLoopModeLabel(AudioLoopMode mode) {
     switch (mode) {
@@ -122,17 +176,29 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                     ),
                   ),
                   const Spacer(),
+                  if (playlist.isNotEmpty && audio.currentTrack != null)
+                    _headerIconBtn(
+                      icon: Icons.my_location_rounded,
+                      tooltip: '定位当前章节',
+                      onTap: () => _scrollToCurrent(animate: true),
+                    ),
                   if (isAudiobook) ...[
                     _headerIconBtn(
                       icon: Icons.swap_vert_rounded,
                       color: audio.audiobookAscOrder ? null : theme.colorScheme.primary,
                       tooltip: audio.audiobookAscOrder ? '正序 (点击切换倒序)' : '倒序 (点击切换正序)',
-                      onTap: () => setState(() => audio.setAudiobookAscOrder(!audio.audiobookAscOrder)),
+                      onTap: () {
+                        setState(() => audio.setAudiobookAscOrder(!audio.audiobookAscOrder));
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent(animate: false));
+                      },
                     ),
                     _headerIconBtn(
                       icon: _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
                       tooltip: _isGridView ? '切换为列表视图' : '切换为选集网格',
-                      onTap: () => setState(() => _isGridView = !_isGridView),
+                      onTap: () {
+                        setState(() => _isGridView = !_isGridView);
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent(animate: false));
+                      },
                     ),
                   ],
                   _headerIconBtn(
@@ -190,6 +256,8 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     final initialIdx = currentIdx >= 0 ? currentIdx : 0;
 
     return ListView.builder(
+      controller: _listScrollController,
+      itemExtent: _listItemExtent,
       itemCount: list.length,
       itemBuilder: (context, index) {
         final track = list[index];
@@ -300,6 +368,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     final initialIdx = currentIdx >= 0 ? currentIdx : 0;
 
     return GridView.builder(
+      controller: _gridScrollController,
       padding: const EdgeInsets.all(14),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 5,

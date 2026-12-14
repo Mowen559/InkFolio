@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/navigation/safe_navigator.dart';
-import 'package:flutter/services.dart';
 import '../../core/agent/agent_context_registry.dart';
 import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
@@ -35,6 +34,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
+import '../components/market_onboarding_dialog.dart';
 import '../components/tv_focus_memory.dart';
 import '../components/tv_focus_navigation.dart';
 import '../components/col_type_sliver_builder.dart';
@@ -61,6 +61,7 @@ import 'player/inline_player_bridge.dart';
 import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
+import 'sync/cloud_auth_subpage.dart';
 import 'workbench/code_workbench_page.dart';
 part 'home/home_actions_part.dart';
 part 'home/home_execution_part.dart';
@@ -135,6 +136,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         () => context,
         canPrompt: () => mounted && AppSettings.instance.hasAcceptedUserAgreement && !DeviceProfile.isTv(context),
       );
+      if (mounted && AppSettings.instance.hasAcceptedUserAgreement) {
+        unawaited(MarketOnboardingDialog.runIfNeeded(context, onInstalled: _refreshRulesList));
+      }
     });
     _registerHomeAgentHandle();
   }
@@ -375,9 +379,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       _ => null,
     };
 
-    final isExpanded = DeviceProfile.isExpanded(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
+    final double panelWidth = HomeMinusOneDrawer.panelWidthFor(screenWidth);
 
     return AnimatedBuilder(
       animation: _minusOneController,
@@ -398,40 +401,33 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                 _closeMinusOnePanel();
                 _switchRule(rule);
               },
-              onRefreshRules: _refreshRulesList,
-              onOpenImport: () {
-                _closeMinusOnePanel();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (routeCtx) => RulesManagerPage(
-                      onRuleSelected: (rule) {
-                        SafeNavigator.safePop(routeCtx);
-                        _switchRule(rule);
-                      },
-                    ),
-                  ),
-                );
-              },
-              onOpenDownloads: () {
-                _closeMinusOnePanel();
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
-              },
-              onClose: _closeMinusOnePanel,
+        onRefreshRules: _refreshRulesList,
+        onOpenImport: () {
+          _closeMinusOnePanel();
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (routeCtx) => RulesManagerPage(onRuleSelected: (rule) { SafeNavigator.safePop(routeCtx); _switchRule(rule); }),
+          ));
+        },
+        onOpenCloudPassport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage())),
+        onOpenSettings: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 3); },
+        onOpenHistory: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 2); },
+        onOpenDownloads: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage())); },
+        onClose: _closeMinusOnePanel,
             ),
           ],
         ),
       ),
       child: TvNavigationScope(child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
-        showTitleBar: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
+        showTitleBar: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
         showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
-        showMenuButton: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
-        showNavigationBar: !isImmersiveSubpage && !isCinemaDetail && !isDeepAppShell,
+        showMenuButton: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
+        showNavigationBar: false,
         useTopBarNavigation: true,
         extendBodyBehindTitleBar: allowTopBleed,
         isScrolledOverHero: _scrolledPastHero && _currentRule?.isDeepApp != true,
         title: (isPureHome || (isImmersiveSubpage && isCinemaDetail)) ? null : currentTitle,
-        onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
+        onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : (_currentNavIndex != 0 ? () => setState(() => _currentNavIndex = 0) : null),
         onNavigationChanged: (idx) {
           if (idx != 0 && hasActiveInlinePlayer) {
             _inlineBridge.pause();
@@ -468,32 +464,18 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   }
 
   void _handlePopInvoked(bool didPop, bool canPopStack) {
-    if (didPop) return;
-    if (_isMinusOneOpen) {
-      _closeMinusOnePanel();
-      return;
-    }
-    if (_currentNavIndex != 0) {
-      setState(() => _currentNavIndex = 0);
-      return;
-    }
-    if (canPopStack) {
-      if (_hasActiveInlinePlayer && _inlineBridge.handleBack()) return;
-      _popFrame();
-      return;
-    }
-    final now = DateTime.now();
-    if (_lastPopTime == null || now.difference(_lastPopTime!) > const Duration(seconds: 2)) {
-      _lastPopTime = now;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('再按一次返回键退出墨海云笈'),
-          duration: Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-    SystemNavigator.pop();
+    _lastPopTime = HomeMinusOneDrawer.handleBackNavigation(
+      context,
+      didPop: didPop,
+      isMinusOneOpen: _isMinusOneOpen,
+      closeMinusOne: _closeMinusOnePanel,
+      currentNavIndex: _currentNavIndex,
+      resetToHome: () => setState(() => _currentNavIndex = 0),
+      canPopStack: canPopStack,
+      tryInlinePlayerBack: () =>
+          _hasActiveInlinePlayer && _inlineBridge.handleBack(),
+      popFrame: _popFrame,
+      lastPopTime: _lastPopTime,
+    );
   }
 }

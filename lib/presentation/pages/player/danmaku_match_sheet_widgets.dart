@@ -182,25 +182,32 @@ class DanmakuCandidateList extends StatelessWidget {
                 subtitle: secondaryText.isNotEmpty
                     ? Text(secondaryText, maxLines: 1, overflow: TextOverflow.ellipsis)
                     : null,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(6),
+                trailing: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            item.sourceLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
+                          ),
+                        ),
                       ),
-                      child: Text(
-                        item.sourceLabel,
-                        style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
-                      ),
-                    ),
-                    if (item.expandable) ...[
-                      const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+                      if (item.expandable) ...[
+                        const SizedBox(width: 4),
+                        Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
                 onTap: () => onTapCandidate(item),
               );

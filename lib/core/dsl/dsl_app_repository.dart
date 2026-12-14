@@ -3,6 +3,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../database/app_database.dart';
 import '../kernel/contribution_registry.dart';
 import '../toolkits/builtin_toolkit_registry.dart';
+import '../toolkits/capability_base_registry.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import 'dsl_hiker_provider_invoker.dart';
 
@@ -85,8 +86,24 @@ class DslAppRepository {
     } catch (_) {}
   }
 
+  static Future<void> removeInstalledApp(String appId) async {
+    final cleanId = appId.trim();
+    if (cleanId.isEmpty) return;
+    try {
+      final raw = await AppDatabase.instance.getVar(_storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = (jsonDecode(raw) as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      final before = list.length;
+      list.removeWhere((item) => (item['app'] is Map ? item['app']['id']?.toString().trim() : null) == cleanId);
+      if (list.length != before) {
+        await AppDatabase.instance.putVar(_storageKey, jsonEncode(list));
+      }
+    } catch (_) {}
+  }
+
   /// 将已安装的 DeepApp 与内置能力工具包同步至微内核 ProviderRegistry
   static Future<void> syncContributions() async {
+    await CapabilityBaseRegistry.instance.ensureLoaded();
     await LocalCredentialVaultService.ensureRulesLoaded();
     final byId = <String, DeepAppPackage>{};
     try {
@@ -113,6 +130,7 @@ class DslAppRepository {
         );
       }
       DslHikerProviderInvoker.syncHikerRules(rules);
+      CapabilityBaseRegistry.instance.applyCustomRolesToKernel();
     } catch (_) {}
   }
 }

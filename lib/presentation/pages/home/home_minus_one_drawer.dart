@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_accordion_sidebar.dart';
 import '../../components/tv_focus_navigation.dart';
@@ -11,6 +12,53 @@ import '../../components/tv_focus_reveal.dart';
 /// 2. 背景毛玻璃与半透明遮罩淡入淡出；
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
 class HomeMinusOneDrawer extends StatefulWidget {
+  static double panelWidthFor(double screenWidth) => screenWidth < 760
+      ? screenWidth
+      : (screenWidth / 3).clamp(380.0, 640.0);
+
+  /// 统一处理首页与负一屏抽屉的返回键层级收起、路由出栈及双击退出提示。
+  static DateTime? handleBackNavigation(
+    BuildContext context, {
+    required bool didPop,
+    required bool isMinusOneOpen,
+    required VoidCallback closeMinusOne,
+    required int currentNavIndex,
+    required VoidCallback resetToHome,
+    required bool canPopStack,
+    required bool Function() tryInlinePlayerBack,
+    required VoidCallback popFrame,
+    required DateTime? lastPopTime,
+  }) {
+    if (didPop) return lastPopTime;
+    if (isMinusOneOpen) {
+      closeMinusOne();
+      return lastPopTime;
+    }
+    if (currentNavIndex != 0) {
+      resetToHome();
+      return lastPopTime;
+    }
+    if (canPopStack) {
+      if (tryInlinePlayerBack()) return lastPopTime;
+      popFrame();
+      return lastPopTime;
+    }
+    final now = DateTime.now();
+    if (lastPopTime == null ||
+        now.difference(lastPopTime) > const Duration(seconds: 2)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('再按一次返回键退出墨海云笈'),
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return now;
+    }
+    SystemNavigator.pop();
+    return lastPopTime;
+  }
+
   final Animation<double> animation;
   final AnimationController? controller;
   final double panelWidth;
@@ -19,7 +67,10 @@ class HomeMinusOneDrawer extends StatefulWidget {
   final ValueChanged<HikerRule> onSelectRule;
   final VoidCallback onRefreshRules;
   final VoidCallback onOpenImport;
-  final VoidCallback onOpenDownloads;
+  final VoidCallback? onOpenCloudPassport;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenHistory;
+  final VoidCallback? onOpenDownloads;
   final VoidCallback onClose;
 
   const HomeMinusOneDrawer({
@@ -32,7 +83,10 @@ class HomeMinusOneDrawer extends StatefulWidget {
     required this.onSelectRule,
     required this.onRefreshRules,
     required this.onOpenImport,
-    required this.onOpenDownloads,
+    this.onOpenCloudPassport,
+    this.onOpenSettings,
+    this.onOpenHistory,
+    this.onOpenDownloads,
     required this.onClose,
   });
 
@@ -70,7 +124,9 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
     if (!open && _wasOpen && _restore) {
       final target = _opener;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _wasOpen || ModalRoute.of(context)?.isCurrent == false) {
+        if (!mounted ||
+            _wasOpen ||
+            ModalRoute.of(context)?.isCurrent == false) {
           return;
         }
         if (target != null) {
@@ -96,8 +152,6 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return AnimatedBuilder(
       animation: widget.animation,
       builder: (context, child) {
@@ -154,9 +208,10 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
           child: Material(
             elevation: 14,
             shadowColor: Colors.black38,
-            color: theme.scaffoldBackgroundColor,
-            borderRadius:
-                const BorderRadius.horizontal(right: Radius.circular(18)),
+            color: Colors.transparent,
+            borderRadius: widget.panelWidth >= MediaQuery.sizeOf(context).width - 1
+                ? BorderRadius.zero
+                : const BorderRadius.horizontal(right: Radius.circular(18)),
             clipBehavior: Clip.antiAlias,
             child: SafeArea(
               child: HikerAccordionSidebar(
@@ -165,6 +220,12 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
                 onSelectRule: _selectRule,
                 onRefreshRules: widget.onRefreshRules,
                 onOpenImport: widget.onOpenImport,
+                onOpenCloudPassport: () {
+                  widget.onClose();
+                  widget.onOpenCloudPassport?.call();
+                },
+                onOpenSettings: widget.onOpenSettings,
+                onOpenHistory: widget.onOpenHistory,
                 onOpenDownloads: widget.onOpenDownloads,
                 onClose: widget.onClose,
                 autofocus: true,

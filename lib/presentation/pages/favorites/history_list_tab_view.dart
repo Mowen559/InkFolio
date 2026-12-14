@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/history/history_display_formatter.dart';
 import '../../../core/history/history_replay_service.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/compact_filter_dropdown.dart';
 import '../../components/tv_focusable_card.dart';
 
 /// 播放足迹列表页签（支持按小程序分组筛选与断点续播）
@@ -76,37 +77,30 @@ class HistoryListTabView extends StatelessWidget {
         if (historyRules.length > 2)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surface,
               border: Border(
                 bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.08)),
               ),
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: historyRules.map((r) {
-                  final isSelected = selectedHistoryRule == r;
-                  final count = (r == '全部') ? history.length : (historyRuleCounts[r] ?? 0);
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: TvFocusable(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () => onSelectHistoryRule(r),
-                      child: FilterChip(
-                        label: Text('$r ($count)'),
-                        selected: isSelected,
-                        showCheckmark: false,
-                        avatar: r == '全部'
-                            ? const Icon(Icons.apps_rounded, size: 16)
-                            : const Icon(Icons.widgets_outlined, size: 16),
-                        onSelected: (_) => onSelectHistoryRule(r),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
+            child: CompactFilterDropdown<String>(
+              buttonKey: const ValueKey('history_rule_dropdown'),
+              selectedValue: selectedHistoryRule,
+              options: [
+                for (final r in historyRules)
+                  (
+                    value: r,
+                    label: r,
+                    count: (r == '全部') ? history.length : (historyRuleCounts[r] ?? 0),
+                    icon: r == '全部' ? Icons.apps_rounded : Icons.widgets_outlined,
+                  ),
+              ],
+              prefix: '来源',
+              icon: Icons.widgets_outlined,
+              tooltip: '按小程序筛选足迹',
+              onSelected: onSelectHistoryRule,
+              onReset: selectedHistoryRule != '全部' ? () => onSelectHistoryRule('全部') : null,
             ),
           ),
         Expanded(
@@ -159,119 +153,174 @@ class HistoryListTabView extends StatelessWidget {
 
     return TvFocusable(
       onTap: () => onOpenHistoryItem(item),
-      child: Card(
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 310;
+          final iconBoxSize = isNarrow ? 34.0 : 42.0;
+          final iconSize = isNarrow ? 20.0 : 26.0;
+          final avatar = Container(
+            width: iconBoxSize,
+            height: iconBoxSize,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: colorScheme.primaryContainer.withOpacity(0.4),
+            ),
+            child: Icon(itemIcon, color: colorScheme.primary, size: iconSize),
+          );
+          final titleRow = Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colorScheme.primaryContainer.withOpacity(0.4),
+              Flexible(
+                child: Text(
+                  display.title,
+                  style: TextStyle(fontSize: isNarrow ? 13.5 : 15, fontWeight: FontWeight.bold),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                child: Icon(itemIcon, color: colorScheme.primary, size: 26),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            display.title,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (display.episodeBadge.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                            decoration: BoxDecoration(
-                              color: colorScheme.primaryContainer.withOpacity(0.75),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              display.episodeBadge,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: colorScheme.onPrimaryContainer,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
+              if (display.episodeBadge.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primaryContainer.withOpacity(0.75),
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    if (display.artistSubtitle.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        display.artistSubtitle,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    child: Text(
+                      display.episodeBadge,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onPrimaryContainer,
                       ),
-                    ],
-                    const SizedBox(height: 4),
-                    Row(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+          final progressText = Text(
+            isZeroProgress
+                ? (display.episodeBadge.isNotEmpty
+                    ? '${isAudioKind ? '上次听到' : '上次看到'} ${display.episodeBadge}'
+                    : (isAudioKind ? '点击播放音频' : '点击开始播放'))
+                : '${isAudioKind ? '已收听至' : '已观看至'} ${formatTime(progress)} / ${formatTime(duration)} ($percent%)',
+            style: TextStyle(
+              fontSize: 11,
+              color: isZeroProgress ? Colors.grey : colorScheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+          final metaRow = Row(
+            children: [
+              Flexible(child: progressText),
+              if (display.ruleLabel.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    display.ruleLabel,
+                    style: TextStyle(fontSize: 10.5, color: Theme.of(context).hintColor.withOpacity(0.72)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ],
+          );
+          final actionButton = FilledButton.tonal(
+            style: FilledButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: isNarrow ? 10 : 14, vertical: isNarrow ? 4 : 8),
+              minimumSize: isNarrow ? const Size(0, 28) : null,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: () => onOpenHistoryItem(item),
+            child: Text(actionLabel, style: TextStyle(fontSize: isNarrow ? 11.5 : 13)),
+          );
+
+          return Card(
+            margin: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: EdgeInsets.all(isNarrow ? 10 : 12),
+              child: isNarrow
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Flexible(
-                          child: Text(
-                            isZeroProgress
-                                ? (display.episodeBadge.isNotEmpty
-                                    ? '${isAudioKind ? '上次听到' : '上次看到'} ${display.episodeBadge}'
-                                    : (isAudioKind ? '点击播放音频' : '点击开始播放'))
-                                : '${isAudioKind ? '已收听至' : '已观看至'} ${formatTime(progress)} / ${formatTime(duration)} ($percent%)',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: isZeroProgress ? Colors.grey : colorScheme.primary,
-                              fontWeight: FontWeight.w600,
+                        Row(
+                          children: [
+                            avatar,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  titleRow,
+                                  if (display.artistSubtitle.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      display.artistSubtitle,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(child: metaRow),
+                            const SizedBox(width: 8),
+                            actionButton,
+                          ],
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        avatar,
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              titleRow,
+                              if (display.artistSubtitle.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  display.artistSubtitle,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              metaRow,
+                            ],
                           ),
                         ),
-                        if (display.ruleLabel.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            display.ruleLabel,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: Theme.of(context).hintColor.withOpacity(0.72),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                        const SizedBox(width: 8),
+                        actionButton,
                       ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => onOpenHistoryItem(item),
-                child: Text(actionLabel),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }

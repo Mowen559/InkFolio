@@ -156,4 +156,97 @@ class EmbeddedWebviewScripts {
       }
     })();
   ''';
+
+  /// TV 遥控器 D-Pad 焦点联动脚本：
+  /// 识别轮播/卡片列表内可交互项，提供聚焦描边、左右切换及确定激活能力。
+  static const String tvDpadNavigationScript = r'''
+    (function() {
+      if (window.__dcTvNavReady) return;
+      window.__dcTvNavReady = true;
+      var cursor = -1;
+      var cls = '__dc-tv-focused';
+      var ensureStyle = function() {
+        if (document.getElementById('__dc_tv_focus_style')) return;
+        var st = document.createElement('style');
+        st.id = '__dc_tv_focus_style';
+        st.innerHTML = '.' + cls + ' { outline: 2.5px solid #38bdf8 !important; outline-offset: 2px !important; box-shadow: 0 0 0 2px rgba(255,255,255,0.85), 0 0 12px rgba(56,189,248,0.55) !important; border-radius: 8px; }';
+        (document.head || document.documentElement).appendChild(st);
+      };
+      var collectItems = function() {
+        var nodes = document.querySelectorAll('.swiper-slide, [data-slide], .carousel-item, .slide-item, .banner-item, a[href], [onclick], [role="button"], .card, .item, li');
+        var list = [];
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (!rect || rect.width < 16 || rect.height < 16) continue;
+          var dup = false;
+          for (var j = 0; j < list.length; j++) {
+            if (list[j].contains(el)) {
+              list[j] = el;
+              dup = true;
+              break;
+            }
+            if (el.contains(list[j])) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup) list.push(el);
+        }
+        return list;
+      };
+      var clearMark = function() {
+        var prev = document.querySelectorAll('.' + cls);
+        for (var i = 0; i < prev.length; i++) prev[i].classList.remove(cls);
+      };
+      var applyFocus = function(items) {
+        clearMark();
+        if (!items.length || cursor < 0 || cursor >= items.length) return false;
+        ensureStyle();
+        var el = items[cursor];
+        el.classList.add(cls);
+        try {
+          el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        } catch(_) {}
+        return true;
+      };
+      var initialIndex = function(items) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].classList.contains('swiper-slide-active') || items[i].classList.contains('active')) return i;
+        }
+        return 0;
+      };
+      window.__dcTvFocus = function(active) {
+        if (!active) { clearMark(); return false; }
+        var items = collectItems();
+        if (!items.length) return false;
+        cursor = (cursor >= 0 && cursor < items.length) ? cursor : initialIndex(items);
+        return applyFocus(items);
+      };
+      window.__dcTvStep = function(delta) {
+        var items = collectItems();
+        if (!items.length) {
+          try { window.scrollBy((delta || 1) * 180, 0); } catch(_) {}
+          return false;
+        }
+        if (cursor < 0 || cursor >= items.length) {
+          cursor = initialIndex(items);
+        } else {
+          cursor = Math.max(0, Math.min(items.length - 1, cursor + (delta || 0)));
+        }
+        return applyFocus(items);
+      };
+      window.__dcTvActivate = function() {
+        var items = collectItems();
+        if (!items.length) return false;
+        var idx = (cursor >= 0 && cursor < items.length) ? cursor : initialIndex(items);
+        var el = items[idx];
+        var clickable = (el.matches && el.matches('a[href],[onclick],[role="button"],button'))
+            ? el
+            : (el.querySelector && el.querySelector('a[href],[onclick],[role="button"],button')) || el;
+        clickable.click();
+        return true;
+      };
+    })();
+  ''';
 }

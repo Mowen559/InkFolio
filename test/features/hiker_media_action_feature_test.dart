@@ -1,5 +1,6 @@
 import 'package:deepcloud_mobile/core/engine/episode_cluster.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
+import 'package:deepcloud_mobile/core/player/hiker_media_action.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 import 'package:deepcloud_mobile/core/router/hiker_media_router.dart';
 import 'package:deepcloud_mobile/core/network/http_client.dart';
@@ -169,5 +170,20 @@ var plain = nativeCrypto.DES.decrypt(cipher, key, {mode:'DES/ECB/NoPadding'});
 setResult([{title: plain.toHex()}]);
 ''');
     expect(result.single.title.toLowerCase(), '0123456789abcdef');
+  });
+
+  test('resolveHikerAudioSource allows explicit #isMusic=true# redirect endpoints while blocking untagged .php pages', () async {
+    final allowed = await resolveHikerAudioSource(
+      'https://api.example.com/api.php?kw=429955408#isMusic=true#',
+      ruleTitle: '听书',
+    );
+    expect(allowed, isNotNull);
+    expect(allowed!.url, 'https://api.example.com/api.php?kw=429955408');
+
+    final blocked = await resolveHikerAudioSource(
+      'https://site.example.com/index.php?id=1',
+      ruleTitle: '通用',
+    );
+    expect(blocked, isNull);
   });
 }

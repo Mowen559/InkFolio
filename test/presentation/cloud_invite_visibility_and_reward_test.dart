@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/cloud_auth_form_widgets.dart';
+import 'package:deepcloud_mobile/presentation/pages/sync/cloud_sidebar_invite_pane.dart';
 import 'package:deepcloud_mobile/presentation/theme/app_theme.dart';
 
 class _StubHttpAdapter implements HttpClientAdapter {
@@ -112,7 +113,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('特权发码用户 lifetimeQuota>0 时展示双向1MB奖励、下游配额上限及返奖记录且340px无溢出', (tester) async {
+  testWidgets('特权发码用户 lifetimeQuota>0 时通行证页隐藏我的邀请码，侧边栏我的邀请面板展示双向1MB奖励、下游配额上限及返奖记录且340px无溢出', (tester) async {
     tester.view.physicalSize = const Size(340, 720);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -197,6 +198,20 @@ void main() {
               onLoggedOut: () {},
             ),
           ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('我的邀请码'), findsNothing);
+    expect(find.text('输入邀请码激活云空间'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const Scaffold(
+          body: CloudSidebarInvitePane(),
         ),
       ),
     );

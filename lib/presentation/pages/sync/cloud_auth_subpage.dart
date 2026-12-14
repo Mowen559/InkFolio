@@ -4,12 +4,14 @@ import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/auth/cloud_invite_quota_service.dart';
 import '../../../core/device/device_profile.dart';
 import 'cloud_auth_form_widgets.dart';
+import 'cloud_bind_email_dialog.dart';
 import 'cloud_forgot_password_dialog.dart';
 import 'cloud_qr_login_panel.dart';
 
-/// 云端通行证与身份认证设置子页面 (常驻验证码 + 官方节点锁定)
+/// 云端通行证与身份认证设置子页面 (支持设置页跳转与启动门禁模式)
 class CloudAuthSubpage extends StatefulWidget {
-  const CloudAuthSubpage({super.key});
+  final bool asGate;
+  const CloudAuthSubpage({super.key, this.asGate = false});
 
   @override
   State<CloudAuthSubpage> createState() => _CloudAuthSubpageState();
@@ -169,22 +171,15 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
       _showTip('当前注册需填写有效的邀请码', isError: true);
       return;
     }
-    if (u.isEmpty || p.isEmpty) {
-      _showTip('请输入云端账号和密码', isError: true);
-      return;
-    }
-    if (_isRegisterMode && p != _cloudConfirmPassCtrl.text.trim()) {
-      _showTip('两次输入的密码不一致', isError: true);
-      return;
+    if (u.isEmpty || p.isEmpty) { _showTip('请输入云端账号和密码', isError: true); return; }
+    if (_isRegisterMode && p != _cloudConfirmPassCtrl.text.trim()) { _showTip('两次输入的密码不一致', isError: true); return; }
+    if (_isRegisterMode && (_registerConfig?.emailAuthRequired ?? false) && email.isEmpty) {
+      _showTip('当前已开启邮箱认证，请填写安全邮箱并完成验证', isError: true); return;
     }
     if (_isRegisterMode && email.isNotEmpty && emailCode.length < 6) {
-      _showTip('填写注册邮箱时请输入 6 位邮箱验证码', isError: true);
-      return;
+      _showTip('填写注册邮箱时请输入 6 位邮箱验证码', isError: true); return;
     }
-    if (!_isRegisterMode && (_captcha?.enabled ?? false) && c.isEmpty) {
-      _showTip('请输入验证码', isError: true);
-      return;
-    }
+    if (!_isRegisterMode && (_captcha?.enabled ?? false) && c.isEmpty) { _showTip('请输入验证码', isError: true); return; }
 
     setState(() => _isCloudSubmitting = true);
     final success = _isRegisterMode
@@ -217,10 +212,14 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
       _cloudCaptchaCtrl.clear();
       _cloudEmailCodeCtrl.clear();
       if (_isRegisterMode) setState(() => _isRegisterMode = false);
+    } else if (!_isRegisterMode && auth.pendingEmailBindTicket != null) {
+      if (await CloudBindEmailDialog.showGuided(context, auth.pendingEmailBindTicket!) && mounted) {
+        _cloudPassCtrl.clear(); _cloudCaptchaCtrl.clear();
+        _showTip('安全邮箱绑定成功，已登录');
+      }
     } else {
       _showTip(auth.lastError ?? '认证失败，请稍后重试', isError: true);
-      _cloudCaptchaCtrl.clear();
-      _refreshCaptcha();
+      _cloudCaptchaCtrl.clear(); _refreshCaptcha();
     }
   }
 
@@ -230,7 +229,10 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     final auth = CloudAuthService.instance;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('云端通行证与身份认证')),
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.asGate,
+        title: Text(widget.asGate ? '登录墨海云笈' : '云端通行证与身份认证'),
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Center(
@@ -344,10 +346,12 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
             TextField(
               controller: _cloudEmailCtrl,
               keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                labelText: '安全邮箱（用于邮箱登录/找回密码）',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.email_outlined),
+              decoration: InputDecoration(
+                labelText: (_registerConfig?.emailAuthRequired ?? false)
+                    ? '安全邮箱 *（用于邮箱登录/找回密码）'
+                    : '安全邮箱（用于邮箱登录/找回密码）',
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.email_outlined),
                 isDense: true,
               ),
             ),
@@ -475,6 +479,11 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
             ),
           ],
         ),
+        if (widget.asGate)
+          CloudAuthOfflineGateFooter(
+            submitting: _isCloudSubmitting,
+            onEnterOffline: () => auth.enterOfflineGuestMode(),
+          ),
       ],
     );
   }

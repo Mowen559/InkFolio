@@ -260,4 +260,62 @@ void main() {
     expect(find.text('已就绪'), findsOneWidget);
     expect(find.text('v4.0'), findsOneWidget);
   });
+
+  testWidgets('DataList truncates ultra-long badge and trailing without ListTile or RenderFlex overflow', (tester) async {
+    final pkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'dslContract': 'v2',
+      'app': {'id': 'dl-overflow', 'name': 'DataList', 'version': 1, 'entryPage': 'home'},
+      'pages': {
+        'home': {
+          'title': '列表',
+          'state': {
+            'rows': List.generate(
+              5,
+              (i) => {
+                'title': '第${i + 1}首歌曲 · 超长曲目标题测试文本',
+                'subtitle': '歌手名称 · 副标题信息',
+                'badge': '超级无敌长的专辑名称导致原本 ListTile trailing 撑满整行并触发 RenderFlex 右侧溢出的回归用例 $i',
+                'trailing': '附加超长状态描述文本_$i',
+              },
+            ),
+          },
+          'root': {
+            'id': 'root',
+            'type': 'Page',
+            'children': [
+              {
+                'id': 'rows_list',
+                'type': 'DataList',
+                'bind': r'${state.rows}',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    await tester.binding.setSurfaceSize(const Size(300, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DeepPageRenderer(
+            pkg: pkg,
+            root: pkg.pages['home']!.root,
+            state: pkg.pages['home']!.state,
+            route: const {},
+            form: const {},
+            onTriggerActions: (_, {item, index, event}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('第1首歌曲'), findsOneWidget);
+  });
 }

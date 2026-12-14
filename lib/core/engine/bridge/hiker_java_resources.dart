@@ -1,9 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import '../../toolkits/pc_jar_runtime_bridge.dart';
 
 class HikerJavaResources {
   static Future<String?> javaHome() async {
+    final managedJava = await PcJarRuntimeBridge.findManagedJavaExe();
+    if (managedJava != null && managedJava.trim().isNotEmpty) {
+      return File(managedJava).parent.parent.path;
+    }
     final configured = Platform.environment['JAVA_HOME'];
     if (configured != null || !Platform.isWindows) return configured;
     try {

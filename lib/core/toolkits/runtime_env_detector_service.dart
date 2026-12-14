@@ -2,11 +2,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/catvod/catvod_android_node_bridge.dart';
 import '../engine/python/python_executable_resolver.dart';
 import '../player/magnet/drivers/http_daemon_driver.dart';
 import '../workbench/code_environment_config.dart';
 import 'dsl_extended_toolkit_router.dart';
+import 'pc_jar_runtime_bridge.dart';
+import 'pc_unidbg_spider_runner.dart';
 import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_macos_resolver.dart';
 import 'runtime_env_models.dart';
@@ -268,6 +271,10 @@ class RuntimeEnvDetectorService {
     EnvCmdRunner? commandRunner,
     Future<Map<String, dynamic>> Function()? jarChecker,
     String? platformOverride,
+    String? managedJavaBin,
+    String? managedShimsJar,
+    String? managedDex2Jar,
+    String? managedDepsJar,
   }) async {
     final cfg = config ?? await CodeEnvironmentConfig.load();
     final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
@@ -297,8 +304,19 @@ class RuntimeEnvDetectorService {
     }
 
     final runner = commandRunner ?? _defaultRunner;
+    final managedJava = managedJavaBin ?? await PcJarRuntimeBridge.findManagedJavaExe();
+    final managedShims = managedShimsJar ?? await PcJarRuntimeBridge.findManagedShimsJar();
+    final hasDex2Jar = (managedDex2Jar ?? await PcJarRuntimeBridge.findManagedDex2Jar() ?? '').trim().isNotEmpty;
+    final hasDepsJar = (managedDepsJar ?? await PcJarRuntimeBridge.findManagedDepsJar() ?? '').trim().isNotEmpty;
+    final hasUnidbgPack = (await PcUnidbgSpiderRunner.resolveUnidbgPaths(
+          persistentRoot: EngineFileSystemBridge.persistentRootDirectory,
+          findDex2Jar: PcJarRuntimeBridge.findManagedDex2Jar,
+          findDepsJar: PcJarRuntimeBridge.findManagedDepsJar,
+        )) !=
+        null;
     final javaBins = [
       cfg.effectiveJavaBin,
+      if (managedJava != null && managedJava.trim().isNotEmpty) managedJava.trim(),
       if (plat == 'macos') ...RuntimeEnvMacosResolver.collectJavaCandidates('java'),
       if (cfg.javaPath.trim().isEmpty) 'java',
     ];
@@ -309,29 +327,17 @@ class RuntimeEnvDetectorService {
     ];
     final javaVer = await _probeFirstLine(runner, javaBins, ['-version'], plat);
     final javacVer = await _probeFirstLine(runner, javacBins, ['-version'], plat);
-    final hasJava = javaVer != null;
-    final hasJavac = javacVer != null;
-    final verNum = RegExp(r'(\d+(?:\.\d+)+)').firstMatch(javaVer?.ver ?? '')?.group(1) ?? '';
-    final shortVer = hasJava ? (hasJavac ? 'JDK ${verNum.isNotEmpty ? verNum : "已就绪"}' : 'JRE ${verNum.isNotEmpty ? verNum : "已就绪"}') : '';
-    final verDisplay = [if (javaVer != null) javaVer.ver, if (javacVer != null) 'javac: ${javacVer.ver}'].join(' · ');
-    return RuntimeEnvItem(
-      id: 'java',
-      name: 'Java / Jar 运行时',
-      category: '外部按需依赖',
-      available: hasJava,
-      platform: plat,
-      requiredFor: '桌面 Java 编译调试（注意 TVBox .jar 仅限 Android）',
-      binaryPath: javaVer?.bin ?? '',
-      version: shortVer,
-      installedItems: [if (hasJava) 'java 运行时', if (hasJavac) 'javac 编译器'],
-      missingItems: [if (!hasJava) 'java', if (!hasJavac) 'javac'],
-      capabilitySummary: '${verDisplay.isNotEmpty ? "$verDisplay · " : ""}${hasJava ? (hasJavac ? "JDK 就绪；TVBox Android .jar 请用手机端或局域网协同" : "已具备 java 运行环境（缺少 javac）") : "未检测到 java/javac"}',
-      note: hasJava
-          ? (hasJavac
-              ? '本机 JDK 就绪（java + javac）；注：TVBox Android .jar 插件仅移动端支持'
-              : '检测到 java 运行时（缺少 javac 编译器）；TVBox Android .jar 仅移动端支持')
-          : '未检测到本机 java/javac，如需 Java 支持请按需安装 JDK 17/21 或配置路径',
-      canConfigurePath: true,
+    return RuntimeEnvPlatformProbes.buildDesktopJavaItem(
+      plat: plat,
+      javaBin: javaVer?.bin ?? '',
+      javaRawVer: javaVer?.ver ?? '',
+      javacRawVer: javacVer?.ver ?? '',
+      hasJava: javaVer != null,
+      hasJavac: javacVer != null,
+      hasManagedShims: (managedShims ?? '').trim().isNotEmpty,
+      hasDex2Jar: hasDex2Jar,
+      hasDepsJar: hasDepsJar,
+      hasUnidbgPack: hasUnidbgPack,
     );
   }
 

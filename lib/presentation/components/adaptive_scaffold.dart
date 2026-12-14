@@ -177,14 +177,14 @@ class AdaptiveScaffold extends StatelessWidget {
                   title: title,
                   onBackTap: onBackTap,
                   showSearch: showSearch,
-                  showMenuButton: showMenuButton || useTopNav,
+                  showMenuButton: showMenuButton || (useTopNav && showNavigationBar),
                   searchPlaceholder: searchPlaceholder,
                   onSearchTap: onSearchTap,
                   immersiveOverlay: extendBodyBehindTitleBar,
                   isScrolledOverHero: isScrolledOverHero,
-                  navItems: useTopNav ? _toTitleBarNavItems() : const [],
+                  navItems: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
                   selectedNavIndex: currentIndex,
-                  onNavSelected: useTopNav ? onNavigationChanged : null,
+                  onNavSelected: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
                 )
               : null);
       return Scaffold(
@@ -249,14 +249,14 @@ class AdaptiveScaffold extends StatelessWidget {
                   title: title,
                   onBackTap: onBackTap,
                   showSearch: showSearch,
-                  showMenuButton: showMenuButton || useTopNav,
+                  showMenuButton: showMenuButton || (useTopNav && showNavigationBar),
                   searchPlaceholder: searchPlaceholder,
                   onSearchTap: onSearchTap,
                   immersiveOverlay: extendBodyBehindTitleBar,
                   isScrolledOverHero: isScrolledOverHero,
-                  navItems: useTopNav ? _toTitleBarNavItems() : const [],
+                  navItems: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
                   selectedNavIndex: currentIndex,
-                  onNavSelected: useTopNav ? onNavigationChanged : null,
+                  onNavSelected: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
                 )
               : null);
       if (useTopNav) {

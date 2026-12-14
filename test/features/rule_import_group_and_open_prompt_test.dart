@@ -177,7 +177,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('管理'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('导入规则口令'));
+      await tester.tap(find.byTooltip('新建与导入'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入规则口令'));
       await tester.pumpAndSettle();
 
       final cmd = _buildHomeRuleV2Command({
@@ -252,7 +254,9 @@ void main() {
       await tester.tap(find.text('进入管理'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('导入规则口令'));
+      await tester.tap(find.byTooltip('新建与导入'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入规则口令'));
       await tester.pumpAndSettle();
 
       final cmd = _buildHomeRuleV2Command({

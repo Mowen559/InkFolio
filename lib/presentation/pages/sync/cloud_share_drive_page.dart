@@ -1,9 +1,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
+import 'cloud_auth_subpage.dart';
 import 'cloud_share_drive_dialogs.dart';
 import 'cloud_share_file_card.dart';
 import 'cloud_share_upload_progress_card.dart';
@@ -38,6 +40,16 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   }
 
   Future<void> _reload() async {
+    if (!CloudAuthService.instance.isLoggedIn) {
+      if (mounted) {
+        setState(() {
+          _drive = null;
+          _error = null;
+          _loading = false;
+        });
+      }
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -311,15 +323,44 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   Widget build(BuildContext context) {
     final drive = _drive;
     final theme = Theme.of(context);
+    final loggedIn = CloudAuthService.instance.isLoggedIn;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('我的规则云空间'),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _loading ? null : _reload),
+          if (loggedIn)
+            IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _loading ? null : _reload),
         ],
       ),
-      body: RefreshIndicator(
+      body: !loggedIn
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud_off_rounded, size: 48, color: theme.hintColor),
+                    const SizedBox(height: 12),
+                    const Text('尚未登录云端通行证', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Text(
+                      '登录云端通行证后可上传、管理并跨端同步您的个人规则云空间。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage()))
+                          .then((_) => _reload()),
+                      child: const Text('前往登录'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : RefreshIndicator(
         onRefresh: _reload,
         child: LayoutBuilder(
           builder: (context, constraints) {

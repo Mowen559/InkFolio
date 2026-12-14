@@ -217,7 +217,9 @@ class AudioSoundEffectSheet extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                             child: Text(
-                              '轻量内核下音调通过播放速率联动实现 · 当前倍速 ${service.basePlaybackRate.toStringAsFixed(2)}x · 实际速率 ${service.effectivePlaybackRate.toStringAsFixed(2)}x',
+                              (cfg.pitchRate - 1.0).abs() >= 0.005
+                                  ? '已开启音速补偿 (${service.tempoCompensateScale.toStringAsFixed(2)}x) · 保持 ${service.basePlaybackRate.toStringAsFixed(2)}x 播放节奏'
+                                  : '独立升降调 (0.50x - 1.50x) · 变调时自动补偿音速保持 ${service.basePlaybackRate.toStringAsFixed(2)}x 节奏',
                               style: TextStyle(fontSize: 11, color: theme.hintColor),
                             ),
                           ),

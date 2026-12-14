@@ -59,6 +59,49 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="deepcloud" android:host="agent"/>
             </intent-filter>
+            <!-- 注册规则包 / 归档扩展名关联（支持 file:// 与 content:// 用其他应用打开） -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="file"/>
+                <data android:scheme="content"/>
+                <data android:host="*"/>
+                <data android:mimeType="*/*"/>
+                <data android:pathPattern=".*\\.hkzip"/>
+                <data android:pathPattern=".*\\.HKZIP"/>
+                <data android:pathPattern=".*\\.hiker"/>
+                <data android:pathPattern=".*\\.HIKER"/>
+                <data android:pathPattern=".*\\.hkpkg"/>
+                <data android:pathPattern=".*\\.HKPKG"/>
+                <data android:pathPattern=".*\\.dcbackup"/>
+                <data android:pathPattern=".*\\.DCBACKUP"/>
+                <data android:pathPattern=".*\\.dcskin"/>
+                <data android:pathPattern=".*\\.dcapp"/>
+                <data android:pathPattern=".*\\.dcsnap"/>
+            </intent-filter>
+            <!-- 注册自定义规则 MIME 与本地音视频直接播放入口 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="file"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="application/x-deepcloud-hkzip"/>
+                <data android:mimeType="application/x-hiker-rule"/>
+                <data android:mimeType="application/x-deepcloud-hkpkg"/>
+                <data android:mimeType="application/x-deepcloud-backup"/>
+                <data android:mimeType="video/*"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
+            <!-- 支持微信 / QQ / 系统文件管理通过 ACTION_SEND 分享文件导入或播放 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/*"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="video/*"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".PipTaskMonitorService"

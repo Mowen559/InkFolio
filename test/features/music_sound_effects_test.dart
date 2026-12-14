@@ -52,17 +52,17 @@ void main() {
       service.resetAll();
     });
 
-    testWidgets('sheet displays 10-band EQ and pitch without unsupported reverb or 3D', (tester) async {
+    testWidgets('sheet displays 10-band EQ and pitch with tempo compensation hint without unsupported reverb or 3D', (tester) async {
       await tester.pumpWidget(const MaterialApp(home: Scaffold(body: AudioSoundEffectSheet())));
       expect(find.text('均衡器'), findsOneWidget);
       expect(find.textContaining('音调升降'), findsOneWidget);
-      expect(find.textContaining('轻量内核下音调通过播放速率联动实现'), findsOneWidget);
+      expect(find.textContaining('变调时自动补偿音速'), findsOneWidget);
       expect(find.text('环境混响音效'), findsNothing);
       expect(find.text('3D 立体环绕（建议耳机）'), findsNothing);
     });
   });
 
-  group('AudioSoundEffectService 音调与倍速统一协调测试', () {
+  group('AudioSoundEffectService 变调音速补偿与倍速协同测试', () {
     setUp(() {
       AudioSoundEffectService.instance.resetForTest();
     });
@@ -71,46 +71,60 @@ void main() {
       AudioSoundEffectService.instance.resetForTest();
     });
 
-    test('倍速与音调协同合成速率，重置音调不丢失用户倍速且恢复音高修正', () async {
+    test('变调时前置 scaletempo 补偿音速使实际播放节奏保持用户倍速，重置恢复正常', () async {
       final service = AudioSoundEffectService.instance;
       final props = <(String, String)>[];
       final rates = <double>[];
       service.debugSetPropertyOverride = (k, v) async => props.add((k, v));
       service.debugSetRateOverride = (r) async => rates.add(r);
 
-      // 1. 设置 1.5x 倍速、保持默认音调 -> 开启 audio-pitch-correction=yes，速率 1.5
+      // 1. 设置 1.5x 倍速、保持默认音调 -> 开启 audio-pitch-correction=yes，无 scaletempo，速率 1.5
       await service.setBasePlaybackRate(1.5);
       expect(service.basePlaybackRate, 1.5);
       expect(service.effectivePlaybackRate, 1.5);
+      expect(service.tempoCompensateScale, 1.0);
+      expect(props, contains(('af', '')));
       expect(props, contains(('audio-pitch-correction', 'yes')));
       expect(rates.last, 1.5);
 
-      // 2. 调音调为 1.2x -> 关闭 audio-pitch-correction，合成速率 1.8，保留 1.5x 倍速记忆
+      // 2. 调音调为 1.2x -> 关闭 audio-pitch-correction，mpv 速率设为 1.2，af 自动附加 scaletempo 1.5/1.2=1.250 补偿回 1.5x 音速
       props.clear();
       rates.clear();
       service.setPitchRate(1.2);
       await service.applyToPlayer(null);
       expect(service.basePlaybackRate, 1.5);
-      expect(service.effectivePlaybackRate, 1.8);
-      expect(props, contains(('audio-pitch-correction', 'no')));
-      expect(rates.last, 1.8);
-
-      // 3. 在非默认音调期间修改倍速为 1.25x -> 复合速率 1.50，不覆写音调 1.2x
-      rates.clear();
-      await service.setBasePlaybackRate(1.25);
-      expect(service.config.pitchRate, 1.2);
       expect(service.effectivePlaybackRate, 1.5);
-      expect(rates.last, 1.5);
+      expect(service.tempoCompensateScale, 1.25);
+      expect(props, contains(('af', 'scaletempo=scale=1.250:speed=none')));
+      expect(props, contains(('audio-pitch-correction', 'no')));
+      expect(rates.last, 1.2);
 
-      // 4. 重置音调 -> 恢复 audio-pitch-correction=yes，同时还原用户倍速 1.25x（而非重置成 1.0）
+      // 3. 在非默认音调 1.2x 期间切回 1.0x 正常倍速，且叠开流行 EQ -> scaletempo 0.833 与 doublep equalizer 共存
+      props.clear();
+      rates.clear();
+      service.applyPreset('pop');
+      await service.setBasePlaybackRate(1.0);
+      expect(service.config.pitchRate, 1.2);
+      expect(service.tempoCompensateScale, 0.833);
+      expect(
+        props.any((p) =>
+            p.$1 == 'af' &&
+            p.$2.startsWith('scaletempo=scale=0.833:speed=none,format=format=doublep,lavfi=[')),
+        isTrue,
+      );
+      expect(rates, isEmpty);
+
+      // 4. 重置音调 -> 撤销 scaletempo（仅留 EQ），恢复 audio-pitch-correction=yes 与用户倍速 1.0x
       props.clear();
       rates.clear();
       service.resetPitch();
       await service.applyToPlayer(null);
       expect(service.config.pitchRate, 1.0);
-      expect(service.basePlaybackRate, 1.25);
+      expect(service.basePlaybackRate, 1.0);
+      expect(service.tempoCompensateScale, 1.0);
       expect(props, contains(('audio-pitch-correction', 'yes')));
-      expect(rates.last, 1.25);
+      expect(props.any((p) => p.$1 == 'af' && p.$2.startsWith('format=format=doublep,lavfi=[')), isTrue);
+      expect(rates.last, 1.0);
     });
   });
 }

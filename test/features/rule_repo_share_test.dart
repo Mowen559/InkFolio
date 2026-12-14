@@ -208,7 +208,7 @@ void main() {
       expect(find.text('已复制投递链接'), findsOneWidget);
     });
 
-    testWidgets('RuleSingleShareSheet 展示「分享到规则仓库」入口', (tester) async {
+    testWidgets('RuleSingleShareSheet 不再展示「分享到仓库 / 提交到规则仓库」入口', (tester) async {
       final rule = HikerRule(id: 'r2', title: '示例规则', url: 'https://example.com');
       await tester.pumpWidget(
         MaterialApp(
@@ -228,7 +228,9 @@ void main() {
       );
       await tester.tap(find.text('打开分享'));
       await tester.pumpAndSettle();
-      expect(find.text('提交到规则仓库'), findsOneWidget);
+      expect(find.text('提交到规则仓库'), findsNothing);
+      expect(find.text('分享到仓库'), findsNothing);
+      expect(find.text('提交到社区规则仓库供订阅使用'), findsNothing);
     });
 
     test('超长规则 (>3000 字符) 降级自动走云中继托管，不截断 JSON 且免手动粘贴', () async {

@@ -92,8 +92,20 @@ class AudioSoundEffectConfig {
     });
   }
 
-  /// 生成精简版 libmpv 可执行的 `af` 滤镜链（先以 mpv 原生 format 转为 doublep，再进入 lavfi=[equalizer=...]）
-  String buildLibmpvAfFilter() {
+  /// 生成 libmpv 可执行的 `af` 滤镜链：
+  /// 1. 变调非默认 (pitchRate != 1.0) 时前置 `scaletempo=scale=(playback/pitch):speed=none`，
+  ///    对音频时长与播放节奏做反向补偿，避免变调附带变慢/变快；
+  /// 2. 激活 10 段均衡器时以 `format=format=doublep,lavfi=[equalizer=...]` 接续。
+  String buildLibmpvAfFilter({double playbackRate = 1.0}) {
+    final filters = <String>[];
+    final safePitch = pitchRate.clamp(kMusicPitchMin, kMusicPitchMax);
+    if ((safePitch - 1.0).abs() >= 0.005) {
+      final safePlayback = playbackRate.isFinite ? playbackRate.clamp(0.25, 3.0) : 1.0;
+      final compScale = (safePlayback / safePitch).clamp(0.25, 4.0);
+      if ((compScale - 1.0).abs() >= 0.005) {
+        filters.add('scaletempo=scale=${compScale.toStringAsFixed(3)}:speed=none');
+      }
+    }
     final eqFilters = <String>[];
     final bands = normalizeBands(eqBands);
     for (var i = 0; i < kMusicEqFrequencies.length; i++) {
@@ -102,8 +114,10 @@ class AudioSoundEffectConfig {
         eqFilters.add('equalizer=f=${kMusicEqFrequencies[i]}:t=q:w=1.4:g=${g.toStringAsFixed(1)}');
       }
     }
-    if (eqFilters.isEmpty) return '';
-    return 'format=format=doublep,lavfi=[${eqFilters.join(',')}]';
+    if (eqFilters.isNotEmpty) {
+      filters.add('format=format=doublep,lavfi=[${eqFilters.join(',')}]');
+    }
+    return filters.join(',');
   }
 
   Map<String, dynamic> toJson() => {

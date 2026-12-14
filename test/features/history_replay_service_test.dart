@@ -269,4 +269,165 @@ void main() {
       expect(audioInfo.ruleLabel, equals('MY音乐'));
     });
   });
+
+  group('有声书详情队列回溯与进度轻更新', () {
+    final bookRule = HikerRule(
+      id: 'book_rule_1',
+      title: '书音FM听书',
+      group: '听书',
+      url: 'https://book.example.com',
+      type: 'music',
+    );
+
+    test('带真实详情页的有声书历史记录即使包含 @lazyRule= 也优先回溯详情页加载完整队列', () {
+      final plan = HistoryReplayService.planReplay(
+        {
+          'rule_title': '书音FM听书',
+          'series_title': '斗破苍穹之无上之境',
+          'episode_title': '0002 新的开始',
+          'detail_url': 'https://book.example.com/detail/23737',
+          'video_url': 'https://cdn.example.com/old.mp3',
+          'media_type': 'audiobook',
+          'source_url': 'https://book.example.com/ep/2@lazyRule=.js:input',
+          'progress': 185,
+        },
+        matchedRule: bookRule,
+        localFileExists: (_) => false,
+      );
+
+      expect(plan.kind, equals(HistoryMediaKind.audiobook));
+      expect(plan.strategy, equals(HistoryReplayStrategy.openDetailAutoPlay));
+      expect(plan.detailUrl, equals('https://book.example.com/detail/23737'));
+      expect(plan.progressSec, equals(185));
+    });
+
+    test('FavoriteHistoryDao.updateHistoryProgress 同步更新 hk_history 进度与 play_pos 断点', () async {
+      final db = await databaseFactory.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(version: 1, onCreate: DatabaseSchemaMigrator.createDB),
+      );
+      final vars = <String, String>{};
+      try {
+        await DatabaseSchemaMigrator.ensureTableColumns(db);
+        final dao = FavoriteHistoryDao(
+          () async => db,
+          putVar: (k, v) async => vars[k] = v,
+        );
+        await dao.recordHistory(
+          ruleTitle: '书音FM听书',
+          seriesTitle: '斗破苍穹之无上之境',
+          episodeTitle: '第1集',
+          detailUrl: 'https://book.example.com/detail/23737',
+          videoUrl: 'https://cdn.example.com/1.mp3',
+          mediaType: 'audiobook',
+          progress: 0,
+          duration: 600,
+        );
+        await dao.updateHistoryProgress(
+          ruleTitle: '书音FM听书',
+          seriesTitle: '斗破苍穹之无上之境',
+          episodeTitle: '第1集',
+          detailUrl: 'https://book.example.com/detail/23737',
+          progress: 245,
+          duration: 600,
+        );
+        final rows = await dao.getHistoryList(limit: 5);
+        expect(rows.single['progress'], equals(245));
+        expect(vars['play_pos:https://book.example.com/detail/23737#第1集'], startsWith('245|600|'));
+      } finally {
+        await db.close();
+      }
+    });
+
+    test('存量 media_type=audio 的听书历史按规则关键词升级为 audiobook 并回溯详情队列', () {
+      final plan = HistoryReplayService.planReplay(
+        {
+          'rule_title': '书音FM听书',
+          'series_title': '斗破苍穹之无上之境',
+          'episode_title': '0002 新的开始',
+          'detail_url': 'https://book.example.com/detail/23737',
+          'video_url': 'https://cdn.example.com/2.mp3',
+          'media_type': 'audio',
+          'source_url': 'https://book.example.com/ep/2@lazyRule=.js:input',
+          'progress': 90,
+        },
+        matchedRule: bookRule,
+        localFileExists: (_) => false,
+      );
+
+      expect(plan.kind, equals(HistoryMediaKind.audiobook));
+      expect(plan.strategy, equals(HistoryReplayStrategy.openDetailAutoPlay));
+    });
+
+    test('无 matchedRule 时从 buildAudioHistoryMetadata 快照还原完整音频队列', () {
+      const ch1 = AudioTrack(
+        id: 'https://book.example.com/ep/1',
+        title: '0001 告别',
+        artist: '书音FM听书',
+        album: '斗破苍穹之无上之境',
+        url: 'https://book.example.com/ep/1@lazyRule=.js:input',
+        sourceUrl: 'https://book.example.com/ep/1@lazyRule=.js:input',
+        isAudiobook: true,
+        bookId: 'https://book.example.com/detail/23737',
+        chapterIndex: 0,
+        ruleTitle: '书音FM听书',
+        detailUrl: 'https://book.example.com/detail/23737',
+      );
+      const ch2 = AudioTrack(
+        id: 'https://book.example.com/ep/2',
+        title: '0002 新的开始',
+        artist: '书音FM听书',
+        album: '斗破苍穹之无上之境',
+        url: 'https://cdn.example.com/2.mp3',
+        sourceUrl: 'https://book.example.com/ep/2@lazyRule=.js:input',
+        isAudiobook: true,
+        bookId: 'https://book.example.com/detail/23737',
+        chapterIndex: 1,
+        ruleTitle: '书音FM听书',
+        detailUrl: 'https://book.example.com/detail/23737',
+      );
+      const ch3 = AudioTrack(
+        id: 'https://book.example.com/ep/3',
+        title: '0003 云岚宗',
+        artist: '书音FM听书',
+        album: '斗破苍穹之无上之境',
+        url: 'https://book.example.com/ep/3@lazyRule=.js:input',
+        sourceUrl: 'https://book.example.com/ep/3@lazyRule=.js:input',
+        isAudiobook: true,
+        bookId: 'https://book.example.com/detail/23737',
+        chapterIndex: 2,
+        ruleTitle: '书音FM听书',
+        detailUrl: 'https://book.example.com/detail/23737',
+      );
+
+      final meta = HistoryReplayService.buildAudioHistoryMetadata(
+        ch2,
+        playlist: [ch1, ch2, ch3],
+        currentIndex: 1,
+      );
+      final plan = HistoryReplayService.planReplay(
+        {
+          'rule_title': '书音FM听书',
+          'series_title': '斗破苍穹之无上之境',
+          'episode_title': '0002 新的开始',
+          'detail_url': 'https://book.example.com/detail/23737',
+          'video_url': 'https://cdn.example.com/2.mp3',
+          'media_type': meta.mediaType,
+          'source_url': meta.sourceUrl,
+          'extra_json': meta.extraJson,
+          'progress': 65,
+        },
+        matchedRule: null,
+        localFileExists: (_) => false,
+      );
+
+      expect(plan.kind, equals(HistoryMediaKind.audiobook));
+      expect(plan.strategy, equals(HistoryReplayStrategy.openAudioResolvable));
+      expect(plan.audioPlaylist.length, equals(3));
+      expect(plan.audioPlaylist[1].chapterIndex, equals(1));
+      expect(plan.audioPlaylist[2].title, equals('0003 云岚宗'));
+      expect(plan.audioTrack?.isAudiobook, isTrue);
+      expect(plan.audioTrack?.bookId, equals('https://book.example.com/detail/23737'));
+    });
+  });
 }

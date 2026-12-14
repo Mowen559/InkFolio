@@ -10,6 +10,7 @@ import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
 import '../sync/lan_sync_service.dart';
 import 'lan_rpc_host_helper.dart';
+import 'pc_jar_runtime_bridge.dart';
 
 /// 纯中立跨设备局域网 RPC 协同原语（`target: "lanRpc"`）
 /// 仅负责按 Token 鉴权透传/执行已安装的 DSL 管线或沙箱调用，零内置业务协议。
@@ -21,7 +22,106 @@ class NeutralLanRpcBridge {
   static const String _prefTokenKey = 'sys_lan_rpc_token';
   static HttpServer? _server;
   static String _serverToken = '';
+  static final Map<String, ({String targetUrl, DateTime expiresAt})> _streamTokens = {};
   static final ValueNotifier<bool> serverRunningNotifier = ValueNotifier<bool>(false);
+
+  static bool isLoopbackOrLocalProxyUrl(String url) {
+    final raw = url.trim();
+    if (raw.startsWith('proxy://')) return true;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+    final h = uri.host.toLowerCase();
+    return h == '127.0.0.1' || h == 'localhost' || h == '::1' || h == '0.0.0.0';
+  }
+
+  static String? _normalizeLoopbackTarget(String raw, int localProxyPort) {
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('proxy://')) {
+      if (localProxyPort <= 0) return null;
+      final q = trimmed.substring(8).replaceFirst(RegExp(r'^\?'), '');
+      return 'http://127.0.0.1:$localProxyPort/proxy${q.isEmpty ? '' : '?$q'}';
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return null;
+    final h = uri.host.toLowerCase();
+    if (h == '127.0.0.1' || h == 'localhost' || h == '::1' || h == '0.0.0.0') {
+      final host = (h == '0.0.0.0') ? '127.0.0.1' : h;
+      return uri.replace(host: host).toString();
+    }
+    return null;
+  }
+
+  static String registerStreamTarget(String loopbackUrl, {Duration ttl = const Duration(hours: 2)}) {
+    final now = DateTime.now();
+    _streamTokens.removeWhere((_, v) => v.expiresAt.isBefore(now));
+    final rng = Random.secure();
+    final tok = List.generate(12, (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    _streamTokens[tok] = (targetUrl: loopbackUrl, expiresAt: now.add(ttl));
+    return tok;
+  }
+
+  static String? resolveStreamTarget(String token) {
+    final entry = _streamTokens[token.trim()];
+    if (entry == null) return null;
+    if (entry.expiresAt.isBefore(DateTime.now())) {
+      _streamTokens.remove(token.trim());
+      return null;
+    }
+    return entry.targetUrl;
+  }
+
+  /// 将协同节点返回的本机回环/本地代理地址重写为局域网可访问的短效 `/dsl/stream` 中继地址（不暴露鉴权 Token）
+  static dynamic rewritePlayPayloadForPeer(dynamic out, String serverBaseUrl, {int localProxyPort = 0}) {
+    final base = serverBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || out == null) return out;
+    if (out is String) {
+      final target = _normalizeLoopbackTarget(out, localProxyPort);
+      if (target == null) return out;
+      final st = registerStreamTarget(target);
+      return '$base/dsl/stream?st=$st';
+    }
+    if (out is List) {
+      return out.map((item) => rewritePlayPayloadForPeer(item, base, localProxyPort: localProxyPort)).toList();
+    }
+    if (out is Map) {
+      final copy = Map<String, dynamic>.from(out);
+      for (final key in ['url', 'playUrl', 'play_url', 'src', 'urls', 'subtitles', 'subs', 'items']) {
+        if (copy.containsKey(key) && copy[key] != null) {
+          copy[key] = rewritePlayPayloadForPeer(copy[key], base, localProxyPort: localProxyPort);
+        }
+      }
+      return copy;
+    }
+    return out;
+  }
+
+  static Future<void> _handleStreamProxy(HttpRequest req) async {
+    final st = req.uri.queryParameters['st'] ?? '';
+    final target = resolveStreamTarget(st);
+    final uri = target != null ? Uri.tryParse(target) : null;
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || !isLoopbackOrLocalProxyUrl(uri.toString())) {
+      req.response.statusCode = HttpStatus.forbidden;
+      await req.response.close();
+      return;
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final upReq = await client.getUrl(uri);
+      for (final h in ['range', 'accept', 'user-agent']) {
+        final v = req.headers.value(h);
+        if (v != null && v.isNotEmpty) upReq.headers.set(h, v);
+      }
+      final upResp = await upReq.close();
+      req.response.statusCode = upResp.statusCode;
+      for (final h in ['content-type', 'content-range', 'accept-ranges', 'content-length']) {
+        final v = upResp.headers.value(h);
+        if (v != null && v.isNotEmpty) req.response.headers.set(h, v);
+      }
+      await upResp.pipe(req.response);
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   static Future<({String endpoint, String token})> loadConfig() async {
     final ep = (await AppDatabase.instance.getVar(_prefEndpointKey)) ?? '';
@@ -141,13 +241,14 @@ class NeutralLanRpcBridge {
       return const {'ok': true};
     }
     if (action == 'startServer') {
-      if (kIsWeb || !Platform.isAndroid) {
-        return const {'running': false, 'port': 0, 'isAndroid': false};
+      final canServe = !kIsWeb && (Platform.isAndroid || Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      if (!canServe) {
+        return {'running': false, 'port': 0, 'isAndroid': false};
       }
       final port = int.tryParse('${step['port'] ?? defaultRpcPort}') ?? defaultRpcPort;
       final token = '${step['token'] ?? ''}'.trim();
       final actualPort = await startServer(port: port, token: token);
-      return {'running': actualPort > 0, 'port': actualPort, 'isAndroid': true};
+      return {'running': actualPort > 0, 'port': actualPort, 'isAndroid': Platform.isAndroid};
     }
     if (action == 'stopServer') {
       await stopServer();
@@ -271,6 +372,10 @@ class NeutralLanRpcBridge {
           await req.response.close();
           return;
         }
+        if (req.uri.path == '/dsl/stream' && req.method == 'GET') {
+          await _handleStreamProxy(req);
+          return;
+        }
         if (_serverToken.isNotEmpty && req.headers.value('x-lan-token') != _serverToken) {
           req.response.statusCode = HttpStatus.forbidden;
           await req.response.close();
@@ -317,8 +422,13 @@ class NeutralLanRpcBridge {
               rethrow;
             }
           }, zoneValues: const {#dcLanRpcHop: true}));
+          final hostHdr = (req.headers.value('host') ?? '').trim();
+          final serverBase = hostHdr.isNotEmpty ? 'http://$hostHdr' : 'http://127.0.0.1:${srv.port}';
+          final rewritten = ('${params['stage'] ?? ''}' == 'play')
+              ? rewritePlayPayloadForPeer(out, serverBase, localProxyPort: PcJarRuntimeBridge.activeProxyPort)
+              : out;
           req.response.headers.contentType = ContentType.json;
-          req.response.write(jsonEncode({'ok': true, 'data': out}));
+          req.response.write(jsonEncode({'ok': true, 'data': rewritten}));
           await req.response.close();
           return;
         }

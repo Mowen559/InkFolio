@@ -97,12 +97,52 @@ class TvBoxLiveParser {
     return out;
   }
 
-  /// 解析 TVBox JSON 配置（支持加密配置解包、相对路径 `./xxx.py` 绑定、`parses`/`flags` 提取）
+  /// 解析 `clan://` / `assets://` / `pkg://` / `./` 等本地与相对协议地址（保留 `;md5;` 校验尾标）
+  static String resolveTvBoxResourcePath(String rawPath, {String? baseDir, String? sourceUrl}) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final md5Match = RegExp(r'(;md5;[a-fA-F0-9]+)$').firstMatch(trimmed);
+    final md5Suffix = md5Match?.group(1) ?? '';
+    final mainPart = md5Suffix.isNotEmpty ? trimmed.substring(0, trimmed.length - md5Suffix.length).trim() : trimmed;
+    if (mainPart.startsWith('http://') || mainPart.startsWith('https://')) {
+      return trimmed;
+    }
+    String rel = mainPart;
+    if (rel.startsWith('clan://localhost/')) {
+      rel = rel.substring('clan://localhost/'.length);
+    } else if (rel.startsWith('clan://')) {
+      rel = rel.substring('clan://'.length);
+    } else if (rel.startsWith('assets://')) {
+      rel = rel.substring('assets://'.length);
+    } else if (rel.startsWith('pkg://')) {
+      rel = rel.substring('pkg://'.length);
+    } else if (rel.startsWith('file://')) {
+      final fUri = Uri.tryParse(rel);
+      rel = fUri != null ? fUri.toFilePath() : rel.substring('file://'.length);
+    }
+    if (rel.startsWith('/') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(rel)) {
+      return '$rel$md5Suffix';
+    }
+    final cleanRel = rel.replaceFirst(RegExp(r'^\.?[\\/]+'), '');
+    if (baseDir != null && baseDir.trim().isNotEmpty) {
+      return '${p.normalize(p.join(baseDir, cleanRel))}$md5Suffix';
+    }
+    if (sourceUrl != null && (sourceUrl.startsWith('http://') || sourceUrl.startsWith('https://'))) {
+      final baseUri = Uri.tryParse(sourceUrl);
+      if (baseUri != null) {
+        return '${baseUri.resolve(cleanRel)}$md5Suffix';
+      }
+    }
+    return trimmed;
+  }
+
+  /// 解析 TVBox JSON 配置（支持加密配置解包、`clan://`/`assets://` 路径重写、相对路径绑定、`parses`/`flags` 提取）
   static List<ToolkitResourceEntry> parseTvBoxConfigText(
     String rawText, {
     String sourceLabel = 'TVBox配置',
     Map<String, String> localPyFilesByName = const {},
     String? baseDir,
+    String? sourceUrl,
     List<int>? rawBytes,
   }) {
     final decrypted = TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
@@ -110,7 +150,11 @@ class TvBoxLiveParser {
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map) return const [];
     final out = <ToolkitResourceEntry>[];
-    final globalSpider = '${decoded['spider'] ?? ''}'.trim();
+    final globalSpider = resolveTvBoxResourcePath(
+      '${decoded['spider'] ?? ''}'.trim(),
+      baseDir: baseDir,
+      sourceUrl: sourceUrl,
+    );
 
     final sites = decoded['sites'];
     if (sites is List) {
@@ -118,22 +162,26 @@ class TvBoxLiveParser {
         if (rawSite is! Map) continue;
         final key = '${rawSite['key'] ?? ''}'.trim();
         final name = '${rawSite['name'] ?? key}'.trim();
-        final api = '${rawSite['api'] ?? ''}'.trim();
+        final rawApi = '${rawSite['api'] ?? ''}'.trim();
+        final api = resolveTvBoxResourcePath(rawApi, baseDir: baseDir, sourceUrl: sourceUrl);
         final typeInt = int.tryParse('${rawSite['type'] ?? 0}') ?? 0;
         if (name.isEmpty || api.isEmpty) continue;
 
         final extRaw = rawSite['ext'];
-        final extStr = extRaw is String ? extRaw : (extRaw != null ? jsonEncode(extRaw) : '');
-        final siteJar = '${rawSite['jar'] ?? globalSpider}'.trim();
+        var extStr = extRaw is String ? extRaw : (extRaw != null ? jsonEncode(extRaw) : '');
+        if (extStr.startsWith('clan://') || extStr.startsWith('assets://') || extStr.startsWith('pkg://') || extStr.startsWith('./')) {
+          extStr = resolveTvBoxResourcePath(extStr, baseDir: baseDir, sourceUrl: sourceUrl);
+        }
+        final rawSiteJar = '${rawSite['jar'] ?? ''}'.trim();
+        final siteJar = rawSiteJar.isNotEmpty
+            ? resolveTvBoxResourcePath(rawSiteJar, baseDir: baseDir, sourceUrl: sourceUrl)
+            : globalSpider;
 
         if (api.toLowerCase().endsWith('.py') ||
             api.toLowerCase().contains('.py?') ||
             typeInt == 3 && localPyFilesByName.containsKey(p.basename(api))) {
           final pyName = p.basename(api.split('?').first);
-          final resolvedPath = localPyFilesByName[pyName] ??
-              (baseDir != null && !api.startsWith('http')
-                  ? p.normalize(p.join(baseDir, api.replaceFirst(RegExp(r'^\.?[\\/]+'), '')))
-                  : api);
+          final resolvedPath = localPyFilesByName[pyName] ?? api;
           out.add(ToolkitResourceEntry(
             id: stableId('tvbox_py', '$sourceLabel|$key|$name|$resolvedPath'),
             kind: 'tvbox_py',
@@ -143,15 +191,12 @@ class TvBoxLiveParser {
             group: sourceLabel,
           ));
         } else if (api.toLowerCase().contains('.js') &&
-            (typeInt == 3 || api.startsWith('http://') || api.startsWith('https://') || api.startsWith('.'))) {
-          final resolvedJs = baseDir != null && !api.startsWith('http')
-              ? p.normalize(p.join(baseDir, api.replaceFirst(RegExp(r'^\.?[\\/]+'), '')))
-              : api;
+            (typeInt == 3 || api.startsWith('http://') || api.startsWith('https://') || api.startsWith('.') || p.isAbsolute(api))) {
           out.add(ToolkitResourceEntry(
-            id: stableId('tvbox_js', '$sourceLabel|$key|$name|$resolvedJs'),
+            id: stableId('tvbox_js', '$sourceLabel|$key|$name|$api'),
             kind: 'tvbox_js',
             title: name,
-            baseUrl: resolvedJs,
+            baseUrl: api,
             ext: extStr,
             group: sourceLabel,
           ));

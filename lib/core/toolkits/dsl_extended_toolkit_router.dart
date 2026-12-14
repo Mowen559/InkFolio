@@ -179,10 +179,26 @@ class DslExtendedToolkitRouter {
       case 'downloadAndInstall':
         final primaryUrl = '${step['url'] ?? ''}'.trim();
         final fallbackUrl = '${step['fallbackUrl'] ?? ''}'.trim();
+        final resolvedUrl = primaryUrl.isNotEmpty ? primaryUrl : fallbackUrl;
+        if ((runtimeId == 'java' || runtimeId == 'tvbox') &&
+            (resolvedUrl.isEmpty || resolvedUrl.contains('tvbox-runtime-manifest.json'))) {
+          return RuntimeEnvInstallerService.installTvboxManagedBundle(
+            manifestUrl: resolvedUrl.isNotEmpty ? resolvedUrl : null,
+          );
+        }
         return RuntimeEnvInstallerService.downloadAndInstall(
           runtimeId: runtimeId,
-          url: primaryUrl.isNotEmpty ? primaryUrl : fallbackUrl,
+          url: resolvedUrl,
         );
+      case 'installTvboxBundle':
+      case 'installFromManifest':
+        return RuntimeEnvInstallerService.installTvboxManagedBundle(
+          manifestUrl: step['manifestUrl']?.toString(),
+        );
+      case 'installManifestOfflineZip':
+        final zipPath = '${step['zipPath'] ?? ''}'.trim();
+        final comp = step['component'] is Map ? Map<String, dynamic>.from(step['component'] as Map) : <String, dynamic>{};
+        return RuntimeEnvInstallerService.installManifestOfflineZip(zipFile: File(zipPath), component: comp);
       case 'installFromFile':
         return RuntimeEnvInstallerService.installFromFile(runtimeId: runtimeId);
       case 'installDeps':

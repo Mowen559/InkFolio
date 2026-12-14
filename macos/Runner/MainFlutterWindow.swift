@@ -11,6 +11,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    (NSApp.delegate as? AppDelegate)?.registerAgentChannel(
+      with: flutterViewController.engine.binaryMessenger
+    )
 
     windowChannel = FlutterMethodChannel(
       name: "deepcloud/window",

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/python/python_executable_resolver.dart';
+import '../network/http_client.dart';
+import 'pc_jar_runtime_bridge.dart';
 import '../player/magnet/magnet_manager.dart';
 import '../player/magnet/magnet_local_daemon_launcher.dart';
 import '../player/magnet/drivers/http_daemon_driver.dart';
@@ -13,6 +15,7 @@ import '../workbench/code_environment_config.dart';
 import 'magnet_tracker_store.dart';
 import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_detector_service.dart';
+import 'tvbox_runtime_manifest_helper.dart';
 
 /// 中立沙箱运行时下载、本地包导入与路径配置服务（零内置下载源地址）
 class RuntimeEnvInstallerService {
@@ -370,6 +373,87 @@ class RuntimeEnvInstallerService {
         targetDir: targetDir,
         targetAbiOverride: targetAbiOverride,
       );
+
+  static Future<Map<String, dynamic>> installFromManifest({
+    required Map<String, dynamic> manifest,
+    required Map<String, dynamic> component,
+    Dio? dio,
+    Directory? sandboxRootOverride,
+    bool? isIosOverride,
+  }) async {
+    final root = sandboxRootOverride?.path ?? EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path;
+    final id = '${component['id'] ?? ''}'.trim();
+    final folder = id.startsWith('tvbox-jvm') ? 'tvbox-jvm' : id;
+    final targetDir = Directory(p.join(root, 'tvbox_runtime', folder));
+    final client = dio ?? Dio();
+    return TvboxRuntimeManifestHelper.installFromMirrors(
+      dio: client,
+      manifest: manifest,
+      component: component,
+      targetDir: targetDir,
+      isIosPlatform: isIosOverride ?? (!kIsWeb && Platform.isIOS),
+    );
+  }
+
+  static Future<Map<String, dynamic>> installTvboxManagedBundle({
+    Dio? dio,
+    Directory? sandboxRootOverride,
+    String? manifestUrl,
+    String? platformOverride,
+  }) async {
+    final root = sandboxRootOverride?.path ?? EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path;
+    final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
+    final client = dio ?? AppHttpClient.instance.dio;
+    final isDesktop = !kIsWeb && (plat == 'windows' || plat == 'macos' || plat == 'linux');
+    final skipJvmIfReady = platformOverride == null &&
+        isDesktop &&
+        ((await PcJarRuntimeBridge.findManagedJavaExe())?.isNotEmpty == true) &&
+        ((await PcJarRuntimeBridge.findManagedDex2Jar())?.isNotEmpty == true);
+    progressNotifier.value = const RuntimeDownloadProgress(runtimeId: 'java', label: 'tvbox-runtime-manifest', receivedBytes: 0, totalBytes: -1, phase: '正在拉取运行时清单');
+    try {
+      final res = await TvboxRuntimeManifestHelper.fetchAndInstallDefaultBundle(
+        dio: client,
+        runtimeRoot: Directory(p.join(root, 'tvbox_runtime')),
+        platform: plat,
+        manifestUrl: manifestUrl ?? 'https://gh-proxy.com/https://raw.githubusercontent.com/Mowen559/lib/main/tvbox/tvbox-runtime-manifest.json',
+        skipJvmIfReady: skipJvmIfReady,
+        onProgress: (received, total, label, phase) {
+          progressNotifier.value = RuntimeDownloadProgress(
+            runtimeId: 'java',
+            label: label,
+            receivedBytes: received,
+            totalBytes: total,
+            phase: phase,
+          );
+        },
+      );
+      if (res['ok'] == true && platformOverride == null) {
+        final probed = await RuntimeEnvDetectorService.probeJava();
+        return {...res, 'item': probed.toJson()};
+      }
+      return res;
+    } finally {
+      progressNotifier.value = null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> installManifestOfflineZip({
+    required File zipFile,
+    required Map<String, dynamic> component,
+    Directory? sandboxRootOverride,
+    bool? isIosOverride,
+  }) async {
+    final root = sandboxRootOverride?.path ?? EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path;
+    final id = '${component['id'] ?? ''}'.trim();
+    final folder = id.startsWith('tvbox-jvm') ? 'tvbox-jvm' : id;
+    final targetDir = Directory(p.join(root, 'tvbox_runtime', folder));
+    return TvboxRuntimeManifestHelper.installFromOfflineZip(
+      zipFile: zipFile,
+      component: component,
+      targetDir: targetDir,
+      isIosPlatform: isIosOverride ?? (!kIsWeb && Platform.isIOS),
+    );
+  }
 
   static String _deriveFileName(String url) {
     final uri = Uri.tryParse(url);

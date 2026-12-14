@@ -17,6 +17,7 @@ final class AgentMethodChannelBridge {
 
   private var channel: FlutterMethodChannel?
   private var pendingDeepLink: String?
+  private var pendingOpenFile: String?
 
   private init() {}
 
@@ -29,6 +30,10 @@ final class AgentMethodChannelBridge {
         let uri = self?.pendingDeepLink
         self?.pendingDeepLink = nil
         result(uri)
+      case "consumePendingOpenFile":
+        let filePath = self?.pendingOpenFile
+        self?.pendingOpenFile = nil
+        result(filePath)
       case "syncDynamicShortcuts":
         if let args = call.arguments as? [String: Any],
            let shortcuts = args["shortcuts"] as? [[String: String]] {
@@ -44,6 +49,9 @@ final class AgentMethodChannelBridge {
   }
 
   func handleIncomingUrl(_ url: URL) -> Bool {
+    if url.isFileURL {
+      return handleIncomingFileUrl(url)
+    }
     guard url.scheme == "deepcloud", url.host == "agent" else { return false }
     if let ch = channel {
       DispatchQueue.main.async {
@@ -51,6 +59,34 @@ final class AgentMethodChannelBridge {
       }
     } else {
       pendingDeepLink = url.absoluteString
+    }
+    return true
+  }
+
+  private func handleIncomingFileUrl(_ url: URL) -> Bool {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer {
+      if scoped { url.stopAccessingSecurityScopedResource() }
+    }
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("incoming_files", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let rawName = url.lastPathComponent.isEmpty ? "incoming.hkzip" : url.lastPathComponent
+    let dest = dir.appendingPathComponent("\(UUID().uuidString)_\(rawName)")
+    var resolvedPath = url.path
+    do {
+      if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+      try fm.copyItem(at: url, to: dest)
+      resolvedPath = dest.path
+    } catch {
+      if !fm.fileExists(atPath: resolvedPath) { return false }
+    }
+    if let ch = channel {
+      DispatchQueue.main.async {
+        ch.invokeMethod("onOpenFile", arguments: resolvedPath)
+      }
+    } else {
+      pendingOpenFile = resolvedPath
     }
     return true
   }

@@ -1,5 +1,7 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'tv_focus_navigation.dart';
 import 'tv_focus_reveal.dart';
 
 class TvLogicalRows extends StatefulWidget {
@@ -28,11 +30,21 @@ class _TvLogicalRowsState extends State<TvLogicalRows> {
           .toList() ??
       [];
 
-  void move(int index, int count, int step, FocusNode from, BuildContext rowContext) {
+  void move(int index, int count, int step, FocusNode from, KeyEvent event, BuildContext rowContext) {
     final epoch = ++_epoch;
     if (_lastTarget != from) _column = from.rect.center.dx;
+    void fallbackUp() {
+      if (step < 0 && from.context != null) {
+        TvDirectionalTraversalPolicy.move(from, event);
+      }
+    }
     void locate(int target, int attempt) {
-      if (!mounted || epoch != _epoch || target < 0 || target >= count) return;
+      if (!mounted || epoch != _epoch) return;
+      if (target < 0) {
+        fallbackUp();
+        return;
+      }
+      if (target >= count) return;
       final candidates = actions(target);
       if (candidates.isNotEmpty) {
         candidates.sort((a, b) => (a.rect.center.dx - _column!).abs().compareTo((b.rect.center.dx - _column!).abs()));
@@ -44,13 +56,27 @@ class _TvLogicalRowsState extends State<TvLogicalRows> {
         locate(target + step, 0);
         return;
       }
-      if (attempt >= 2 || !rowContext.mounted) return;
+      if (attempt >= 4 || !rowContext.mounted) {
+        fallbackUp();
+        return;
+      }
       final scroll = Scrollable.maybeOf(rowContext);
-      if (scroll == null || !scroll.position.hasContentDimensions) return;
+      if (scroll == null || !scroll.position.hasContentDimensions) {
+        fallbackUp();
+        return;
+      }
       final height = (rowContext.findRenderObject() as RenderBox?)?.size.height ?? 100;
+      final jump = math.max(height, scroll.position.viewportDimension * 0.45);
       final position = scroll.position;
-      final next = (position.pixels + step * height).clamp(position.minScrollExtent, position.maxScrollExtent);
-      if (next == position.pixels) return;
+      final next = (position.pixels + step * jump).clamp(position.minScrollExtent, position.maxScrollExtent);
+      if ((next - position.pixels).abs() < 0.5) {
+        if (step < 0 && target > 0) {
+          locate(target + step, 0);
+        } else {
+          fallbackUp();
+        }
+        return;
+      }
       position.jumpTo(next);
       WidgetsBinding.instance.addPostFrameCallback((_) => locate(target, attempt + 1));
     }
@@ -111,7 +137,7 @@ class _TvLogicalRowState extends State<TvLogicalRow> {
         if ((up && widget.index == 0) || (!up && widget.index == widget.count - 1)) return KeyEventResult.ignored;
         final from = FocusManager.instance.primaryFocus;
         if (from != null) {
-          _owner!.move(widget.index, widget.count, up ? -1 : 1, from, context);
+          _owner!.move(widget.index, widget.count, up ? -1 : 1, from, event, context);
         }
         return KeyEventResult.handled;
       },

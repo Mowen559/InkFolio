@@ -9,6 +9,8 @@ class SyncStorageFilter {
     'cloud_token',
     'cloud_refresh_token',
     'cloud_user_info',
+    'cloud_ever_logged_in',
+    'bound_rule_repo_url',
     'cloud_device_id',
     'cloud_device_ec_keypair',
     'cloud_device_hardware_id',

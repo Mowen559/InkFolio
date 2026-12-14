@@ -13,17 +13,20 @@ class RegisterConfigInfo {
   final String registerMode;
   final bool defaultStorageEnabled;
   final int defaultStorageBytes;
+  final bool emailAuthRequired;
 
   const RegisterConfigInfo({
     required this.registerMode,
     required this.defaultStorageEnabled,
     required this.defaultStorageBytes,
+    this.emailAuthRequired = false,
   });
 
   factory RegisterConfigInfo.fromJson(Map<String, dynamic> json) => RegisterConfigInfo(
         registerMode: json['registerMode']?.toString() ?? 'INVITE_OPTIONAL',
         defaultStorageEnabled: json['defaultStorageEnabled'] == true,
         defaultStorageBytes: _asInt(json['defaultStorageBytes']),
+        emailAuthRequired: json['emailAuthRequired'] == true,
       );
 }
 

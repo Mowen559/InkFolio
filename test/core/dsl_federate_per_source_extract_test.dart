@@ -1,7 +1,31 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_audio_queue_builder.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_federation_engine.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
+import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+
+class _TimeoutResolveExecutor extends DslIsolateExecutor {
+  _TimeoutResolveExecutor() : super(dio: Dio());
+
+  @override
+  Future<DslPipelineOutcome> execute(
+    DeepAppPackage pkg,
+    String pipelineName,
+    Map<String, dynamic> context, {
+    CancelToken? cancelToken,
+    bool bypassCache = false,
+    int callDepth = 0,
+    void Function(dynamic partialData)? onPartialData,
+    Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+  }) async {
+    throw TimeoutException('after 0:00:08.450000: Future not completed');
+  }
+}
 
 void main() {
   setUp(() {
@@ -134,14 +158,79 @@ void main() {
     expect(list.length, 3);
     final exact = list.firstWhere((it) => it['title'] == '晴天');
     expect(exact['subtitle'], '周杰伦');
-    expect(
-      exact['kwRid'] == '228908' || exact['cover'] == 'https://img.example.invalid/qt.jpg',
-      isTrue,
-    );
+    expect(exact['kwRid'], '228908');
+    expect(exact['cover'], 'https://img.example.invalid/qt.jpg');
     expect(list.any((it) => it['title'] == '晴天 (Live)'), isTrue);
     expect(
       list.any((it) => it['title'] == '晴天故事' && it['subtitle'] == '未知歌手'),
       isTrue,
     );
+  });
+
+  testWidgets('isAudioPlayback safely handles null candidateUrls and playMedia catches resolve timeout cleanly', (tester) async {
+    expect(
+      DslAudioQueueBuilder.isAudioPlayback(
+        act: const {'mediaType': 'audio'},
+        scope: const {},
+        streamUrl: 'https://cdn.example.invalid/song.mp3',
+        candidateUrls: null,
+      ),
+      isTrue,
+    );
+    expect(
+      DslAudioQueueBuilder.isAudioPlayback(
+        act: const {},
+        scope: const {},
+        streamUrl: 'https://cdn.example.invalid/song.mp3',
+        candidateUrls: null,
+      ),
+      isTrue,
+    );
+
+    late BuildContext capturedContext;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(builder: (ctx) {
+            capturedContext = ctx;
+            return const SizedBox.shrink();
+          }),
+        ),
+      ),
+    );
+
+    const pkg = DeepAppPackage(
+      id: 'zhenyin-timeout-test',
+      name: '枕音测试',
+      version: 1,
+      entryPage: 'home',
+      pipelines: {
+        'resolveSongUrl': [
+          {'op': 'http', 'url': 'https://slow.example.invalid/resolve', 'timeoutMs': 100},
+        ],
+      },
+      pages: {},
+    );
+    final executor = DslActionExecutor(pipelineExecutor: _TimeoutResolveExecutor());
+
+    await executor.executeActions(
+      actions: const [
+        {
+          'type': 'playMedia',
+          'mediaType': 'audio',
+          'resolvePlayPipeline': 'resolveSongUrl',
+          'params': {'title': '风言风语'},
+        },
+      ],
+      pkg: pkg,
+      state: const {},
+      route: const {},
+      form: const {},
+      uiContext: capturedContext,
+      onStateUpdated: (_) {},
+      onNavigate: (_, __) {},
+    );
+    await tester.pump();
+    expect(find.text('网络请求超时，请重试或切换其他搜索结果'), findsOneWidget);
   });
 }

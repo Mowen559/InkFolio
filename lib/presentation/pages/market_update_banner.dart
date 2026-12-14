@@ -54,28 +54,43 @@ class MarketUpdateBanner extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Icon(Icons.system_update_alt_rounded, size: 18, color: cs.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  isBatchUpdating
-                      ? '正在同步更新规则 ($doneCount / $totalCount)...'
-                      : '发现 $updatableCount 个已安装规则有新版本',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 260;
+              final action = FilledButton.tonal(
                 style: FilledButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 ),
                 onPressed: isBatchUpdating ? null : onBatchUpdate,
-                child: Text(isBatchUpdating ? '更新中...' : '一键全部更新', style: const TextStyle(fontSize: 12)),
-              ),
-            ],
+                child: Text(isBatchUpdating ? '更新中...' : '一键全部更新', style: const TextStyle(fontSize: 11.5)),
+              );
+              final label = Text(
+                isBatchUpdating ? '正在同步更新规则 ($doneCount / $totalCount)...' : '发现 $updatableCount 个已安装规则有新版本',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: cs.onSurface),
+              );
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Icon(Icons.system_update_alt_rounded, size: 17, color: cs.primary),
+                      const SizedBox(width: 6),
+                      Expanded(child: label),
+                    ]),
+                    const SizedBox(height: 6),
+                    Align(alignment: Alignment.centerRight, child: action),
+                  ],
+                );
+              }
+              return Row(children: [
+                Icon(Icons.system_update_alt_rounded, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Expanded(child: label),
+                const SizedBox(width: 8),
+                action,
+              ]);
+            },
           ),
           if (progress != null) ...[
             const SizedBox(height: 8),

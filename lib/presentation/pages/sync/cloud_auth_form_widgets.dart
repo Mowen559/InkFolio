@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../../core/auth/cloud_auth_profile_helper.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/auth/cloud_invite_quota_service.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
+import 'cloud_bind_email_dialog.dart';
 import 'cloud_developer_apps_page.dart';
 import 'cloud_invite_redeem_card.dart';
-import 'cloud_my_invite_card.dart';
+import 'cloud_profile_edit_dialog.dart';
 import 'cloud_qr_scanner_page.dart';
 import 'cloud_share_drive_page.dart';
+import 'ink_wallet_checkin_card.dart';
 
 /// 云端通行证已登录卡片视图（含规则云空间额度与个人邀请码管理）
 class CloudAuthLoggedInView extends StatefulWidget {
@@ -24,7 +28,6 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
   MyInviteSummaryInfo? _inviteSummary;
   CloudShareDriveSummary? _driveSummary;
   bool _loadingMeta = true;
-  bool _creatingInvite = false;
 
   @override
   void initState() {
@@ -34,6 +37,8 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
 
   Future<void> _loadAccountQuotas() async {
     setState(() => _loadingMeta = true);
+    // 资料刷新独立异步执行，避免测试 stub 或未就绪本地库阻塞/打断邀请与云盘额度加载
+    unawaited(widget.auth.refreshUserEmail().catchError((_) => false));
     try {
       final results = await Future.wait([
         CloudInviteQuotaService.instance.fetchMyInviteSummary().catchError((_) => null),
@@ -52,26 +57,6 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
       });
     } finally {
       if (mounted) setState(() => _loadingMeta = false);
-    }
-  }
-
-  Future<void> _createPersonalInvite() async {
-    setState(() => _creatingInvite = true);
-    try {
-      final created = await CloudInviteQuotaService.instance.createMyInviteCode();
-      await Clipboard.setData(ClipboardData(text: created.code));
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已生成并复制个人邀请码：${created.code}')),
-      );
-      await _loadAccountQuotas();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(backgroundColor: Colors.red.shade700, content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    } finally {
-      if (mounted) setState(() => _creatingInvite = false);
     }
   }
 
@@ -113,7 +98,18 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
                 color: theme.colorScheme.primary.withOpacity(0.10),
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
+              child: CloudUserProfile.isSafeAvatarUrl(widget.auth.avatar)
+                  ? ClipOval(
+                      child: Image.network(
+                        widget.auth.avatar!.trim(),
+                        width: 44,
+                        height: 44,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
+                      ),
+                    )
+                  : Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -128,7 +124,11 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '官方服务中枢',
+                    (widget.auth.email?.isNotEmpty ?? false)
+                        ? '已绑邮箱：${widget.auth.email}'
+                        : '官方服务中枢 · 未绑定安全邮箱',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: theme.hintColor),
                   ),
                 ],
@@ -155,6 +155,9 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
           ],
         ),
         const SizedBox(height: 16),
+
+        const InkWalletCheckinCard(),
+        const SizedBox(height: 12),
 
         // 2. 规则云空间：整卡可点击的柔和配额看板（告别硬框+实心巨块按键堆叠）
         Material(
@@ -234,20 +237,10 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
           ),
         ),
 
-        // 2.5 未兑换邀请码时提供 1 次补填激活云空间入口
+        // 2.5 未兑换邀请码时提供 1 次补填激活云空间入口（个人邀请码管理已独立收敛至侧边栏「我的邀请」）
         if (!_loadingMeta && !inviteRedeemed) ...[
           const SizedBox(height: 12),
           CloudInviteRedeemCard(onRedeemed: _loadAccountQuotas),
-        ],
-
-        // 3. 个人邀请码区块（无发码权限即 lifetimeQuota <= 0 时直接隐藏）
-        if (summary != null && summary.lifetimeQuota > 0) ...[
-          const SizedBox(height: 12),
-          CloudMyInviteCard(
-            summary: summary,
-            creating: _creatingInvite,
-            onCreateInvite: _createPersonalInvite,
-          ),
         ],
         const SizedBox(height: 12),
 
@@ -289,6 +282,10 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        CloudProfileActionTile(auth: widget.auth),
+        const SizedBox(height: 10),
+        CloudBindEmailActionTile(currentEmail: widget.auth.email),
         const SizedBox(height: 16),
 
         // 4. 底部轻量并排操作栏（去重且主次分明）
@@ -407,6 +404,36 @@ class CloudCaptchaField extends StatelessWidget {
                         ],
                       )),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 启动登录门禁底部的持久化离线模式进入区
+class CloudAuthOfflineGateFooter extends StatelessWidget {
+  final bool submitting;
+  final VoidCallback onEnterOffline;
+  const CloudAuthOfflineGateFooter({super.key, required this.submitting, required this.onEnterOffline});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        const Divider(height: 24),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.cloud_off_outlined, size: 18),
+            label: const Text('暂不登录，离线模式进入'),
+            onPressed: submitting ? null : onEnterOffline,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '离线模式可直接使用本地规则、外部口令与 dccloud:// 分享码，后续可在侧边栏随时登录云通行证。',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
         ),
       ],
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
@@ -110,12 +111,17 @@ class DetailPlaybackRouter {
 
     var routedToPlayer = false;
     final dedupeKey = 'detail:${item.title}:${item.url ?? ''}';
+    final cleanSeries = HikerRichText.getPlainText(rootItem.title).replaceFirst(RegExp(r'^剧名[:：]\s*'), '').trim();
+    final dispatchItem = item.copyWith(
+      img: (item.img != null && item.img!.trim().isNotEmpty) ? item.img : rootItem.img,
+      extra: {...item.extra, if (cleanSeries.isNotEmpty) '__seriesTitle': cleanSeries},
+    );
     PlayerLaunchGuard.runGuardedAction(
       () async {
         final tapGen = PlayerLaunchGuard.currentGeneration;
         await HikerActionDispatcher.dispatchClick(
           context: context,
-          item: item,
+          item: dispatchItem,
           rule: rule,
           onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
           onRefresh: onRefreshDetail,
@@ -133,6 +139,7 @@ class DetailPlaybackRouter {
             navigateToMedia(url: url, title: title, resolvedVideo: true);
           },
           currentUrl: cleanTargetUrl,
+          currentItems: _detailItems,
         );
       },
       dedupeKey: dedupeKey,
@@ -270,6 +277,7 @@ class DetailPlaybackRouter {
           Navigator.of(context),
           track,
           playlist: playlist,
+          initialPosition: initialPosition,
         ).whenComplete(_unlock),
       );
       return;
@@ -406,9 +414,14 @@ class DetailPlaybackRouter {
         '__comicDetailUrl': cleanTargetUrl,
       },
     };
+    final matchedItem = _detailItems.where((it) => it.url == url).firstOrNull;
+    final dispatchItem = (matchedItem ?? RuleItem(title: title, url: url)).copyWith(
+      img: (matchedItem?.img != null && matchedItem!.img!.trim().isNotEmpty) ? matchedItem.img : rootItem.img,
+      extra: {...?matchedItem?.extra, ...extraContext},
+    );
     HikerActionDispatcher.dispatchClick(
       context: context,
-      item: RuleItem(title: title, url: url, extra: extraContext),
+      item: dispatchItem,
       rule: rule,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: onRefreshDetail,
@@ -425,6 +438,7 @@ class DetailPlaybackRouter {
         navigateToMedia(url: playUrl, title: playTitle, index: index, resolvedVideo: true);
       },
       currentUrl: cleanTargetUrl,
+      currentItems: _detailItems,
     ).whenComplete(() {
       if (!routedToPlayer && PlayerLaunchGuard.activeVideoRouteCount == 0 && isOpeningMedia) {
         _unlock();
@@ -452,12 +466,22 @@ class DetailPlaybackRouter {
     final item = episodeIndex != null && episodeIndex < _clusteredEpisodes.length
         ? _clusteredEpisodes[episodeIndex].primaryItem
         : null;
+    final cleanSeries = HikerRichText.getPlainText(rootItem.title).replaceFirst(RegExp(r'^剧名[:：]\s*'), '').trim();
+    final audiobook = AudioQueueCluster.isAudiobookContext(
+      rule: rule,
+      albumTitle: cleanSeries,
+      detailUrl: cleanTargetUrl,
+    );
     return AudioTrack(
       id: url,
-      title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: rootItem.title),
-      artist: AudioMetadataCleaner.cleanArtist(rootItem.title, fallbackArtist: rule.title),
+      title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: cleanSeries),
+      artist: AudioMetadataCleaner.cleanArtist(cleanSeries, fallbackArtist: rule.title),
+      album: audiobook && cleanSeries.isNotEmpty ? cleanSeries : null,
       url: url,
       coverUrl: rootItem.img,
+      isAudiobook: audiobook,
+      bookId: audiobook && cleanTargetUrl.isNotEmpty ? cleanTargetUrl : null,
+      chapterIndex: episodeIndex,
       ruleTitle: rule.title,
       rule: rule,
       detailUrl: cleanTargetUrl,

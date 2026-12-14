@@ -121,6 +121,23 @@ class AudioQueueCluster {
     return false;
   }
 
+  static final RegExp _audiobookContextRe = RegExp(
+    r'audiobook|听书|有声|评书|广播剧|相声|fm|电台|播客',
+    caseSensitive: false,
+  );
+
+  /// 判断当前音频上下文是否属于有声听书/播客（需启用全队列断点与正倒序抽屉）
+  static bool isAudiobookContext({
+    HikerRule? rule,
+    String? albumTitle,
+    String? detailUrl,
+  }) {
+    final hint = '${rule?.group ?? ''} ${rule?.title ?? ''} ${rule?.type ?? ''} ${albumTitle ?? ''}';
+    if (!_audiobookContextRe.hasMatch(hint)) return false;
+    final cleanDetail = (detailUrl ?? '').trim();
+    return cleanDetail.isNotEmpty && cleanDetail != 'hiker://empty';
+  }
+
   /// 从同页列表项聚类生成有序音频播放列表，并返回对齐到当前点击曲目的队列结果
   static ({AudioTrack current, List<AudioTrack> playlist}) buildPlaylist({
     required List<RuleItem>? frameItems,
@@ -130,11 +147,27 @@ class AudioQueueCluster {
     String? detailUrl,
     Map<String, dynamic>? pageParams,
   }) {
+    final effectiveDetailUrl = (detailUrl ?? activeTrack.detailUrl ?? '').trim();
+    final isAudiobook = activeTrack.isAudiobook ||
+        isAudiobookContext(
+          rule: rule,
+          albumTitle: activeTrack.album,
+          detailUrl: effectiveDetailUrl,
+        );
+    final effectiveBookId = (activeTrack.bookId ?? '').trim().isNotEmpty
+        ? activeTrack.bookId
+        : (isAudiobook && effectiveDetailUrl.isNotEmpty ? effectiveDetailUrl : null);
+    final seriesName = (activeTrack.album ?? anchorItem?.extra['__seriesTitle']?.toString() ?? '').trim();
+    final effectiveAlbum = seriesName.isNotEmpty ? seriesName : null;
     final cleanedAnchor = _enrichTrack(
       activeTrack,
       rawTitle: anchorItem?.title ?? activeTrack.title,
       desc: anchorItem?.desc,
       ruleTitle: activeTrack.ruleTitle ?? rule?.title,
+      album: effectiveAlbum,
+      isAudiobook: isAudiobook,
+      bookId: effectiveBookId,
+      chapterIndex: activeTrack.chapterIndex ?? 0,
     );
     if (frameItems == null || frameItems.isEmpty) {
       return (current: cleanedAnchor, playlist: [cleanedAnchor]);
@@ -161,8 +194,9 @@ class AudioQueueCluster {
       if (isAnchor) {
         final key = '${_normalizeKey(cleanedAnchor.id)}|${cleanedAnchor.title}';
         if (seenKeys.add(key)) {
-          playlist.add(cleanedAnchor);
-          matchedCurrent ??= cleanedAnchor;
+          final anchored = cleanedAnchor.copyWith(chapterIndex: playlist.length);
+          playlist.add(anchored);
+          matchedCurrent ??= anchored;
         }
         continue;
       }
@@ -180,11 +214,15 @@ class AudioQueueCluster {
         id: trackId,
         title: meta.title,
         artist: meta.artist,
+        album: cleanedAnchor.album,
         url: rawUrl,
         coverUrl: (candidate.img != null && candidate.img!.trim().isNotEmpty)
             ? candidate.img
             : activeTrack.coverUrl,
         lyric: candidate.extra['lyric']?.toString() ?? candidate.extra['lrc']?.toString(),
+        isAudiobook: isAudiobook,
+        bookId: effectiveBookId,
+        chapterIndex: playlist.length,
         ruleTitle: rule?.title ?? activeTrack.ruleTitle,
         detailUrl: detailUrl ?? activeTrack.detailUrl,
         sourceUrl: rawUrl,
@@ -194,8 +232,9 @@ class AudioQueueCluster {
     }
 
     if (matchedCurrent == null) {
-      playlist.insert(0, cleanedAnchor);
-      matchedCurrent = cleanedAnchor;
+      final inserted = cleanedAnchor.copyWith(chapterIndex: 0);
+      playlist.insert(0, inserted);
+      matchedCurrent = inserted;
     }
     return (current: matchedCurrent, playlist: playlist);
   }
@@ -205,6 +244,10 @@ class AudioQueueCluster {
     required String rawTitle,
     String? desc,
     String? ruleTitle,
+    String? album,
+    bool isAudiobook = false,
+    String? bookId,
+    int? chapterIndex,
   }) {
     final meta = splitTitleAndArtist(
       rawTitle,
@@ -215,15 +258,15 @@ class AudioQueueCluster {
       id: base.id,
       title: meta.title,
       artist: meta.artist,
-      album: base.album,
+      album: album ?? base.album,
       url: base.url,
       coverUrl: base.coverUrl,
       duration: base.duration,
       lyric: base.lyric,
       lyricSource: base.lyricSource,
-      isAudiobook: base.isAudiobook,
-      bookId: base.bookId,
-      chapterIndex: base.chapterIndex,
+      isAudiobook: base.isAudiobook || isAudiobook,
+      bookId: base.bookId ?? bookId,
+      chapterIndex: base.chapterIndex ?? chapterIndex,
       ruleTitle: ruleTitle ?? base.ruleTitle,
       detailUrl: base.detailUrl,
       sourceUrl: base.sourceUrl,

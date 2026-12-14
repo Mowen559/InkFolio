@@ -19,6 +19,8 @@ class CloudAuthVaultStore {
     'cloud_token',
     'cloud_refresh_token',
     'cloud_user_info',
+    'cloud_ever_logged_in',
+    'cloud_offline_mode',
   ];
 
   String? _vaultFilePath;
@@ -112,6 +114,8 @@ class CloudAuthVaultStore {
     final entries = <String, String>{
       'cloud_token': token,
       'cloud_refresh_token': refresh,
+      'cloud_ever_logged_in': '1',
+      'cloud_offline_mode': '',
       if (userInfoJson != null) 'cloud_user_info': userInfoJson,
     };
     for (final e in entries.entries) {
@@ -121,15 +125,17 @@ class CloudAuthVaultStore {
   }
 
   /// 从 SQLite 与原子保险箱双向兜底恢复云端会话，并自动双向补齐缺失副本
-  Future<({String token, String refresh, String userInfo})> loadSessionWithFallback({
+  Future<({String token, String refresh, String userInfo, bool everLoggedIn, bool offlineGuestMode})> loadSessionWithFallback({
     required Future<String?> Function(String key) getDbVar,
     required Future<void> Function(String key, String value) putDbVar,
   }) async {
-    String dbToken = '', dbRefresh = '', dbUser = '';
+    String dbToken = '', dbRefresh = '', dbUser = '', dbEver = '', dbOffline = '';
     try {
       dbToken = (await getDbVar('cloud_token'))?.trim() ?? '';
       dbRefresh = (await getDbVar('cloud_refresh_token'))?.trim() ?? '';
       dbUser = (await getDbVar('cloud_user_info'))?.trim() ?? '';
+      dbEver = (await getDbVar('cloud_ever_logged_in'))?.trim() ?? '';
+      dbOffline = (await getDbVar('cloud_offline_mode'))?.trim() ?? '';
     } catch (e) {
       debugPrint('[CloudAuthVaultStore] 读取 SQLite 会话异常，降级读取保险箱: $e');
     }
@@ -137,12 +143,15 @@ class CloudAuthVaultStore {
     final vToken = vault['cloud_token']?.trim() ?? '';
     final vRefresh = vault['cloud_refresh_token']?.trim() ?? '';
     final vUser = vault['cloud_user_info']?.trim() ?? '';
+    final vEver = vault['cloud_ever_logged_in']?.trim() ?? '';
+    final vOffline = vault['cloud_offline_mode']?.trim() ?? '';
 
     final token = dbToken.isNotEmpty ? dbToken : vToken;
     final refresh = dbRefresh.isNotEmpty ? dbRefresh : vRefresh;
     final userInfo = dbUser.isNotEmpty ? dbUser : vUser;
+    final everLoggedIn = dbEver == '1' || vEver == '1' || token.isNotEmpty || refresh.isNotEmpty || userInfo.isNotEmpty;
+    final offlineGuestMode = !everLoggedIn && (dbOffline == '1' || vOffline == '1');
 
-    // SQLite 缺失但保险箱存在 -> 自动回填 SQLite
     if (dbToken.isEmpty && token.isNotEmpty) {
       try {
         await putDbVar('cloud_token', token);
@@ -150,15 +159,31 @@ class CloudAuthVaultStore {
         if (userInfo.isNotEmpty) await putDbVar('cloud_user_info', userInfo);
       } catch (_) {}
     }
-    // 保险箱缺失但 SQLite 存在（存量升级首次迁移）-> 自动镜像至保险箱
+    if (everLoggedIn && dbEver != '1') {
+      try { await putDbVar('cloud_ever_logged_in', '1'); } catch (_) {}
+    }
+    if (offlineGuestMode && dbOffline != '1') {
+      try { await putDbVar('cloud_offline_mode', '1'); } catch (_) {}
+    }
     if (vToken.isEmpty && token.isNotEmpty) {
       await writeEntries({
         'cloud_token': token,
         if (refresh.isNotEmpty) 'cloud_refresh_token': refresh,
         if (userInfo.isNotEmpty) 'cloud_user_info': userInfo,
+        if (everLoggedIn) 'cloud_ever_logged_in': '1',
       });
+    } else if (everLoggedIn && vEver != '1') {
+      await writeEntries({'cloud_ever_logged_in': '1'});
+    } else if (offlineGuestMode && vOffline != '1') {
+      await writeEntries({'cloud_offline_mode': '1'});
     }
-    return (token: token, refresh: refresh, userInfo: userInfo);
+    return (
+      token: token,
+      refresh: refresh,
+      userInfo: userInfo,
+      everLoggedIn: everLoggedIn,
+      offlineGuestMode: offlineGuestMode,
+    );
   }
 
   Future<void> _atomicWriteJson(String targetPath, Map<String, String> data) async {

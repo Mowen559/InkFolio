@@ -67,9 +67,7 @@ class RecentRulesTabView extends StatelessWidget {
     }
 
     final isExpanded = DeviceProfile.isExpanded(context);
-    final isMedium = DeviceProfile.isMedium(context);
     final isTv = DeviceProfile.isTv(context);
-    final crossCount = (isTv || isExpanded) ? 4 : (isMedium ? 3 : 2);
 
     return Column(
       children: [
@@ -79,23 +77,31 @@ class RecentRulesTabView extends StatelessWidget {
             children: [
               Icon(Icons.schedule_rounded, size: 14, color: theme.hintColor),
               const SizedBox(width: 6),
-              Text(
-                '最近访问 ${entries.length} 款 · 默认保留最近 30 个',
-                style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+              Expanded(
+                child: Text(
+                  '最近访问 ${entries.length} 款 · 默认保留最近 30 个',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                ),
               ),
             ],
           ),
         ),
         Expanded(
-          child: GridView.builder(
-            padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 12, vertical: 10),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossCount,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              mainAxisExtent: 82,
-            ),
-            itemCount: entries.length,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final crossCount = w < 300 ? 1 : (w < 520 ? 2 : (w < 780 && !isTv ? 3 : 4));
+              return GridView.builder(
+                padding: EdgeInsets.symmetric(horizontal: w < 300 ? 10 : (isExpanded ? 20 : 12), vertical: 10),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossCount,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  mainAxisExtent: w < 300 ? 68 : 82,
+                ),
+                itemCount: entries.length,
             itemBuilder: (ctx, idx) {
               final entry = entries[idx];
               final rule = entry.rule;
@@ -184,6 +190,8 @@ class RecentRulesTabView extends StatelessWidget {
                   ),
                 ),
               );
+            },
+          );
             },
           ),
         ),

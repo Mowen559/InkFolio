@@ -1,31 +1,49 @@
 import 'package:flutter/material.dart';
+import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../domain/models/rule.dart';
+import '../../toolkits/widget_repo_hub_page.dart';
 import 'col_type_smoke_preview_sheet.dart';
-import 'secret_space_dialog.dart';
+import 'editor/web_editor_access_dialog.dart';
 import 'hiker_java_settings.dart';
+import 'hiker_rule_editor_page.dart';
+import 'rule_health_check_sheet.dart';
+import 'secret_space_dialog.dart';
 
-/// 管理页「更多工具与管理」自适应抽屉菜单
-///
-/// 将原本堆积在 AppBar 顶部的低频与开发者功能收口为清晰的两组入口，
-/// 彻底消除移动端窄屏顶栏图标拥挤与误触问题。
-class RuleManagerMoreSheet {
-  RuleManagerMoreSheet._();
+/// 可复用的「更多管理与工具」视图（支持内嵌于侧边栏右栏或底部弹层）。
+class RuleManagerMoreToolsView extends StatelessWidget {
+  final bool hasRules;
+  final bool embedded;
+  final bool includeSidebarTools;
+  final VoidCallback? onEnterBatchMode;
+  final VoidCallback? onHealthCheck;
+  final VoidCallback? onManageGroups;
+  final VoidCallback? onImportPackageFile;
+  final VoidCallback? onOpenCloudDrive;
+  final VoidCallback? onCreateRule;
+  final VoidCallback? onOpenWidgetHub;
+  final VoidCallback? onOpenWebIde;
 
-  static Future<void> show({
-    required BuildContext context,
-    required bool hasRules,
-    required VoidCallback onEnterBatchMode,
-    VoidCallback? onHealthCheck,
-    required VoidCallback onManageGroups,
-    required VoidCallback onImportPackageFile,
-    required VoidCallback onOpenCloudDrive,
-    required VoidCallback onCreateRule,
-    required VoidCallback onOpenWidgetHub,
-    required VoidCallback onOpenWebIde,
-  }) {
+  const RuleManagerMoreToolsView({
+    super.key,
+    required this.hasRules,
+    this.embedded = false,
+    this.includeSidebarTools = true,
+    this.onEnterBatchMode,
+    this.onHealthCheck,
+    this.onManageGroups,
+    this.onImportPackageFile,
+    this.onOpenCloudDrive,
+    this.onCreateRule,
+    this.onOpenWidgetHub,
+    this.onOpenWebIde,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final isWide = MediaQuery.sizeOf(context).width >= 600;
     final isTv = DeviceProfile.isTv(context);
 
     Widget buildTile({
@@ -52,17 +70,17 @@ class RuleManagerMoreSheet {
           ),
           child: Icon(icon, size: 18, color: enabled ? tint : theme.disabledColor),
         ),
-        title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        title: Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
         subtitle: Text(
           subtitle,
-          style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+          style: TextStyle(fontSize: 11, color: theme.hintColor),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         trailing: Icon(Icons.chevron_right_rounded, size: 17, color: theme.hintColor.withOpacity(0.7)),
         onTap: enabled
             ? () {
-                Navigator.of(context).pop();
+                if (!embedded) Navigator.of(context).pop();
                 onTap();
               }
             : null,
@@ -82,7 +100,215 @@ class RuleManagerMoreSheet {
           ),
         );
 
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        sectionLabel(includeSidebarTools ? '整理与导入' : '分组与云端'),
+        if (includeSidebarTools && !isTv)
+          buildTile(
+            icon: Icons.settings_ethernet,
+            title: 'Java 兼容设置',
+            subtitle: '原生调用增强',
+            onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings()),
+          ),
+        if (onEnterBatchMode != null)
+          buildTile(
+            icon: Icons.checklist_rounded,
+            title: '批量管理',
+            subtitle: '多选规则进行批量清理',
+            enabled: hasRules,
+            onTap: onEnterBatchMode!,
+          ),
+        if (onHealthCheck != null)
+          buildTile(
+            icon: Icons.health_and_safety_rounded,
+            title: '规则失效检测',
+            subtitle: '并发探测规则可用性并一键清理失效源',
+            accent: Colors.teal,
+            enabled: hasRules,
+            onTap: onHealthCheck!,
+          ),
+        if (onManageGroups != null)
+          buildTile(
+            icon: Icons.tune_rounded,
+            title: '管理分组',
+            subtitle: '新建、重命名或整理分组标签',
+            onTap: onManageGroups!,
+          ),
+        if (!isTv && onImportPackageFile != null)
+          buildTile(
+            icon: Icons.folder_zip_outlined,
+            title: '导入本地压缩包',
+            subtitle: '支持 .hkzip 小程序包与海阔备份归档',
+            onTap: onImportPackageFile!,
+          ),
+        if (onOpenCloudDrive != null && !CloudAuthService.instance.isOfflineOnlyMode)
+          buildTile(
+            icon: Icons.cloud_done_outlined,
+            title: '我的规则云空间',
+            subtitle: '管理与同步 dccloud:// 云端规则',
+            onTap: onOpenCloudDrive!,
+          ),
+        if (includeSidebarTools || !isTv) ...[
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Divider(height: 1),
+          ),
+          sectionLabel(includeSidebarTools ? (isTv ? '安全与空间' : '创作与开发') : '自检诊断'),
+        ],
+        if (!isTv) ...[
+          if (onCreateRule != null)
+            buildTile(
+              icon: Icons.edit_note_rounded,
+              title: '新建规则',
+              subtitle: '打开内置编辑器编写自定义规则',
+              accent: cs.secondary,
+              onTap: onCreateRule!,
+            ),
+          if (onOpenWidgetHub != null)
+            buildTile(
+              icon: Icons.widgets_rounded,
+              title: '组件仓库与自定义页面',
+              subtitle: '浏览组件扩展与管理自定义视图',
+              accent: cs.secondary,
+              onTap: onOpenWidgetHub!,
+            ),
+          if (onOpenWebIde != null)
+            buildTile(
+              icon: Icons.language_rounded,
+              title: '网页规则编辑器 (Web IDE)',
+              subtitle: '在浏览器中局域网可视化调试规则',
+              accent: cs.secondary,
+              onTap: onOpenWebIde!,
+            ),
+          if (!embedded)
+            buildTile(
+              icon: Icons.shield_outlined,
+              title: '沙箱离线自检 (56 种组件)',
+              subtitle: '零外网验证组件渲染与秘密空间状态',
+              accent: cs.secondary,
+              onTap: () => ColTypeSmokePreviewSheet.show(context),
+            ),
+        ],
+        if (includeSidebarTools)
+          buildTile(
+            icon: Icons.lock_outline_rounded,
+            title: '秘密空间管理',
+            subtitle: '设置访问密码、解锁或隐藏私密规则',
+            accent: cs.secondary,
+            onTap: () => SecretSpaceDialog.show(context),
+          ),
+      ],
+    );
+  }
+}
+
+/// 内嵌在负一屏第二栏的「更多」独立工具面板，精简去重后保留高频诊断与创作工具。
+class RuleMoreToolsEmbeddedPane extends StatelessWidget {
+  final List<HikerRule> rules;
+  final VoidCallback onRefreshRules;
+
+  const RuleMoreToolsEmbeddedPane({
+    super.key,
+    required this.rules,
+    required this.onRefreshRules,
+  });
+
+  List<String> _collectGroups() {
+    final groups = rules
+        .map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim())
+        .toSet()
+        .toList()
+      ..sort();
+    return groups.isEmpty ? ['默认'] : groups;
+  }
+
+  Future<List<String>> _loadAllGroups() async {
+    try {
+      final dbGroups = await AppDatabase.instance.getAllRuleGroups();
+      if (dbGroups.isNotEmpty) return dbGroups;
+    } catch (_) {}
+    return _collectGroups();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          child: Row(
+            children: [
+              Icon(Icons.handyman_outlined, size: 17, color: theme.colorScheme.primary),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  '工具管理',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          height: 1,
+          color: theme.brightness == Brightness.dark
+              ? Colors.white.withOpacity(0.06)
+              : Colors.black.withOpacity(0.04),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 16),
+            child: RuleManagerMoreToolsView(
+              embedded: true,
+              hasRules: rules.isNotEmpty,
+              onHealthCheck: () => RuleHealthCheckSheet.show(
+                context,
+                rules: rules,
+                onRulesChanged: onRefreshRules,
+              ),
+              onCreateRule: () async {
+                final groups = await _loadAllGroups();
+                if (!context.mounted) return;
+                await Navigator.of(context)
+                    .push(
+                      MaterialPageRoute(
+                        builder: (_) => HikerRuleEditorPage(availableGroups: groups),
+                      ),
+                    )
+                    .then((_) => onRefreshRules());
+              },
+              onOpenWidgetHub: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
+              ),
+              onOpenWebIde: () => WebEditorAccessDialog.show(context),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 管理页「更多工具与管理」自适应抽屉菜单
+class RuleManagerMoreSheet {
+  RuleManagerMoreSheet._();
+
+  static Future<void> show({
+    required BuildContext context,
+    required bool hasRules,
+    required VoidCallback onManageGroups,
+    required VoidCallback onOpenCloudDrive,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
     final screenSize = MediaQuery.sizeOf(context);
+
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -132,85 +358,11 @@ class RuleManagerMoreSheet {
                     ],
                   ),
                 ),
-                sectionLabel('整理与导入'),
-                if (!isTv)
-                  buildTile(icon: Icons.settings_ethernet, title: 'Java 兼容设置', subtitle: '原生调用增强', onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings())),
-                buildTile(
-                  icon: Icons.checklist_rounded,
-                  title: '批量管理',
-                  subtitle: '多选规则进行批量清理',
-                  enabled: hasRules,
-                  onTap: onEnterBatchMode,
-                ),
-                if (onHealthCheck != null)
-                  buildTile(
-                    icon: Icons.health_and_safety_rounded,
-                    title: '规则失效检测',
-                    subtitle: '并发探测规则可用性并一键清理失效源',
-                    accent: Colors.teal,
-                    enabled: hasRules,
-                    onTap: onHealthCheck,
-                  ),
-                buildTile(
-                  icon: Icons.tune_rounded,
-                  title: '管理分组',
-                  subtitle: '新建、重命名或整理分组标签',
-                  onTap: onManageGroups,
-                ),
-                if (!isTv)
-                  buildTile(
-                    icon: Icons.folder_zip_outlined,
-                    title: '导入本地压缩包',
-                    subtitle: '支持 .hkzip 小程序包与海阔备份归档',
-                    onTap: onImportPackageFile,
-                  ),
-                buildTile(
-                  icon: Icons.cloud_done_outlined,
-                  title: '我的规则云空间',
-                  subtitle: '管理与同步 dccloud:// 云端规则',
-                  onTap: onOpenCloudDrive,
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  child: Divider(height: 1),
-                ),
-                sectionLabel(isTv ? '安全与空间' : '创作与开发'),
-                if (!isTv) ...[
-                  buildTile(
-                    icon: Icons.edit_note_rounded,
-                    title: '新建规则',
-                    subtitle: '打开内置编辑器编写自定义规则',
-                    accent: cs.secondary,
-                    onTap: onCreateRule,
-                  ),
-                  buildTile(
-                    icon: Icons.widgets_rounded,
-                    title: '组件仓库与自定义页面',
-                    subtitle: '浏览组件扩展与管理自定义视图',
-                    accent: cs.secondary,
-                    onTap: onOpenWidgetHub,
-                  ),
-                  buildTile(
-                    icon: Icons.language_rounded,
-                    title: '网页规则编辑器 (Web IDE)',
-                    subtitle: '在浏览器中局域网可视化调试规则',
-                    accent: cs.secondary,
-                    onTap: onOpenWebIde,
-                  ),
-                  buildTile(
-                    icon: Icons.shield_outlined,
-                    title: '沙箱离线自检 (56 种组件)',
-                    subtitle: '零外网验证组件渲染与秘密空间状态',
-                    accent: cs.secondary,
-                    onTap: () => ColTypeSmokePreviewSheet.show(context),
-                  ),
-                ],
-                buildTile(
-                  icon: Icons.lock_outline_rounded,
-                  title: '秘密空间管理',
-                  subtitle: '设置访问密码、解锁或隐藏私密规则',
-                  accent: cs.secondary,
-                  onTap: () => SecretSpaceDialog.show(context),
+                RuleManagerMoreToolsView(
+                  hasRules: hasRules,
+                  includeSidebarTools: false,
+                  onManageGroups: onManageGroups,
+                  onOpenCloudDrive: onOpenCloudDrive,
                 ),
               ],
             ),

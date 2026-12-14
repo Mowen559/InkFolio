@@ -108,5 +108,55 @@ void main() {
       expect(breaker.recordFailureAndShouldAutoAdvance(), isFalse); // 5 -> trip
       expect(breaker.isTripped, isTrue);
     });
+
+    test('buildPlaylist 应对听书详情页条目自动注入 isAudiobook、bookId、chapterIndex 与 album', () {
+      final bookRule = HikerRule(
+        id: 'book_1',
+        title: '有声听书馆',
+        group: '听书',
+        url: 'https://book.example.com/',
+        type: 'music',
+      );
+      const detailUrl = 'https://book.example.com/detail/23737';
+      final chapters = List.generate(
+        5,
+        (i) => RuleItem(
+          title: '第${i + 1}集',
+          url: 'https://book.example.com/ep/${i + 1}@lazyRule=.js:input',
+          colType: ArticleColType.text2,
+          img: 'https://img.example.com/cover.jpg',
+        ),
+      );
+      final frameItems = [
+        RuleItem(title: '剧名：龙王传说', url: 'hiker://empty', colType: ArticleColType.pic1Card),
+        ...chapters,
+      ];
+      final anchor = chapters[1].copyWith(extra: {'__seriesTitle': '龙王传说'});
+      final active = AudioTrack(
+        id: anchor.url!,
+        title: anchor.title,
+        artist: bookRule.title,
+        url: anchor.url!,
+        ruleTitle: bookRule.title,
+        detailUrl: detailUrl,
+        sourceUrl: anchor.url,
+        rule: bookRule,
+      );
+
+      final built = AudioQueueCluster.buildPlaylist(
+        frameItems: frameItems,
+        anchorItem: anchor,
+        activeTrack: active,
+        rule: bookRule,
+        detailUrl: detailUrl,
+      );
+
+      expect(built.playlist.length, 5);
+      expect(built.current.isAudiobook, isTrue);
+      expect(built.current.bookId, detailUrl);
+      expect(built.current.album, '龙王传说');
+      expect(built.current.chapterIndex, 1);
+      expect(built.playlist.every((t) => t.isAudiobook && t.bookId == detailUrl && t.album == '龙王传说'), isTrue);
+    });
   });
 }

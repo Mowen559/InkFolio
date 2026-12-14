@@ -101,7 +101,7 @@ class ModuleEvalGuardScript {
 
         var isEcosystemLib = (typeof cacheKey === 'string' && (cacheKey.indexOf('SrcJu') !== -1 || cacheKey.indexOf('hikerPop') !== -1));
         var codeNoComments = code.replace(/\\/\\*[\\s\\S]*?\\*\\/|([^\\\\:]|^)\\/\\/.*\$/gm, '\$1');
-        var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(codeNoComments));
+        var hasModuleKeyword = !isInlineRequire && !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(codeNoComments));
         var _extractTopLexicals = function(src) {
           var names = [];
           var depth = 0, pDepth = 0;
@@ -414,15 +414,25 @@ class ModuleEvalGuardScript {
 
         if (evalSucceeded) {
           global.__moduleCache[cacheKey] = res;
+          if (global.__moduleEvalErrors && typeof cacheKey === 'string') {
+            delete global.__moduleEvalErrors[cacheKey];
+          }
+          if (isInlineRequire && typeof cacheKey === 'string' && typeof global.__recordRuleTopRequire === 'function') {
+            global.__recordRuleTopRequire(cacheKey);
+          }
         } else {
           delete global.__moduleCache[cacheKey];
+          if (evalErrorMsg && typeof cacheKey === 'string') {
+            global.__moduleEvalErrors = global.__moduleEvalErrors || {};
+            global.__moduleEvalErrors[cacheKey] = String(evalErrorMsg).slice(0, 420);
+          }
         }
 
         if (res && typeof res === 'object') {
           for (var k in res) {
             if (res.hasOwnProperty(k)) {
               if (k === 'home' || k === 'search' || k === 'detail' || k === 'er' || k === 'sdetail' || k === 'searchFind') continue;
-              if (typeof global[k] === 'undefined' || isEcosystemLib || k === 'getObjCode' || k === 'getJuconfig' || k === 'getYiData') {
+              if (typeof global[k] === 'undefined' || isEcosystemLib || isInlineRequire) {
                 global[k] = res[k];
                 if (typeof window !== 'undefined') window[k] = res[k];
                 if (k === 'getObjCode') {
