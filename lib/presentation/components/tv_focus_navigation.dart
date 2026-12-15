@@ -41,6 +41,7 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction,
       {TvDirectionalRegion? excludeRegion}) {
+    if (!isLaidOut(currentNode)) return false;
     final region = TvDirectionalRegion.of(currentNode);
     final nodes = (boundary?.descendants ??
             currentNode.nearestScope?.traversalDescendants ??
@@ -56,39 +57,53 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
                 TvDirectionalRegion.of(n) == region ||
                 TvDirectionalRegion.of(n)!.entry(direction) == n))
         .toList();
-    if (!isLaidOut(currentNode)) return false;
     final rect = currentNode.rect;
     final vertical = direction == TraversalDirection.up ||
         direction == TraversalDirection.down;
     if (!vertical || _history.target != currentNode) {
       _history.column = rect.center.dx;
     }
+    final fromScroll = (vertical && currentNode.context != null)
+        ? Scrollable.maybeOf(currentNode.context!, axis: Axis.vertical)
+        : null;
+    final candidates =
+        _collectCandidates(nodes, rect, direction, fromScroll);
+    if (candidates.isEmpty) return false;
+    _sortCandidates(candidates, rect, direction);
+    _history.target = candidates.first;
+    TvFocusReveal.request(_history.target!);
+    return true;
+  }
+
+  List<FocusNode> _collectCandidates(List<FocusNode> nodes, Rect rect,
+      TraversalDirection direction, ScrollableState? fromScroll) {
     var candidates =
         nodes.where((n) => _ahead(rect, n.rect, direction)).toList();
-    if (candidates.isEmpty && direction == TraversalDirection.up) {
-      // 兜底：若顶部控件被透明顶栏略微遮挡 (>10px)，仍允许从滚动区最顶部向上切出到上方控件
-      candidates = nodes.where((n) {
-        final to = n.rect;
-        return !_isSameRow(rect, to) &&
-            to.center.dy < rect.center.dy - 4 &&
-            to.top < rect.top - 2;
-      }).toList();
-    }
-    if (candidates.isEmpty) return false;
-    if (vertical && currentNode.context != null) {
-      final scroll = Scrollable.maybeOf(currentNode.context!, axis: Axis.vertical);
-      if (scroll != null) {
-        final sameScroll = candidates
-            .where((n) =>
-                n.context != null &&
-                Scrollable.maybeOf(n.context!, axis: Axis.vertical) == scroll)
-            .toList();
-        if (sameScroll.isNotEmpty) {
-          candidates = sameScroll;
-        }
+    if (fromScroll != null) {
+      final sameScroll =
+          candidates.where((n) => _sameVerticalScroll(n, fromScroll)).toList();
+      if (sameScroll.isNotEmpty) {
+        candidates = sameScroll;
       }
     }
-    if (vertical) {
+    if (candidates.isEmpty && direction == TraversalDirection.up) {
+      candidates = nodes.where((n) {
+        final to = n.rect;
+        if (!_isSameRow(rect, to) &&
+            to.center.dy < rect.center.dy - 4 &&
+            to.top < rect.top - 2) {
+          return true;
+        }
+        return _isScrollHeaderExit(fromScroll, rect, n);
+      }).toList();
+    }
+    return candidates;
+  }
+
+  void _sortCandidates(
+      List<FocusNode> candidates, Rect rect, TraversalDirection direction) {
+    if (direction == TraversalDirection.up ||
+        direction == TraversalDirection.down) {
       final down = direction == TraversalDirection.down;
       final edge = candidates
           .map((n) => down ? n.rect.top : n.rect.bottom)
@@ -98,14 +113,32 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
       candidates.sort((a, b) => (a.rect.center.dx - _history.column!)
           .abs()
           .compareTo((b.rect.center.dx - _history.column!).abs()));
-    } else {
-      candidates.sort((a, b) => (a.rect.center.dx - rect.center.dx)
-          .abs()
-          .compareTo((b.rect.center.dx - rect.center.dx).abs()));
+      return;
     }
-    _history.target = candidates.first;
-    TvFocusReveal.request(_history.target!);
-    return true;
+    candidates.sort((a, b) => (a.rect.center.dx - rect.center.dx)
+        .abs()
+        .compareTo((b.rect.center.dx - rect.center.dx).abs()));
+  }
+
+  static bool _sameVerticalScroll(FocusNode node, ScrollableState scroll) =>
+      node.context != null &&
+      Scrollable.maybeOf(node.context!, axis: Axis.vertical) == scroll;
+
+  static bool _isScrollHeaderExit(
+      ScrollableState? fromScroll, Rect fromRect, FocusNode candidate) {
+    if (fromScroll == null || _sameVerticalScroll(candidate, fromScroll)) {
+      return false;
+    }
+    final scrollBox = fromScroll.context.findRenderObject();
+    if (scrollBox is! RenderBox || !scrollBox.attached || !scrollBox.hasSize) {
+      return false;
+    }
+    final scrollTopLeft = scrollBox.localToGlobal(Offset.zero);
+    final to = candidate.rect;
+    // 允许高海报/通顶英雄或回滚动画期间处于顶栏纵向区域内的节点向上切出到顶栏，同时排除底部导航栏
+    return to.top <= scrollTopLeft.dy + 110 &&
+        to.center.dy < scrollTopLeft.dy + scrollBox.size.height * 0.45 &&
+        to.center.dy < fromRect.bottom - 4;
   }
 
   static bool isLaidOut(FocusNode node) {

@@ -6,11 +6,12 @@ import '../../../core/device/device_profile.dart';
 import '../tv_focusable_card.dart';
 import 'embedded_webview_chrome.dart';
 
-/// TV 遥控器友好的内嵌 WebView 卡片容器 (EmbeddedWebviewTvFocusFrame)
+/// TV 遥控器与全端方向键友好的内嵌 WebView 卡片容器 (EmbeddedWebviewTvFocusFrame)
 ///
 /// 职责：
 /// 1. 让 `x5_webview_single` 内嵌卡片纳入 `TvFocusable` 与 `TvNavigationScope` 寻焦体系；
-/// 2. 在 TV 端用 `ExcludeFocus` 屏蔽底层 `InAppWebView` 平台视图抢夺原生焦点；
+/// 2. 在全端（TV / 手机 / 桌面模拟器）卡片模式下用 `ExcludeFocus` 屏蔽底层 `InAppWebView`
+///    平台视图抢夺方向键或行内遍历焦点；
 /// 3. 将 Left / Right / Enter 转发给内嵌页 JS 轮播导航（`__dcTvStep` / `__dcTvActivate`），
 ///    并放行 Up / Down 以便无缝上下离场或回到顶栏。
 class EmbeddedWebviewTvFocusFrame extends StatefulWidget {
@@ -137,9 +138,9 @@ class _EmbeddedWebviewTvFocusFrameState
         final frame = EmbeddedWebviewCardFrame(
           height: widget.height,
           flushEdge: widget.flushEdge,
-          child: ExcludeFocus(excluding: isTv, child: widget.child),
+          child: ExcludeFocus(excluding: true, child: widget.child),
         );
-        if (!isTv || !isFocused) return frame;
+        if (!isFocused) return frame;
         return Stack(
           children: [
             frame,
@@ -153,7 +154,7 @@ class _EmbeddedWebviewTvFocusFrameState
                     borderRadius: radius,
                     border: Border.all(
                       color: theme.colorScheme.primary,
-                      width: 2.5,
+                      width: isTv ? 2.5 : 1.8,
                     ),
                   ),
                 ),
