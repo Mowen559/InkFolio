@@ -49,14 +49,14 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
             n != currentNode &&
             n.canRequestFocus &&
             !n.skipTraversal &&
-            _laidOut(n) &&
+            isLaidOut(n) &&
             (excludeRegion == null ||
                 TvDirectionalRegion.of(n) != excludeRegion) &&
             (TvDirectionalRegion.of(n) == null ||
                 TvDirectionalRegion.of(n) == region ||
                 TvDirectionalRegion.of(n)!.entry(direction) == n))
         .toList();
-    if (!_laidOut(currentNode)) return false;
+    if (!isLaidOut(currentNode)) return false;
     final rect = currentNode.rect;
     final vertical = direction == TraversalDirection.up ||
         direction == TraversalDirection.down;
@@ -65,6 +65,15 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
     }
     var candidates =
         nodes.where((n) => _ahead(rect, n.rect, direction)).toList();
+    if (candidates.isEmpty && direction == TraversalDirection.up) {
+      // 兜底：若顶部控件被透明顶栏略微遮挡 (>10px)，仍允许从滚动区最顶部向上切出到上方控件
+      candidates = nodes.where((n) {
+        final to = n.rect;
+        return !_isSameRow(rect, to) &&
+            to.center.dy < rect.center.dy - 4 &&
+            to.top < rect.top - 2;
+      }).toList();
+    }
     if (candidates.isEmpty) return false;
     if (vertical && currentNode.context != null) {
       final scroll = Scrollable.maybeOf(currentNode.context!, axis: Axis.vertical);
@@ -99,7 +108,7 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
     return true;
   }
 
-  static bool _laidOut(FocusNode node) {
+  static bool isLaidOut(FocusNode node) {
     final object = node.context?.findRenderObject();
     return object is RenderBox &&
         object.attached &&
@@ -107,10 +116,14 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
         !object.size.isEmpty;
   }
 
-  static bool _ahead(Rect from, Rect to, TraversalDirection direction) {
+  static bool _isSameRow(Rect from, Rect to) {
     final overlap =
         math.min(from.bottom, to.bottom) - math.max(from.top, to.top);
-    final sameRow = overlap > math.min(from.height, to.height) * .5;
+    return overlap > math.min(from.height, to.height) * .5;
+  }
+
+  static bool _ahead(Rect from, Rect to, TraversalDirection direction) {
+    final sameRow = _isSameRow(from, to);
     return switch (direction) {
       TraversalDirection.left => sameRow && to.center.dx < from.center.dx - 1,
       TraversalDirection.right => sameRow && to.center.dx > from.center.dx + 1,

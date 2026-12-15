@@ -26,7 +26,10 @@ class _TvLogicalRowsState extends State<TvLogicalRows> {
   List<FocusNode> actions(int index) =>
       rows[index]
           ?.traversalDescendants
-          .where((n) => n.canRequestFocus && !n.skipTraversal && n.context != null)
+          .where((n) =>
+              n.canRequestFocus &&
+              !n.skipTraversal &&
+              TvDirectionalTraversalPolicy.isLaidOut(n))
           .toList() ??
       [];
 
