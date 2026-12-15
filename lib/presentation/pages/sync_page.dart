@@ -3,6 +3,7 @@ import '../../core/auth/cloud_auth_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/config/download_preferences.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/sync/lan_sync_service.dart';
 import '../../core/sync/sync_manager.dart';
 import '../components/tv_focusable_card.dart';
@@ -15,7 +16,9 @@ import 'sync/rule_search_input_settings_section.dart';
 import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/app_update_tile.dart';
+import 'sync/contact_us_tile.dart';
 import 'sync/developer_workbench_tile.dart';
+import 'sync/sponsor_author_tile.dart';
 import 'sync/storage_cache_section.dart';
 import 'sync/user_agreement_tile.dart';
 import 'rules/hiker_file_export_helper.dart';
@@ -182,7 +185,13 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 12 : 10),
         _buildAppInfoTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
+        _buildFeatureGuideTile(),
+        SizedBox(height: isTv ? 14 : 12),
         AppUpdateTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        ContactUsTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        SponsorAuthorTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         UserAgreementTile(isDark: isDark),
         if (!CloudAuthService.instance.isOfflineOnlyMode) ...[
@@ -377,6 +386,22 @@ class _SyncPageState extends State<SyncPage> {
       targetPage: const LanSyncSubpage(),
     );
   }
+
+  Widget _buildFeatureGuideTile() => _buildNavTile(
+        context: context,
+        icon: Icons.auto_awesome_outlined,
+        iconColor: Colors.indigo,
+        title: '新手功能引导',
+        subtitle: '重温小程序导入、使用与侧边栏全功能交互教程',
+        badgeText: '交互教程',
+        badgeColor: Colors.indigo,
+        onTap: () {
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).popUntil((route) => route.isFirst);
+          }
+          FeatureGuideAnchorRegistry.instance.requestStartGuide();
+        },
+      );
 
   Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent, title: '应用与设备信息', subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号', badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent, onTap: () => AppInfoDialog.show(context));
 }

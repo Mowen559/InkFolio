@@ -94,6 +94,53 @@ class HikerAdapter {
       ));
     }
 
+    final lowerFind = (rule.findRule ?? '').toLowerCase();
+    final lowerPre = (rule.preRule ?? '').toLowerCase();
+    final hay = '$lowerTitle $lowerGroup $lowerFind $lowerPre';
+
+    void addInferredRole(String id, String role, String pipeline, String desc) {
+      if (providers.any((e) => e.role == role)) return;
+      providers.add(ContributedProviderDescriptor(
+        id: id,
+        providerId: pid,
+        role: role,
+        pipeline: pipeline,
+        description: desc,
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, role, p) : null,
+      ));
+    }
+
+    if (lowerTitle.contains('网盘') ||
+        lowerTitle.contains('云盘') ||
+        lowerGroup.contains('网盘') ||
+        hay.contains('quark') ||
+        hay.contains('夸克') ||
+        hay.contains('aliyundrive') ||
+        hay.contains('阿里云盘') ||
+        hay.contains('pan.baidu') ||
+        hay.contains('百度网盘')) {
+      addInferredRole('netdisk', 'netdisk-provider', 'hiker:netdisk', '网盘资源能力: ${rule.title}');
+      addInferredRole('netdisk-resolver', 'stream-resolver', 'hiker:resolve', '网盘直链解析: ${rule.title}');
+    }
+    if (lowerTitle.contains('磁力') || lowerGroup.contains('磁力') || hay.contains('magnet:')) {
+      addInferredRole('magnet', 'magnet-provider', 'hiker:magnet', '磁力与种子能力: ${rule.title}');
+    }
+    if (lowerTitle.contains('tmdb') || lowerTitle.contains('豆瓣') || lowerTitle.contains('刮削')) {
+      addInferredRole('metadata', 'metadata-provider', 'hiker:metadata', '影视元数据刮削: ${rule.title}');
+    }
+    if (lowerTitle.contains('追更') || lowerTitle.contains('追番') || lowerTitle.contains('更新表')) {
+      addInferredRole('tracker', 'tracker-provider', 'hiker:tracker', '剧集追更服务: ${rule.title}');
+    }
+    if ((rule.findRule?.trim().isNotEmpty ?? false) &&
+        !isIconTool &&
+        rule.type != 'rule_interface' &&
+        !suppressMediaSearch) {
+      addInferredRole('catalog', 'catalog-provider', 'hiker:catalog', '海阔栏目与片库目录: ${rule.title}');
+    }
+    if (providers.isEmpty && ((rule.type ?? '').trim().toLowerCase() == 'tool' || lowerGroup.contains('工具'))) {
+      addInferredRole('utility', 'system-utility', 'hiker:tool', '海阔工具能力: ${rule.title}');
+    }
+
     // 尝试解析规则 sourceJson 内可选的轻量 contributes 声明（如自定义 providers/mcpTools/viewers）
     final extraManifest = _tryExtractManifest(rule.sourceJson);
     if (extraManifest != null) {
@@ -172,11 +219,14 @@ class HikerAdapter {
       ));
     }
 
+    final hasUi = (rule.findRule?.trim().isNotEmpty ?? false) ||
+        (rule.url.trim().isNotEmpty && rule.url.trim() != 'hiker://empty');
     return ContributionBundle(
       providerId: pid,
       viewers: viewers,
       providers: providers,
       mcpTools: mcpTools,
+      hasUiPages: hasUi,
     );
   }
 

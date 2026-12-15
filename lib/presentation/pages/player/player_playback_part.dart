@@ -157,6 +157,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         _duration = dur;
         _clock.updateDuration(dur);
         if (hadDuration != (dur > Duration.zero)) _mutateState(() {});
+        if (dur > Duration.zero) _publishActiveVideoToTogether();
         _checkFirstFrameRendered();
         _checkAndApplyResumeIfReady();
       }),

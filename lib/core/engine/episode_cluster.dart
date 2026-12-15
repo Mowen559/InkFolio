@@ -91,7 +91,10 @@ class EpisodeCluster {
     if (url.isEmpty || url == 'hiker://empty') return false;
 
     final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
-    if (title.isEmpty || isNonEpisodeControlItem(item) || LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
+    if (title.isEmpty ||
+        isNonEpisodeControlItem(item) ||
+        LineAggregatorHelpers.isSeasonSectionSummaryItem(item) ||
+        LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
     }
 
@@ -137,7 +140,9 @@ class EpisodeCluster {
         caseSensitive: false,
       ).hasMatch(url);
 
-      if (isEpisodeTitlePattern || isPlayUrlPattern) {
+      if (isEpisodeTitlePattern ||
+          isPlayUrlPattern ||
+          LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(title)) {
         return true;
       }
 
@@ -148,6 +153,11 @@ class EpisodeCluster {
               col == ArticleColType.flexButton)) {
         return true;
       }
+    }
+
+    if (col == ArticleColType.text1 &&
+        LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(title)) {
+      return true;
     }
 
     return false;
@@ -198,7 +208,7 @@ class EpisodeCluster {
         )
         .trim();
 
-    if (strippedTitle.isEmpty || LineAggregatorHelpers.isCompositeControlBar(rawTitle)) return true;
+    if (strippedTitle.isEmpty || LineAggregatorHelpers.isCompositeControlBar(rawTitle, url: item.url ?? '')) return true;
     if (_nonEpisodeButtonTitles.contains(rawTitle) ||
         _nonEpisodeButtonTitles.contains(strippedTitle)) {
       return true;
@@ -344,8 +354,12 @@ class EpisodeCluster {
     return jsonEncode({'urls': urls, 'names': names});
   }
 
-  /// 提取自然语言通用集数 Key (如 "第01集" -> "1", "EP02" -> "2", "上集" -> "上集")
+  /// 提取自然语言通用集数 Key (如 "第01集" -> "1", "EP02" -> "2", "1-12" -> "S1-E12")
   static String extractUniversalEpisodeKey(String rawTitle) {
+    final sePair = LineAggregatorHelpers.parseSeasonEpisodePair(rawTitle);
+    if (sePair != null) {
+      return 'S${sePair.season}-E${sePair.episode}';
+    }
     final clean = SeriesAnalyzer.cleanEpisodeTitle(rawTitle);
 
     // 匹配数字集数: 第01集 / EP02 / 01 / 1
@@ -404,6 +418,7 @@ class EpisodeCluster {
     final title = it.title.trim();
     if (title.isEmpty) return false;
     final clean = SeriesAnalyzer.stripHtmlAndDecorations(title);
+    if (LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(clean)) return false;
 
     // 含有典型线路/播放源标识
     final lineKeywords = RegExp(

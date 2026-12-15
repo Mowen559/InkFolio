@@ -159,8 +159,8 @@ class DslActionIconButton extends StatelessWidget {
     required this.onTrigger,
   });
 
-  static IconData _resolveIcon(String raw, String? label) {
-    switch (raw) {
+  static IconData? _resolveIcon(String raw, String? label) {
+    switch (raw.trim()) {
       case 'tune':
         return Icons.tune_rounded;
       case 'search':
@@ -173,6 +173,41 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.monitor_heart_outlined;
       case 'play':
         return Icons.play_arrow_rounded;
+      case 'pause':
+        return Icons.pause_rounded;
+      case 'skip_next':
+        return Icons.skip_next_rounded;
+      case 'refresh':
+        return Icons.refresh_rounded;
+      case 'headphones':
+      case 'headset':
+        return Icons.headphones_rounded;
+      case 'live_tv':
+      case 'tv':
+        return Icons.live_tv_rounded;
+      case 'groups':
+      case 'group':
+        return Icons.groups_2_outlined;
+      case 'key':
+      case 'vpn_key':
+        return Icons.vpn_key_outlined;
+      case 'copy':
+      case 'content_copy':
+        return Icons.copy_rounded;
+      case 'share':
+        return Icons.share_rounded;
+      case 'sync':
+        return Icons.sync_rounded;
+      case 'power':
+        return Icons.power_settings_new_rounded;
+      case 'public':
+        return Icons.public_rounded;
+      case 'logout':
+        return Icons.logout_rounded;
+      case 'send':
+        return Icons.send_rounded;
+      case 'chat':
+        return Icons.chat_bubble_outline_rounded;
       case 'favorite':
         return Icons.favorite_border_rounded;
       case 'calendar':
@@ -189,14 +224,15 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.auto_awesome_rounded;
       case 'local_fire_department':
         return Icons.local_fire_department_rounded;
-      case 'tv':
-        return Icons.tv_rounded;
       case 'movie':
         return Icons.movie_rounded;
       case 'folder':
         return Icons.folder_rounded;
       case 'settings':
         return Icons.settings_rounded;
+      case 'open_in_full':
+      case 'fullscreen':
+        return Icons.open_in_full_rounded;
       case 'cloud':
         return Icons.cloud_queue_rounded;
       case 'list':
@@ -205,15 +241,18 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.sort_rounded;
       case 'back':
         return Icons.arrow_back_rounded;
+      case 'close':
+        return Icons.close_rounded;
       case 'delete':
       case 'delete_outline':
       case 'clear':
       case 'trash':
         return Icons.delete_outline_rounded;
       default:
-        return (label != null && label.contains('返回'))
-            ? Icons.arrow_back_rounded
-            : Icons.refresh_rounded;
+        if (raw.trim().isNotEmpty) return Icons.circle_outlined;
+        if (label != null && label.contains('返回')) return Icons.arrow_back_rounded;
+        if (label != null && label.contains('刷新')) return Icons.refresh_rounded;
+        return null;
     }
   }
 
@@ -222,6 +261,9 @@ class DslActionIconButton extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final iconOnly = props['iconOnly'] == true || variant == 'icon';
+    final isPrimary = variant == 'primary';
+    final isDanger = variant == 'danger' || props['tone'] == 'danger';
+    final isTonal = variant == 'tonal' || variant == 'soft';
     final isGhost = variant == 'ghost';
     final isActive = props['active'] == true || props['checked'] == true;
     final label = props['label']?.toString() ?? '';
@@ -229,31 +271,42 @@ class DslActionIconButton extends StatelessWidget {
     final iconData = (isActive && rawIcon == 'favorite')
         ? Icons.favorite_rounded
         : _resolveIcon(rawIcon, label);
-    final accent = theme.colorScheme.primary;
+    final hasCustomNetIcon = rawIcon.trim().startsWith('http://') || rawIcon.trim().startsWith('https://');
+    final accent = isDanger ? theme.colorScheme.error : theme.colorScheme.primary;
 
     return Tooltip(
-      message: label,
+      message: iconOnly ? label : '',
       child: TvFocusable(
-        scaleMultiplier: 1.06,
+        scaleMultiplier: 1.04,
         borderRadius: BorderRadius.circular(999),
         showFocusBorder: true,
         focusBorderColor: accent,
         onTap: () => onTrigger(node.onClick, item: item, index: index),
         builder: (_, focused) {
-          final idleBg = isGhost
-              ? Colors.transparent
-              : (isActive
-                  ? accent.withOpacity(isDark ? 0.24 : 0.12)
-                  : (isDark ? const Color(0xFF1E293B) : theme.cardColor));
-          final bg = focused ? accent.withOpacity(isDark ? 0.28 : 0.14) : idleBg;
-          final fg = (focused || isActive)
+          final idleBg = isPrimary
               ? accent
-              : (isGhost ? theme.colorScheme.onSurface.withOpacity(0.82) : accent);
+              : isTonal
+                  ? accent.withOpacity(isDark ? 0.20 : 0.12)
+                  : isGhost
+                      ? Colors.transparent
+                      : (isActive
+                          ? accent.withOpacity(isDark ? 0.24 : 0.12)
+                          : (isDark ? Colors.white.withOpacity(0.06) : theme.cardColor));
+          final bg = isPrimary
+              ? (focused ? accent.withOpacity(0.88) : idleBg)
+              : (focused ? accent.withOpacity(isDark ? 0.26 : 0.14) : idleBg);
+          final fg = isPrimary
+              ? theme.colorScheme.onPrimary
+              : (focused || isActive || isDanger)
+                  ? accent
+                  : isTonal
+                      ? accent
+                      : theme.colorScheme.onSurface.withOpacity(0.88);
           return AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             padding: EdgeInsets.symmetric(
-              horizontal: iconOnly ? 9.5 : 15,
-              vertical: iconOnly ? 9.5 : 7.5,
+              horizontal: iconOnly ? 9.5 : 14,
+              vertical: iconOnly ? 9.5 : 8,
             ),
             decoration: isGhost
                 ? BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999))
@@ -261,22 +314,32 @@ class DslActionIconButton extends StatelessWidget {
                     color: bg,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: (focused || isActive) ? accent : theme.dividerColor,
-                      width: (focused || isActive) ? 1.1 : 0.8,
+                      color: isPrimary
+                          ? accent
+                          : (focused || isActive || isDanger)
+                              ? accent.withOpacity(0.75)
+                              : (isDark ? Colors.white.withOpacity(0.14) : theme.dividerColor),
+                      width: (focused || isActive) ? 1.1 : 0.85,
                     ),
                   ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DslIconOrImage(rawIcon: rawIcon, fallbackIcon: iconData, size: 17, color: fg),
+                if (hasCustomNetIcon || iconData != null || iconOnly)
+                  DslIconOrImage(
+                    rawIcon: rawIcon,
+                    fallbackIcon: iconData ?? Icons.bolt_rounded,
+                    size: 16,
+                    color: fg,
+                  ),
                 if (!iconOnly) ...[
-                  const SizedBox(width: 6),
+                  if (hasCustomNetIcon || iconData != null) const SizedBox(width: 6),
                   Text(
                     label.isNotEmpty ? label : '执行',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: focused ? accent : theme.colorScheme.onSurface,
+                      color: fg,
                     ),
                   ),
                 ],

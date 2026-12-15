@@ -29,7 +29,7 @@ class MultiLineTabFuser {
           tabNames.contains(LineAggregatorHelpers.stripDecorations(it.title))) {
         return false;
       }
-      if (LineAggregatorHelpers.isCompositeControlBar(it.title) ||
+      if (LineAggregatorHelpers.isCompositeControlBar(it.title, url: it.url ?? '') ||
           LineAggregatorHelpers.isRefreshUiLazyUrl(it.url ?? '')) {
         return false;
       }
@@ -105,7 +105,7 @@ class MultiLineTabFuser {
         if (lineTabSet.contains(rawEp) ||
             (!LineAggregatorHelpers.isExplicitEpisodeTitle(rawEp.title) &&
                 allTabNames.contains(strippedTitle)) ||
-            LineAggregatorHelpers.isCompositeControlBar(rawEp.title) ||
+            LineAggregatorHelpers.isCompositeControlBar(rawEp.title, url: epUrl) ||
             LineAggregatorHelpers.isRefreshUiLazyUrl(epUrl)) {
           continue;
         }

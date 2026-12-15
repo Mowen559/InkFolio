@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart';
 import 'package:deepcloud_mobile/core/player/danmaku_service.dart';
 import 'package:deepcloud_mobile/core/player/m3u8_quality_service.dart';
 

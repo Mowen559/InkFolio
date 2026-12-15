@@ -2,8 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/audio/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
+import '../../../core/together/together_playback_coordinator.dart';
 import '../tv_focusable_card.dart';
 import 'audio_stage_track_actions.dart';
+
+bool _blockAudioIfTogetherMemberLocked(BuildContext context) {
+  if (!TogetherPlaybackCoordinator.instance.isMemberControlLocked) return false;
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      const SnackBar(
+        content: Text('当前为成员跟随模式，仅房主可操控播放'),
+        duration: Duration(milliseconds: 1400),
+      ),
+    );
+  return true;
+}
 
 /// 音频大舞台歌曲标题、歌手与实时歌词胶囊头部 (AudioStageTrackHeader)
 class AudioStageTrackHeader extends StatelessWidget {
@@ -32,60 +46,50 @@ class AudioStageTrackHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: SizedBox(
         width: double.infinity,
-        child: Stack(
-          alignment: Alignment.bottomCenter,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 78),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    cleanTitle,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    cleanArtist,
-                    style: TextStyle(fontSize: 13, color: theme.hintColor),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 26,
-                    child: audio.currentLyricLine.isNotEmpty
-                        ? Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primary.withOpacity(0.08),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                AudioMetadataCleaner.cleanTitle(audio.currentLyricLine),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
+            Text(
+              cleanTitle,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            Positioned(
-              right: 0,
-              bottom: 0,
+            const SizedBox(height: 3),
+            Text(
+              cleanArtist,
+              style: TextStyle(fontSize: 13, color: theme.hintColor),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 4),
+            if (audio.currentLyricLine.isNotEmpty) ...[
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    AudioMetadataCleaner.cleanTitle(audio.currentLyricLine),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.primary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
               child: AudioStageTrackActions(track: track),
             ),
           ],
@@ -142,7 +146,9 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
             focusNode: widget.focusNode,
             borderRadius: BorderRadius.circular(14),
             scaleMultiplier: 1.02,
-            onTap: () => audio.togglePlay(),
+            onTap: () {
+              if (!_blockAudioIfTogetherMemberLocked(context)) audio.togglePlay();
+            },
             onCustomKeyEvent: (_, event) {
               if (event is! KeyDownEvent) return KeyEventResult.ignored;
               final key = event.logicalKey;
@@ -155,11 +161,15 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
                 return KeyEventResult.handled;
               }
               if (key == LogicalKeyboardKey.arrowLeft) {
-                audio.seek(audio.position - const Duration(seconds: 10));
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.seek(audio.position - const Duration(seconds: 10));
+                }
                 return KeyEventResult.handled;
               }
               if (key == LogicalKeyboardKey.arrowRight) {
-                audio.seek(audio.position + const Duration(seconds: 10));
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.seek(audio.position + const Duration(seconds: 10));
+                }
                 return KeyEventResult.handled;
               }
               return KeyEventResult.ignored;
@@ -186,7 +196,9 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
                     }),
                     onChanged: (val) => setState(() => _seekingSeconds = val),
                     onChangeEnd: (val) {
-                      audio.seek(Duration(seconds: val.toInt()));
+                      if (!_blockAudioIfTogetherMemberLocked(context)) {
+                        audio.seek(Duration(seconds: val.toInt()));
+                      }
                       setState(() => _isSeeking = false);
                     },
                   ),
@@ -326,7 +338,11 @@ class AudioStageTransportBar extends StatelessWidget {
               tooltip: '快退 10 秒',
               icon: Icons.replay_10_rounded,
               iconSize: 24,
-              onTap: () => audio.seek(audio.position - const Duration(seconds: 10)),
+              onTap: () {
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.seek(audio.position - const Duration(seconds: 10));
+                }
+              },
             ),
             const SizedBox(width: 6),
             _iconControl(
@@ -334,7 +350,9 @@ class AudioStageTransportBar extends StatelessWidget {
               tooltip: '上一曲',
               icon: Icons.skip_previous_rounded,
               iconSize: 30,
-              onTap: () => audio.previous(),
+              onTap: () {
+                if (!_blockAudioIfTogetherMemberLocked(context)) audio.previous();
+              },
             ),
             const SizedBox(width: 10),
             TvFocusable(
@@ -344,7 +362,9 @@ class AudioStageTransportBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(30),
               scaleMultiplier: 1.10,
               onCustomKeyEvent: (_, e) => _handleButtonKey(3, e),
-              onTap: () => audio.togglePlay(),
+              onTap: () {
+                if (!_blockAudioIfTogetherMemberLocked(context)) audio.togglePlay();
+              },
               child: Container(
                 width: 58,
                 height: 58,
@@ -374,7 +394,9 @@ class AudioStageTransportBar extends StatelessWidget {
               tooltip: '下一曲',
               icon: Icons.skip_next_rounded,
               iconSize: 30,
-              onTap: () => audio.next(),
+              onTap: () {
+                if (!_blockAudioIfTogetherMemberLocked(context)) audio.next();
+              },
             ),
             const SizedBox(width: 6),
             _iconControl(
@@ -382,7 +404,11 @@ class AudioStageTransportBar extends StatelessWidget {
               tooltip: '快进 10 秒',
               icon: Icons.forward_10_rounded,
               iconSize: 24,
-              onTap: () => audio.seek(audio.position + const Duration(seconds: 10)),
+              onTap: () {
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.seek(audio.position + const Duration(seconds: 10));
+                }
+              },
             ),
             const SizedBox(width: 4),
             _iconControl(

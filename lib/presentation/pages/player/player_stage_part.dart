@@ -8,6 +8,12 @@ extension _PlayerStagePart on _PlayerPageState {
     _syncClockForDanmaku();
   }
 
+  void _setDanmakuArea(double area) {
+    final normalized = area.clamp(0.25, 1.0).toDouble();
+    _mutateState(() => _danmakuArea = normalized);
+    unawaited(AppSettings.instance.setDanmakuDisplayArea(normalized));
+  }
+
   void _attachInlineBridge() {
     widget.inlineBridge?.attach(
       onSwitchEpisode: _handleExternalSwitchEpisode,
@@ -69,6 +75,7 @@ extension _PlayerStagePart on _PlayerPageState {
     _danmakuEnabled = restored.danmakuEnabled;
     _danmakuOpacity = restored.danmakuOpacity;
     _danmakuFontSize = restored.danmakuFontSize;
+    _danmakuArea = restored.danmakuDisplayArea;
     _fitMode = restored.fitMode;
     _volume = restored.volume;
     _resolvedPlayUrl = restored.resolvedPlayUrl;
@@ -109,6 +116,7 @@ extension _PlayerStagePart on _PlayerPageState {
         danmakuEnabled: _danmakuEnabled,
         danmakuOpacity: _danmakuOpacity,
         danmakuFontSize: _danmakuFontSize,
+        danmakuDisplayArea: _danmakuArea,
         resolvedPlayUrl: _resolvedPlayUrl,
         fallbackPosition: _position,
         bufferPosition: _bufferPosition,
@@ -256,6 +264,7 @@ extension _PlayerStagePart on _PlayerPageState {
                   enabled: _isDanmakuRenderReady,
                   opacity: _danmakuOpacity,
                   fontSize: _danmakuFontSize,
+                  displayArea: _danmakuArea,
                 ),
                 IgnorePointer(
                   child: Container(
@@ -391,6 +400,7 @@ extension _PlayerStagePart on _PlayerPageState {
       )) {
         return;
       }
+      if (await _tryTogetherRuleLocatorFallback(errText)) return;
       _mutateState(() {
         _isBuffering = false;
         _isInitialized = true;

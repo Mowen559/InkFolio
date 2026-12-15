@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import 'col_type_resolver.dart';
@@ -90,10 +91,11 @@ class ColTypeSliverBuilder {
               ),
           };
           final isFullBleed = row is _GridCellsRow && row.isFullBleed;
-          final rowBody = TvLogicalRow(index: index, count: rows.length, child: Padding(
-            padding: EdgeInsets.only(bottom: mainAxisSpacing),
-            child: child,
-          ));
+          final rowBody = FeatureGuideAnchor(
+            anchorId: FeatureGuideAnchors.homeFirstItem,
+            enabled: index == 0,
+            child: TvLogicalRow(index: index, count: rows.length, child: Padding(padding: EdgeInsets.only(bottom: mainAxisSpacing), child: child)),
+          );
           if (isFullBleed) {
             return SizedBox(width: double.infinity, child: rowBody);
           }
@@ -441,8 +443,10 @@ class ColTypeSliverBuilder {
       final segment = List<RuleItem>.from(buffer);
       buffer.clear();
       if (!isFirstSegment) widgets.add(SizedBox(height: mainAxisSpacing));
-      widgets.add(
-        Padding(
+      widgets.add(FeatureGuideAnchor(
+        anchorId: FeatureGuideAnchors.homeFirstItem,
+        enabled: isFirstSegment,
+        child: Padding(
           padding: EdgeInsets.only(
             left: horizontalPadding,
             right: horizontalPadding,
@@ -470,7 +474,7 @@ class ColTypeSliverBuilder {
             ),
           ),
         ),
-      );
+      ));
       isFirstSegment = false;
     }
 

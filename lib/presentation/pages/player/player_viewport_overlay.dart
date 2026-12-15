@@ -26,6 +26,7 @@ class PlayerViewportOverlay extends StatelessWidget {
   final bool danmakuEnabled;
   final double danmakuOpacity;
   final double danmakuFontSize;
+  final double danmakuDisplayArea;
 
   // 状态指示与手势参数
   final double brightness;
@@ -101,6 +102,7 @@ class PlayerViewportOverlay extends StatelessWidget {
     required this.danmakuEnabled,
     required this.danmakuOpacity,
     required this.danmakuFontSize,
+    this.danmakuDisplayArea = 1.0,
     required this.brightness,
     required this.isBuffering,
     required this.playbackError,
@@ -193,6 +195,7 @@ class PlayerViewportOverlay extends StatelessWidget {
           enabled: danmakuEnabled && danmakuList.isNotEmpty && isInitialized && hasFirstFrame && playbackError == null,
           opacity: danmakuOpacity,
           fontSize: danmakuFontSize,
+          displayArea: danmakuDisplayArea,
         ),
 
         // 3. 屏幕亮度遮罩

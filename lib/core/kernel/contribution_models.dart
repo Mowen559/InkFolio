@@ -106,6 +106,7 @@ class ContributedSlotDescriptor {
   final Map<String, dynamic>? action;
   final List<Map<String, dynamic>> actions;
   final Map<String, dynamic>? component;
+  final String? entryPage;
 
   const ContributedSlotDescriptor({
     required this.id,
@@ -118,6 +119,7 @@ class ContributedSlotDescriptor {
     this.action,
     this.actions = const [],
     this.component,
+    this.entryPage,
   });
 
   String get uniqueKey => '$providerId::$id';
@@ -196,6 +198,7 @@ class ContributionBundle {
   final List<ContributedProviderDescriptor> providers;
   final List<ContributedThemeDescriptor> themes;
   final List<ContributedMcpToolDescriptor> mcpTools;
+  final bool hasUiPages;
 
   const ContributionBundle({
     this.uiAssets = const [],
@@ -206,6 +209,7 @@ class ContributionBundle {
     this.providers = const [],
     this.themes = const [],
     this.mcpTools = const [],
+    this.hasUiPages = false,
   });
 
   static const Map<String, List<String>> _roleDefaultPipelines = {
@@ -296,6 +300,7 @@ class ContributionBundle {
               component: m['component'] is Map
                   ? Map<String, dynamic>.from(m['component'] as Map)
                   : null,
+              entryPage: m['entryPage']?.toString(),
             ))
         .where((s) => s.slot.isNotEmpty)
         .toList();
@@ -386,6 +391,7 @@ class ContributionBundle {
       providers: providers,
       themes: themes,
       mcpTools: mcpTools,
+      hasUiPages: pkg.pages.isNotEmpty,
     );
   }
 }

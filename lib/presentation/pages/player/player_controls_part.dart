@@ -23,17 +23,8 @@ extension _PlayerControlsPart on _PlayerPageState {
     );
   }
 
-  void _togglePlayPauseWithOsd({bool keepControlsAwake = false}) {
-    _player.playOrPause();
-    _showOsd(text: _isPlaying ? '暂停' : '播放', icon: _isPlaying ? Icons.pause : Icons.play_arrow);
-    if (keepControlsAwake) {
-      _startHideTimer(const Duration(seconds: 8));
-    } else if (!_isPlaying) {
-      _hideControlsTimer?.cancel();
-    } else {
-      _startHideTimer();
-    }
-  }
+  void _togglePlayPauseWithOsd({bool keepControlsAwake = false}) =>
+      _togglePlayPauseGuarded(keepControlsAwake: keepControlsAwake);
 
   void _startHideTimer([Duration duration = const Duration(seconds: 5)]) {
     _hideControlsTimer?.cancel();
@@ -189,11 +180,15 @@ extension _PlayerControlsPart on _PlayerPageState {
         _togglePlayPauseWithOsd();
       }
     } else if (key == LogicalKeyboardKey.mediaPlay) {
+      if (_blockIfTogetherMemberLocked()) return;
       _player.play();
+      TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'PLAY', positionMs: _position.inMilliseconds, playing: true);
       _showOsd(text: '播放', icon: Icons.play_arrow);
       _startHideTimer();
     } else if (key == LogicalKeyboardKey.mediaPause) {
+      if (_blockIfTogetherMemberLocked()) return;
       _player.pause();
+      TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'PAUSE', positionMs: _position.inMilliseconds, playing: false);
       _showOsd(text: '暂停', icon: Icons.pause);
       _hideControlsTimer?.cancel();
     } else if (TvRemoteKeyMapper.isMenuKey(key)) {

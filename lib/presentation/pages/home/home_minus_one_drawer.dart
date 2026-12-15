@@ -13,8 +13,12 @@ import '../../components/tv_focus_reveal.dart';
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
 class HomeMinusOneDrawer extends StatefulWidget {
   static double panelWidthFor(double screenWidth) => screenWidth < 760
-      ? screenWidth
+      ? (screenWidth * 0.88).clamp(290.0, 460.0)
       : (screenWidth / 3).clamp(380.0, 640.0);
+
+  static double widePanelWidthFor(double screenWidth) => screenWidth < 760
+      ? panelWidthFor(screenWidth)
+      : (screenWidth * 0.48).clamp(520.0, 680.0);
 
   /// 统一处理首页与负一屏抽屉的返回键层级收起、路由出栈及双击退出提示。
   static DateTime? handleBackNavigation(
@@ -97,7 +101,7 @@ class HomeMinusOneDrawer extends StatefulWidget {
 class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
   final _scope = FocusScopeNode(debugLabel: 'minus-one-modal');
   FocusNode? _opener;
-  bool _wasOpen = false, _restore = true;
+  bool _wasOpen = false, _restore = true, _widePanel = false;
 
   @override
   void initState() {
@@ -150,8 +154,30 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
     super.dispose();
   }
 
+  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
+    if (widget.controller != null) {
+      widget.controller!.value = (widget.controller!.value +
+              details.delta.dx / widget.panelWidth)
+          .clamp(0.0, 1.0);
+    }
+  }
+
+  void _handleHorizontalDragEnd(DragEndDetails details) {
+    if (widget.controller != null) {
+      final vx = details.velocity.pixelsPerSecond.dx;
+      if (vx < -320 ||
+          (vx.abs() <= 320 && widget.controller!.value < 0.65)) {
+        widget.onClose();
+      } else {
+        widget.controller!.animateTo(1.0, curve: Curves.easeOutCubic);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final activeWidth = _widePanel ? HomeMinusOneDrawer.widePanelWidthFor(screenW) : widget.panelWidth;
     return AnimatedBuilder(
       animation: widget.animation,
       builder: (context, child) {
@@ -166,37 +192,27 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
               key: const ValueKey('home_minus_one_drawer_mask'),
               onTap: widget.onClose,
               behavior: HitTestBehavior.opaque,
-              onHorizontalDragUpdate: (details) {
-                if (widget.controller != null) {
-                  widget.controller!.value = (widget.controller!.value +
-                          details.delta.dx / widget.panelWidth)
-                      .clamp(0.0, 1.0);
-                }
-              },
-              onHorizontalDragEnd: (details) {
-                if (widget.controller != null) {
-                  final vx = details.velocity.pixelsPerSecond.dx;
-                  if (vx < -320 ||
-                      (vx.abs() <= 320 && widget.controller!.value < 0.65)) {
-                    widget.onClose();
-                  } else {
-                    widget.controller!
-                        .animateTo(1.0, curve: Curves.easeOutCubic);
-                  }
-                }
-              },
+              onHorizontalDragUpdate: _handleHorizontalDragUpdate,
+              onHorizontalDragEnd: _handleHorizontalDragEnd,
               child: Container(
                 color: Colors.black.withOpacity(0.28 * progress),
               ),
             ),
-            Positioned(
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
               top: 0,
               bottom: 0,
               left: 0,
-              width: widget.panelWidth,
-              child: FractionalTranslation(
-                translation: Offset(progress - 1.0, 0.0),
-                child: child,
+              width: activeWidth,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragUpdate: _handleHorizontalDragUpdate,
+                onHorizontalDragEnd: _handleHorizontalDragEnd,
+                child: FractionalTranslation(
+                  translation: Offset(progress - 1.0, 0.0),
+                  child: child,
+                ),
               ),
             ),
           ],
@@ -209,7 +225,7 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
             elevation: 14,
             shadowColor: Colors.black38,
             color: Colors.transparent,
-            borderRadius: widget.panelWidth >= MediaQuery.sizeOf(context).width - 1
+            borderRadius: activeWidth >= screenW - 1
                 ? BorderRadius.zero
                 : const BorderRadius.horizontal(right: Radius.circular(18)),
             clipBehavior: Clip.antiAlias,
@@ -220,6 +236,9 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
                 onSelectRule: _selectRule,
                 onRefreshRules: widget.onRefreshRules,
                 onOpenImport: widget.onOpenImport,
+                onRichPanelExpandedChanged: (wide) {
+                  if (mounted && _widePanel != wide) setState(() => _widePanel = wide);
+                },
                 onOpenCloudPassport: () {
                   widget.onClose();
                   widget.onOpenCloudPassport?.call();

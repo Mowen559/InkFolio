@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../components/compact_filter_dropdown.dart';
 
 /// 暂无小程序规则时的空态引导视图
@@ -64,13 +65,16 @@ class RuleEmptyStateView extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 height: 46,
-                child: FilledButton.icon(
-                  onPressed: onOpenRuleRepo,
-                  style: FilledButton.styleFrom(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                child: FeatureGuideAnchor(
+                  anchorId: FeatureGuideAnchors.rulesEmptyRepoBtn,
+                  child: FilledButton.icon(
+                    onPressed: onOpenRuleRepo,
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.cloud_download_outlined, size: 19),
+                    label: const Text('规则仓库一键导入', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
                   ),
-                  icon: const Icon(Icons.cloud_download_outlined, size: 19),
-                  label: const Text('规则仓库一键导入', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
                 ),
               ),
               const SizedBox(height: 10),
@@ -79,14 +83,17 @@ class RuleEmptyStateView extends StatelessWidget {
                   Expanded(
                     child: SizedBox(
                       height: 44,
-                      child: OutlinedButton.icon(
-                        onPressed: onShowImportDialog,
-                        style: OutlinedButton.styleFrom(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                      child: FeatureGuideAnchor(
+                        anchorId: FeatureGuideAnchors.rulesEmptyImportBtn,
+                        child: OutlinedButton.icon(
+                          onPressed: onShowImportDialog,
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                          ),
+                          icon: Icon(isTv ? Icons.wifi_tethering_rounded : Icons.add_rounded, size: 18),
+                          label: Text(isTv ? '局域网 / 云导入' : '导入口令', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                         ),
-                        icon: Icon(isTv ? Icons.wifi_tethering_rounded : Icons.add_rounded, size: 18),
-                        label: Text(isTv ? '局域网 / 云导入' : '导入口令', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                       ),
                     ),
                   ),
@@ -95,14 +102,17 @@ class RuleEmptyStateView extends StatelessWidget {
                     Expanded(
                       child: SizedBox(
                         height: 44,
-                        child: OutlinedButton.icon(
-                          onPressed: onCreateRule,
-                          style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                        child: FeatureGuideAnchor(
+                          anchorId: FeatureGuideAnchors.rulesEmptyCreateBtn,
+                          child: OutlinedButton.icon(
+                            onPressed: onCreateRule,
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                            ),
+                            icon: const Icon(Icons.edit_note_rounded, size: 18),
+                            label: const Text('新建规则', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                           ),
-                          icon: const Icon(Icons.edit_note_rounded, size: 18),
-                          label: const Text('新建规则', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                         ),
                       ),
                     ),

@@ -169,8 +169,8 @@ void main() {
     expect(openedSettings, isTrue);
   });
 
-  testWidgets('大屏三分之一抽屉与小屏铺满全屏比例，且桌面规则列表贴顶展示无大面积空白', (tester) async {
-    expect(HomeMinusOneDrawer.panelWidthFor(390), 390.0);
+  testWidgets('大屏三分之一抽屉与小屏露边比例，且桌面规则列表贴顶展示无大面积空白', (tester) async {
+    expect(HomeMinusOneDrawer.panelWidthFor(390), closeTo(390 * 0.88, 1.0));
     expect(HomeMinusOneDrawer.panelWidthFor(1280), closeTo(1280 / 3, 1.0));
     expect(HomeMinusOneDrawer.panelWidthFor(1920), closeTo(640.0, 1.0));
 

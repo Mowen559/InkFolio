@@ -96,8 +96,8 @@ class EpisodeTokenIndex {
       final url = (it.url ?? '').trim();
       final cleanTitle = fastCleanTitle(it.title);
       final strippedTitle = LineAggregatorHelpers.stripDecorations(it.title);
-      final isExplicitEp = LineAggregatorHelpers.isExplicitEpisodeTitle(it.title);
-      final isCompositeControl = LineAggregatorHelpers.isCompositeControlBar(it.title);
+      final isExplicitEp = LineAggregatorHelpers.isExplicitEpisodeTitle(it.title, url: url);
+      final isCompositeControl = LineAggregatorHelpers.isCompositeControlBar(it.title, url: url);
       final isRefreshLazy = LineAggregatorHelpers.isRefreshUiLazyUrl(url);
       final playable = !tabButtonSet.contains(it) &&
           !isCompositeControl &&

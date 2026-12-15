@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../domain/models/rule.dart';
 import 'hiker_rule_avatar.dart';
 import 'tv_focusable_card.dart';
@@ -428,7 +429,9 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
       return Center(
           child: Text('未找到符合条件的小程序', style: TextStyle(color: theme.hintColor)));
     }
-    return LayoutBuilder(builder: (context, constraints) {
+    return FeatureGuideAnchor(
+      anchorId: FeatureGuideAnchors.sidebarAppsList,
+      child: LayoutBuilder(builder: (context, constraints) {
       if (constraints.maxWidth < 340) return _buildCompactList(theme);
       if (!isTv || constraints.maxWidth < 600) return _buildGrid(theme, constraints.maxWidth);
       return Center(
@@ -475,6 +478,7 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
           ]),
         ),
       );
-    });
+    }),
+    );
   }
 }

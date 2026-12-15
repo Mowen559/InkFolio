@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/rules/secret_space_service.dart';
@@ -25,6 +26,7 @@ class RulesManagerPage extends StatefulWidget {
   final ValueChanged<HikerRule>? onRuleSelected;
   final List<HikerRule>? initialRules;
   final bool embedded;
+  final bool reloadAfterSeed;
   final VoidCallback? onRulesMutated;
 
   const RulesManagerPage({
@@ -32,6 +34,7 @@ class RulesManagerPage extends StatefulWidget {
     this.onRuleSelected,
     this.initialRules,
     this.embedded = false,
+    this.reloadAfterSeed = false,
     this.onRulesMutated,
   });
 
@@ -90,7 +93,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   Future<void> _loadRules({bool silent = false}) async {
-    if (widget.initialRules != null && !widget.embedded) {
+    if (widget.initialRules != null && !widget.embedded && !widget.reloadAfterSeed) {
       if (!mounted) return;
       setState(_seedFromInitialRules);
       return;
@@ -432,7 +435,9 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                   onPressed: _rules.isEmpty ? null : () => setState(() { _isBatchMode = true; _selectedRuleIds.clear(); }),
                 ),
-                PopupMenuButton<String>(
+                FeatureGuideAnchor(
+                  anchorId: FeatureGuideAnchors.rulesAddMenu,
+                  child: PopupMenuButton<String>(
                   tooltip: '新建与导入',
                   icon: const Icon(Icons.add_rounded, size: 24),
                   onSelected: (action) {
@@ -458,6 +463,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                         const PopupMenuItem(value: 'create_rule', child: Row(children: [Icon(Icons.edit_note_rounded, size: 18), SizedBox(width: 10), Text('新建规则')])),
                     ];
                   },
+                ),
                 ),
                 IconButton(icon: const Icon(Icons.more_horiz_rounded, size: 22), tooltip: '更多管理与工具', onPressed: _openMoreToolsSheet),
                 const SizedBox(width: 4),

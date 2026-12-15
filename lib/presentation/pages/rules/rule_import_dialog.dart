@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../../core/market/clipboard_media_link_detector.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
@@ -24,6 +25,7 @@ class RuleImportDialog {
     required BuildContext context,
     required Future<void> Function() onReloadRules,
     ValueChanged<HikerRule>? onOpenRule,
+    bool autofocusInput = true,
   }) {
     if (DeviceProfile.isTv(context)) {
       TvRuleImportDialog.show(
@@ -39,6 +41,7 @@ class RuleImportDialog {
         hostContext: context,
         onReloadRules: onReloadRules,
         onOpenRule: onOpenRule,
+        autofocusInput: autofocusInput,
       ),
     );
   }
@@ -212,11 +215,13 @@ class _ManualRuleImportDialog extends StatefulWidget {
   final BuildContext hostContext;
   final Future<void> Function() onReloadRules;
   final ValueChanged<HikerRule>? onOpenRule;
+  final bool autofocusInput;
 
   const _ManualRuleImportDialog({
     required this.hostContext,
     required this.onReloadRules,
     this.onOpenRule,
+    this.autofocusInput = true,
   });
 
   @override
@@ -322,17 +327,20 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                controller: _controller,
-                focusNode: _inputFocusNode,
-                autofocus: true,
-                enableInteractiveSelection: true,
-                keyboardType: TextInputType.multiline,
-                maxLines: 4,
-                contextMenuBuilder: (ctx, editableTextState) =>
-                    AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState),
-                decoration: const InputDecoration(
-                  hintText: '支持一次粘贴多条短口令（云6oooole... + 小程序：名称）、￥口令、base64:// 或 JSON 规则...',
+              FeatureGuideAnchor(
+                anchorId: FeatureGuideAnchors.ruleImportInput,
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _inputFocusNode,
+                  autofocus: widget.autofocusInput,
+                  enableInteractiveSelection: true,
+                  keyboardType: TextInputType.multiline,
+                  maxLines: 4,
+                  contextMenuBuilder: (ctx, editableTextState) =>
+                      AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState),
+                  decoration: const InputDecoration(
+                    hintText: '支持一次粘贴多条短口令（云6oooole... + 小程序：名称）、￥口令、base64:// 或 JSON 规则...',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -342,17 +350,20 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.of(context).pop();
-                      await HikerFileImportHelper.pickAndImportFile(
-                        context: widget.hostContext,
-                        onImported: widget.onReloadRules,
-                        onOpenRule: widget.onOpenRule,
-                      );
-                    },
-                    icon: const Icon(Icons.folder_zip_outlined, size: 16),
-                    label: const Text('导入文件/备份包'),
+                  FeatureGuideAnchor(
+                    anchorId: FeatureGuideAnchors.ruleImportFileBtn,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.of(context).pop();
+                        await HikerFileImportHelper.pickAndImportFile(
+                          context: widget.hostContext,
+                          onImported: widget.onReloadRules,
+                          onOpenRule: widget.onOpenRule,
+                        );
+                      },
+                      icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                      label: const Text('导入文件/备份包'),
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: () async {
@@ -365,28 +376,31 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
                     icon: const Icon(Icons.account_tree_outlined, size: 16),
                     label: const Text('扫描本地脚本目录'),
                   ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      try {
-                        final data = await Clipboard.getData(Clipboard.kTextPlain);
-                        final text = data?.text ?? '';
-                        if (text.trim().isNotEmpty) {
-                          _controller.value = TextEditingValue(
-                            text: text,
-                            selection: TextSelection.collapsed(offset: text.length),
+                  FeatureGuideAnchor(
+                    anchorId: FeatureGuideAnchors.ruleImportPasteBtn,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        try {
+                          final data = await Clipboard.getData(Clipboard.kTextPlain);
+                          final text = data?.text ?? '';
+                          if (text.trim().isNotEmpty) {
+                            _controller.value = TextEditingValue(
+                              text: text,
+                              selection: TextSelection.collapsed(offset: text.length),
+                            );
+                            _inputFocusNode.requestFocus();
+                            return;
+                          }
+                        } catch (_) {}
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                            const SnackBar(content: Text('未读取到剪贴板文本，请点击输入框后长按选择「粘贴」')),
                           );
-                          _inputFocusNode.requestFocus();
-                          return;
                         }
-                      } catch (_) {}
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(widget.hostContext).showSnackBar(
-                          const SnackBar(content: Text('未读取到剪贴板文本，请点击输入框后长按选择「粘贴」')),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.content_paste_rounded, size: 16),
-                    label: const Text('粘贴剪贴板'),
+                      },
+                      icon: const Icon(Icons.content_paste_rounded, size: 16),
+                      label: const Text('粘贴剪贴板'),
+                    ),
                   ),
                 ],
               ),
@@ -422,23 +436,26 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-        FilledButton(
-          onPressed: () async {
-            final text = _controller.text.trim();
-            if (text.isEmpty) return;
-            final chosenGroup = isInterface ? null : _selectedGroup;
-            final autoRec = !isInterface && chosenGroup == null;
-            Navigator.of(context).pop();
-            await RuleImportDialog.importRuleFromText(
-              context: widget.hostContext,
-              rawText: text,
-              onReloadRules: widget.onReloadRules,
-              targetGroup: chosenGroup,
-              useAutoGroupRecommendation: autoRec,
-              onOpenRule: widget.onOpenRule,
-            );
-          },
-          child: Text(isMediaLink ? '解析/云播' : '确认导入'),
+        FeatureGuideAnchor(
+          anchorId: FeatureGuideAnchors.ruleImportConfirmBtn,
+          child: FilledButton(
+            onPressed: () async {
+              final text = _controller.text.trim();
+              if (text.isEmpty) return;
+              final chosenGroup = isInterface ? null : _selectedGroup;
+              final autoRec = !isInterface && chosenGroup == null;
+              Navigator.of(context).pop();
+              await RuleImportDialog.importRuleFromText(
+                context: widget.hostContext,
+                rawText: text,
+                onReloadRules: widget.onReloadRules,
+                targetGroup: chosenGroup,
+                useAutoGroupRecommendation: autoRec,
+                onOpenRule: widget.onOpenRule,
+              );
+            },
+            child: Text(isMediaLink ? '解析/云播' : '确认导入'),
+          ),
         ),
       ],
     );

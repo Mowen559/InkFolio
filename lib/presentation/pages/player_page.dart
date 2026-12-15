@@ -73,9 +73,12 @@ import '../components/tv_focus_reveal.dart';
 import '../components/tv_focus_navigation.dart';
 import 'player/player_skip_settings_section.dart';
 import 'player/player_state_views.dart';
+import '../../core/together/together_playback_coordinator.dart';
 import 'player/player_track_controller.dart';
 import 'player/player_track_picker_sheet.dart';
 import 'player/player_slacker_mini_overlay.dart';
+import '../components/player/together_party_overlay.dart';
+import '../kernel/kernel_slot_bar.dart';
 part 'player/player_bottom_bar_part.dart';
 part 'player/player_controls_part.dart';
 part 'player/player_drawer_and_sheets_part.dart';
@@ -85,6 +88,7 @@ part 'player/player_pip_lifecycle_part.dart';
 part 'player/player_playback_part.dart';
 part 'player/player_source_heal_part.dart';
 part 'player/player_stage_part.dart';
+part 'player/player_together_bridge_part.dart';
 part 'player/player_tv_overlay_part.dart';
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
@@ -219,7 +223,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   List<DanmakuItem> _danmakuList = [];
   String? _danmakuSourceLabel;
   bool _danmakuEnabled = AppSettings.instance.danmakuEnabled;
-  double _danmakuOpacity = 0.85, _danmakuFontSize = 15.0;
+  double _danmakuOpacity = 0.85, _danmakuFontSize = 15.0, _danmakuArea = AppSettings.instance.danmakuDisplayArea;
   final DanmakuSessionCoordinator _danmakuCoordinator = DanmakuSessionCoordinator();
 
   bool get _isDanmakuRenderReady => DanmakuSessionCoordinator.isVideoReadyForDanmaku(
@@ -254,6 +258,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _lastMobileLandscapeImmersive = false;
   bool _isPhoneOnExit = true;
   int? _mediaSlotToken;
+  int? _togetherSlotToken;
   List<Map<String, String>>? _episodesOverride;
   String? _titleOverride, _sourceUrlOverride, _videoUrlOverride;
 
@@ -284,12 +289,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   void _userSeek(Duration target) {
+    if (_blockIfTogetherMemberLocked()) return;
     _pipRestoreGuard.disarm();
     _clearResumeGuard(userInitiated: true);
     _isUserSeeking = true;
     _position = target;
     _clock.updatePosition(target, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls, canAutoNext: false, force: true);
     _player.seek(target);
+    TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'SEEK', positionMs: target.inMilliseconds, playing: _isPlaying);
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (mounted) _isUserSeeking = false;
     });
@@ -304,6 +311,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       position: pos, noVideoPlaybackElapsed: _recoveryTracker.swDecodeNoFrameElapsed(), hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode, isLiveStream: _stallWatchdog.isLiveStream,
     )) return;
     setState(() => _hasRenderedFirstFrame = true);
+    _publishActiveVideoToTogether();
     if (_playbackError == null) { _syncClockForDanmaku(); _checkAndApplyResumeIfReady(pos); }
     _syncAutoPipPolicy();
   }
@@ -350,6 +358,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       onPause: () async { if (mounted && _isPlaying) await _player.pause(); }, isHandoff: restored != null,
     );
     _attachInlineBridge();
+    _initTogetherBridge();
     _registerPlayerAgentHandle();
     SleepTimerService.instance.registerVideoPauseHandler(_handleSleepTimerExpired);
     unawaited(_loadSeriesSkipRule());
@@ -390,6 +399,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
     _unregisterPlayerAgentHandle();
+    _disposeTogetherBridge();
     if (!widget.embeddedMode) {
       _slackerBinder.dispose();
       WidgetsBinding.instance.removeObserver(this);

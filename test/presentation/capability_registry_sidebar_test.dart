@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/kernel/contribution_models.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
+import 'package:deepcloud_mobile/core/kernel/hiker_adapter.dart';
 import 'package:deepcloud_mobile/core/market/market_rule_item.dart';
 import 'package:deepcloud_mobile/core/toolkits/capability_base_registry.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
@@ -147,8 +149,13 @@ void main() {
     expect(find.text('系统环境与画面工具'), findsOneWidget);
     expect(find.textContaining('检测 Python/Node 运行环境'), findsOneWidget);
 
-    // 打开内置面板回调透传正常
-    await tester.tap(find.text('打开面板'));
+    // 打开内置页面回调与整卡点击均透传正常
+    await tester.tap(find.text('进入页面'));
+    await tester.pump();
+    expect(openedRule?.id, 'tool:cap-env-probe');
+
+    openedRule = null;
+    await tester.tap(find.text('运行环境底座'));
     await tester.pump();
     expect(openedRule?.id, 'tool:cap-env-probe');
 
@@ -169,14 +176,16 @@ void main() {
     expect(find.text('本地工具插件'), findsOneWidget);
     expect(refreshCount, greaterThanOrEqualTo(1));
 
-    // 为新纳管的底座动态编辑添加能力角色
+    // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，且支持手工补充自定义能力
     await tester.tap(find.text('编辑能力').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('网盘与直链解析服务'));
+    expect(find.textContaining('磁力解析与选集服务'), findsNothing);
+    await tester.enterText(find.byType(TextField).last, 'custom-ocr');
+    await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存能力配置'));
     await tester.pumpAndSettle();
-    expect(find.text('网盘与直链解析服务'), findsOneWidget);
+    expect(find.text('custom-ocr'), findsOneWidget);
 
     // 移回小程序后立刻退出能力底座并恢复前台「小程序」列表
     await tester.tap(find.text('移回小程序').first);
@@ -186,5 +195,66 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pumpAndSettle();
     expect(find.text('本地工具插件'), findsOneWidget);
+  });
+
+  test('传统海阔规则自动识别对外提供能力（搜源/网盘/直链/弹幕/目录）且元数据态 DeepApp 保留进入页面能力', () async {
+    final memStore = <String, String>{};
+    CapabilityBaseRegistry.instance.bindPersistenceForTesting(
+      read: (k) async => memStore[k],
+      write: (k, v) async => memStore[k] = v,
+    );
+
+    final hikerDiskRule = HikerRule(
+      id: 'hiker_disk_1',
+      title: '夸克网盘聚合解析',
+      group: '网盘',
+      url: 'https://pan.example.com',
+      searchUrl: 'https://pan.example.com/search?wd=**',
+      findRule: 'js:setResult([])',
+    );
+    final hikerDanmakuRule = HikerRule(
+      id: 'hiker_dm_1',
+      title: 'dm盒子弹幕源',
+      group: '工具',
+      url: 'https://dm.example.com',
+      findRule: 'js:setResult([])',
+    );
+
+    ContributionRegistry.instance.registerBundle(HikerAdapter.projectRule(hikerDiskRule));
+    ContributionRegistry.instance.registerBundle(HikerAdapter.projectRule(hikerDanmakuRule));
+    await CapabilityBaseRegistry.instance.registerRule(hikerDiskRule);
+    await CapabilityBaseRegistry.instance.registerRule(hikerDanmakuRule);
+
+    // 模拟轻量元数据列表（sourceJson / findRule / searchUrl 均为空）下依然能从 ContributionRegistry 还原全部能力与页面标记
+    final metadataOnlyDisk = HikerRule(
+      id: 'hiker_disk_1',
+      title: '夸克网盘聚合解析',
+      group: '网盘',
+      url: 'https://pan.example.com',
+    );
+    final metadataOnlyDeepApp = HikerRule(
+      id: 'tool:cap_ui_meta',
+      title: '元数据网盘服务',
+      group: '工具',
+      type: 'deep_app',
+      url: 'deepapp://cap_ui_meta',
+    );
+    ContributionRegistry.instance.registerBundle(const ContributionBundle(
+      providerId: 'cap_ui_meta',
+      packageVersion: '3',
+      hasUiPages: true,
+    ));
+    await CapabilityBaseRegistry.instance.registerRule(metadataOnlyDeepApp);
+
+    final snapshots = CapabilityBaseRegistry.instance.buildSnapshots([metadataOnlyDisk, hikerDanmakuRule, metadataOnlyDeepApp]);
+    final diskSnap = snapshots.firstWhere((s) => s.ruleId == 'hiker_disk_1');
+    final dmSnap = snapshots.firstWhere((s) => s.ruleId == 'hiker_dm_1');
+    final metaSnap = snapshots.firstWhere((s) => s.appId == 'cap_ui_meta');
+
+    expect(diskSnap.roles, containsAll(['searchable-source', 'netdisk-provider', 'stream-resolver', 'catalog-provider']));
+    expect(diskSnap.exportedPipelines.map((e) => e.name), contains('hiker:search'));
+    expect(diskSnap.hasUiPages, isTrue);
+    expect(dmSnap.roles, contains('danmaku-provider'));
+    expect(metaSnap.hasUiPages, isTrue);
   });
 }

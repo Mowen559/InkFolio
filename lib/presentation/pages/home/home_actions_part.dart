@@ -129,6 +129,7 @@ extension _HomeActionsPart on _HomePageState {
       }));
       return;
     }
+    if (tryOpenCapabilityBaseHost(context, rule)) return;
     if (!isSameRule && prevRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(prevRule.title));
 
     AppDatabase.instance.setActiveRuleId(rule.id);

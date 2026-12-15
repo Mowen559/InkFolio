@@ -1,0 +1,268 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/config/app_settings.dart';
+import '../../../core/guide/feature_guide_anchor_registry.dart';
+import '../../../core/guide/feature_guide_models.dart';
+import '../../../core/guide/feature_guide_scripts.dart';
+import '../../../core/navigation/safe_navigator.dart';
+import '../../../domain/models/rule.dart';
+import '../../components/guide/feature_guide_hub_dialog.dart';
+import '../../components/guide/feature_spotlight_overlay.dart';
+import '../../components/market_onboarding_dialog.dart';
+import '../market_page.dart';
+import '../rules/hiker_file_import_helper.dart';
+import '../rules/rule_import_dialog.dart';
+import '../rules_manager_page.dart';
+import '../search_page.dart';
+
+/// 主页向导动作回调聚合参数对象
+class HomeGuideActions {
+  final Future<void> Function() onReloadRules;
+  final ValueChanged<HikerRule> onSwitchRule;
+  final HikerRule? Function() currentRule;
+  final bool Function() hasRules;
+  final bool Function() isSidebarOpen;
+  final VoidCallback openSidebar;
+  final VoidCallback closeSidebar;
+
+  const HomeGuideActions({
+    required this.onReloadRules,
+    required this.onSwitchRule,
+    required this.currentRule,
+    required this.hasRules,
+    required this.isSidebarOpen,
+    required this.openSidebar,
+    required this.closeSidebar,
+  });
+}
+
+class _GuideDemoSession {
+  final ModalRoute<dynamic>? homeRoute;
+  bool pushedRulesManager = false;
+  bool openedImportDialog = false;
+
+  _GuideDemoSession(this.homeRoute);
+}
+
+/// 首页新手功能引导协调器：串联冷启动弹窗时序、跨页面动作联动与演示路由回收
+class HomeFeatureGuideHelper {
+  HomeFeatureGuideHelper._();
+
+  static bool _isPrompting = false;
+
+  /// 冷启动顺序执行：先完成仓库推荐安装引导，再按需展示首次功能引导中心
+  static Future<void> runColdStartSequence(BuildContext context, HomeGuideActions actions) async {
+    if (!AppSettings.instance.hasAcceptedUserAgreement) return;
+    await MarketOnboardingDialog.runIfNeeded(context, onInstalled: () => unawaited(actions.onReloadRules()));
+    if (!context.mounted || AppSettings.instance.hasCompletedFeatureGuide || _isPrompting) return;
+    if (FeatureSpotlightOverlay.isShowing || ModalRoute.of(context)?.isCurrent == false) return;
+
+    _isPrompting = true;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!context.mounted || AppSettings.instance.hasCompletedFeatureGuide) return;
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      await openGuideHub(context, actions);
+    } finally {
+      _isPrompting = false;
+    }
+  }
+
+  /// 响应外部页面（如设置/侧边栏）发起的引导启动请求
+  static void handlePendingRequest(
+    BuildContext context, {
+    required bool mounted,
+    required VoidCallback ensureHomeTab,
+    required HomeGuideActions Function() actionsBuilder,
+  }) {
+    final req = FeatureGuideAnchorRegistry.instance.pendingGuideRequest.value;
+    if (!mounted || req == null) return;
+    ensureHomeTab();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !context.mounted) return;
+      final actions = actionsBuilder();
+      unawaited(req.chapter == null ? openGuideHub(context, actions) : startTour(context, actions, chapter: req.chapter));
+    });
+  }
+
+  /// 打开「新手功能引导中心」弹窗，允许开启全程引导或单篇专题引导
+  static Future<void> openGuideHub(BuildContext context, HomeGuideActions actions) {
+    return FeatureGuideHubDialog.show(
+      context,
+      hasActiveRules: actions.hasRules(),
+      onStartFullTour: () => startTour(context, actions),
+      onStartChapter: (chapter) => startTour(context, actions, chapter: chapter),
+      onDismiss: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+    );
+  }
+
+  /// 启动指定专题（chapter == null 时按导入 → 使用 → 侧边栏全程连贯联动）
+  static Future<void> startTour(
+    BuildContext context,
+    HomeGuideActions actions, {
+    GuideChapter? chapter,
+  }) async {
+    final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
+    final activeRules = actions.hasRules();
+    final steps = chapter == null
+        ? FeatureGuideScripts.fullTourSteps(isOfflineOnly: offlineOnly, hasActiveRules: activeRules)
+        : FeatureGuideScripts.stepsForChapter(chapter, isOfflineOnly: offlineOnly, hasActiveRules: activeRules);
+    if (steps.isEmpty || !context.mounted) return;
+
+    final session = _GuideDemoSession(ModalRoute.of(context));
+
+    await FeatureSpotlightOverlay.show(
+      context,
+      steps: steps,
+      onPrepareStep: (step) => _prepareStep(context, step, actions, session),
+      onQuickAction: (step) => _dispatchQuickAction(context, step, actions),
+      onCleanup: () => _cleanupSession(context, actions, session),
+      onCompleted: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+      onSkipped: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+    );
+  }
+
+  static Future<void> _prepareStep(
+    BuildContext context,
+    FeatureGuideStep step,
+    HomeGuideActions actions,
+    _GuideDemoSession session,
+  ) async {
+    if (!context.mounted) return;
+    final isSidebarStep = step.chapter == GuideChapter.sidebarGuide ||
+        step.id == 'import_repo_sidebar' ||
+        step.id == 'usage_pick_rule';
+    final isImportDialogStep = step.id.startsWith('import_dialog_');
+    final isRulesManagerStep =
+        step.id == 'import_empty_repo' || step.id == 'import_empty_cmd' || step.id == 'import_manager_add';
+
+    if (isSidebarStep) {
+      await _cleanupDemoRoutes(context, session);
+      if (!actions.isSidebarOpen()) {
+        actions.openSidebar();
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
+      if (step.sidebarSectionName != null) {
+        FeatureGuideAnchorRegistry.instance.requestSidebarSection(step.sidebarSectionName);
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      return;
+    }
+
+    if (actions.isSidebarOpen()) {
+      actions.closeSidebar();
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
+    if (!context.mounted) return;
+
+    if (isRulesManagerStep || isImportDialogStep) {
+      if (!session.pushedRulesManager) {
+        session.pushedRulesManager = true;
+        unawaited(Navigator.of(context).push(MaterialPageRoute(
+          builder: (c) => RulesManagerPage(
+            initialRules: actions.hasRules() ? null : const [],
+            reloadAfterSeed: true,
+            onRuleSelected: (r) {
+              SafeNavigator.safePop(c);
+              actions.onSwitchRule(r);
+            },
+          ),
+        )).whenComplete(() {
+          session.pushedRulesManager = false;
+          session.openedImportDialog = false;
+        }));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        FeatureSpotlightOverlay.bringToFront();
+      }
+      if (!context.mounted) return;
+
+      if (isImportDialogStep && !session.openedImportDialog) {
+        session.openedImportDialog = true;
+        RuleImportDialog.showImportDialog(
+          context: context,
+          onReloadRules: actions.onReloadRules,
+          onOpenRule: actions.onSwitchRule,
+          autofocusInput: false,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 240));
+        FeatureSpotlightOverlay.bringToFront();
+      } else if (!isImportDialogStep && session.openedImportDialog) {
+        await Navigator.of(context, rootNavigator: true).maybePop();
+        session.openedImportDialog = false;
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        FeatureSpotlightOverlay.bringToFront();
+      }
+      return;
+    }
+
+    await _cleanupDemoRoutes(context, session);
+  }
+
+  static Future<void> _cleanupDemoRoutes(BuildContext context, _GuideDemoSession session) async {
+    if (!context.mounted) return;
+    if (session.openedImportDialog || session.pushedRulesManager) {
+      final homeRoute = session.homeRoute;
+      if (homeRoute != null) {
+        Navigator.of(context, rootNavigator: true).popUntil((r) => r == homeRoute || r.isFirst);
+      } else {
+        if (session.openedImportDialog) await Navigator.of(context, rootNavigator: true).maybePop();
+        if (context.mounted && session.pushedRulesManager) await Navigator.of(context).maybePop();
+      }
+      session.openedImportDialog = false;
+      session.pushedRulesManager = false;
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (FeatureSpotlightOverlay.isShowing) FeatureSpotlightOverlay.bringToFront();
+    }
+  }
+
+  static Future<void> _cleanupSession(
+    BuildContext context,
+    HomeGuideActions actions,
+    _GuideDemoSession session,
+  ) async {
+    await _cleanupDemoRoutes(context, session);
+    if (actions.isSidebarOpen()) actions.closeSidebar();
+  }
+
+  static Future<void> _dispatchQuickAction(
+    BuildContext context,
+    FeatureGuideStep step,
+    HomeGuideActions actions,
+  ) async {
+    unawaited(AppSettings.instance.markFeatureGuideCompleted());
+    if (!context.mounted) return;
+    switch (step.quickAction) {
+      case GuideQuickAction.openMarket:
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MarketPage()));
+      case GuideQuickAction.openRuleImportDialog:
+        RuleImportDialog.showImportDialog(
+          context: context,
+          onReloadRules: actions.onReloadRules,
+          onOpenRule: actions.onSwitchRule,
+        );
+      case GuideQuickAction.openRulesManager:
+      case GuideQuickAction.openRuleEditor:
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (c) => RulesManagerPage(
+            onRuleSelected: (r) {
+              SafeNavigator.safePop(c);
+              actions.onSwitchRule(r);
+            },
+          ),
+        ));
+      case GuideQuickAction.openFileImport:
+        await HikerFileImportHelper.pickAndImportFile(
+          context: context,
+          onImported: actions.onReloadRules,
+          onOpenRule: actions.onSwitchRule,
+        );
+      case GuideQuickAction.openSearch:
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SearchPage(rule: actions.currentRule())));
+      case GuideQuickAction.openSidebar:
+        actions.openSidebar();
+      case null:
+        break;
+    }
+  }
+}

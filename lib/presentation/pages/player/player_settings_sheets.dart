@@ -11,6 +11,8 @@ import 'player_tv_danmaku_settings.dart';
 import 'tv_settings_models.dart';
 import 'player_pointer_danmaku_settings.dart';
 import '../../components/tv_focus_reveal.dart';
+import '../../kernel/kernel_slot_action_runner.dart';
+import '../../kernel/kernel_slot_bar.dart';
 
 /// 播放器设置抽屉与高级浮层组件 (PlayerSettingsSheets)
 ///
@@ -24,11 +26,13 @@ class PlayerSettingsSheets {
     required bool danmakuEnabled,
     required double fontSize,
     required double opacity,
+    double displayArea = 1.0,
     String? danmakuSourceLabel,
     int danmakuCount = 0,
     required ValueChanged<bool> onEnabledChanged,
     required ValueChanged<double> onFontSizeChanged,
     required ValueChanged<double> onOpacityChanged,
+    ValueChanged<double>? onDisplayAreaChanged,
     VoidCallback? onOpenDanmakuMatcher,
     bool Function()? canApply,
   }) {
@@ -39,9 +43,11 @@ class PlayerSettingsSheets {
           danmakuEnabled: danmakuEnabled,
           fontSize: fontSize,
           opacity: opacity,
+          displayArea: displayArea,
           onEnabledChanged: onEnabledChanged,
           onFontSizeChanged: onFontSizeChanged,
           onOpacityChanged: onOpacityChanged,
+          onDisplayAreaChanged: onDisplayAreaChanged,
           onOpenDanmakuMatcher: onOpenDanmakuMatcher,
           canApply: canApply);
     }
@@ -50,11 +56,13 @@ class PlayerSettingsSheets {
         danmakuEnabled: danmakuEnabled,
         fontSize: fontSize,
         opacity: opacity,
+        displayArea: displayArea,
         danmakuSourceLabel: danmakuSourceLabel,
         danmakuCount: danmakuCount,
         onEnabledChanged: onEnabledChanged,
         onFontSizeChanged: onFontSizeChanged,
         onOpacityChanged: onOpacityChanged,
+        onDisplayAreaChanged: onDisplayAreaChanged,
         onOpenDanmakuMatcher: onOpenDanmakuMatcher,
         canApply: canApply);
   }
@@ -127,6 +135,7 @@ class PlayerSettingsSheets {
           onSyncHint: onSyncHint,
           onHwdecChanged: onHwdecChanged);
     }
+    final hostCtx = context;
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -173,97 +182,31 @@ class PlayerSettingsSheets {
                               fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 8),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading:
-                              const Icon(Icons.download_for_offline_rounded),
-                          title: const Text('离线缓存下载',
-                              style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.bold)),
-                          subtitle: const Text('下载当前影片以便脱机无网播放',
-                              style: TextStyle(fontSize: 11)),
-                          trailing: const Icon(Icons.chevron_right, size: 20),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            onOpenDownload();
-                          },
-                        ),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.manage_search_rounded),
-                          title: const Text('弹幕搜索与偏好设置',
-                              style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.bold)),
-                          subtitle: const Text('搜索弹幕源、切换插件、字号透明度与导入 XML',
-                              style: TextStyle(fontSize: 11)),
-                          trailing: const Icon(Icons.chevron_right, size: 20),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            onOpenDanmakuSettings();
-                          },
-                        ),
+                        _settingNavTile(ctx, Icons.download_for_offline_rounded, '离线缓存下载', '下载当前影片以便脱机无网播放', onOpenDownload),
+                        _settingNavTile(ctx, Icons.manage_search_rounded, '弹幕搜索与偏好设置', '搜索弹幕源、切换插件、字号透明度与导入 XML', onOpenDanmakuSettings),
                         if (onOpenAvTracks != null)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.subtitles_rounded),
-                            title: const Text('多音轨与外挂字幕',
-                                style: TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.bold)),
-                            subtitle: Text(
-                              '音轨 $audioTrackCount 条 · 字幕 $subtitleTrackCount 条 · 支持导入 .srt/.ass/.vtt',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              onOpenAvTracks();
-                            },
-                          ),
+                          _settingNavTile(ctx, Icons.subtitles_rounded, '多音轨与外挂字幕', '音轨 $audioTrackCount 条 · 字幕 $subtitleTrackCount 条 · 支持导入 .srt/.ass/.vtt', onOpenAvTracks),
                         if (onOpenPictureEq != null)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.tune_rounded),
-                            title: const Text('画面均衡调节',
-                                style: TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.bold)),
-                            subtitle: const Text('实时调整亮度、对比度、饱和度、色调与伽马',
-                                style: TextStyle(fontSize: 11)),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              onOpenPictureEq();
-                            },
-                          ),
+                          _settingNavTile(ctx, Icons.tune_rounded, '画面均衡调节', '实时调整亮度、对比度、饱和度、色调与伽马', onOpenPictureEq),
                         if (onOpenSleepTimer != null)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                              Icons.bedtime_rounded,
-                              color: sleepTimerStatusLabel != null
-                                  ? Theme.of(ctx).colorScheme.primary
-                                  : null,
-                            ),
-                            title: const Text('睡眠定时关闭',
-                                style: TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.bold)),
-                            subtitle: Text(
-                              sleepTimerStatusLabel != null
-                                  ? '已开启：$sleepTimerStatusLabel'
-                                  : '支持倒计时自动暂停、+10分钟顺延与播完本集停',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: sleepTimerStatusLabel != null
-                                    ? Theme.of(ctx).colorScheme.primary
-                                    : null,
-                              ),
-                            ),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              onOpenSleepTimer();
-                            },
+                          _settingNavTile(
+                            ctx,
+                            Icons.bedtime_rounded,
+                            '睡眠定时关闭',
+                            sleepTimerStatusLabel != null ? '已开启：$sleepTimerStatusLabel' : '支持倒计时自动暂停、+10分钟顺延与播完本集停',
+                            onOpenSleepTimer,
+                            accentColor: sleepTimerStatusLabel != null ? Theme.of(ctx).colorScheme.primary : null,
                           ),
                         const PlayerBottomControlsPositionSwitch(),
+                        KernelSlotBar(
+                          slotName: 'player.moreMenu',
+                          evalContext: const {'mediaType': 'video'},
+                          layout: KernelSlotBarLayout.listTile,
+                          onInvokeSlot: (slot) {
+                            Navigator.pop(ctx);
+                            if (hostCtx.mounted) runKernelSlotActions(hostCtx, slot);
+                          },
+                        ),
                         const Divider(),
                         const SizedBox(height: 8),
 
@@ -484,4 +427,24 @@ class PlayerSettingsSheets {
       },
     );
   }
+
+  static Widget _settingNavTile(
+    BuildContext sheetCtx,
+    IconData icon,
+    String title,
+    String subtitle,
+    VoidCallback onTap, {
+    Color? accentColor,
+  }) =>
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(icon, color: accentColor),
+        title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        subtitle: Text(subtitle, style: TextStyle(fontSize: 11, color: accentColor)),
+        trailing: const Icon(Icons.chevron_right, size: 20),
+        onTap: () {
+          Navigator.pop(sheetCtx);
+          onTap();
+        },
+      );
 }

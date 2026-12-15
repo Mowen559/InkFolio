@@ -5,6 +5,8 @@ import '../../../core/device/device_profile.dart';
 import '../../../core/player/audio_sound_effect_service.dart';
 import '../../../core/player/sleep_timer_service.dart';
 import '../../pages/reader/reader_offline_actions.dart';
+import '../../kernel/kernel_slot_action_runner.dart';
+import '../../kernel/kernel_slot_bar.dart';
 import '../tv_focusable_card.dart';
 import 'audio_sound_effect_sheet.dart';
 import 'lyric_match_sheet.dart';
@@ -197,6 +199,23 @@ class AudioStageMoreSheet extends StatelessWidget {
                         }
                       },
                     ),
+                    KernelSlotBar(
+                      slotName: 'player.moreMenu',
+                      evalContext: const {'mediaType': 'audio'},
+                      onInvokeSlot: (slot) {
+                        Navigator.of(context).pop();
+                        if (hostContext.mounted) runKernelSlotActions(hostContext, slot);
+                      },
+                      itemBuilder: (_, slot, icon, onTap) => Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _ActionTile(
+                          key: ValueKey('audio_slot_${slot.uniqueKey}'),
+                          icon: icon,
+                          title: slot.label.isNotEmpty ? slot.label : slot.id,
+                          onTap: onTap,
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -268,7 +287,7 @@ class _ActionTile extends StatelessWidget {
     required this.icon,
     this.iconColor,
     required this.title,
-    required this.subtitle,
+    this.subtitle = '',
     this.autoFocus = false,
     required this.onTap,
   });
@@ -300,13 +319,15 @@ class _ActionTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: theme.hintColor),
-                  ),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: theme.hintColor),
+                    ),
+                  ],
                 ],
               ),
             ),

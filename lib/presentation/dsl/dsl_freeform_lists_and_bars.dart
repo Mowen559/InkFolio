@@ -147,72 +147,76 @@ class DslListRow extends StatelessWidget {
             ? '${prog.phase} · ${(prog.receivedBytes / (1024 * 1024)).toStringAsFixed(1)} / ${(prog.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
             : '${prog.phase} · ${(prog.receivedBytes / (1024 * 1024)).toStringAsFixed(1)} MB')
         : rawSub;
-    return TvFocusable(
-      scaleMultiplier: 1.0,
-      borderRadius: BorderRadius.circular(10),
-      showFocusBorder: true,
-      showFocusShadow: true,
-      focusBorderColor: theme.colorScheme.primary,
-      onTap: (prog != null || node.onClick.isEmpty) ? null : () => onTrigger(node.onClick, item: item, index: index),
-      builder: (_, focused) => Container(
-        color: focused ? theme.dividerColor.withOpacity(0.45) : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                if (DslIconOrImage.isImageSource(props['icon']?.toString()))
-                  DslIconOrImage(
-                    rawIcon: props['icon']?.toString(),
-                    fallbackIcon: _rowIcon(props['icon']?.toString()),
-                    size: 30,
-                    borderRadius: BorderRadius.circular(8),
-                  )
-                else
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(color: _badgeColor(props['iconColor']?.toString()), shape: BoxShape.circle),
-                    alignment: Alignment.center,
-                    child: Icon(_rowIcon(props['icon']?.toString()), size: 16, color: Colors.white),
-                  ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${props['title'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-                      if (subMb.isNotEmpty) Text(subMb, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: prog != null ? theme.colorScheme.primary : theme.hintColor)),
-                    ],
-                  ),
-                ),
-                if (prog != null) ...[
-                  const SizedBox(width: 8),
-                  SizedBox(width: 14, height: 14, child: CircularProgressIndicator(value: prog.ratio, strokeWidth: 2)),
-                  const SizedBox(width: 6),
-                  Text(pct != null ? '$pct%' : '进行中', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
-                ] else ...[
-                  if (trailing.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 145),
-                      child: Text(trailing, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+    return LayoutBuilder(builder: (ctx, box) {
+      final narrow = box.maxWidth < 330;
+      final iconSz = narrow ? 26.0 : 30.0;
+      return TvFocusable(
+        scaleMultiplier: 1.0,
+        borderRadius: BorderRadius.circular(10),
+        showFocusBorder: true,
+        showFocusShadow: true,
+        focusBorderColor: theme.colorScheme.primary,
+        onTap: (prog != null || node.onClick.isEmpty) ? null : () => onTrigger(node.onClick, item: item, index: index),
+        builder: (_, focused) => Container(
+          color: focused ? theme.dividerColor.withOpacity(0.45) : Colors.transparent,
+          padding: EdgeInsets.symmetric(horizontal: narrow ? 11 : 16, vertical: narrow ? 10 : 13),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  if (DslIconOrImage.isImageSource(props['icon']?.toString()))
+                    DslIconOrImage(
+                      rawIcon: props['icon']?.toString(),
+                      fallbackIcon: _rowIcon(props['icon']?.toString()),
+                      size: iconSz,
+                      borderRadius: BorderRadius.circular(8),
+                    )
+                  else
+                    Container(
+                      width: iconSz,
+                      height: iconSz,
+                      decoration: BoxDecoration(color: _badgeColor(props['iconColor']?.toString()), shape: BoxShape.circle),
+                      alignment: Alignment.center,
+                      child: Icon(_rowIcon(props['icon']?.toString()), size: narrow ? 14 : 16, color: Colors.white),
                     ),
-                    const SizedBox(width: 4),
+                  SizedBox(width: narrow ? 10 : 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${props['title'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: narrow ? 13.5 : 14, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
+                        if (subMb.isNotEmpty) Text(subMb, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: prog != null ? theme.colorScheme.primary : theme.hintColor)),
+                      ],
+                    ),
+                  ),
+                  if (prog != null) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(width: 14, height: 14, child: CircularProgressIndicator(value: prog.ratio, strokeWidth: 2)),
+                    const SizedBox(width: 6),
+                    Text(pct != null ? '$pct%' : '进行中', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+                  ] else ...[
+                    if (trailing.isNotEmpty) ...[
+                      SizedBox(width: narrow ? 6 : 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: narrow ? 72 : 96),
+                        child: Text(trailing, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: TextStyle(fontSize: narrow ? 11.5 : 12.5, color: theme.hintColor)),
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                    Icon(Icons.chevron_right_rounded, size: narrow ? 16 : 18, color: theme.hintColor),
                   ],
-                  Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
                 ],
+              ),
+              if (prog != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: prog.ratio, minHeight: 3.5)),
               ],
-            ),
-            if (prog != null) ...[
-              const SizedBox(height: 8),
-              ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: prog.ratio, minHeight: 3.5)),
             ],
-          ],
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

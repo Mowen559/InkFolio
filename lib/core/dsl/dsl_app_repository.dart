@@ -110,20 +110,29 @@ class DslAppRepository {
       for (final pkg in await loadInstalledApps()) {
         byId[pkg.id] = pkg;
       }
+      final declaredKeys = <String>[];
       final rules = await AppDatabase.instance.getAllRules();
       for (final r in rules) {
         if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
         try {
           final decoded = jsonDecode(r.sourceJson!);
           if (decoded is Map && DeepAppPackage.isValidJson(Map<String, dynamic>.from(decoded))) {
-            final dbPkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+            final map = Map<String, dynamic>.from(decoded);
+            final dbPkg = DeepAppPackage.fromJson(map);
             final prev = byId[dbPkg.id];
             if (prev == null || dbPkg.version >= prev.version) {
               byId[dbPkg.id] = dbPkg;
             }
+            final appMap = map['app'] is Map ? Map<String, dynamic>.from(map['app'] as Map) : const <String, dynamic>{};
+            final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
+            final hasSidebar = slots is List && slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
+            if (map['capabilityBase'] == true || appMap['capabilityBase'] == true || appMap['hiddenInLauncher'] == true || hasSidebar) {
+              declaredKeys..add(r.id)..add(dbPkg.id);
+            }
           }
         } catch (_) {}
       }
+      CapabilityBaseRegistry.instance.recordDeclaredKeys(declaredKeys);
       for (final pkg in byId.values) {
         ContributionRegistry.instance.registerDeepApp(
           BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg),

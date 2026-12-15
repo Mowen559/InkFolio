@@ -6,6 +6,7 @@ import '../../../core/download/download_service.dart';
 import '../../../core/dsl/dsl_detail_uri_codec.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../pages/reader/reader_offline_actions.dart';
+import '../../kernel/kernel_slot_bar.dart';
 import '../tv_focusable_card.dart';
 
 /// 音频大舞台单曲收藏与离线缓存辅助逻辑
@@ -139,9 +140,16 @@ class _AudioStageTrackActionsState extends State<AudioStageTrackActions> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compactSlots = MediaQuery.sizeOf(context).width < 360;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        KernelSlotBar(
+          slotName: 'player.controlBar',
+          evalContext: const {'mediaType': 'audio'},
+          foregroundColor: theme.colorScheme.primary,
+          compactIconOnly: compactSlots,
+        ),
         Tooltip(
           message: _isFav ? '取消收藏' : '收藏',
           child: TvFocusable(

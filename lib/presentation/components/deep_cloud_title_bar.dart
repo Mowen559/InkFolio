@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/window/window_service.dart';
 import 'desktop_window_controls.dart';
 import 'title_bar_media_actions.dart';
@@ -333,14 +334,17 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
     final tapHandler = widget.onMenuTap ?? widget.onBrandTap;
 
-    return Tooltip(
-      message: widget.brandTooltip ?? '负一屏 · 小程序列表',
-      child: TvFocusable(
-        onTap: tapHandler,
-        borderRadius: BorderRadius.circular(8),
-        scaleMultiplier: isTv ? 1.15 : 1.05,
-        showFocusBorder: true,
-        child: btn,
+    return FeatureGuideAnchor(
+      anchorId: FeatureGuideAnchors.titleBarMenu,
+      child: Tooltip(
+        message: widget.brandTooltip ?? '负一屏 · 小程序列表',
+        child: TvFocusable(
+          onTap: tapHandler,
+          borderRadius: BorderRadius.circular(8),
+          scaleMultiplier: isTv ? 1.15 : 1.05,
+          showFocusBorder: true,
+          child: btn,
+        ),
       ),
     );
   }
@@ -405,14 +409,17 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       Navigator.of(context).pushNamed('/search');
     };
 
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TvFocusable(
-        onTap: tapHandler,
-        borderRadius: BorderRadius.circular(16),
-        scaleMultiplier: isTv ? 1.05 : 1.02,
-        showFocusBorder: true,
-        child: searchBox,
+    return FeatureGuideAnchor(
+      anchorId: FeatureGuideAnchors.titleBarSearch,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TvFocusable(
+          onTap: tapHandler,
+          borderRadius: BorderRadius.circular(16),
+          scaleMultiplier: isTv ? 1.05 : 1.02,
+          showFocusBorder: true,
+          child: searchBox,
+        ),
       ),
     );
   }

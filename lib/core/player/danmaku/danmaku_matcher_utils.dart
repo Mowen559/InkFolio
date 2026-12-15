@@ -35,7 +35,7 @@ class DanmakuMatcherUtils {
     caseSensitive: false,
   );
   static final RegExp _bracketSpecRegex = RegExp(
-    r'[\[\(【]\s*(?:4k|1080p|720p|2160p|hdr|60帧|国语|国漫|双语|中字|无修|生肉|熟肉|完结|更新至.*|全\d+.*|第?\s*\d+\s*[集话期].*)\s*[\]\)】]',
+    r'[\[\(【]\s*(?:(?:4k|1080p|720p|2160p|hdr|杜比视界)(?:[\s/\-_·]*(?:\d+\s*(?:fps|帧)|hdr|杜比视界|4k|10bit|aac|hevc|x265|x264))*|\d+\s*(?:fps|帧)|国语|国漫|双语|中字|无修|生肉|熟肉|完结|更新至.*|全\d+.*|第?\s*\d+\s*[集话期].*)\s*[\]\)】]',
     caseSensitive: false,
   );
 
@@ -66,7 +66,7 @@ class DanmakuMatcherUtils {
     // 2. 剥离 "剧名 - 第XX集" 或 "剧名 第XX集" 后缀
     s = s.replaceFirst(RegExp(r'\s*[-_—]\s*(?:第\s*\d+\s*[集话期]|EP\.?\s*\d+|E\d+|\d{1,4})$', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'^[\[【《\(（]\s*'), '').replaceAll(RegExp(r'\s*[\]】》\)）]$'), '').trim();
-    s = s.replaceAll(RegExp(r'(?:^|\s+|_)第?\s*\d{1,4}\s*[集话期]?(?:\s*|$)'), ' ').trim();
+    s = s.replaceAll(RegExp(r'(?:^|\s+|_)(?:第\s*\d{1,4}(?:\s*[集话期])?|\d{1,4}\s*[集话期]|EP\.?\s*\d{1,4})(?:\s*|$)', caseSensitive: false), ' ').trim();
     return s.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 

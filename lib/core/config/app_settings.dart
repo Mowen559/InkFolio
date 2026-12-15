@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../updater/release_mirror.dart';
+import 'danmaku_preferences.dart';
 import 'download_preferences.dart';
 import 'rule_override_helpers.dart';
 import 'user_agreement_content.dart';
@@ -27,13 +28,16 @@ class AppSettings extends ChangeNotifier {
   static const String keyEnableHiker52020Server = '__setting_enable_hiker_52020_server__';
   static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
   static const String keyDanmakuEnabled = '__setting_danmaku_enabled__';
+  static const String keyDanmakuDisplayArea = '__setting_danmaku_display_area__';
   static const String keyPlayerAudioDelayMs = '__setting_player_audio_delay_ms__';
   static const String keyTvHwdecMode = '__setting_tv_hwdec_mode__';
   static const String keyUserAgreementAcceptedVersion = '__setting_user_agreement_accepted_version__';
   static const String keyUserAgreementAcceptedAt = '__setting_user_agreement_accepted_at__';
   static const String keyLastSeenAppVersion = '__setting_last_seen_app_version__';
   static const String keyUpdateMirrorPrefix = '__setting_update_mirror_prefix__';
+  static const String keyFeatureGuideCompletedVersion = '__setting_feature_guide_completed_version__';
   static const String currentUserAgreementVersion = UserAgreementContent.version;
+  static const String currentFeatureGuideVersion = '1';
 
   bool _hideRuleSearchInput = true; // 默认开启隐藏小程序自带搜索框
   Map<String, bool> _ruleHideSearchOverrides = <String, bool>{};
@@ -47,12 +51,14 @@ class AppSettings extends ChangeNotifier {
   bool _enableHiker52020Server = false; // 默认关闭 52020 传统兼容端口，需显式开启
   bool _centerPlayerBottomControls = false;
   bool _danmakuEnabled = true;
+  double _danmakuDisplayArea = 1.0;
   int _playerAudioDelayMs = 0;
   String _tvHwdecMode = 'auto';
   String _acceptedUserAgreementVersion = '';
   String _acceptedUserAgreementAt = '';
   String _lastSeenAppVersion = '';
   String _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
+  String _featureGuideCompletedVersion = '';
   bool _isInitialized = false;
 
   @visibleForTesting
@@ -80,6 +86,7 @@ class AppSettings extends ChangeNotifier {
   bool get enableHiker52020Server => _enableHiker52020Server;
   bool get centerPlayerBottomControls => _centerPlayerBottomControls;
   bool get danmakuEnabled => _danmakuEnabled;
+  double get danmakuDisplayArea => _danmakuDisplayArea;
   int get playerAudioDelayMs => _playerAudioDelayMs;
   double get playerAudioDelaySeconds => _playerAudioDelayMs / 1000.0;
   String get tvHwdecMode => _tvHwdecMode;
@@ -88,6 +95,8 @@ class AppSettings extends ChangeNotifier {
   String get acceptedUserAgreementAt => _acceptedUserAgreementAt;
   String get lastSeenAppVersion => _lastSeenAppVersion;
   String get updateMirrorPrefix => _updateMirrorPrefix;
+  String get featureGuideCompletedVersion => _featureGuideCompletedVersion;
+  bool get hasCompletedFeatureGuide => _featureGuideCompletedVersion == currentFeatureGuideVersion;
   bool get isInitialized => _isInitialized;
 
   static String generateSecurePairingToken() {
@@ -113,7 +122,7 @@ class AppSettings extends ChangeNotifier {
       _enableMultiLineAggregation = valAgg != null && (valAgg == '1' || valAgg == 'true');
 
       final rawOverrides = await AppDatabase.instance.getVar(keyRuleAggregationOverrides);
-      _ruleAggregationOverrides = _decodeRuleOverrides(rawOverrides);
+      _ruleAggregationOverrides = RuleOverrideHelpers.decode(rawOverrides);
 
       final valAutoPlay = await AppDatabase.instance.getVar(keyAutoPlayOnDetailEnter);
       _autoPlayOnDetailEnter = valAutoPlay == null ? true : (valAutoPlay == '1' || valAutoPlay == 'true');
@@ -133,6 +142,9 @@ class AppSettings extends ChangeNotifier {
       final valDanmaku = await AppDatabase.instance.getVar(keyDanmakuEnabled);
       _danmakuEnabled = valDanmaku == null ? true : (valDanmaku == '1' || valDanmaku == 'true');
 
+      final rawArea = double.tryParse((await AppDatabase.instance.getVar(keyDanmakuDisplayArea)) ?? '');
+      _danmakuDisplayArea = (rawArea == null || !rawArea.isFinite) ? 1.0 : rawArea.clamp(0.25, 1.0).toDouble();
+
       final rawDelay = int.tryParse((await AppDatabase.instance.getVar(keyPlayerAudioDelayMs)) ?? '');
       _playerAudioDelayMs = (rawDelay ?? 0).clamp(-2000, 2000);
       final rawHwdec = (await AppDatabase.instance.getVar(keyTvHwdecMode))?.trim();
@@ -143,6 +155,7 @@ class AppSettings extends ChangeNotifier {
       _lastSeenAppVersion = (await AppDatabase.instance.getVar(keyLastSeenAppVersion))?.trim() ?? '';
       final valMirror = await AppDatabase.instance.getVar(keyUpdateMirrorPrefix);
       _updateMirrorPrefix = valMirror == null ? ReleaseMirror.defaultMirrorPrefix : ReleaseMirror.normalizePrefix(valMirror);
+      _featureGuideCompletedVersion = (await AppDatabase.instance.getVar(keyFeatureGuideCompletedVersion))?.trim() ?? '';
 
       final valToken = await AppDatabase.instance.getVar(keyAgentPairingToken);
       if (valToken != null && valToken.trim().isNotEmpty) {
@@ -152,6 +165,7 @@ class AppSettings extends ChangeNotifier {
         await AppDatabase.instance.putVar(keyAgentPairingToken, _agentPairingToken);
       }
       await DownloadPreferences.instance.load();
+      await DanmakuPreferences.instance.load();
     } catch (_) {
       _hideRuleSearchInput = true;
       _ruleHideSearchOverrides = <String, bool>{};
@@ -164,12 +178,14 @@ class AppSettings extends ChangeNotifier {
       _enableHiker52020Server = false;
       _centerPlayerBottomControls = false;
       _danmakuEnabled = true;
+      _danmakuDisplayArea = 1.0;
       _playerAudioDelayMs = 0;
       _tvHwdecMode = 'auto';
       _acceptedUserAgreementVersion = '';
       _acceptedUserAgreementAt = '';
       _lastSeenAppVersion = '';
       _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
+      _featureGuideCompletedVersion = '';
       if (_agentPairingToken.isEmpty) _agentPairingToken = generateSecurePairingToken();
     }
     _isInitialized = true;
@@ -223,33 +239,17 @@ class AppSettings extends ChangeNotifier {
   }
 
   /// 查询指定规则/小程序是否启用聚合模式（显式单规则覆盖优先，否则跟随全局）
-  bool isAggregationEnabledForRule(String? ruleTitleOrId) {
-    final key = ruleTitleOrId?.trim() ?? '';
-    if (key.isNotEmpty && _ruleAggregationOverrides.containsKey(key)) {
-      return _ruleAggregationOverrides[key]!;
-    }
-    return _enableMultiLineAggregation;
-  }
+  bool isAggregationEnabledForRule(String? ruleTitleOrId) =>
+      RuleOverrideHelpers.resolve(_ruleAggregationOverrides, _enableMultiLineAggregation, ruleTitleOrId);
 
   /// 获取单规则覆盖值（null 表示跟随全局设置）
-  bool? getRuleAggregationOverride(String? ruleTitleOrId) {
-    final key = ruleTitleOrId?.trim() ?? '';
-    if (key.isEmpty) return null;
-    return _ruleAggregationOverrides[key];
-  }
+  bool? getRuleAggregationOverride(String? ruleTitleOrId) =>
+      RuleOverrideHelpers.getOverride(_ruleAggregationOverrides, ruleTitleOrId);
 
   /// 设置或清除指定规则/小程序的聚合模式覆盖开关
   Future<void> setRuleAggregationOverride(String ruleTitleOrId, bool? enabled) async {
-    final key = ruleTitleOrId.trim();
-    if (key.isEmpty) return;
-    final next = Map<String, bool>.from(_ruleAggregationOverrides);
-    if (enabled == null) {
-      if (!next.containsKey(key)) return;
-      next.remove(key);
-    } else {
-      if (next[key] == enabled) return;
-      next[key] = enabled;
-    }
+    final next = RuleOverrideHelpers.applySingle(_ruleAggregationOverrides, ruleTitleOrId, enabled);
+    if (next == null) return;
     _ruleAggregationOverrides = next;
     notifyListeners();
     try {
@@ -259,20 +259,8 @@ class AppSettings extends ChangeNotifier {
 
   /// 批量设置多个规则/小程序的聚合模式覆盖开关（null 表示清除独立覆盖）
   Future<void> setRuleAggregationOverridesBatch(Map<String, bool?> updates) async {
-    if (updates.isEmpty) return;
-    final next = Map<String, bool>.from(_ruleAggregationOverrides);
-    bool changed = false;
-    updates.forEach((rawKey, enabled) {
-      final key = rawKey.trim();
-      if (key.isEmpty) return;
-      if (enabled == null) {
-        if (next.remove(key) != null) changed = true;
-      } else if (next[key] != enabled) {
-        next[key] = enabled;
-        changed = true;
-      }
-    });
-    if (!changed) return;
+    final next = RuleOverrideHelpers.applyBatch(_ruleAggregationOverrides, updates);
+    if (next == null) return;
     _ruleAggregationOverrides = next;
     notifyListeners();
     try {
@@ -321,22 +309,6 @@ class AppSettings extends ChangeNotifier {
           colType.startsWith('video');
     }
     return false;
-  }
-
-  static Map<String, bool> _decodeRuleOverrides(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return <String, bool>{};
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        final out = <String, bool>{};
-        decoded.forEach((k, v) {
-          final key = k.toString().trim();
-          if (key.isNotEmpty && v is bool) out[key] = v;
-        });
-        return out;
-      }
-    } catch (_) {}
-    return <String, bool>{};
   }
 
   /// 设置是否启用多线路智能聚合 (可选项)
@@ -426,6 +398,17 @@ class AppSettings extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 持久化弹幕显示区域比例（0.25 ~ 1.0，默认 1.0 全屏）
+  Future<void> setDanmakuDisplayArea(double area) async {
+    final normalized = (area.isFinite ? area : 1.0).clamp(0.25, 1.0).toDouble();
+    if ((_danmakuDisplayArea - normalized).abs() < 0.001) return;
+    _danmakuDisplayArea = normalized;
+    notifyListeners();
+    try {
+      await _writeVar(keyDanmakuDisplayArea, normalized.toStringAsFixed(2));
+    } catch (_) {}
+  }
+
   /// 持久化播放器音画延迟微调（毫秒，范围 -2000ms ~ +2000ms）
   Future<void> setPlayerAudioDelayMs(int delayMs) async {
     final clamped = delayMs.clamp(-2000, 2000);
@@ -478,18 +461,36 @@ class AppSettings extends ChangeNotifier {
     try { await _writeVar(keyUpdateMirrorPrefix, norm); } catch (_) {}
   }
 
+  /// 标记当前版本新手功能引导已完成或已跳过
+  Future<void> markFeatureGuideCompleted() async {
+    if (_featureGuideCompletedVersion == currentFeatureGuideVersion) return;
+    _featureGuideCompletedVersion = currentFeatureGuideVersion;
+    notifyListeners();
+    try { await _writeVar(keyFeatureGuideCompletedVersion, currentFeatureGuideVersion); } catch (_) {}
+  }
+
+  /// 重置新手功能引导状态（用于测试或重放重置）
+  Future<void> resetFeatureGuide() async {
+    if (_featureGuideCompletedVersion.isEmpty) return;
+    _featureGuideCompletedVersion = '';
+    notifyListeners();
+    try { await _writeVar(keyFeatureGuideCompletedVersion, ''); } catch (_) {}
+  }
+
   /// 仅用于测试重置或注入协议确认状态
   @visibleForTesting
   Future<void> setUserAgreementStateForTest({
-    String version = '', String acceptedAt = '', String? lastSeenVersion, bool persist = true,
+    String version = '', String acceptedAt = '', String? lastSeenVersion, String? featureGuideVersion, bool persist = true,
   }) async {
     _acceptedUserAgreementVersion = version; _acceptedUserAgreementAt = acceptedAt;
     if (lastSeenVersion != null) _lastSeenAppVersion = lastSeenVersion;
+    if (featureGuideVersion != null) _featureGuideCompletedVersion = featureGuideVersion;
     _isInitialized = true; notifyListeners();
     if (persist) {
       await _writeVar(keyUserAgreementAcceptedVersion, version);
       await _writeVar(keyUserAgreementAcceptedAt, acceptedAt);
       if (lastSeenVersion != null) await _writeVar(keyLastSeenAppVersion, lastSeenVersion);
+      if (featureGuideVersion != null) await _writeVar(keyFeatureGuideCompletedVersion, featureGuideVersion);
     }
   }
 }

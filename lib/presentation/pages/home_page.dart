@@ -11,6 +11,7 @@ import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/dsl/dsl_hiker_interop_helper.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/hiker_ui_action_batcher.dart';
@@ -34,7 +35,6 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
-import '../components/market_onboarding_dialog.dart';
 import '../components/tv_focus_memory.dart';
 import '../components/tv_focus_navigation.dart';
 import '../components/col_type_sliver_builder.dart';
@@ -46,10 +46,12 @@ import '../components/hiker_item_context_menu.dart';
 import '../components/immersive_hero_layout.dart';
 import '../components/player/immersive_back_button.dart';
 import '../dsl/dsl_preview_page.dart';
+import '../toolkits/capability_base_opener.dart';
 import 'downloads_page.dart';
 import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
 import 'home/home_detail_aggregation_helper.dart';
+import 'home/home_feature_guide_helper.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
 import 'home/home_minus_one_drawer.dart';
@@ -131,17 +133,28 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     CloudHandoffService.instance.checkLatestHandoff();
     RuleImportService.changeNotifier.addListener(_onRuleListChanged);
     AppSettings.instance.addListener(_onSettingsChanged);
+    FeatureGuideAnchorRegistry.instance.pendingGuideRequest.addListener(_onPendingGuideRequest);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       RuleClipboardDetector.instance.startForegroundWatch(
         () => context,
         canPrompt: () => mounted && AppSettings.instance.hasAcceptedUserAgreement && !DeviceProfile.isTv(context),
       );
       if (mounted && AppSettings.instance.hasAcceptedUserAgreement) {
-        unawaited(MarketOnboardingDialog.runIfNeeded(context, onInstalled: _refreshRulesList));
+        unawaited(_runStartupGuideSequence());
       }
     });
     _registerHomeAgentHandle();
   }
+  HomeGuideActions _guideActions() => HomeGuideActions(
+        onReloadRules: _refreshRulesList, onSwitchRule: _switchRule, currentRule: () => _currentRule,
+        hasRules: () => _rules.isNotEmpty, isSidebarOpen: () => _isMinusOneOpen,
+        openSidebar: _openMinusOnePanel, closeSidebar: _closeMinusOnePanel,
+      );
+  Future<void> _runStartupGuideSequence() => HomeFeatureGuideHelper.runColdStartSequence(context, _guideActions());
+  void _onPendingGuideRequest() => HomeFeatureGuideHelper.handlePendingRequest(
+        context, mounted: mounted, ensureHomeTab: () { if (_currentNavIndex != 0) setState(() => _currentNavIndex = 0); }, actionsBuilder: _guideActions,
+      );
+
   void _registerHomeAgentHandle() {
     AgentContextRegistry.instance.register(AgentPageHandle(
       token: 'home_root',
@@ -244,6 +257,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     RuleImportService.changeNotifier.removeListener(_onRuleListChanged);
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
     AppSettings.instance.removeListener(_onSettingsChanged);
+    FeatureGuideAnchorRegistry.instance.pendingGuideRequest.removeListener(_onPendingGuideRequest);
     _asyncFrameTabTimer?.cancel();
     HikerUiActionBatcher.disposeFor(this);
     _scrollController.dispose();
@@ -340,10 +354,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         !isImmersiveSubpage &&
         _currentRule?.isDeepApp == true &&
         DeepAppPackage.isAppShellSourceJson(_currentRule?.sourceJson);
+    final hideDeepAppSearch = _currentRule?.isDeepApp == true && DeepAppPackage.shouldHideHomeSearchForSourceJson(_currentRule?.sourceJson);
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
-    final hasPureHomeImmersiveHero = isPureHome &&
-        !_isLoading &&
-        !isDeepAppShell &&
+    final hasPureHomeImmersiveHero = isPureHome && !_isLoading && !isDeepAppShell && !hideDeepAppSearch &&
         ((_currentRule?.isDeepApp == true) ||
             (currentHomeItems.isNotEmpty &&
                 ImmersiveHeroExtraction.extract(
@@ -363,10 +376,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             },
           ),
       3 => const SyncPage(),
-      _ => TvFocusMemoryScope(controller: _focusMemory, scrollController: _scrollController,
-          contextId: (currentFrame?.sessionId ?? _currentRule?.id ?? 'empty'),
-          items: currentFrame?.items ?? const [], ready: !_isLoading && !(currentFrame?.isLoading ?? false),
-          child: _buildResponsiveViewport(allowTopBleed: allowTopBleed)),
+      _ => FeatureGuideAnchor(
+          anchorId: FeatureGuideAnchors.homeViewport,
+          child: TvFocusMemoryScope(controller: _focusMemory, scrollController: _scrollController,
+            contextId: (currentFrame?.sessionId ?? _currentRule?.id ?? 'empty'),
+            items: currentFrame?.items ?? const [], ready: !_isLoading && !(currentFrame?.isLoading ?? false),
+            child: _buildResponsiveViewport(allowTopBleed: allowTopBleed)),
+        ),
     };
 
     final String? currentTitle = switch (_currentNavIndex) {
@@ -420,7 +436,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       child: TvNavigationScope(child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
         showTitleBar: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
-        showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
+        showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell && !hideDeepAppSearch,
         showMenuButton: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
         showNavigationBar: false,
         useTopBarNavigation: true,

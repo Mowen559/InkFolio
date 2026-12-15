@@ -4,12 +4,14 @@ import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
+import '../../core/together/together_playback_coordinator.dart';
 import '../components/audio/audio_stage_controls_panel.dart';
 import '../components/audio/audio_stage_more_sheet.dart';
 import '../components/audio/lyric_match_sheet.dart';
 import '../components/audio/lyric_stream_view.dart';
 import '../components/audio/playlist_drawer.dart';
 import '../components/audio/vinyl_turntable.dart';
+import '../components/player/together_party_overlay.dart';
 import '../components/tv_focusable_card.dart';
 
 enum AudioStageMode { record, lyric, split }
@@ -38,6 +40,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
   @override
   void initState() {
     super.initState();
+    TogetherPlaybackCoordinator.instance.syncAudioSnapshot(GlobalAudioService.instance);
     GlobalAudioService.instance.isStageOpen = true;
     GlobalAudioService.instance.addListener(_onAudioUpdate);
   }
@@ -254,9 +257,19 @@ class _AudioStagePageState extends State<AudioStagePage> {
             ],
           ),
           body: SafeArea(
-            child: isWide
-                ? _buildWideSplitLayout(audio, track, isTv)
-                : _buildCompactLayout(activeMode, audio, track, isTv),
+            child: Stack(
+              children: [
+                isWide
+                    ? _buildWideSplitLayout(audio, track, isTv)
+                    : _buildCompactLayout(activeMode, audio, track, isTv),
+                const Positioned.fill(
+                  child: TogetherPartyOverlay(
+                    overDarkVideo: false,
+                    showTopStatusPill: false,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

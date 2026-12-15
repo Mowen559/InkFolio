@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../domain/models/rule.dart';
 import '../pages/downloads_page.dart';
 import '../pages/favorites_history_page.dart';
@@ -9,12 +10,14 @@ import '../pages/market_page.dart';
 import '../pages/rules/rule_manager_more_sheet.dart';
 import '../pages/sync/cloud_sidebar_invite_pane.dart';
 import '../pages/sync/feedback_dialog.dart';
+import '../pages/sync/sponsor_author_page.dart';
 import '../toolkits/capability_registry_sidebar_pane.dart';
 import 'compact_filter_dropdown.dart';
+import 'guide/tutorial_guide_sidebar_pane.dart';
 import 'hiker_curved_rule_picker.dart';
 
-/// 第一栏功能导航枚举：合并重叠搜索/小程序，并将小程序管理收拢至「小程序」顶栏入口，新增「规则分享」「能力底座」与「我的邀请」。
-enum SidebarNavSection { apps, history, downloads, repo, capabilities, share, invite, more, feedback, settings }
+/// 第一栏功能导航枚举：合并重叠搜索/小程序，新增独立「教程引导」「规则分享」「能力底座」与「我的邀请」。
+enum SidebarNavSection { apps, history, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
 
 typedef SidebarGroupOption = ({String id, String label, int count});
 
@@ -46,6 +49,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
   final VoidCallback? onOpenCloudPassport;
   final VoidCallback? onSwitchToManage;
   final VoidCallback? onOpenMarketCapabilities;
+  final VoidCallback? onCloseSidebar;
 
   const HikerSidebarSecondaryPane({
     super.key,
@@ -73,6 +77,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
     this.onOpenCloudPassport,
     this.onSwitchToManage,
     this.onOpenMarketCapabilities,
+    this.onCloseSidebar,
   });
 
   @override
@@ -116,8 +121,12 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
           rules: allRules,
           onRefreshRules: onRefreshRules,
         );
+      case SidebarNavSection.guide:
+        return TutorialGuideSidebarPane(onCloseSidebar: onCloseSidebar);
       case SidebarNavSection.feedback:
         return const FeedbackDialog(embedded: true);
+      case SidebarNavSection.sponsor:
+        return const SponsorAuthorPage(embedded: true);
     }
   }
 
@@ -155,8 +164,10 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
         return Row(
           children: [
             Expanded(
-              child: Container(
-                height: barHeight,
+              child: FeatureGuideAnchor(
+                anchorId: FeatureGuideAnchors.sidebarAppsSearch,
+                child: Container(
+                  height: barHeight,
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surfaceContainerHighest.withOpacity(isDark ? 0.42 : 0.62),
                   borderRadius: BorderRadius.circular(10),
@@ -210,21 +221,28 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
                 ),
               ),
             ),
+            ),
             const SizedBox(width: 6),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: tight ? 92 : 136),
-              child: _buildGroupDropdown(height: barHeight),
+              child: FeatureGuideAnchor(
+                anchorId: FeatureGuideAnchors.sidebarAppsGroup,
+                child: _buildGroupDropdown(height: barHeight),
+              ),
             ),
             const SizedBox(width: 2),
-            IconButton(
-              key: const ValueKey('sidebar_apps_manage_btn'),
-              icon: Icon(Icons.dashboard_customize_outlined, size: isTv ? 21 : 17),
-              tooltip: '小程序管理',
-              onPressed: onOpenManage ?? onRefreshRules,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: BoxConstraints(minWidth: isTv ? 36 : 28, minHeight: barHeight),
-              style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            FeatureGuideAnchor(
+              anchorId: FeatureGuideAnchors.sidebarAppsManage,
+              child: IconButton(
+                key: const ValueKey('sidebar_apps_manage_btn'),
+                icon: Icon(Icons.dashboard_customize_outlined, size: isTv ? 21 : 17),
+                tooltip: '小程序管理',
+                onPressed: onOpenManage ?? onRefreshRules,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints(minWidth: isTv ? 36 : 28, minHeight: barHeight),
+                style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              ),
             ),
           ],
         );

@@ -8,6 +8,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
+import '../together/together_room_service.dart';
 import 'dsl_action_condition_helper.dart';
 import 'dsl_action_primitives_helper.dart';
 import 'dsl_audio_queue_builder.dart';
@@ -123,6 +124,7 @@ class DslActionExecutor {
         'route': route,
         if (!pkg.isStrictContract) 'params': route,
         'form': form,
+        'room': TogetherRoomService.instance.toSnapshotMap(),
         if (item != null) 'item': item,
         if (index != null) 'index': index,
         if (event != null) 'event': event,

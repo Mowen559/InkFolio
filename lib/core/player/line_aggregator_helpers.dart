@@ -10,6 +10,54 @@ class LineAggregatorHelpers {
     r'^(?:第)?\s*\d+\s*[-~～至]\s*\d+\s*(?:集|话|期|页|章)?$',
     caseSensitive: false,
   );
+  static final RegExp _seasonEpisodeNumericRegex = RegExp(
+    r'^(?:第)?\s*(\d{1,2})\s*[-–]\s*(\d{1,4})\s*(?:集|话)?$',
+    caseSensitive: false,
+  );
+  static final RegExp _seasonSummaryTitleRegex = RegExp(
+    r'^(?:▶\s*)?(?:第\s*\d+\s*季(?:\(\d+\))?|全部选集)\s*·\s*共\s*\d+\s*集$',
+  );
+
+  /// 提取 `S-E` 多季分集序号（例如 `1-1`、`1-80`、`2-12`），保留原始顺序且不与分页区间混淆
+  static ({int season, int episode})? parseSeasonEpisodePair(String rawTitle) {
+    final clean = rawTitle
+        .replaceAll(_htmlTagRegex, '')
+        .replaceAll(_leadingBulletEdgeQuoteRegex, '')
+        .trim();
+    if (clean.isEmpty) return null;
+    final m = _seasonEpisodeNumericRegex.firstMatch(clean);
+    if (m == null) return null;
+    final s = int.tryParse(m.group(1) ?? '');
+    final e = int.tryParse(m.group(2) ?? '');
+    if (s == null || e == null || s <= 0 || s > 20 || e <= 0) return null;
+    return (season: s, episode: e);
+  }
+
+  /// 判断 URL 是否明确携带可播媒体或非刷新型 `@lazyRule` 脚本
+  static bool hasPlayableMediaOrLazyUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty || trimmed == 'hiker://empty') return false;
+    final lower = trimmed.toLowerCase();
+    if (isRefreshUiLazyUrl(trimmed)) return false;
+    return lower.contains('@lazyrule=') ||
+        lower.contains('lazyrule=') ||
+        lower.contains('x5lazy://') ||
+        lower.contains('.m3u8') ||
+        lower.contains('.mp4') ||
+        lower.contains('video://') ||
+        lower.contains('hiker://video');
+  }
+
+  /// 识别季分组统计标题（例如 `第1季 · 共 80 集` 或 `cls: rgsh`），避免被误收进选集队列
+  static bool isSeasonSectionSummaryItem(RuleItem item) {
+    final cls = '${item.extra['cls'] ?? ''}'.trim();
+    if (cls.isNotEmpty && cls.split(RegExp(r'\s+')).contains('rgsh')) {
+      return true;
+    }
+    if (item.colType != ArticleColType.text1) return false;
+    final clean = item.title.replaceAll(_htmlTagRegex, '').replaceAll(_edgeControlQuoteRegex, '').trim();
+    return _seasonSummaryTitleRegex.hasMatch(clean);
+  }
 
   /// 判定在多线扫描或头部前向探查中是否属于可容忍的分隔/排序/翻页占位项（避免中断聚合）
   static bool isToleratedSectionGap(RuleItem item, RegExp controlRegex, RegExp nonLineRegex) {
@@ -51,20 +99,52 @@ class LineAggregatorHelpers {
     caseSensitive: false,
   );
 
+  static final RegExp _explicitEpisodePrefixRegex = RegExp(
+    r'^(?:第\s*\d+\s*[集话期回章段节首]|(?:EP|E|P|vol)\s*\d+)(?:\s|$|[：:.\-_（(【\[])',
+    caseSensitive: false,
+  );
+
+  static final RegExp _specialEpisodeTagRegex = RegExp(
+    r'(番外|彩蛋|花絮|先导|特辑|预告|SP\d*|OVA\d*|OAD\d*)',
+    caseSensitive: false,
+  );
+
   static final RegExp _qualityOrSourceVariantRegex = RegExp(
     r'^(?:(?:极速|高速|高码|超清|高清|流畅|蓝光|原画|精选|推荐|备用|默认|官方|官源|主线)?\s*(?:4K|8K|2160P|1440P|1080P|720P|480P|360P|UHD|HD|BD|HDR)(?:[-_\s#]*\d+)?|(?:蓝光|原画|超清|极速|高速|高码|流畅|高清|官方|官源|秒播|备用|换线|换源)(?:[-_\s#]*\d+)?)$',
     caseSensitive: false,
   );
 
-  /// 判定是否为明确的剧集/正片标题（如 `01`、`第01集`、`EP01`、`正片`）
-  static bool isExplicitEpisodeTitle(String rawTitle) {
+  /// 判定是否为明确的剧集/正片标题（如 `01`、`第01集`、`EP01`、`正片`、`1-1`）
+  static bool isExplicitEpisodeTitle(String rawTitle, {String url = ''}) {
     final clean = rawTitle
         .replaceAll(_htmlTagRegex, '')
         .replaceAll(_leadingBulletEdgeQuoteRegex, '')
         .trim();
     if (clean.isEmpty) return false;
+    final sePair = parseSeasonEpisodePair(clean);
+    if (sePair != null && (hasPlayableMediaOrLazyUrl(url) || sePair.episode <= 9 || sePair.season >= sePair.episode)) {
+      return true;
+    }
     return _explicitEpisodeTitleRegex.hasMatch(clean) ||
         _explicitEpisodeTitleRegex.hasMatch(stripTrailingQualitySuffix(clean));
+  }
+
+  /// 判定是否为包含明确集数前缀的选集标题（兼容 `第01集 暴雨夜`、`EP02 官方直连` 等）
+  static bool isSubtitledOrNumberedEpisodeTitle(String rawTitle) {
+    if (isExplicitEpisodeTitle(rawTitle)) return true;
+    final clean = rawTitle
+        .replaceAll(_htmlTagRegex, '')
+        .replaceAll(_leadingBulletEdgeQuoteRegex, '')
+        .trim();
+    if (clean.isEmpty || clean.length > 48 || _pageRangeRegex.hasMatch(clean)) return false;
+    return _explicitEpisodePrefixRegex.hasMatch(clean);
+  }
+
+  /// 提取特辑/番外/彩蛋标记，避免将「第1集 番外」折叠吞并到正片第1集
+  static String? extractSpecialTag(String rawTitle) {
+    final clean = rawTitle.replaceAll(_htmlTagRegex, '').trim();
+    final m = _specialEpisodeTagRegex.firstMatch(clean);
+    return m?.group(1)?.toUpperCase();
   }
 
   /// 判定是否为清晰度/线路切换标签名（如 `蓝光4K【推荐】`、`4K`、`蓝光`、`1080P-2`、`1080P-3`、`1080P`）
@@ -109,14 +189,21 @@ class LineAggregatorHelpers {
         !lower.contains('video://');
   }
 
-  /// 判断是否为复合选集统计/排序控制条（如 `共 4 集 · 正序 ⇅ 点击切换` / `▸ 播放线路`）
-  static bool isCompositeControlBar(String rawTitle) {
+  /// 判断是否为复合选集统计/排序控制条（如 `共 4 集 · 正序 ⇅ 点击切换` / `1-40` 分页区间），保留可播 `S-E` 多季分集
+  static bool isCompositeControlBar(String rawTitle, {String url = ''}) {
     final clean = rawTitle
         .replaceAll(_htmlTagPlusRegex, '')
         .replaceAll(_edgeControlQuoteRegex, '')
         .trim();
     if (clean.isEmpty) return false;
-    return _pageRangeRegex.hasMatch(clean) || _compositeOrderBarRegex.hasMatch(clean);
+    if (_pageRangeRegex.hasMatch(clean)) {
+      final pair = parseSeasonEpisodePair(clean);
+      if (pair != null && (hasPlayableMediaOrLazyUrl(url) || pair.episode <= 9 || pair.season >= pair.episode)) {
+        return false;
+      }
+      return true;
+    }
+    return _compositeOrderBarRegex.hasMatch(clean);
   }
 
   /// 对任意对象或 RuleItem/String 提取剥离装饰符号后的纯文本
@@ -183,13 +270,13 @@ class LineAggregatorHelpers {
   }
 
   /// 判断是否为选集排序或分页区间控件（如 `1-40`、`选集正序`、`共 4 集 · 正序 ⇅ 点击切换`）
-  static bool isOrderOrPageControlTitle(String rawTitle, RegExp controlRegex) {
+  static bool isOrderOrPageControlTitle(String rawTitle, RegExp controlRegex, {String url = ''}) {
     final clean = rawTitle
         .replaceAll(_htmlTagPlusRegex, '')
         .replaceAll(_edgeQuoteOnlyRegex, '')
         .trim();
     if (clean.isEmpty) return false;
-    return isCompositeControlBar(clean) ||
+    return isCompositeControlBar(clean, url: url) ||
         controlRegex.hasMatch(stripDecorations(clean)) ||
         controlRegex.hasMatch(clean);
   }

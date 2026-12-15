@@ -1,80 +1,12 @@
-import 'dart:convert';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../engine/series_analyzer.dart';
 import 'episode_token_index.dart';
 import 'line_aggregator_helpers.dart';
+import 'multi_line_models.dart';
 import 'multi_line_tab_extractor.dart';
 
-/// 单个选集线路来源实体
-class AggregatedLineSource {
-  final String name;
-  final String url;
-  final RuleItem rawItem;
-
-  const AggregatedLineSource({
-    required this.name,
-    required this.url,
-    required this.rawItem,
-  });
-
-  Map<String, String> toJson() => {
-    'name': name,
-    'url': url,
-  };
-}
-
-/// 具有多线路备选的收敛剧集实体
-class FusedEpisodeItem {
-  final int episodeIndex;
-  final String episodeKey;
-  final String displayTitle;
-  final String primaryUrl;
-  final RuleItem primaryItem;
-  final List<RuleItem> backupSources;
-  final List<AggregatedLineSource> sources;
-
-  FusedEpisodeItem({
-    required this.episodeIndex,
-    required this.episodeKey,
-    required this.displayTitle,
-    required this.primaryUrl,
-    required this.primaryItem,
-    this.backupSources = const [],
-    this.sources = const [],
-  });
-
-  int get lineCount => sources.isNotEmpty ? sources.length : (1 + backupSources.length);
-
-  /// 转换为多线路融合播放载荷 (JSON {"urls":[...],"names":[...]})
-  String toFusedPlaybackPayload() {
-    if (sources.isEmpty) {
-      if (backupSources.isEmpty) return primaryUrl;
-      final urls = <String>[primaryUrl];
-      final names = <String>['默认线路'];
-      for (int i = 0; i < backupSources.length; i++) {
-        final u = (backupSources[i].url ?? '').trim();
-        if (u.isNotEmpty) {
-          urls.add(u);
-          names.add('线路 ${i + 2}');
-        }
-      }
-      return jsonEncode({'urls': urls, 'names': names});
-    }
-
-    if (sources.length == 1) return sources.first.url;
-
-    final urls = <String>[];
-    final names = <String>[];
-    for (final s in sources) {
-      final u = s.url.trim();
-      if (u.isNotEmpty && !urls.contains(u)) { urls.add(u); names.add(s.name); }
-    }
-
-    if (urls.length <= 1) return urls.isNotEmpty ? urls.first : primaryUrl;
-    return jsonEncode({'urls': urls, 'names': names});
-  }
-}
+export 'multi_line_models.dart' show AggregatedLineSource, FusedEpisodeItem;
 
 /// 通用多线路拓扑聚合与页面单线净化引擎 (MultiLineAggregator)
 class MultiLineAggregator {
@@ -114,26 +46,24 @@ class MultiLineAggregator {
 
     final col = item.colType;
     if (col == ArticleColType.input || col == ArticleColType.blankBlock ||
-        LineAggregatorHelpers.isNonMediaActionOrControl(item, title, url)) {
+        LineAggregatorHelpers.isNonMediaActionOrControl(item, title, url) ||
+        LineAggregatorHelpers.isSeasonSectionSummaryItem(item)) {
       return false;
     }
 
     final stripped = stripDecorations(title);
     if (_controlButtonRegex.hasMatch(stripped) ||
         _controlButtonRegex.hasMatch(title) ||
-        LineAggregatorHelpers.isOrderOrPageControlTitle(item.title, _controlButtonRegex) ||
+        LineAggregatorHelpers.isOrderOrPageControlTitle(item.title, _controlButtonRegex, url: url) ||
         LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
     }
 
-    // 排除动态换线 Tab 按钮（scroll_button 线路标签、或带高亮圆点/线路语义但非纯集数编号的按钮）
     if (col == ArticleColType.scrollButton || col == ArticleColType.flexButton) {
-      final isExplicitEpNum = _explicitEpNumRegex.hasMatch(stripped);
+      final isExplicitEpNum = _explicitEpNumRegex.hasMatch(stripped) || LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(title);
       if (_leadingBulletRegex.hasMatch(title.trim()) && !isExplicitEpNum) return false;
       if (col == ArticleColType.scrollButton && !isExplicitEpNum) {
-        if (_lineSemanticRegex.hasMatch(stripped) || !_epSemanticKeywordRegex.hasMatch(stripped)) {
-          return false;
-        }
+        if (_lineSemanticRegex.hasMatch(stripped) || !_epSemanticKeywordRegex.hasMatch(stripped)) return false;
       }
     }
 
@@ -143,10 +73,12 @@ class MultiLineAggregator {
       return col != ArticleColType.pic1Card;
     }
 
-    // 2. 网格与按钮形态
-    final isEpisodeCol = _episodeColTypes.contains(col);
-
-    if (isEpisodeCol && (_epColTitleRegex.hasMatch(title) || _playUrlPatternRegex.hasMatch(url) ||
+    // 2. 网格与按钮形态，及明确含集数前缀的 text_1 剧集行
+    if (col == ArticleColType.text1 && LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(title) && !_nonLineSectionRegex.hasMatch(stripped)) {
+      return true;
+    }
+    if (_episodeColTypes.contains(col) && (_epColTitleRegex.hasMatch(title) || _playUrlPatternRegex.hasMatch(url) ||
+        LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(title) ||
         (title.length <= 18 && !_lineSemanticRegex.hasMatch(stripped) && !_nonLineSectionRegex.hasMatch(stripped) && col != ArticleColType.textCenter1))) {
       return true;
     }
@@ -206,23 +138,33 @@ class MultiLineAggregator {
     }
     final clean = stripDecorations(LineAggregatorHelpers.stripTrailingQualitySuffix(rawTitle));
 
-    // 1. 电影与画质单集特征自适应归一化 (防止 1080P 被误判为第 1080 集)
+    // 1. 电影与画质单集特征自适应归一化 + 特辑/番外标签隔离
     if ((totalInSection <= 2 || fallbackIndex == 0) && _movieFeatureRegex.hasMatch(clean)) {
       return (key: 'MOVIE_MAIN', displayTitle: '正片', sortOrder: 1);
     }
+    final specialTag = LineAggregatorHelpers.extractSpecialTag(rawTitle);
+    final keySuffix = specialTag != null ? '_$specialTag' : '';
+    final richDisplay = SeriesAnalyzer.cleanEpisodeTitle(rawTitle);
 
-    // 2. 阿拉伯数字标准匹配
-    final arabicMatch = _arabicEpRegex.firstMatch(clean) ?? _prefixedEpRegex.firstMatch(clean) ?? _pureDigitsRegex.firstMatch(clean);
-    if (arabicMatch != null && arabicMatch.group(1) != null) {
-      final num = int.tryParse(arabicMatch.group(1)!);
-      if (num != null && num > 0 && num < 10000) return (key: '$num', displayTitle: '第 $num 集', sortOrder: num);
+    final sePair = LineAggregatorHelpers.parseSeasonEpisodePair(rawTitle);
+    if (sePair != null) {
+      return (
+        key: 'S${sePair.season}-E${sePair.episode}$keySuffix',
+        displayTitle: richDisplay.isNotEmpty ? richDisplay : '${sePair.season}-${sePair.episode}',
+        sortOrder: sePair.season * 10000 + sePair.episode,
+      );
     }
 
-    // 3. 中文数字匹配
+    // 2. 阿拉伯数字 / 中文数字标准匹配
+    final arabicMatch = _arabicEpRegex.firstMatch(clean) ?? _prefixedEpRegex.firstMatch(clean) ?? _pureDigitsRegex.firstMatch(clean);
+    final num = arabicMatch?.group(1) != null ? int.tryParse(arabicMatch!.group(1)!) : null;
+    if (num != null && num > 0 && num < 10000) {
+      return (key: '$num$keySuffix', displayTitle: specialTag != null && richDisplay.isNotEmpty ? richDisplay : '第 $num 集', sortOrder: num);
+    }
     final chnMatch = _chnEpRegex.firstMatch(clean);
-    if (chnMatch != null && chnMatch.group(1) != null) {
-      final parsed = parseChineseNumber(chnMatch.group(1)!);
-      if (parsed != null && parsed > 0) return (key: '$parsed', displayTitle: '第 $parsed 集', sortOrder: parsed);
+    final parsedChn = chnMatch?.group(1) != null ? parseChineseNumber(chnMatch!.group(1)!) : null;
+    if (parsedChn != null && parsedChn > 0) {
+      return (key: '$parsedChn$keySuffix', displayTitle: specialTag != null && richDisplay.isNotEmpty ? richDisplay : '第 $parsedChn 集', sortOrder: parsedChn);
     }
 
     // 4. 日期分期匹配 (20261103)
@@ -370,7 +312,7 @@ class MultiLineAggregator {
       if (cleanPlayableSet.contains(it)) {
         gapRun = 0;
         currentEpisodes.add(it);
-      } else if (currentTitle != null && gapRun < 2 && LineAggregatorHelpers.isToleratedSectionGap(it, _controlButtonRegex, _nonLineSectionRegex)) {
+      } else if (currentTitle != null && gapRun < 4 && LineAggregatorHelpers.isToleratedSectionGap(it, _controlButtonRegex, _nonLineSectionRegex)) {
         gapRun++;
       } else {
         flush(); currentTitle = null; currentEpisodes = []; gapRun = 0;
@@ -489,7 +431,7 @@ class MultiLineAggregator {
       if (aggregatedItems.contains(it) || tabButtonSet.contains(it)) continue;
       if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) continue;
       if (isUniversalLineHeader(it, i, allItems) || MultiLineTabExtractor.isTabLineSectionHeader(it, i, allItems)) continue;
-      if (LineAggregatorHelpers.isOrderOrPageControlTitle(it.title, _controlButtonRegex)) continue;
+      if (LineAggregatorHelpers.isOrderOrPageControlTitle(it.title, _controlButtonRegex, url: it.url ?? '')) continue;
       remaining.add(it);
     }
     return remaining;

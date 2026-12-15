@@ -2,9 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/config/appearance_config_service.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
+import 'package:deepcloud_mobile/core/kernel/slot_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/theme_contribution_bridge.dart';
+import 'package:deepcloud_mobile/core/player/audio_service.dart';
+import 'package:deepcloud_mobile/core/together/together_room_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/presentation/components/audio/audio_stage_more_sheet.dart';
+import 'package:deepcloud_mobile/presentation/dsl/dsl_sidebar_panel_host.dart';
 import 'package:deepcloud_mobile/presentation/kernel/kernel_slot_bar.dart';
+import 'package:deepcloud_mobile/presentation/pages/audio_stage_page.dart';
 
 void main() {
   setUp(() {
@@ -98,5 +104,176 @@ void main() {
     final merged = ThemeContributionBridge.resolveVariantWithHostTokens(variants.first, appearance: appCfg);
     expect(merged['tokens']['--primary'], '#e11d48');
     expect(merged['tokens']['--mode'], 'dark');
+  });
+
+  test(r'SlotAndExtensionRegistry.matchesWhen 支持 ${...}、取反 ! 与 &&/|| 组合条件', () {
+    expect(
+      SlotAndExtensionRegistry.matchesWhen(r'${room.isHost}', {'room': {'isHost': true}}),
+      isTrue,
+    );
+    expect(
+      SlotAndExtensionRegistry.matchesWhen(
+        "!room.isInRoom && mediaType == 'video'",
+        {'mediaType': 'video', 'room': {'isInRoom': false}},
+      ),
+      isTrue,
+    );
+    expect(
+      SlotAndExtensionRegistry.matchesWhen(
+        "!room.isInRoom && mediaType == 'audio'",
+        {'mediaType': 'video', 'room': {'isInRoom': false}},
+      ),
+      isFalse,
+    );
+    expect(
+      SlotAndExtensionRegistry.matchesWhen(
+        'room.isInRoom && !room.isHost',
+        {'room': {'isInRoom': true, 'isHost': false}},
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('音频舞台收藏/下载左侧展示人数与公开中插槽，且 openModal 就地弹窗不跳离播放页', (tester) async {
+    addTearDown(() async {
+      DslSidebarPanelHost.testAppResolver = null;
+      await TogetherRoomService.instance.resetForTesting();
+    });
+    final pkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'app': {'id': 'together-room', 'name': '一起听·看', 'version': 1, 'entryPage': 'sidebar_room'},
+      'contributes': {
+        'slots': [
+          {
+            'id': 'together_listen_entry',
+            'slot': 'player.controlBar',
+            'label': '一起听',
+            'icon': 'headphones',
+            'when': "!room.inRoom && mediaType == 'audio'",
+            'order': 18,
+            'actions': [
+              {'type': 'openModal', 'page': 'quick_invite_modal', 'title': '一起听邀请'},
+            ],
+          },
+          {
+            'id': 'together_watch_entry',
+            'slot': 'player.controlBar',
+            'label': '一起看',
+            'icon': 'live_tv',
+            'when': "!room.inRoom && mediaType == 'video'",
+            'order': 18,
+          },
+          {
+            'id': 'together_room_count_btn',
+            'slot': 'player.controlBar',
+            'label': r'${room.memberCount}/${room.maxMembers}人',
+            'icon': 'groups',
+            'when': 'room.inRoom',
+            'order': 19,
+          },
+          {
+            'id': 'together_public_share_badge',
+            'slot': 'player.controlBar',
+            'label': '公开中',
+            'icon': 'public',
+            'when': 'room.isHost && room.isShared',
+            'order': 21,
+          },
+          {
+            'id': 'open_together_panel',
+            'slot': 'player.moreMenu',
+            'label': '一起听·看邀请',
+            'icon': 'groups',
+            'order': 25,
+          },
+        ],
+      },
+      'pages': {
+        'sidebar_room': {'title': 'r', 'root': {'id': 'r', 'type': 'Page'}},
+        'quick_invite_modal': {
+          'title': '邀请',
+          'root': {
+            'id': 'qi_root',
+            'type': 'Column',
+            'children': [
+              {'id': 'qi_txt', 'type': 'Text', 'props': {'text': '就地邀看面板'}},
+            ],
+          },
+        },
+      },
+    });
+    ContributionRegistry.instance.registerDeepApp(pkg);
+    DslSidebarPanelHost.testAppResolver = (_) async => pkg;
+
+    final audio = AudioService();
+    await audio.playTrack(const AudioTrack(
+      id: 'slot_audio_1',
+      title: '测试音乐',
+      artist: '测试歌手',
+      url: 'https://example.com/a.mp3',
+    ));
+
+    // 1. 宽屏音频大舞台在收藏/下载左侧显示「一起听」且绝不混入「一起看」
+    tester.view.physicalSize = const Size(960, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await tester.pumpWidget(const MaterialApp(home: AudioStagePage()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('一起听'), findsOneWidget);
+    expect(find.text('一起看'), findsNothing);
+
+    // 2. 进房后动态展示「2/4人」与独立「公开中」插槽；窄屏 (<360) 折叠为图标 Tooltip
+    TogetherRoomService.instance.applyRoomStatePayload({
+      'room': {
+        'roomId': 'r_slot_4',
+        'roomName': '四人听歌房',
+        'ownerId': '',
+        'ownerName': '房主',
+        'roomType': 'AUDIO',
+        'memberCount': 2,
+        'maxMembers': 4,
+      },
+      'members': [
+        {'userId': '1', 'nickname': 'A', 'isOwner': true},
+        {'userId': '2', 'nickname': 'B', 'isOwner': false},
+      ],
+    });
+    await tester.pump();
+    expect(find.text('2/4人'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(340, 800);
+    await tester.pumpWidget(const MaterialApp(home: AudioStagePage()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('2/4人'), findsNothing);
+    expect(find.byTooltip('2/4人'), findsOneWidget);
+
+    // 3. 音频更多工具面板与 KernelSlotBar listTile 均呈现「一起听·看邀请」
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (hostCtx) => Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                AudioStageMoreSheet(
+                  hostContext: hostCtx,
+                  audio: audio,
+                  track: audio.currentTrack!,
+                ),
+                const KernelSlotBar(
+                  slotName: 'player.moreMenu',
+                  evalContext: {'mediaType': 'video'},
+                  layout: KernelSlotBarLayout.listTile,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('一起听·看邀请'), findsNWidgets(2));
   });
 }

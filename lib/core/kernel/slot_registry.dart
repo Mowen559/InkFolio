@@ -6,6 +6,7 @@ class SlotAndExtensionRegistry {
     'toolbar.global',
     'player.controlBar',
     'player.moreMenu',
+    'sidebar.panel',
     'reader.toolbar',
     'file.contextMenu',
     'detail.actions',
@@ -70,16 +71,39 @@ class SlotAndExtensionRegistry {
 
   static bool matchesWhen(String? expr, Map<String, dynamic> ctx) {
     if (expr == null || expr.trim().isEmpty) return true;
-    final clean = expr.trim();
-    final eqMatch = RegExp(r'''^([a-zA-Z0-9_.]+)\s*==\s*['"]([^'"]*)['"]$''').firstMatch(clean);
+    var clean = expr.trim();
+    if (clean.startsWith(r'${') && clean.endsWith('}') && clean.length >= 4) {
+      clean = clean.substring(2, clean.length - 1).trim();
+    }
+    if (clean.isEmpty) return true;
+    for (final orBranch in clean.split('||')) {
+      final parts = orBranch.split('&&');
+      if (parts.every((part) => _evalWhenAtom(part.trim(), ctx))) return true;
+    }
+    return false;
+  }
+
+  static bool _evalWhenAtom(String atom, Map<String, dynamic> ctx) {
+    if (atom.isEmpty) return true;
+    if (atom.startsWith('!')) return !_evalWhenAtom(atom.substring(1).trim(), ctx);
+    String unquote(String raw) {
+      final t = raw.trim();
+      if ((t.startsWith("'") && t.endsWith("'")) || (t.startsWith('"') && t.endsWith('"'))) {
+        return t.substring(1, t.length - 1);
+      }
+      return t;
+    }
+    final eqMatch = RegExp(r'^([a-zA-Z0-9_.]+)\s*==\s*(.+)$').firstMatch(atom);
     if (eqMatch != null) {
-      return '${_readCtx(ctx, eqMatch.group(1)!)}' == eqMatch.group(2);
+      return '${_readCtx(ctx, eqMatch.group(1)!)}' == unquote(eqMatch.group(2)!);
     }
-    final neqMatch = RegExp(r'''^([a-zA-Z0-9_.]+)\s*!=\s*['"]([^'"]*)['"]$''').firstMatch(clean);
+    final neqMatch = RegExp(r'^([a-zA-Z0-9_.]+)\s*!=\s*(.+)$').firstMatch(atom);
     if (neqMatch != null) {
-      return '${_readCtx(ctx, neqMatch.group(1)!)}' != neqMatch.group(2);
+      return '${_readCtx(ctx, neqMatch.group(1)!)}' != unquote(neqMatch.group(2)!);
     }
-    return _readCtx(ctx, clean) == true;
+    if (atom == 'true') return true;
+    if (atom == 'false') return false;
+    return _readCtx(ctx, atom) == true;
   }
 
   static dynamic _readCtx(Map<String, dynamic> ctx, String key) {

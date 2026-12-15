@@ -36,6 +36,7 @@ class VideoPipSession {
   final bool danmakuEnabled;
   final double danmakuOpacity;
   final double danmakuFontSize;
+  final double danmakuDisplayArea;
   final String? resolvedPlayUrl;
   final Duration lastPosition;
   final Duration bufferPosition;
@@ -65,6 +66,7 @@ class VideoPipSession {
     this.danmakuEnabled = true,
     this.danmakuOpacity = 0.85,
     this.danmakuFontSize = 15.0,
+    this.danmakuDisplayArea = 1.0,
     this.resolvedPlayUrl,
     this.lastPosition = Duration.zero,
     this.bufferPosition = Duration.zero,
@@ -101,6 +103,7 @@ class VideoPipSession {
       danmakuEnabled: danmakuEnabled,
       danmakuOpacity: danmakuOpacity,
       danmakuFontSize: danmakuFontSize,
+      danmakuDisplayArea: danmakuDisplayArea,
       resolvedPlayUrl: resolvedPlayUrl,
       lastPosition: lastPosition ?? this.lastPosition,
       bufferPosition: bufferPosition ?? this.bufferPosition,

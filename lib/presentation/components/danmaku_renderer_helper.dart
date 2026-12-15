@@ -1,0 +1,223 @@
+import 'dart:collection';
+import 'package:flutter/material.dart';
+import '../../core/config/danmaku_preferences.dart';
+import '../../core/player/danmaku_service.dart';
+
+/// 双层描边弹幕绘制器对（底层实心描边 + 上层高对比度文字）
+class DanmakuPainterPair {
+  final TextPainter stroke;
+  final TextPainter fill;
+  double get width => fill.width;
+  double get height => fill.height;
+
+  const DanmakuPainterPair({required this.stroke, required this.fill});
+
+  void paint(Canvas canvas, Offset offset) {
+    stroke.paint(canvas, offset);
+    fill.paint(canvas, offset);
+  }
+}
+
+/// 弹幕色彩护眼映射与 LRU 双层 TextPainter 缓存
+class DanmakuPainterCache {
+  static const int _maxEntries = 220;
+  final LinkedHashMap<String, DanmakuPainterPair> _cache = LinkedHashMap();
+
+  void clear() => _cache.clear();
+
+  /// 根据色彩风格将高饱和荧光色柔化或统一为纯白，避免大屏暗场刺眼
+  static Color resolveEffectiveColor(Color raw, DanmakuColorMode mode) {
+    if (mode == DanmakuColorMode.white) return const Color(0xFFF5F7FA);
+    if (mode == DanmakuColorMode.original) return raw;
+
+    final hsv = HSVColor.fromColor(raw);
+    if (hsv.saturation < 0.12 && hsv.value > 0.72) {
+      return const Color(0xFFF8FAFC);
+    }
+    return HSVColor.fromAHSV(
+      hsv.alpha,
+      hsv.hue,
+      hsv.saturation.clamp(0.0, 0.56).toDouble(),
+      hsv.value.clamp(0.80, 0.94).toDouble(),
+    ).toColor();
+  }
+
+  DanmakuPainterPair obtain({
+    required DanmakuItem item,
+    required double fontSize,
+    required DanmakuColorMode colorMode,
+  }) {
+    final effectiveColor = resolveEffectiveColor(item.color, colorMode);
+    // ignore: deprecated_member_use
+    final key = '${effectiveColor.value}_${fontSize.toStringAsFixed(1)}_${item.text}';
+    final existing = _cache.remove(key);
+    if (existing != null) {
+      _cache[key] = existing;
+      return existing;
+    }
+
+    final strokeWidth = (fontSize * 0.14).clamp(1.8, 3.0).toDouble();
+    final strokePainter = TextPainter(
+      text: TextSpan(
+        text: item.text,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          foreground: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = strokeWidth
+            ..strokeJoin = StrokeJoin.round
+            ..color = Colors.black.withAlpha(225),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    final fillPainter = TextPainter(
+      text: TextSpan(
+        text: item.text,
+        style: TextStyle(
+          color: effectiveColor,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          shadows: const [
+            Shadow(color: Colors.black54, blurRadius: 2.0, offset: Offset(0.5, 1.0)),
+          ],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    final pair = DanmakuPainterPair(stroke: strokePainter, fill: fillPainter);
+    if (_cache.length >= _maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = pair;
+    return pair;
+  }
+}
+
+/// 确定性防重叠弹幕轨道调度器（支持滚动防碰撞 + 顶部/底部静止弹幕，避免跳轨与叠字）
+class DanmakuTrackScheduler {
+  static const double staticDurationSec = 4.0;
+  static const double minHorizontalGap = 28.0;
+
+  String _cacheKey = '';
+  List<int?> _assignments = const [];
+
+  void invalidate() {
+    _cacheKey = '';
+    _assignments = const [];
+  }
+
+  /// 对已按时间升序排列的弹幕列表预计算每条弹幕的稳定轨道索引；超载冲突返回 null
+  List<int?> resolveAssignments({
+    required List<DanmakuItem> sortedItems,
+    required double screenWidth,
+    required double windowSec,
+    required int trackCount,
+    required double fontSize,
+    required DanmakuColorMode colorMode,
+    required DanmakuPainterCache painterCache,
+  }) {
+    if (sortedItems.isEmpty || trackCount <= 0 || screenWidth <= 0) {
+      return const [];
+    }
+    final widthBucket = (screenWidth / 24.0).round();
+    final windowBucket = (windowSec * 20.0).round();
+    final key = '${identityHashCode(sortedItems)}_${sortedItems.length}_${widthBucket}_${windowBucket}_${trackCount}_${fontSize.round()}';
+    if (_cacheKey == key && _assignments.length == sortedItems.length) {
+      return _assignments;
+    }
+
+    final result = computeAssignments(
+      sortedItems: sortedItems,
+      screenWidth: screenWidth,
+      windowSec: windowSec,
+      trackCount: trackCount,
+      widthOf: (item) => painterCache
+          .obtain(item: item, fontSize: fontSize, colorMode: colorMode)
+          .width,
+    );
+    _cacheKey = key;
+    _assignments = result;
+    return result;
+  }
+
+  /// 纯函数轨道调度计算（便于单元测试直接校验无重叠契约）
+  static List<int?> computeAssignments({
+    required List<DanmakuItem> sortedItems,
+    required double screenWidth,
+    required double windowSec,
+    required int trackCount,
+    required double Function(DanmakuItem item) widthOf,
+  }) {
+    if (sortedItems.isEmpty || trackCount <= 0 || screenWidth <= 0 || windowSec <= 0) {
+      return List<int?>.filled(sortedItems.length, null);
+    }
+
+    final lastScrollTime = List<double>.filled(trackCount, -1e9);
+    final lastScrollWidth = List<double>.filled(trackCount, 0.0);
+    final topStaticExpire = List<double>.filled(trackCount, -1e9);
+    final bottomStaticExpire = List<double>.filled(trackCount, -1e9);
+    final assignments = List<int?>.filled(sortedItems.length, null);
+
+    for (var i = 0; i < sortedItems.length; i++) {
+      final item = sortedItems[i];
+      if (item.mode == 5) {
+        for (var t = 0; t < trackCount; t++) {
+          if (topStaticExpire[t] <= item.time) {
+            topStaticExpire[t] = item.time + staticDurationSec;
+            assignments[i] = t;
+            break;
+          }
+        }
+        continue;
+      }
+      if (item.mode == 4) {
+        for (var t = trackCount - 1; t >= 0; t--) {
+          if (bottomStaticExpire[t] <= item.time) {
+            bottomStaticExpire[t] = item.time + staticDurationSec;
+            assignments[i] = t;
+            break;
+          }
+        }
+        continue;
+      }
+
+      final currW = widthOf(item);
+      for (var t = 0; t < trackCount; t++) {
+        final prevT = lastScrollTime[t];
+        if (prevT < -1e8) {
+          lastScrollTime[t] = item.time;
+          lastScrollWidth[t] = currW;
+          assignments[i] = t;
+          break;
+        }
+        final dt = item.time - prevT;
+        if (dt >= windowSec) {
+          lastScrollTime[t] = item.time;
+          lastScrollWidth[t] = currW;
+          assignments[i] = t;
+          break;
+        }
+        final prevW = lastScrollWidth[t];
+        final prevSpeed = (screenWidth + prevW) / windowSec;
+        if (dt * prevSpeed < prevW + minHorizontalGap) continue;
+
+        final currElapsedAtPrevExit = windowSec - dt;
+        final currXAtPrevExit =
+            screenWidth - currElapsedAtPrevExit * (screenWidth + currW) / windowSec;
+        if (currXAtPrevExit >= -prevW + minHorizontalGap) {
+          lastScrollTime[t] = item.time;
+          lastScrollWidth[t] = currW;
+          assignments[i] = t;
+          break;
+        }
+      }
+    }
+    return assignments;
+  }
+}

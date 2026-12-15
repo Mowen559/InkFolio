@@ -6,6 +6,7 @@ import '../database/app_database.dart';
 import '../dsl/dsl_app_repository.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
+import '../kernel/hiker_adapter.dart';
 import '../market/rule_import_service.dart';
 import 'capability_base_models.dart';
 
@@ -34,6 +35,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
 
   final Map<String, CapabilityBaseEntry> _entries = {};
   final Set<String> _unhiddenKeys = {};
+  final Set<String> _declaredKeys = {};
   final Map<String, _ParsedRuleMeta> _metaCache = {};
   bool _loaded = false;
   Future<String?> Function(String key)? _readStorage;
@@ -54,6 +56,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
   void resetForTesting() {
     _entries.clear();
     _unhiddenKeys.clear();
+    _declaredKeys.clear();
     _metaCache.clear();
     _loaded = false;
     _readStorage = null;
@@ -120,14 +123,18 @@ class CapabilityBaseRegistry extends ChangeNotifier {
           final appMap = map['app'] is Map ? Map<String, dynamic>.from(map['app'] as Map) : const <String, dynamic>{};
           appId = '${appMap['id'] ?? ''}'.trim();
           desc = '${appMap['description'] ?? map['description'] ?? ''}'.trim();
+          if (DeepAppPackage.isValidJson(map)) {
+            pkg = DeepAppPackage.fromJson(map);
+          }
+          final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
+          final declaresSidebarPanel = slots is List &&
+              slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
           if (map['capabilityBase'] == true ||
               appMap['capabilityBase'] == true ||
               appMap['hiddenInLauncher'] == true ||
-              '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability') {
+              '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability' ||
+              declaresSidebarPanel) {
             declared = true;
-          }
-          if (DeepAppPackage.isValidJson(map)) {
-            pkg = DeepAppPackage.fromJson(map);
           }
         }
       } catch (_) {}
@@ -145,10 +152,21 @@ class CapabilityBaseRegistry extends ChangeNotifier {
 
   Set<String> _keysForRule(HikerRule rule) {
     final meta = _inspectRule(rule);
+    final rawUrl = rule.url.trim();
+    final deepAppSuffix = rawUrl.startsWith('deepapp://') ? normalizeKey(rawUrl.substring('deepapp://'.length)) : '';
     return {
       normalizeKey(rule.id),
       if (meta.appId.isNotEmpty) normalizeKey(meta.appId),
+      if (deepAppSuffix.isNotEmpty) deepAppSuffix,
     }..remove('');
+  }
+
+  /// 由完整规则同步或测试登记已知声明为能力底座的 ruleId/appId，避免轻量元数据丢失 `sourceJson` 时漏隐藏
+  void recordDeclaredKeys(Iterable<String> rawKeys) {
+    for (final k in rawKeys) {
+      final norm = normalizeKey(k);
+      if (norm.isNotEmpty) _declaredKeys.add(norm);
+    }
   }
 
   /// 是否应作为能力底座从前台「小程序 / 小程序管理」列表中隐藏
@@ -157,7 +175,13 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     final keys = _keysForRule(rule);
     if (keys.any(_unhiddenKeys.contains)) return false;
     if (keys.any(_entries.containsKey)) return true;
-    return meta.declaredCapability;
+    if (meta.declaredCapability || keys.any(_declaredKeys.contains)) return true;
+    final sidebarSlots = ContributionRegistry.instance.extensions.resolveSlot('sidebar.panel');
+    for (final slot in sidebarSlots) {
+      final pid = normalizeKey(slot.providerId);
+      if (pid.isNotEmpty && keys.contains(pid)) return true;
+    }
+    return false;
   }
 
   bool isRegisteredKey(String idOrAppId) {
@@ -184,6 +208,9 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     final key = normalizeKey(meta.appId.isNotEmpty ? meta.appId : rule.id);
     if (key.isEmpty) return;
 
+    final resolvedAppId = meta.appId.isNotEmpty
+        ? meta.appId
+        : (!rule.isDeepApp ? HikerAdapter.providerIdForRule(rule.id) : key);
     final prev = _entries[key] ?? _entries[normalizeKey(rule.id)];
     final mergedRoles = <String>{
       ...?prev?.roles,
@@ -198,7 +225,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     _entries[key] = CapabilityBaseEntry(
       key: key,
       ruleId: rule.id,
-      appId: meta.appId.isNotEmpty ? meta.appId : key,
+      appId: resolvedAppId,
       title: rule.title,
       roles: mergedRoles,
       customRoles: prev?.customRoles ?? const [],
@@ -325,15 +352,22 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       final isBase = !keys.any(_unhiddenKeys.contains) && (entry != null || meta.declaredCapability);
       if (!isBase) continue;
 
-      final appId = meta.appId.isNotEmpty ? meta.appId : (entry?.appId.isNotEmpty == true ? entry!.appId : rule.id);
-      final key = entry?.key ?? normalizeKey(appId);
-      final bundle = reg.bundleFor(appId);
+      final appId = meta.appId.isNotEmpty
+          ? meta.appId
+          : (entry?.appId.isNotEmpty == true
+              ? entry!.appId
+              : (!rule.isDeepApp ? HikerAdapter.providerIdForRule(rule.id) : rule.id));
+      final key = entry?.key ?? normalizeKey(meta.appId.isNotEmpty ? meta.appId : rule.id);
+      final bundle = reg.bundleFor(appId) ??
+          (!rule.isDeepApp
+              ? (reg.bundleFor(HikerAdapter.providerIdForRule(rule.id)) ?? HikerAdapter.projectRule(rule))
+              : null);
       final roles = _mergeRoles(entry: entry, pkg: meta.package, bundle: bundle);
       final pipelines = _extractPipelines(meta.package, bundle);
       final desc = (entry?.description.isNotEmpty ?? false) ? entry!.description : meta.description;
       final hasUi = meta.package != null
           ? meta.package!.pages.isNotEmpty
-          : (rule.findRule?.trim().isNotEmpty ?? false);
+          : (bundle?.hasUiPages ?? ((rule.findRule?.trim().isNotEmpty ?? false) || rule.isDeepApp));
 
       byKey[key] = CapabilityBaseSnapshot(
         key: key,
@@ -407,6 +441,10 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       for (final p in bundle.providers) {
         if (p.pipeline.trim().isEmpty) continue;
         map.putIfAbsent(p.pipeline.trim(), () => p.description.trim());
+      }
+      for (final tool in bundle.mcpTools) {
+        if (tool.name.trim().isEmpty) continue;
+        map.putIfAbsent(tool.name.trim(), () => tool.description.trim());
       }
     }
     return map.entries.map((e) => (name: e.key, description: e.value)).toList();

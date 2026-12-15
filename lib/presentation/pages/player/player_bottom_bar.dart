@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../components/danmaku_heatmap.dart';
-import '../../kernel/kernel_slot_bar.dart';
 import '../../../core/player/danmaku_service.dart';
 import 'player_bottom_controls_layout.dart';
 
@@ -230,7 +229,6 @@ class PlayerBottomBar extends StatelessWidget {
     final secondaryActions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const KernelSlotBar(slotName: 'player.controlBar', evalContext: {'mediaType': 'video'}, foregroundColor: Colors.white),
         if (episodes != null && episodes!.isNotEmpty)
           if (screenWidth >= 480)
             TextButton.icon(
@@ -323,7 +321,6 @@ class PlayerBottomBar extends StatelessWidget {
     final secondaryActions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const KernelSlotBar(slotName: 'player.controlBar', evalContext: {'mediaType': 'video'}, foregroundColor: Colors.white),
         if (episodes != null && episodes!.isNotEmpty)
           TextButton.icon(
             style: TextButton.styleFrom(

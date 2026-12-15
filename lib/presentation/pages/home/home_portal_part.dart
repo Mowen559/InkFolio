@@ -320,17 +320,14 @@ extension _HomePortalPart on _HomePageState {
             onVerified: () => _executeCurrentRule(forceRefresh: true),
           ),
         if (isHomeEntry && !hasCustomButtons && filterDimensions.length > 1)
-          DynamicFilterBar(
-            key: ValueKey('multi_filter_${_currentRule?.id}'),
-            dimensions: filterDimensions,
-            initialValues: _selectedFilterMap,
-            onFilterChanged: _onMultiFilterChanged,
+          FeatureGuideAnchor(
+            anchorId: FeatureGuideAnchors.homeFilterBar,
+            child: DynamicFilterBar(key: ValueKey('multi_filter_${_currentRule?.id}'), dimensions: filterDimensions, initialValues: _selectedFilterMap, onFilterChanged: _onMultiFilterChanged),
           )
         else if (isHomeEntry && !hasCustomButtons && filterOptions.isNotEmpty && !(useImmersiveHero && heroExtraction.usedExternalFilters))
-          FilterBar(
-            options: filterOptions,
-            selectedValue: _selectedFilterValue,
-            onSelected: _onFilterSelected,
+          FeatureGuideAnchor(
+            anchorId: FeatureGuideAnchors.homeFilterBar,
+            child: FilterBar(options: filterOptions, selectedValue: _selectedFilterValue, onSelected: _onFilterSelected),
           ),
         Expanded(
           child: (effectiveLoading && displayItems.isEmpty)

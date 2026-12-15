@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_role_dispatcher.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/hiker_adapter.dart';
 import '../../core/market/market_service.dart';
 import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
@@ -47,13 +49,28 @@ Future<List<HikerRule>?> showPickLocalRulesForCapabilityDialog(
                           itemBuilder: (_, idx) {
                             final r = filtered[idx];
                             final checked = selectedIds.contains(r.id);
+                            final reg = ContributionRegistry.instance;
+                            final bundle = r.isDeepApp
+                                ? null
+                                : (reg.bundleFor(HikerAdapter.providerIdForRule(r.id)) ??
+                                    HikerAdapter.projectRule(r));
+                            final roles = bundle?.providers.map((p) => p.role).toSet().toList() ?? const <String>[];
                             return CheckboxListTile(
                               dense: true,
                               value: checked,
                               title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(
-                                '${(r.group ?? '').trim().isEmpty ? "默认" : r.group} · ${r.isDeepApp ? "DSL 组件包" : "规则"}',
-                                style: const TextStyle(fontSize: 11.5),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${(r.group ?? '').trim().isEmpty ? "默认" : r.group} · ${r.isDeepApp ? "DSL 组件包" : "海阔规则"}',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  if (roles.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    MarketCapabilityTags(roles: roles, maxTags: 4),
+                                  ],
+                                ],
                               ),
                               onChanged: (v) {
                                 setState(() {
@@ -204,93 +221,141 @@ Future<MarketRuleItem?> showPickMarketCapabilityDialog(
   );
 }
 
-/// 动态编辑能力底座对外提供的角色（支持标准角色多选 + 自定义角色补充）
+/// 管理能力底座已识别 / DSL 声明的能力角色（不内置无关预设，支持停用或补充自定义标识）
 Future<List<String>?> showEditCapabilityRolesDialog(
   BuildContext context,
   CapabilityBaseSnapshot snap,
-) async {
-  final selected = snap.roles.toSet();
-  final customCtrl = TextEditingController();
-  final extraRoles = snap.roles.where((r) => !DslRoleDispatcher.knownRoleNames.containsKey(r)).toList();
-  final res = await showDialog<List<String>>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final allKeys = {...DslRoleDispatcher.knownRoleNames.keys, ...extraRoles}.toList();
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Text('编辑「${snap.title}」提供能力', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          content: SizedBox(
-            width: 420,
-            height: 360,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+) =>
+    showDialog<List<String>>(
+      context: context,
+      builder: (_) => _EditCapabilityRolesDialog(snap: snap),
+    );
+
+class _EditCapabilityRolesDialog extends StatefulWidget {
+  final CapabilityBaseSnapshot snap;
+  const _EditCapabilityRolesDialog({required this.snap});
+
+  @override
+  State<_EditCapabilityRolesDialog> createState() => _EditCapabilityRolesDialogState();
+}
+
+class _EditCapabilityRolesDialogState extends State<_EditCapabilityRolesDialog> {
+  late final Set<String> _selected = widget.snap.roles.toSet();
+  late final List<String> _candidates = <String>[...widget.snap.roles];
+  final TextEditingController _customCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pipelines = widget.snap.exportedPipelines;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text('「${widget.snap.title}」已识别能力', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+      content: SizedBox(
+        width: 420,
+        height: 320,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: customCtrl,
-                        decoration: const InputDecoration(
-                          hintText: '补充自定义角色标识 (如 ocr-provider)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      onPressed: () {
-                        final raw = customCtrl.text.trim();
-                        if (raw.isEmpty) return;
-                        setState(() {
-                          selected.add(raw);
-                          if (!extraRoles.contains(raw)) extraRoles.add(raw);
-                          customCtrl.clear();
-                        });
-                      },
-                      child: const Text('添加'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
                 Expanded(
-                  child: ListView.builder(
-                    itemCount: allKeys.length,
-                    itemBuilder: (_, idx) {
-                      final role = allKeys[idx];
-                      final label = DslRoleDispatcher.roleDisplayName(role);
-                      return CheckboxListTile(
-                        dense: true,
-                        value: selected.contains(role),
-                        title: Text(label == role ? role : '$label ($role)', style: const TextStyle(fontSize: 12.5)),
-                        onChanged: (v) {
-                          setState(() {
-                            if (v == true) {
-                              selected.add(role);
-                            } else {
-                              selected.remove(role);
-                            }
-                          });
-                        },
-                      );
-                    },
+                  child: TextField(
+                    controller: _customCtrl,
+                    decoration: const InputDecoration(
+                      hintText: '补充自定义能力标识 (可选)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: () {
+                    final raw = _customCtrl.text.trim();
+                    if (raw.isEmpty) return;
+                    setState(() {
+                      _selected.add(raw);
+                      if (!_candidates.contains(raw)) _candidates.add(raw);
+                      _customCtrl.clear();
+                    });
+                  },
+                  child: const Text('添加'),
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(selected.toList()),
-              child: const Text('保存能力配置'),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _candidates.isEmpty && pipelines.isEmpty
+                  ? Center(
+                      child: Text(
+                        '未从 DSL 声明或规则特征中识别到能力角色，\n可在上方输入自定义能力标识补充。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                      ),
+                    )
+                  : ListView(
+                      children: [
+                        for (final role in _candidates)
+                          CheckboxListTile(
+                            dense: true,
+                            value: _selected.contains(role),
+                            title: Text(
+                              DslRoleDispatcher.roleDisplayName(role) == role
+                                  ? role
+                                  : '${DslRoleDispatcher.roleDisplayName(role)} ($role)',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selected.add(role);
+                                } else {
+                                  _selected.remove(role);
+                                }
+                              });
+                            },
+                          ),
+                        if (pipelines.isNotEmpty) ...[
+                          const Divider(height: 16),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              'DSL 导出接口 (${pipelines.length})',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: theme.hintColor),
+                            ),
+                          ),
+                          for (final p in pipelines)
+                            ListTile(
+                              dense: true,
+                              visualDensity: VisualDensity.compact,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                              leading: const Icon(Icons.api_rounded, size: 16),
+                              title: Text(p.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                              subtitle: p.description.isNotEmpty
+                                  ? Text(p.description, style: const TextStyle(fontSize: 11))
+                                  : null,
+                            ),
+                        ],
+                      ],
+                    ),
             ),
           ],
-        );
-      },
-    ),
-  );
-  customCtrl.dispose();
-  return res;
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selected.toList()),
+          child: const Text('保存能力配置'),
+        ),
+      ],
+    );
+  }
 }

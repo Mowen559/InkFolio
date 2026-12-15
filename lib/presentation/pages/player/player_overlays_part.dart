@@ -292,6 +292,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           ),
         ],
         const SizedBox(width: 4),
+        KernelSlotBar(slotName: 'player.controlBar', evalContext: const {'mediaType': 'video'}, foregroundColor: Colors.white, compactIconOnly: isCompactTopBar),
+        const SizedBox(width: 4),
         TvFocusable(
           focusNode: _topCastFocusNode,
           onCustomKeyEvent: _handleTopBarKeyEvent,
@@ -431,6 +433,10 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     return [
       if (_isInitialized && (_isBuffering || _resolvingSource) && _playbackError == null && _hasRenderedFirstFrame)
         PlayerStateViews.buildBufferingIndicator(label: _resolvingSource ? '正在切换线路...' : '正在缓冲...'),
+      if (!widget.embeddedMode && !_inSystemPip)
+        Positioned.fill(
+          child: TogetherPartyOverlay(overDarkVideo: true, showTopStatusPill: false, controlsVisible: _showControls && !_isLocked),
+        ),
       if (_playbackError != null) _buildPlaybackErrorCard(compact),
       if (_osdPrompt != null) PlayerStateViews.buildOsdPrompt(text: _osdPrompt!, icon: _osdIcon, isTv: isTv),
       if (!widget.embeddedMode && _showControls && !_inSystemPip)
@@ -458,28 +464,14 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           ),
         ),
       if (widget.embeddedMode && (widget.showEmbeddedBack || _isFullscreen) && (!_showControls || _isLocked) && !_inSystemPip && !_showEpisodeDrawer)
-        Positioned(
-          top: 6,
-          left: 8,
-          child: ImmersiveBackButton(
-            overMedia: true,
-            onTap: _handleTopBackAction,
-          ),
-        ),
+        Positioned(top: 6, left: 8, child: ImmersiveBackButton(overMedia: true, onTap: _handleTopBackAction)),
       if (_showControls && !_isLocked && _isInitialized && !_inSystemPip && _playbackError == null && !_showEpisodeDrawer)
         _buildBottomBar(isSmallScreen, screenWidth, isTv, compact: compact),
       if (_showEpisodeDrawer && _episodes != null) _buildEpisodeDrawer(screenWidth),
-      if (_isInitialized &&
-          !_isLocked &&
-          !_dismissAutoNext &&
-          _episodes != null &&
-          _currentEpIndex < _episodes!.length - 1)
+      if (_isInitialized && !_isLocked && !_dismissAutoNext && _episodes != null && _currentEpIndex < _episodes!.length - 1)
         ValueListenableBuilder<int>(
           valueListenable: _clock.autoNextRemainingSeconds,
-          builder: (_, remainingSecs, __) {
-            if (remainingSecs <= 0) return const SizedBox.shrink();
-            return _buildAutoNextEpisodeOverlay(remainingSecs, compact);
-          },
+          builder: (_, remainingSecs, __) => remainingSecs <= 0 ? const SizedBox.shrink() : _buildAutoNextEpisodeOverlay(remainingSecs, compact),
         ),
     ];
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../../core/workbench/code_environment_config.dart';
 import '../../../core/workbench/code_language.dart';
 import '../../components/tv_focusable_card.dart';
@@ -80,18 +81,24 @@ class IdeaTopMainToolbar extends StatelessWidget {
         ),
         if (onOpenImport != null) ...[
           const SizedBox(width: 8),
-          _IdeaPillButton(
-            icon: Icons.upload_file_rounded,
-            label: '导入规则/小程序',
-            onTap: onOpenImport!,
+          FeatureGuideAnchor(
+            anchorId: FeatureGuideAnchors.workbenchImportBtn,
+            child: _IdeaPillButton(
+              icon: Icons.upload_file_rounded,
+              label: '导入规则/小程序',
+              onTap: onOpenImport!,
+            ),
           ),
         ],
         if (onOpenMarket != null) ...[
           const SizedBox(width: 8),
-          _IdeaPillButton(
-            icon: Icons.storefront_outlined,
-            label: '规则市场',
-            onTap: onOpenMarket!,
+          FeatureGuideAnchor(
+            anchorId: FeatureGuideAnchors.workbenchMarketBtn,
+            child: _IdeaPillButton(
+              icon: Icons.storefront_outlined,
+              label: '规则市场',
+              onTap: onOpenMarket!,
+            ),
           ),
         ],
       ],
@@ -143,20 +150,26 @@ class IdeaTopMainToolbar extends StatelessWidget {
               ),
               if (onOpenImport != null) ...[
                 const SizedBox(width: 6),
-                _IdeaPillButton(
-                  icon: Icons.upload_file_rounded,
-                  label: '导入规则/小程序',
-                  onTap: onOpenImport!,
-                  dense: true,
+                FeatureGuideAnchor(
+                  anchorId: FeatureGuideAnchors.workbenchImportBtn,
+                  child: _IdeaPillButton(
+                    icon: Icons.upload_file_rounded,
+                    label: '导入规则/小程序',
+                    onTap: onOpenImport!,
+                    dense: true,
+                  ),
                 ),
               ],
               if (onOpenMarket != null) ...[
                 const SizedBox(width: 6),
-                _IdeaPillButton(
-                  icon: Icons.storefront_outlined,
-                  label: '市场',
-                  onTap: onOpenMarket!,
-                  dense: true,
+                FeatureGuideAnchor(
+                  anchorId: FeatureGuideAnchors.workbenchMarketBtn,
+                  child: _IdeaPillButton(
+                    icon: Icons.storefront_outlined,
+                    label: '市场',
+                    onTap: onOpenMarket!,
+                    dense: true,
+                  ),
                 ),
               ],
             ],

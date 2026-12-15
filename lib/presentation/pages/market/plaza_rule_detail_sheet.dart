@@ -1,9 +1,12 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/market/community_plaza_service.dart';
-import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import '../sync/cloud_auth_subpage.dart';
+import 'plaza_author_profile_sheet.dart';
+import 'plaza_comment_tile.dart';
+import 'plaza_owner_actions.dart';
 
 /// 社区广场单条规则详情抽屉：支持 30 天未更新警示、点赞、关注作者增长粉丝量、公开/私密切换、评论与墨水导入
 class PlazaRuleDetailSheet extends StatefulWidget {
@@ -48,6 +51,14 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
   late bool _unlocked;
   late bool _staleWarning;
   List<PlazaCommentItem> _comments = [];
+  int _commentCount = 0;
+  String? _nextCursorId;
+  bool _loadingMoreComments = false;
+  final Map<int, List<PlazaCommentItem>> _repliesByRoot = {};
+  final Map<int, String?> _replyNextCursors = {};
+  final Set<int> _expandedRoots = {};
+  final Set<int> _loadingReplyRoots = {};
+  PlazaCommentItem? _replyTarget;
   bool _loadingComments = true;
   bool _importing = false;
   bool _postingComment = false;
@@ -61,6 +72,7 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
     _followerCount = widget.card.followerCount;
     _unlocked = widget.card.unlockedByMe;
     _staleWarning = widget.card.staleWarning;
+    _commentCount = widget.card.commentCount;
     _loadComments();
   }
 
@@ -70,15 +82,40 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
     super.dispose();
   }
 
-  Future<void> _loadComments() async {
-    setState(() => _loadingComments = true);
+  Future<void> _loadComments({bool append = false}) async {
+    if (append) {
+      if (_loadingMoreComments || _nextCursorId == null || _nextCursorId!.isEmpty) return;
+      setState(() => _loadingMoreComments = true);
+    } else {
+      setState(() => _loadingComments = true);
+    }
     try {
-      final list = await CommunityPlazaService.instance.fetchComments(widget.card.id);
-      if (mounted) setState(() => _comments = list);
+      final page = await CommunityPlazaService.instance.fetchCommentsPage(
+        widget.card.id,
+        cursorId: append ? _nextCursorId : null,
+      );
+      if (mounted) {
+        setState(() {
+          if (append) {
+            final seen = _comments.map((e) => e.id).toSet();
+            _comments = [..._comments, ...page.items.where((e) => !seen.contains(e.id))];
+            _commentCount = math.max(_commentCount, math.max(page.total, _comments.length));
+          } else {
+            _comments = page.items;
+            _commentCount = math.max(page.total, _comments.length);
+          }
+          _nextCursorId = page.nextCursorId;
+        });
+      }
     } catch (e) {
       debugPrint('[PlazaRuleDetailSheet] 加载评论失败: $e');
     }
-    if (mounted) setState(() => _loadingComments = false);
+    if (mounted) {
+      setState(() {
+        _loadingComments = false;
+        _loadingMoreComments = false;
+      });
+    }
   }
 
   Future<void> _toggleLike() async {
@@ -129,159 +166,48 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
     }
   }
 
-  Future<void> _handleImport() async {
-    if (!CloudAuthService.instance.isLoggedIn) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const CloudAuthSubpage()));
-      return;
-    }
-    if (_staleWarning && !_unlocked) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('确认消耗 ${widget.card.totalInkCost} 墨水导入？'),
-          content: Text('⚠️ 该规则已超过 ${widget.card.staleDays} 天未更新，可能存在失效问题，是否继续消耗 ${widget.card.totalInkCost} 墨水导入？'),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text('${widget.card.totalInkCost} 墨水导入')),
-          ],
-        ),
+  Future<void> _handleImport() => pullAndImportPlazaRule(
+        context,
+        widget.card,
+        unlocked: _unlocked,
+        staleWarning: _staleWarning,
+        setImporting: (v) { if (mounted) setState(() => _importing = v); },
+        onUnlocked: () { if (mounted) setState(() => _unlocked = true); },
+        onChanged: widget.onChanged,
+        showMsg: _showMsg,
+        onOpenRule: widget.onOpenRule,
       );
-      if (ok != true || !mounted) return;
-    }
-
-    setState(() => _importing = true);
-    try {
-      final pulled = await CommunityPlazaService.instance.pullPlazaRule(widget.card.id);
-      final text = (pulled.contentText ?? '').trim();
-      final res = await RuleImportService.instance.parseAndImport(
-        text,
-        useAutoGroupRecommendation: true,
-        activateImported: false,
-      );
-      if (!mounted) return;
-      setState(() => _unlocked = true);
-      widget.onChanged();
-      if (res.success && res.rules.isNotEmpty && widget.onOpenRule != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'),
-            action: SnackBarAction(
-              label: '立即打开',
-              onPressed: () {
-                if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-                widget.onOpenRule!(res.rules.first);
-              },
-            ),
-          ),
-        );
-      } else {
-        _showMsg(
-          res.success
-              ? '导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'
-              : '⚠️ ${res.message}',
-          isError: !res.success,
-        );
-      }
-    } on InkBalanceInsufficientException catch (e) {
-      if (!mounted) return;
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('墨水余额不足'),
-          content: Text('${e.message}\n可前往「云端通行证」每日签到领取 +5 墨水。'),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('关闭')),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const CloudAuthSubpage()));
-              },
-              child: const Text('去签到领墨水'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
 
   Future<void> _openOwnerRefreshDialog() async {
-    final tokenCtrl = TextEditingController();
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('更新短口令 / 刷新有效状态'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('确认规则仍可用可重置 30 天未更新提醒；如需更换短口令请在下方粘贴新口令。', style: TextStyle(fontSize: 12.5)),
-            const SizedBox(height: 10),
-            TextField(
-              controller: tokenCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(hintText: '可选：粘贴新的海阔短口令...', border: OutlineInputBorder(), isDense: true),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop('confirm'), child: const Text('确认仍有效')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop('update'), child: const Text('更新口令')),
-        ],
-      ),
+    await showPlazaOwnerRefreshDialog(
+      context,
+      widget.card,
+      onSuccess: () {
+        if (!mounted) return;
+        setState(() => _staleWarning = false);
+        widget.onChanged();
+        _showMsg('已更新有效状态，30 天提醒已消除');
+      },
+      onError: (msg) {
+        if (mounted) _showMsg(msg, isError: true);
+      },
     );
-    final newToken = tokenCtrl.text.trim();
-    tokenCtrl.dispose();
-    if (action == null || !mounted) return;
-    if (action == 'update' && newToken.isEmpty) {
-      _showMsg('请输入新的短口令或点击「确认仍有效」', isError: true);
-      return;
-    }
-    try {
-      await CommunityPlazaService.instance.updateShareSettings(
-        widget.card.id,
-        newContentText: action == 'update' ? newToken : null,
-        refreshStaleness: true,
-      );
-      if (!mounted) return;
-      setState(() => _staleWarning = false);
-      widget.onChanged();
-      _showMsg(action == 'update' ? '短口令已更新并重置 30 天计时' : '已确认有效，30 天提醒已消除');
-    } catch (e) {
-      if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    }
   }
 
   Future<void> _handleDeleteShare() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('删除分享「${widget.card.title}」？'),
-        content: const Text('删除后分享码立即失效且不再展示在规则分享列表，确认继续？'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认删除'),
-          ),
-        ],
-      ),
+    await confirmAndDeletePlazaShare(
+      context,
+      widget.card,
+      onDeleted: () {
+        if (!mounted) return;
+        widget.onChanged();
+        Navigator.of(context).pop();
+        _showMsg('已删除规则分享');
+      },
+      onError: (msg) {
+        if (mounted) _showMsg(msg, isError: true);
+      },
     );
-    if (ok != true || !mounted) return;
-    try {
-      await CommunityPlazaService.instance.deletePlazaShare(widget.card.id);
-      if (!mounted) return;
-      widget.onChanged();
-      Navigator.of(context).pop();
-      _showMsg('已删除规则分享');
-    } catch (e) {
-      if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    }
   }
 
   Future<void> _submitComment() async {
@@ -292,16 +218,86 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
     final text = _commentCtrl.text.trim();
     if (text.isEmpty || _postingComment) return;
     setState(() => _postingComment = true);
+    final parentId = _replyTarget?.id;
+    final expandRootId = _replyTarget == null ? null : (_replyTarget!.rootId ?? _replyTarget!.id);
     try {
-      await CommunityPlazaService.instance.publishComment(widget.card.id, widget.card.ownerUserId, text);
+      await CommunityPlazaService.instance.publishComment(widget.card.id, widget.card.ownerUserId, text, parentId: parentId);
       _commentCtrl.clear();
+      if (mounted) setState(() => _replyTarget = null);
       await _loadComments();
+      if (expandRootId != null) {
+        await _loadRepliesForRoot(expandRootId, forceExpand: true);
+      }
       widget.onChanged();
     } catch (e) {
       if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
       if (mounted) setState(() => _postingComment = false);
     }
+  }
+
+  Future<void> _loadRepliesForRoot(int rootId, {bool forceExpand = false, bool append = false}) async {
+    if (_loadingReplyRoots.contains(rootId)) return;
+    final nextCursor = append ? _replyNextCursors[rootId] : null;
+    if (append && (nextCursor == null || nextCursor.isEmpty)) return;
+    setState(() {
+      _loadingReplyRoots.add(rootId);
+      if (forceExpand) _expandedRoots.add(rootId);
+    });
+    try {
+      final page = await CommunityPlazaService.instance.fetchCommentRepliesPage(
+        widget.card.id,
+        rootId,
+        cursorId: nextCursor,
+      );
+      if (mounted) {
+        setState(() {
+          if (append) {
+            final existing = _repliesByRoot[rootId] ?? const <PlazaCommentItem>[];
+            final seen = existing.map((e) => e.id).toSet();
+            _repliesByRoot[rootId] = [...existing, ...page.items.where((e) => !seen.contains(e.id))];
+          } else {
+            _repliesByRoot[rootId] = page.items;
+          }
+          _replyNextCursors[rootId] = page.nextCursorId;
+          _expandedRoots.add(rootId);
+        });
+      }
+    } catch (e) {
+      if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    } finally {
+      if (mounted) setState(() => _loadingReplyRoots.remove(rootId));
+    }
+  }
+
+  void _toggleReplies(int rootId) {
+    if (_expandedRoots.contains(rootId)) {
+      setState(() => _expandedRoots.remove(rootId));
+      return;
+    }
+    if (_repliesByRoot.containsKey(rootId)) {
+      setState(() => _expandedRoots.add(rootId));
+      return;
+    }
+    _loadRepliesForRoot(rootId, forceExpand: true);
+  }
+
+  void _openUserProfile(int userId, String username, String? avatar) {
+    PlazaAuthorProfileSheet.show(
+      context,
+      userId: userId,
+      initialName: username,
+      initialAvatar: avatar,
+      onChanged: widget.onChanged,
+      onFollowSynced: (followed, followerCount) {
+        if (!mounted || userId != widget.card.ownerUserId) return;
+        setState(() {
+          _followed = followed;
+          _followerCount = followerCount;
+        });
+      },
+      onOpenRule: widget.onOpenRule,
+    );
   }
 
   void _showMsg(String msg, {bool isError = false}) {
@@ -357,7 +353,11 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Chip(label: Text('${c.ownerUsername} · $_followerCount 粉丝', style: const TextStyle(fontSize: 11.5))),
+              ActionChip(
+                avatar: PlazaUserAvatar(avatarUrl: c.ownerAvatar, displayName: c.ownerUsername, radius: 11),
+                label: Text('${c.ownerUsername} · $_followerCount 粉丝', style: const TextStyle(fontSize: 11.5)),
+                onPressed: () => _openUserProfile(c.ownerUserId, c.ownerUsername, c.ownerAvatar),
+              ),
               if (!offlineOnly && isMine) ...[
                 OutlinedButton.icon(
                   onPressed: _openOwnerRefreshDialog,
@@ -370,10 +370,13 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
                   label: const Text('删除', style: TextStyle(color: Colors.redAccent)),
                 ),
               ] else if (!offlineOnly)
-                OutlinedButton(
-                  onPressed: _toggleFollow,
-                  child: Text(_followed ? '已关注' : '+ 关注作者'),
-                ),
+                _followed
+                    ? OutlinedButton(onPressed: _toggleFollow, child: const Text('已关注'))
+                    : FilledButton.tonalIcon(
+                        onPressed: _toggleFollow,
+                        icon: const Icon(Icons.person_add_alt_1_rounded, size: 15),
+                        label: const Text('+ 关注作者'),
+                      ),
               if (!offlineOnly)
                 OutlinedButton.icon(
                   onPressed: _toggleLike,
@@ -392,7 +395,7 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
             ],
           ),
           const Divider(height: 20),
-          Text('评论 (${_comments.length})', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+          Text('评论 ($_commentCount)', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Expanded(
             child: _loadingComments
@@ -400,56 +403,65 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
                 : _comments.isEmpty
                     ? Center(child: Text('暂无评论，来抢占沙发', style: TextStyle(color: theme.hintColor)))
                     : ListView.separated(
-                        itemCount: _comments.length,
+                        itemCount: _comments.length + (_nextCursorId != null && _nextCursorId!.isNotEmpty ? 1 : 0),
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (_, idx) {
+                          if (idx >= _comments.length) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Center(
+                                child: TextButton(
+                                  onPressed: _loadingMoreComments ? null : () => _loadComments(append: true),
+                                  child: Text(_loadingMoreComments ? '加载中...' : '加载更多评论'),
+                                ),
+                              ),
+                            );
+                          }
                           final item = _comments[idx];
-                          final displayName = (item.authorUsername ?? '').trim().isNotEmpty
-                              ? item.authorUsername!.trim()
-                              : '用户 #${item.authorUserId}';
-                          final canDeleteComment = loggedIn && (isMine || (myUserId != null && myUserId == '${item.authorUserId}'));
-                          return ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(displayName, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                            subtitle: Text(item.content, style: const TextStyle(fontSize: 12.5)),
-                            trailing: canDeleteComment
-                                ? IconButton(
-                                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                                    tooltip: '删除评论',
-                                    onPressed: () async {
-                                      try {
-                                        await CommunityPlazaService.instance.deleteComment(item.id);
-                                        await _loadComments();
-                                        widget.onChanged();
-                                      } catch (e) {
-                                        if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
-                                      }
-                                    },
-                                  )
+                          final hasMoreReplies = (_replyNextCursors[item.id] ?? '').isNotEmpty;
+                          return PlazaCommentTile(
+                            item: item,
+                            loggedIn: loggedIn,
+                            isShareOwner: isMine,
+                            myUserId: myUserId,
+                            replies: _repliesByRoot[item.id],
+                            isExpanded: _expandedRoots.contains(item.id),
+                            isLoadingReplies: _loadingReplyRoots.contains(item.id),
+                            hasMoreReplies: hasMoreReplies,
+                            onOpenProfile: _openUserProfile,
+                            onReply: offlineOnly ? null : (target) => setState(() => _replyTarget = target),
+                            onToggleReplies: () => _toggleReplies(item.id),
+                            onLoadMoreReplies: hasMoreReplies
+                                ? () => _loadRepliesForRoot(item.id, forceExpand: true, append: true)
                                 : null,
+                            onDeleteComment: (commentId) async {
+                              try {
+                                await CommunityPlazaService.instance.deleteComment(commentId);
+                                await _loadComments();
+                                if (item.id == commentId) {
+                                  _repliesByRoot.remove(item.id);
+                                  _replyNextCursors.remove(item.id);
+                                  _expandedRoots.remove(item.id);
+                                } else {
+                                  await _loadRepliesForRoot(item.id, forceExpand: true);
+                                }
+                                widget.onChanged();
+                              } catch (e) {
+                                if (mounted) _showMsg(e.toString().replaceFirst('Exception: ', ''), isError: true);
+                              }
+                            },
                           );
                         },
                       ),
           ),
-          if (!offlineOnly) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _commentCtrl,
-                    decoration: const InputDecoration(hintText: '发表你的使用反馈或评论...', border: OutlineInputBorder(), isDense: true),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _postingComment ? null : _submitComment,
-                  child: const Text('发送'),
-                ),
-              ],
+          if (!offlineOnly)
+            PlazaCommentComposer(
+              controller: _commentCtrl,
+              replyTarget: _replyTarget,
+              posting: _postingComment,
+              onCancelReply: () => setState(() => _replyTarget = null),
+              onSubmit: _submitComment,
             ),
-          ],
         ],
       ),
     );

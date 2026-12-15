@@ -24,6 +24,7 @@ import '../../presentation/pages/market_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../database/app_database.dart';
+import '../together/together_dsl_bridge.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_media_catalog_bridge.dart';
 import 'dsl_role_dispatcher.dart';
@@ -132,6 +133,8 @@ class DslHostBridge {
         return raw;
       case 'probeUrl':
         return _probeSources(step['urls'], dio, cancelToken: cancelToken);
+      case 'togetherRoom':
+        return TogetherDslBridge.executeHostQuery(step);
       default:
         return step['fallback'] ?? const [];
     }

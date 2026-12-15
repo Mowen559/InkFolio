@@ -68,17 +68,17 @@ class MultiLineTabExtractor {
     for (int i = 0; i < items.length; i++) {
       final col = items[i].colType;
       if (!_tabColSet.contains(col)) continue;
-      if (LineAggregatorHelpers.isCompositeControlBar(items[i].title)) continue;
+      if (LineAggregatorHelpers.isCompositeControlBar(items[i].title, url: items[i].url ?? '')) continue;
       final isFirstTextCol = col != ArticleColType.scrollButton && col != ArticleColType.flexButton;
-      if (isFirstTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[i].title)) continue;
+      if (isFirstTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[i].title, url: items[i].url ?? '')) continue;
 
       int end = i;
       while (end < items.length) {
         final c = items[end].colType;
         if (!_tabColSet.contains(c)) break;
-        if (LineAggregatorHelpers.isCompositeControlBar(items[end].title)) break;
+        if (LineAggregatorHelpers.isCompositeControlBar(items[end].title, url: items[end].url ?? '')) break;
         final cIsText = c != ArticleColType.scrollButton && c != ArticleColType.flexButton;
-        if (cIsText && LineAggregatorHelpers.isExplicitEpisodeTitle(items[end].title)) break;
+        if (cIsText && LineAggregatorHelpers.isExplicitEpisodeTitle(items[end].title, url: items[end].url ?? '')) break;
         end++;
       }
       final run = items.sublist(i, end);

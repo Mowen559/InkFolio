@@ -6,6 +6,7 @@ import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
+import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_capability_providers_panel.dart';
@@ -107,6 +108,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           'route': widget.route,
           if (!widget.pkg.isStrictContract) 'params': widget.route,
           'form': widget.form,
+          'room': TogetherRoomService.instance.toSnapshotMap(),
         },
         if (compProps != null) 'props': compProps,
         if (item != null) 'item': item,
@@ -123,13 +125,9 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     if (raw == null || raw.isEmpty) return null;
     final scope = _scope(item: item, index: index, compProps: compProps);
     if (!raw.contains(r'${') &&
-        (raw.startsWith('state.') ||
-            raw.startsWith('appState.') ||
-            raw.startsWith('route.') ||
+        (raw.startsWith('state.') || raw.startsWith('appState.') || raw.startsWith('route.') ||
             (!widget.pkg.isStrictContract && raw.startsWith('params.')) ||
-            raw.startsWith('props.') ||
-            raw.startsWith('item.') ||
-            raw.startsWith('form.'))) {
+            raw.startsWith('props.') || raw.startsWith('item.') || raw.startsWith('form.') || raw.startsWith('room.'))) {
       return DslExpressionAndExtractors.readPath(scope, raw);
     }
     return DslExpressionAndExtractors.evaluate(raw, scope);

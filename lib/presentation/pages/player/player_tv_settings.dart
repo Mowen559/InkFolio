@@ -5,6 +5,9 @@ import '../../../core/config/app_settings.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
 import '../../../core/player/player_skip_intro_outro.dart';
+import '../../../core/kernel/contribution_registry.dart';
+import '../../../core/together/together_room_service.dart';
+import '../../kernel/kernel_slot_action_runner.dart';
 import 'tv_settings_models.dart';
 
 Future<void> showTvChoices<T>(BuildContext context,
@@ -74,6 +77,11 @@ Future<void> showTvPlayerSettings(
     Navigator.of(context).pop();
     action();
   }
+
+  final moreSlots = ContributionRegistry.instance.extensions.resolveSlot(
+    'player.moreMenu',
+    evalContext: {'mediaType': 'video', 'room': TogetherRoomService.instance.toSnapshotMap()},
+  );
 
   return showTvSettings(context, title: '播放设置', canApply: canApply, memory: memory, groups: [
     TvSettingGroup('播放', [
@@ -256,5 +264,14 @@ Future<void> showTvPlayerSettings(
           isEnabled: () => systemPipSupported,
           onActivate: () => leave(onEnterSystemPip)),
     ]),
+    if (moreSlots.isNotEmpty)
+      TvSettingGroup('扩展工具', [
+        for (final slot in moreSlots)
+          TvSettingEntry(
+            id: 'slot-${slot.uniqueKey}',
+            title: slot.label.isNotEmpty ? slot.label : slot.id,
+            onActivate: () => leave(() => runKernelSlotActions(context, slot)),
+          ),
+      ]),
   ]);
 }

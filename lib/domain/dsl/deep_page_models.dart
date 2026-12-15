@@ -425,6 +425,29 @@ class DeepAppPackage {
     }
   }
 
+  /// 工具/能力底座或无全网搜索能力的 DeepApp 不应叠加主页「或全网搜索」悬浮胶囊
+  static bool shouldHideHomeSearchForSourceJson(String? raw) {
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return false;
+      final map = Map<String, dynamic>.from(decoded);
+      final appMap = map['app'] is Map ? Map<String, dynamic>.from(map['app'] as Map) : const <String, dynamic>{};
+      final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
+      final hasSidebarPanel = slots is List && slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
+      if (map['capabilityBase'] == true ||
+          appMap['capabilityBase'] == true ||
+          appMap['hiddenInLauncher'] == true ||
+          hasSidebarPanel) {
+        return true;
+      }
+      final pkg = DeepAppPackage.fromJson(map);
+      return pkg.roles.contains('system-utility') || (!pkg.pipelines.containsKey('search') && !pkg.isAppShell);
+    } catch (_) {
+      return false;
+    }
+  }
+
   DeepNodeDefinition resolveMobileNode(DeepNodeDefinition node, [int depth = 0]) =>
       _resolveMobileNodeHelper(this, node, depth);
 

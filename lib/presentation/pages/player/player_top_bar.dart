@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/player/dlna_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../components/cast_control_sheet.dart';
+import '../../kernel/kernel_slot_bar.dart';
 
 /// 播放器顶部渐变导航栏与操作工具条 (PlayerTopBar)
 ///
@@ -124,8 +125,14 @@ class PlayerTopBar extends StatelessWidget {
                   ),
                 ),
                 if (isSmallScreen) ...[
-                  // 窄屏 / 竖屏：保留线路切换、核心 DLNA 投屏、弹幕快速开关与更多菜单
+                  // 窄屏 / 竖屏：保留线路切换、顶栏插槽、核心 DLNA 投屏、弹幕快速开关与更多菜单
                   if (m3u8Tracks.isNotEmpty) _buildTrackPopupMenu(),
+                  const KernelSlotBar(
+                    slotName: 'player.controlBar',
+                    evalContext: {'mediaType': 'video'},
+                    foregroundColor: Colors.white,
+                    compactIconOnly: true,
+                  ),
                   _buildCastButton(context, size: 22),
                   const SizedBox(width: 6),
                   _buildDanmakuToggleButton(size: 22),
@@ -150,6 +157,12 @@ class PlayerTopBar extends StatelessWidget {
                       tooltip: '系统画中画 (切出桌面)',
                       onPressed: onEnterSystemPip,
                     ),
+                  const KernelSlotBar(
+                    slotName: 'player.controlBar',
+                    evalContext: {'mediaType': 'video'},
+                    foregroundColor: Colors.white,
+                    compactIconOnly: false,
+                  ),
                   _buildCastButton(context, size: 24),
                   _buildDanmakuToggleButton(size: 24),
                   IconButton(

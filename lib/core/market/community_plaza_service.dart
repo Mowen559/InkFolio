@@ -16,6 +16,7 @@ class PlazaRuleCard {
   final int id;
   final int ownerUserId;
   final String ownerUsername;
+  final String? ownerAvatar;
   final String visibility;
   final String fileType;
   final String category;
@@ -41,6 +42,7 @@ class PlazaRuleCard {
     required this.id,
     required this.ownerUserId,
     required this.ownerUsername,
+    this.ownerAvatar,
     required this.visibility,
     required this.fileType,
     required this.category,
@@ -72,6 +74,7 @@ class PlazaRuleCard {
       ownerUsername: j['ownerUsername']?.toString().trim().isNotEmpty == true
           ? j['ownerUsername'].toString().trim()
           : '用户#${_toInt(j['ownerUserId'])}',
+      ownerAvatar: j['ownerAvatar']?.toString(),
       visibility: j['visibility']?.toString() ?? 'PUBLIC',
       fileType: j['fileType']?.toString() ?? 'SHORT_TOKEN',
       category: j['category']?.toString() ?? 'tool',
@@ -124,6 +127,11 @@ class PlazaCommentItem {
   final int id;
   final int authorUserId;
   final String? authorUsername;
+  final String? authorAvatar;
+  final int? replyToUserId;
+  final String? replyToUsername;
+  final int? rootId;
+  final int? parentId;
   final String content;
   final int likeCount;
   final int replyCount;
@@ -133,6 +141,11 @@ class PlazaCommentItem {
     required this.id,
     required this.authorUserId,
     this.authorUsername,
+    this.authorAvatar,
+    this.replyToUserId,
+    this.replyToUsername,
+    this.rootId,
+    this.parentId,
     required this.content,
     this.likeCount = 0,
     this.replyCount = 0,
@@ -143,6 +156,11 @@ class PlazaCommentItem {
         id: _toInt(j['id']),
         authorUserId: _toInt(j['authorUserId']),
         authorUsername: j['authorUsername']?.toString(),
+        authorAvatar: j['authorAvatar']?.toString(),
+        replyToUserId: j['replyToUserId'] != null ? _toInt(j['replyToUserId']) : null,
+        replyToUsername: j['replyToUsername']?.toString(),
+        rootId: j['rootId'] != null ? _toInt(j['rootId']) : null,
+        parentId: j['parentId'] != null ? _toInt(j['parentId']) : null,
         content: j['content']?.toString() ?? '',
         likeCount: _toInt(j['likeCount']),
         replyCount: _toInt(j['replyCount']),
@@ -150,10 +168,29 @@ class PlazaCommentItem {
       );
 }
 
+class PlazaCommentPage {
+  final List<PlazaCommentItem> items;
+  final String? nextCursorId;
+  final int total;
+
+  const PlazaCommentPage({
+    required this.items,
+    this.nextCursorId,
+    this.total = 0,
+  });
+
+  bool get hasMore => nextCursorId != null && nextCursorId!.isNotEmpty;
+}
+
 class AuthorPlazaProfile {
   final int authorUserId;
   final String authorUsername;
+  final String? authorAvatar;
+  final String? gender;
+  final int? age;
+  final String? bio;
   final int followerCount;
+  final int followingCount;
   final bool followedByMe;
   final int totalLikes;
   final List<PlazaRuleCard> rules;
@@ -161,7 +198,12 @@ class AuthorPlazaProfile {
   const AuthorPlazaProfile({
     required this.authorUserId,
     required this.authorUsername,
+    this.authorAvatar,
+    this.gender,
+    this.age,
+    this.bio,
     required this.followerCount,
+    this.followingCount = 0,
     required this.followedByMe,
     required this.totalLikes,
     required this.rules,
@@ -170,7 +212,12 @@ class AuthorPlazaProfile {
   factory AuthorPlazaProfile.fromJson(Map<String, dynamic> j) => AuthorPlazaProfile(
         authorUserId: _toInt(j['authorUserId']),
         authorUsername: j['authorUsername']?.toString() ?? '作者',
+        authorAvatar: j['authorAvatar']?.toString(),
+        gender: j['gender']?.toString(),
+        age: j['age'] is num ? (j['age'] as num).toInt() : int.tryParse('${j['age'] ?? ''}'),
+        bio: j['bio']?.toString(),
         followerCount: _toInt(j['followerCount']),
+        followingCount: _toInt(j['followingCount']),
         followedByMe: j['followedByMe'] == true,
         totalLikes: _toInt(j['totalLikes']),
         rules: (j['rules'] is List ? j['rules'] as List : const [])
@@ -305,26 +352,49 @@ class CommunityPlazaService {
     }
   }
 
-  Future<List<PlazaCommentItem>> fetchComments(int fileId, {int size = 30}) async {
+  Future<PlazaCommentPage> fetchCommentsPage(
+    int fileId, {
+    int size = 30,
+    int? rootId,
+    String? cursorId,
+  }) async {
     final auth = CloudAuthService.instance;
-    if (!auth.isLoggedIn) return const [];
+    if (!auth.isLoggedIn) return const PlazaCommentPage(items: []);
     final pathWithQuery = Uri(
       path: '/api/v1/social/comments',
-      queryParameters: {'targetType': 'CLOUD_RULE_SHARE', 'targetId': '$fileId', 'size': '$size'},
+      queryParameters: {
+        'targetType': 'CLOUD_RULE_SHARE',
+        'targetId': '$fileId',
+        'size': '$size',
+        if (rootId != null) 'rootId': '$rootId',
+        if (cursorId != null && cursorId.isNotEmpty) 'cursorId': cursorId,
+      },
     ).toString();
     final resp = await auth.executeAuthorizedRequest('GET', pathWithQuery);
     final data = _unwrap(resp);
     final dynamic rawList = data is List
         ? data
         : (data is Map ? (data['list'] ?? data['records'] ?? data['items']) : null);
-    if (rawList is List) {
-      return rawList
-          .whereType<Map>()
-          .map((e) => PlazaCommentItem.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    }
-    return const [];
+    final items = (rawList is List)
+        ? rawList.whereType<Map>().map((e) => PlazaCommentItem.fromJson(Map<String, dynamic>.from(e))).toList()
+        : const <PlazaCommentItem>[];
+    final nextCursor = data is Map ? data['nextCursorId']?.toString() : null;
+    final total = data is Map ? _toInt(data['total'], items.length) : items.length;
+    return PlazaCommentPage(
+      items: items,
+      nextCursorId: (nextCursor != null && nextCursor.isNotEmpty) ? nextCursor : null,
+      total: total,
+    );
   }
+
+  Future<List<PlazaCommentItem>> fetchComments(int fileId, {int size = 30, int? rootId, String? cursorId}) async =>
+      (await fetchCommentsPage(fileId, size: size, rootId: rootId, cursorId: cursorId)).items;
+
+  Future<PlazaCommentPage> fetchCommentRepliesPage(int fileId, int rootId, {int size = 50, String? cursorId}) =>
+      fetchCommentsPage(fileId, size: size, rootId: rootId, cursorId: cursorId);
+
+  Future<List<PlazaCommentItem>> fetchCommentReplies(int fileId, int rootId, {int size = 50}) =>
+      fetchComments(fileId, size: size, rootId: rootId);
 
   Future<void> deletePlazaShare(int fileId) async {
     final auth = CloudAuthService.instance;
@@ -343,7 +413,7 @@ class CommunityPlazaService {
     await auth.executeAuthorizedRequest('DELETE', '/api/v1/social/comments/$commentId');
   }
 
-  Future<void> publishComment(int fileId, int ownerUserId, String content) async {
+  Future<void> publishComment(int fileId, int ownerUserId, String content, {int? parentId}) async {
     final auth = CloudAuthService.instance;
     if (!auth.isLoggedIn) throw Exception('请先登录云通行证后再评论');
     await auth.executeAuthorizedRequest('POST', '/api/v1/social/comments', data: {
@@ -351,6 +421,7 @@ class CommunityPlazaService {
       'targetId': '$fileId',
       'ownerUserId': ownerUserId,
       'content': content.trim(),
+      if (parentId != null) 'parentId': parentId,
     });
   }
 

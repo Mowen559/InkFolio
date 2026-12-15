@@ -24,11 +24,13 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
           danmakuEnabled: _danmakuEnabled,
           fontSize: _danmakuFontSize,
           opacity: _danmakuOpacity,
+          displayArea: _danmakuArea,
           danmakuSourceLabel: _danmakuSourceLabel,
           danmakuCount: _danmakuList.length,
           onEnabledChanged: _setDanmakuEnabled,
           onFontSizeChanged: (val) => _mutateState(() => _danmakuFontSize = val),
           onOpacityChanged: (val) => _mutateState(() => _danmakuOpacity = val),
+          onDisplayAreaChanged: _setDanmakuArea,
           onOpenDanmakuMatcher: () {
             final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
             DanmakuMatchSheet.show(

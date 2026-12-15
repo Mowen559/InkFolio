@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
+import '../../core/dsl/dsl_app_repository.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/market/market_service.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/toolkits/capability_base_registry.dart';
 import '../../core/toolkits/dsl_capability_install_helper.dart';
 import '../../domain/models/rule.dart';
+import '../dsl/deep_app_host_page.dart';
 import '../pages/market/market_capability_tags.dart';
 import 'capability_registry_dialogs.dart';
 
@@ -289,88 +291,132 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
     );
   }
 
+  Future<void> _openCapabilityBase(CapabilityBaseSnapshot snap) async {
+    final rule = snap.rule;
+    if (rule != null && widget.onOpenRule != null) {
+      widget.onOpenRule!(rule);
+      return;
+    }
+    try {
+      final pkg = await DslAppRepository.resolveAppById(snap.appId);
+      if (pkg != null && pkg.pages.isNotEmpty && mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => DeepAppHostPage(pkg: pkg)),
+        );
+        return;
+      }
+    } catch (_) {}
+    _toast('该能力底座仅提供后台能力接口，暂无独立页面');
+  }
+
   Widget _buildBaseCard(BuildContext context, CapabilityBaseSnapshot snap) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final canOpen = snap.hasUiPages && (snap.rule != null || snap.appId.isNotEmpty);
     return Container(
-      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest.withOpacity(0.32),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: snap.enabled ? cs.primary.withOpacity(0.24) : theme.dividerColor.withOpacity(0.2)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: canOpen ? () => _openCapabilityBase(snap) : null,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Text(snap.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                    Text('ID: ${snap.appId} · v${snap.version}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: theme.hintColor)),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  snap.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (canOpen) ...[
+                                const SizedBox(width: 4),
+                                Icon(Icons.open_in_new_rounded, size: 13, color: cs.primary),
+                              ],
+                            ],
+                          ),
+                          Text('ID: ${snap.appId} · v${snap.version}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: theme.hintColor)),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: snap.enabled,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (v) => CapabilityBaseRegistry.instance.setCapabilityEnabled(snap.appId, v),
+                    ),
                   ],
                 ),
-              ),
-              Switch(
-                value: snap.enabled,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onChanged: (v) => CapabilityBaseRegistry.instance.setCapabilityEnabled(snap.appId, v),
-              ),
-            ],
-          ),
-          if (snap.description.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(snap.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
-          ],
-          const SizedBox(height: 6),
-          snap.roles.isNotEmpty
-              ? MarketCapabilityTags(roles: snap.roles, maxTags: 6)
-              : Text('尚未配置提供角色，可点击「编辑能力」动态注册角色', style: TextStyle(fontSize: 11, color: cs.error)),
-          if (snap.exportedPipelines.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              '导出能力接口 (${snap.exportedPipelines.length}): ${snap.exportedPipelines.map((e) => e.description.isNotEmpty ? e.description : e.name).take(4).join(' · ')}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 10.5, color: theme.hintColor),
+                if (snap.description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(snap.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                ],
+                const SizedBox(height: 6),
+                snap.roles.isNotEmpty
+                    ? MarketCapabilityTags(roles: snap.roles, maxTags: 6)
+                    : Text('尚未识别到提供角色，可点击「编辑能力」手工标记', style: TextStyle(fontSize: 11, color: cs.error)),
+                if (snap.exportedPipelines.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '导出能力接口 (${snap.exportedPipelines.length}): ${snap.exportedPipelines.map((e) => e.description.isNotEmpty ? e.description : e.name).take(4).join(' · ')}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: theme.hintColor),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (canOpen)
+                      FilledButton.tonal(
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2)),
+                        onPressed: () => _openCapabilityBase(snap),
+                        child: const Text('进入页面', style: TextStyle(fontSize: 11)),
+                      ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
+                      onPressed: () => _editRoles(snap),
+                      child: const Text('编辑能力', style: TextStyle(fontSize: 11)),
+                    ),
+                    if (snap.rule != null)
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
+                        onPressed: () => _moveBackToMiniApp(snap),
+                        child: const Text('移回小程序', style: TextStyle(fontSize: 11)),
+                      ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: cs.error,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      ),
+                      onPressed: () => _uninstallBase(snap),
+                      child: const Text('卸载', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              if (snap.hasUiPages && snap.rule != null && widget.onOpenRule != null)
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                  onPressed: () => widget.onOpenRule!(snap.rule!),
-                  child: const Text('打开面板', style: TextStyle(fontSize: 11)),
-                ),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                onPressed: () => _editRoles(snap),
-                child: const Text('编辑能力', style: TextStyle(fontSize: 11)),
-              ),
-              if (snap.rule != null)
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                  onPressed: () => _moveBackToMiniApp(snap),
-                  child: const Text('移回小程序', style: TextStyle(fontSize: 11)),
-                ),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: cs.error,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                ),
-                onPressed: () => _uninstallBase(snap),
-                child: const Text('卸载', style: TextStyle(fontSize: 11)),
-              ),
-            ],
           ),
-        ],
+        ),
       ),
     );
   }

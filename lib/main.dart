@@ -17,6 +17,8 @@ import 'core/database/app_database.dart';
 import 'core/dsl/dsl_isolate_executor.dart';
 import 'core/config/app_settings.dart';
 import 'core/config/appearance_config_service.dart';
+import 'core/config/community_support_links.dart';
+import 'core/config/sponsor_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/logging/error_log_service.dart';
 import 'core/network/http_client.dart';
@@ -68,6 +70,7 @@ import 'presentation/components/global_audio_bar.dart';
 import 'presentation/components/cloud_login_gate.dart';
 import 'presentation/components/user_agreement_gate.dart';
 import 'presentation/components/post_update_changelog_gate.dart';
+import 'presentation/dsl/together_stage_launcher.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -155,6 +158,9 @@ void main([List<String> args = const []]) async {
   AgentMediaBridge.attachToAudioService();
   AudioService.instance.addListener(AgentMediaBridge.syncAudioNowPlaying);
   AgentContextRegistry.instance.isMediaPlayingProvider = () => AudioService.instance.isPlaying;
+  registerTogetherStageLaunchers(rootNavigatorKey);
+  unawaited(CommunitySupportLinks.hydrateLocalCache().then((_) => CommunitySupportLinks.syncFromCloud()));
+  unawaited(SponsorConfigService.instance.hydrateLocalCache().then((_) => SponsorConfigService.instance.syncFromCloud()));
   runApp(const DeepCloudMobileApp());
   if (AppDatabase.lastInitError != null) {
     WidgetsBinding.instance.addPostFrameCallback((_) {

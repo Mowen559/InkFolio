@@ -15,6 +15,7 @@ class DslPortalStatusHelper {
     'static',
     'capabilityStatus',
     'listProviders',
+    'togetherRoom',
   };
 
   static const Set<String> _nonExternalActionTypes = {

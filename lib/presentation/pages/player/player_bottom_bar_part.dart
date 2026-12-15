@@ -262,10 +262,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(),
           tooltip: _isPlaying ? '暂停' : '播放',
-          onPressed: () {
-            _player.playOrPause();
-            _startHideTimer();
-          },
+          onPressed: () => _togglePlayPauseGuarded(),
         ),
         if (screenWidth >= 380) ...[
           const SizedBox(width: 6),
@@ -370,10 +367,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
           focusNode: _playPauseFocusNode,
           onCustomKeyEvent: _handleControlBarKeyEvent,
           borderRadius: BorderRadius.circular(24),
-          onTap: () {
-            _player.playOrPause();
-            _startHideTimer();
-          },
+          onTap: () => _togglePlayPauseGuarded(),
           child: Padding(
             padding: const EdgeInsets.all(4),
             child: Icon(_isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled, color: Colors.white, size: 42),
