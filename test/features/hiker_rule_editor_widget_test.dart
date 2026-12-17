@@ -148,9 +148,16 @@ void main() {
         url: 'https://example.invalid',
         group: '默认',
       );
+      final visibleCardRule = HikerRule(
+        id: 'card_deep_1',
+        title: '卡片规则',
+        type: 'deep_app',
+        url: 'deepapp://card_deep_1',
+        group: '默认',
+      );
 
       await tester.pumpWidget(MaterialApp(
-        home: RulesManagerPage(initialRules: [mockRule]),
+        home: RulesManagerPage(initialRules: [visibleCardRule]),
       ));
       await tester.pumpAndSettle();
 
@@ -249,7 +256,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(webIdeFinder);
       await tester.pumpAndSettle();
-      expect(find.text('海阔网页版规则编辑器 (Web IDE)'), findsOneWidget);
+      expect(find.text('网页版规则编辑器 (Web IDE)'), findsOneWidget);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
 

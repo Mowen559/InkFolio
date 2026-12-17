@@ -230,7 +230,7 @@ class RuleCommandClassifier {
       return '墨海云空间 ${m.group(1)!.toUpperCase()}';
     }
     if (text.startsWith('dcapp1:') || text.contains('"deep-dsl-v1"')) return '新一代微应用';
-    if (text.isEmpty) return '海阔小程序';
+    if (text.isEmpty) return '扩展规则';
 
     final mSub = RegExp(r'小程序[：:]\s*([^\r\n]+)').firstMatch(text);
     if (mSub != null) {
@@ -260,7 +260,7 @@ class RuleCommandClassifier {
     if (text.contains('云5oooole') || text.contains('云50000le')) return '云剪切板 5 小程序';
     if (text.contains('云2oooole') || text.contains('云20000le')) return '云剪切板 2 小程序';
 
-    return '海阔小程序规则';
+    return '扩展规则';
   }
 
   /// 获取口令分类徽章文案
@@ -281,6 +281,6 @@ class RuleCommandClassifier {
     if (isRuleRepoUrl(text)) return '规则仓库';
     if (text.startsWith('http://') || text.startsWith('https://')) return '网络直链';
     if (text.startsWith('{') || text.startsWith('[')) return 'JSON 规则';
-    return '海阔口令';
+    return '扩展口令';
   }
 }

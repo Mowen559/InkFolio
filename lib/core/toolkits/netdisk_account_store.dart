@@ -293,7 +293,7 @@ class NetdiskAccountStore {
     all[provider] = NetdiskAccountRecord(
       provider: provider,
       cookie: cleanCookie,
-      accountName: current.accountName.isNotEmpty ? current.accountName : '海阔同步',
+      accountName: current.accountName.isNotEmpty ? current.accountName : '规则同步',
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     await _persistAll(all);
@@ -315,7 +315,7 @@ class NetdiskAccountStore {
     await saveAccount(
       provider,
       value,
-      accountName: current.accountName.isNotEmpty ? current.accountName : '海阔同步',
+      accountName: current.accountName.isNotEmpty ? current.accountName : '规则同步',
     );
   }
 

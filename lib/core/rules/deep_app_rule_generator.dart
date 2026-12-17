@@ -56,7 +56,7 @@ class DeepAppRuleGenerator {
       final findRule = hikerRule['find_rule']?.toString() ?? '';
       final isJsonLike = RegExp(r'json|api', caseSensitive: false).hasMatch(effectiveUrl) || findRule.contains('JSON.parse');
       normMode = isJsonLike ? 'json' : 'html';
-      description = '由海阔规则「$effectiveTitle」按 DeepPage DSL $normVer 转译生成';
+      description = '由扩展规则「$effectiveTitle」按 DeepPage DSL $normVer 转译生成';
     }
 
     final pkg = _buildPackage(

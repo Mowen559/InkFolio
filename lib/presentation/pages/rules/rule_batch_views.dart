@@ -137,7 +137,7 @@ class RuleEmptyStateView extends StatelessWidget {
                       child: Text(
                         isTv
                             ? 'TV 端推荐通过规则仓库、局域网互传或规则云空间获取规则'
-                            : '支持海阔视界口令、云剪贴板、DeepPage DSL 及本地规则包导入',
+                            : '支持规则口令、云剪贴板、DeepPage DSL 及本地规则包导入',
                         style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.hintColor),
                       ),
                     ),

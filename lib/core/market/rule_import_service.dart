@@ -166,7 +166,7 @@ class RuleImportService {
       if (parsedRules.isEmpty && importedInterfaces.isEmpty) {
         return RuleImportResult(
           success: false,
-          message: warnings.isNotEmpty ? warnings.first : '未能识别出有效的海阔小程序规则',
+          message: warnings.isNotEmpty ? warnings.first : '未能识别出有效的小程序或扩展规则',
           warnings: warnings,
         );
       }

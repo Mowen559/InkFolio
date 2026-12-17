@@ -226,7 +226,7 @@ class SyncManager extends ChangeNotifier {
         if (hikerIngest != null && hikerIngest.success) {
           result = SyncResult(
             success: true,
-            message: '${result.message}；同时单向迁入原海阔备份 (${hikerIngest.ruleCount} 条规则)',
+            message: '${result.message}；同时单向迁入旧版备份 (${hikerIngest.ruleCount} 条规则)',
             ruleCount: result.ruleCount + hikerIngest.ruleCount,
             historyCount: result.historyCount + hikerIngest.historyCount,
             favoriteCount: result.favoriteCount + hikerIngest.favoriteCount,

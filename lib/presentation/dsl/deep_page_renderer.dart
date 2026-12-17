@@ -109,6 +109,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           if (!widget.pkg.isStrictContract) 'params': widget.route,
           'form': widget.form,
           'room': TogetherRoomService.instance.toSnapshotMap(),
+          'env': DslV3StyleTokens.buildEnvScope(context),
         },
         if (compProps != null) 'props': compProps,
         if (item != null) 'item': item,
@@ -277,9 +278,10 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildSectionHeader(
+            buildDslSectionHeaderWidget(
               context,
               props,
+              variant: variant,
               onTrailingTap: node.onClick.isNotEmpty ? () => widget.onTriggerActions(node.onClick, item: item, index: index) : null,
             ),
             for (final child in node.children)
@@ -452,7 +454,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [const Color(0xFF0D0F14).withOpacity(0.82), Colors.transparent],
+                          colors: [Theme.of(innerCtx).scaffoldBackgroundColor.withOpacity(0.82), Colors.transparent],
                         ),
                       ),
                     ),

@@ -175,7 +175,7 @@ class MarketRuleItem {
       version: json['version']?.toString() ?? '1.0.0',
       category: normalizeCategory(rawCat),
       rawCategory: rawCat,
-      description: json['description']?.toString() ?? '海阔视界精选生态规则',
+      description: json['description']?.toString() ?? '精选生态规则',
       icon: json['icon']?.toString() ?? '',
       ruleUrl: json['ruleUrl']?.toString() ?? '',
       contentHash: json['contentHash']?.toString() ?? '',

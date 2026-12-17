@@ -95,21 +95,24 @@ class DslV2ActionHelper {
     required void Function(Map<String, dynamic> nextState) onStateUpdated,
   }) async {
     final baseSnapshot = Map<String, dynamic>.from(workingState);
-    final results = await Future.wait(
+    var merged = Map<String, dynamic>.from(workingState);
+    await Future.wait(
       subActs.map((singleAct) async {
-        final outState = await runSub([singleAct], baseState: Map<String, dynamic>.from(baseSnapshot));
-        final diff = <String, dynamic>{};
-        outState.forEach((k, v) {
-          if (!identical(baseSnapshot[k], v) && baseSnapshot[k] != v) diff[k] = v;
-        });
-        return diff;
+        try {
+          final outState = await runSub([singleAct], baseState: Map<String, dynamic>.from(baseSnapshot));
+          var changed = false;
+          outState.forEach((k, v) {
+            if (!identical(baseSnapshot[k], v) && baseSnapshot[k] != v) {
+              merged[k] = v;
+              changed = true;
+            }
+          });
+          if (changed) {
+            onStateUpdated(Map<String, dynamic>.from(merged));
+          }
+        } catch (_) {}
       }),
     );
-    var merged = Map<String, dynamic>.from(workingState);
-    for (final diff in results) {
-      merged = {...merged, ...diff};
-    }
-    onStateUpdated(merged);
     return merged;
   }
 

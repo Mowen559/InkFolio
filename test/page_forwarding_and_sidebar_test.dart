@@ -131,12 +131,12 @@ void main() {
   group('手风琴折叠规则侧边栏与渲染组件视觉对齐测试 (Accordion Sidebar & Visual Alignment)', () {
     testWidgets('3. HikerAccordionSidebar 自动根据 group 聚类，且展示单字彩色头像与计数', (tester) async {
       final testRules = [
-        HikerRule(id: '1', title: '聚合影站', group: '#', author: '0°CAI', url: 'hiker://empty'),
-        HikerRule(id: '2', title: '桃子影院', group: '#', author: '桃子', url: 'hiker://empty'),
-        HikerRule(id: '3', title: '奇妙工具箱', group: '推荐', author: '小糯米', url: 'hiker://empty'),
-        HikerRule(id: '4', title: '声阅APP', group: '音频', author: '菜大神', url: 'hiker://empty'),
-        HikerRule(id: '5', title: '北斗影视', group: '影视', author: '0°CAI', url: 'hiker://empty'),
-        HikerRule(id: '6', title: '鱼安影视', group: '未分组', author: '鱼安', url: 'hiker://empty'),
+        HikerRule(id: '1', title: '聚合影站', group: '#', type: 'deep_app', author: '0°CAI', url: 'hiker://empty'),
+        HikerRule(id: '2', title: '桃子影院', group: '#', type: 'deep_app', author: '桃子', url: 'hiker://empty'),
+        HikerRule(id: '3', title: '奇妙工具箱', group: '推荐', type: 'deep_app', author: '小糯米', url: 'hiker://empty'),
+        HikerRule(id: '4', title: '声阅APP', group: '音频', type: 'deep_app', author: '菜大神', url: 'hiker://empty'),
+        HikerRule(id: '5', title: '北斗影视', group: '影视', type: 'deep_app', author: '0°CAI', url: 'hiker://empty'),
+        HikerRule(id: '6', title: '鱼安影视', group: '未分组', type: 'deep_app', author: '鱼安', url: 'hiker://empty'),
       ];
 
       HikerRule? selectedRule;

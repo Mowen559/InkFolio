@@ -35,7 +35,7 @@ void main() {
     ];
   }
 
-  testWidgets('极简左栏(合并搜索与小程序/管理与设置直跳独立页/精简更多/内嵌最近收藏与缓存仓库)联动验证', (tester) async {
+  testWidgets('极简左栏(最近浏览首位默认打开/切至小程序与管理直跳/精简更多/内嵌缓存仓库)联动验证', (tester) async {
     final rules = buildManyRules();
     HikerRule? picked;
     var openedImport = false;
@@ -67,12 +67,38 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. 第一栏移除独立「小程序管理」入口并把管理按钮移至「小程序」第二栏顶栏右侧（取代原刷新按钮）
+    // 1. 第一栏首位为「最近浏览」且打开侧边栏默认高亮内嵌展示三 Tab 视图（最近小程序/播放足迹/我的收藏）
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('sidebar_nav_search')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);
-    expect(find.byKey(const ValueKey('sidebar_nav_apps')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_history')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_apps')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('sidebar_nav_apps')),
+        matching: find.text('我的程序'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('sidebar_nav_settings')),
+        matching: find.text('系统设置'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sidebar_nav_history'))).top,
+      lessThan(tester.getRect(find.byKey(const ValueKey('sidebar_nav_apps'))).top),
+    );
+    expect(find.text('最近浏览'), findsWidgets);
+    expect(find.textContaining('最近小程序'), findsOneWidget);
+    expect(find.textContaining('播放足迹'), findsOneWidget);
+    expect(find.textContaining('我的收藏'), findsOneWidget);
+
+    // 2. 切换至「我的程序」即内置搜索框、分组下拉与管理按钮联动
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sidebar_apps_manage_btn')), findsOneWidget);
     expect(find.byTooltip('重新读取规则'), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_repo')), findsOneWidget);
@@ -82,7 +108,6 @@ void main() {
     expect(find.textContaining('分组:'), findsNothing);
     expect(find.text('开发中心'), findsNothing);
 
-    // 2. 默认进入「小程序」即内置搜索框与分组下拉联动
     await tester.enterText(find.byType(TextField), '音乐');
     await tester.pumpAndSettle();
     expect(find.text('应用_音乐_1'), findsOneWidget);
@@ -104,7 +129,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar_inspected_preview_card')), findsNothing);
     expect(picked?.id, 'r_6');
 
-    // 4. 切换「最近与收藏」：直接在第二栏内嵌三 Tab 视图（最近小程序/播放足迹/我的收藏），无跳转按钮
+    // 4. 切回「最近浏览」：直接在第二栏内嵌三 Tab 视图（最近小程序/播放足迹/我的收藏），无跳转按钮
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_history')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
@@ -122,7 +147,7 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('downloads_type_dropdown')), matching: find.text('全部')), findsOneWidget);
     expect(find.text('全部 (0)'), findsOneWidget);
 
-    // 6. 点击「小程序」顶栏右侧「管理」按钮直接触发跳转独立管理页（先切回「小程序」页签再点管理）
+    // 6. 点击「我的程序」顶栏右侧「管理」按钮直接触发跳转独立管理页（先切回「我的程序」页签再点管理）
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byKey(const ValueKey('sidebar_apps_manage_btn')));
@@ -162,7 +187,7 @@ void main() {
     expect(find.text('问题反馈与建议'), findsOneWidget);
     expect(find.text('立即提交'), findsOneWidget);
 
-    // 8. 点击「设置」直接触发跳转系统设置，不再展示二级过渡卡片
+    // 8. 点击「系统设置」直接触发跳转系统设置，不再展示二级过渡卡片
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_settings')));
     await tester.pumpAndSettle();
     expect(find.text('前往系统设置'), findsNothing);
@@ -170,6 +195,8 @@ void main() {
   });
 
   testWidgets('大屏三分之一抽屉与小屏露边比例，且桌面规则列表贴顶展示无大面积空白', (tester) async {
+    expect(HomeMinusOneDrawer.panelWidthFor(267), lessThanOrEqualTo(267));
+    expect(HomeMinusOneDrawer.panelWidthFor(320), lessThanOrEqualTo(320));
     expect(HomeMinusOneDrawer.panelWidthFor(390), closeTo(390 * 0.88, 1.0));
     expect(HomeMinusOneDrawer.panelWidthFor(1280), closeTo(1280 / 3, 1.0));
     expect(HomeMinusOneDrawer.panelWidthFor(1920), closeTo(640.0, 1.0));
@@ -198,12 +225,48 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(ListWheelScrollView), findsNothing);
     expect(find.text('滚动预览 · 点按打开'), findsNothing);
     expect(find.text('应用_影视_0'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sidebar_close_btn')));
     expect(closed, isTrue);
+  });
+
+  testWidgets('267dp 窄抽屉显示可辨认导航并可进入离线缓存', (tester) async {
+    const viewportWidth = 267.0;
+    final panelWidth = HomeMinusOneDrawer.panelWidthFor(viewportWidth);
+    await tester.binding.setSurfaceSize(const Size(viewportWidth, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final rules = buildManyRules();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: viewportWidth,
+            height: 740,
+            child: HikerAccordionSidebar(
+              rules: rules,
+              currentRule: rules.first,
+              basePanelWidth: panelWidth,
+              onSelectRule: (_) {},
+              onRefreshRules: () {},
+              onOpenImport: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('离线缓存'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_downloads')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('downloads_type_dropdown')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('桌面宽屏与手机端主界面均隐藏「主页 / 搜索 / 最近 / 设置」导航栏，保留极简顶栏', (tester) async {
@@ -300,6 +363,9 @@ void main() {
                       displayList: longHistory,
                       selectedHistoryRule: '全部',
                       rulesByTitle: {'影客': sampleRules[0]},
+                      hasMore: false,
+                      isLoadingMore: false,
+                      onLoadMore: () {},
                       onSelectHistoryRule: (_) {},
                       onOpenHistoryItem: (_) {},
                     ),

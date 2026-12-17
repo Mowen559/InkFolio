@@ -63,7 +63,7 @@ void main() {
       read: (k) async => memStore[k],
       write: (k, v) async => memStore[k] = v,
     );
-    await tester.binding.setSurfaceSize(const Size(430, 812));
+    await tester.binding.setSurfaceSize(const Size(360, 812));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     final declaredBaseJson = jsonEncode({
@@ -106,12 +106,14 @@ void main() {
       id: 'app_cinema',
       title: '普通影视小程序',
       group: '影视',
+      type: 'deep_app',
       url: 'https://example.com',
     );
     final toRegisterRule = HikerRule(
       id: 'tool_local_helper',
       title: '本地工具插件',
       group: '工具',
+      type: 'deep_app',
       url: 'https://example.com/helper',
     );
 
@@ -132,6 +134,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+    await tester.pumpAndSettle();
 
     // 声明为 capabilityBase 的底座自动从「小程序」隐藏（3 个中仅剩 2 个前台小程序）
     expect(find.text('普通影视小程序'), findsOneWidget);
@@ -145,12 +149,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('能力底座 (1)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cap_register_import_btn')), findsNothing);
+    expect(find.text('口令/文件'), findsNothing);
     expect(find.text('运行环境底座'), findsOneWidget);
     expect(find.text('系统环境与画面工具'), findsOneWidget);
     expect(find.textContaining('检测 Python/Node 运行环境'), findsOneWidget);
 
+    // 验证两字操作按钮（进入/编辑/移回/卸载）全部排布在同一行
+    final yEnter = tester.getCenter(find.text('进入').first).dy;
+    final yEdit = tester.getCenter(find.text('编辑').first).dy;
+    final yMove = tester.getCenter(find.text('移回').first).dy;
+    final yUninstall = tester.getCenter(find.text('卸载').first).dy;
+    expect((yEnter - yEdit).abs(), lessThan(2.0));
+    expect((yEnter - yMove).abs(), lessThan(2.0));
+    expect((yEnter - yUninstall).abs(), lessThan(2.0));
+
     // 打开内置页面回调与整卡点击均透传正常
-    await tester.tap(find.text('进入页面'));
+    await tester.tap(find.text('进入'));
     await tester.pump();
     expect(openedRule?.id, 'tool:cap-env-probe');
 
@@ -177,7 +192,7 @@ void main() {
     expect(refreshCount, greaterThanOrEqualTo(1));
 
     // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，且支持手工补充自定义能力
-    await tester.tap(find.text('编辑能力').first);
+    await tester.tap(find.text('编辑').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('磁力解析与选集服务'), findsNothing);
     await tester.enterText(find.byType(TextField).last, 'custom-ocr');
@@ -188,7 +203,7 @@ void main() {
     expect(find.text('custom-ocr'), findsOneWidget);
 
     // 移回小程序后立刻退出能力底座并恢复前台「小程序」列表
-    await tester.tap(find.text('移回小程序').first);
+    await tester.tap(find.text('移回').first);
     await tester.pumpAndSettle();
     expect(find.text('能力底座 (1)'), findsOneWidget);
 

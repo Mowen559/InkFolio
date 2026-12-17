@@ -22,25 +22,30 @@ enum HikerArchiveKind {
 
   /// 单文件规则（*.hiker / *.json / *.txt / 口令文本）
   ruleTextFile,
+
+  /// Python 扩展源脚本（*.py / 含 Python 爬虫资源的本地包，自动接入影客数据源）
+  pythonSource,
 }
 
 extension HikerArchiveKindLabel on HikerArchiveKind {
   String get displayLabel {
     switch (this) {
       case HikerArchiveKind.hkZipPackage:
-        return '海阔小程序包';
+        return '离线小程序包';
       case HikerArchiveKind.hkCollectionPackage:
-        return '海阔小程序合集包';
+        return '扩展合集包';
       case HikerArchiveKind.hikerFullBackup:
-        return '海阔完整备份压缩包';
+        return '完整备份压缩包';
       case HikerArchiveKind.sqliteDatabase:
-        return '海阔备份数据库';
+        return '备份数据库';
       case HikerArchiveKind.jsonBackupBundle:
         return 'JSON 全量备份包';
       case HikerArchiveKind.deepcloudFullBackup:
         return '墨海云笈全量备份包';
       case HikerArchiveKind.ruleTextFile:
-        return '海阔规则文件';
+        return '扩展规则文件';
+      case HikerArchiveKind.pythonSource:
+        return 'Python 扩展源';
     }
   }
 }

@@ -18,7 +18,7 @@ class ThunderEngineDriver implements MagnetStreamingEngineDriver {
   String get name => '迅雷 P2SP 加速引擎 (Android 原生)';
 
   @override
-  String get description => '海阔视界原装迅雷 JNI 内核，具备独家 P2SP 历史节点加速与死种恢复能力';
+  String get description => '内置迅雷 JNI 内核，具备 P2SP 历史节点加速与死种恢复能力';
 
   @override
   bool get isSupported {

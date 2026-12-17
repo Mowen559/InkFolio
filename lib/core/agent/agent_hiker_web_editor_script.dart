@@ -127,7 +127,7 @@ function renderRuleList() {
     const active = S.currentRule && S.currentRule.title === r.title ? ' active' : '';
     return `<div class="rule-item${active}" onclick='selectRule(${JSON.stringify(r.title)})'>
       <span>${esc(r.title)}</span>
-      <span class="tag ${isDsl ? 'dsl' : ''}">${isDsl ? 'DeepApp' : '海阔'}</span>
+      <span class="tag ${isDsl ? 'dsl' : ''}">${isDsl ? 'DeepApp' : '扩展'}</span>
     </div>`;
   }).join('');
 }
@@ -143,7 +143,7 @@ function createEmptyHikerRule() {
     url: 'hiker://empty', col_type: 'movie_3', ua: 'mobile', type: 'video',
     find_rule: 'js:\nsetResult([]);', pages: []
   }, 'hiker');
-  toast('已创建空白海阔规则草稿');
+  toast('已创建空白扩展规则草稿');
 }
 
 async function selectRule(title) {
@@ -309,7 +309,7 @@ function renderGuideCards() {
   const q = (document.getElementById('guideFilterInput')?.value || '').trim().toLowerCase();
   const entries = [];
   if (cat === 'all' || cat === 'ui') (data.uiBlocks || []).forEach(x => entries.push({ badge: 'UI积木', ...x }));
-  if (cat === 'all' || cat === 'hiker_api') (data.hikerHostApis || []).forEach(x => entries.push({ badge: '海阔API', ...x }));
+  if (cat === 'all' || cat === 'hiker_api') (data.hikerHostApis || []).forEach(x => entries.push({ badge: '扩展API', ...x }));
   if (cat === 'all' || cat === 'dsl_primitive') (data.dslPrimitives || []).forEach(x => entries.push({ badge: 'DSL原语', ...x }));
   if (cat === 'all' || cat === 'role_provider') {
     (data.installedRoleProviders || []).forEach(x => entries.push({

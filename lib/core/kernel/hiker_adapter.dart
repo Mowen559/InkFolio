@@ -45,7 +45,7 @@ class HikerAdapter {
         providerId: pid,
         role: 'searchable-source',
         pipeline: 'hiker:search',
-        description: '海阔规则搜索源: ${rule.title}',
+        description: '扩展搜索源: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'searchable-source', p) : null,
       ));
     }
@@ -56,7 +56,7 @@ class HikerAdapter {
         providerId: pid,
         role: 'icon-provider',
         pipeline: 'hiker:icon',
-        description: '海阔图标服务: ${rule.title}',
+        description: '扩展图标服务: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'icon-provider', p) : null,
       ));
     }
@@ -67,7 +67,7 @@ class HikerAdapter {
         providerId: pid,
         role: 'danmaku-provider',
         pipeline: 'hiker:danmaku',
-        description: '海阔弹幕插件: ${rule.title}',
+        description: '扩展弹幕插件: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'danmaku-provider', p) : null,
       ));
     }
@@ -78,7 +78,7 @@ class HikerAdapter {
         providerId: pid,
         role: 'lyrics-provider',
         pipeline: 'hiker:lyrics',
-        description: '海阔歌词插件: ${rule.title}',
+        description: '扩展歌词插件: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'lyrics-provider', p) : null,
       ));
     }
@@ -89,7 +89,7 @@ class HikerAdapter {
         providerId: pid,
         role: 'stream-resolver',
         pipeline: 'hiker:resolve',
-        description: '海阔解析规则: ${rule.title}',
+        description: '扩展解析规则: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'stream-resolver', p) : null,
       ));
     }
@@ -135,10 +135,10 @@ class HikerAdapter {
         !isIconTool &&
         rule.type != 'rule_interface' &&
         !suppressMediaSearch) {
-      addInferredRole('catalog', 'catalog-provider', 'hiker:catalog', '海阔栏目与片库目录: ${rule.title}');
+      addInferredRole('catalog', 'catalog-provider', 'hiker:catalog', '扩展栏目与片库目录: ${rule.title}');
     }
     if (providers.isEmpty && ((rule.type ?? '').trim().toLowerCase() == 'tool' || lowerGroup.contains('工具'))) {
-      addInferredRole('utility', 'system-utility', 'hiker:tool', '海阔工具能力: ${rule.title}');
+      addInferredRole('utility', 'system-utility', 'hiker:tool', '扩展工具能力: ${rule.title}');
     }
 
     // 尝试解析规则 sourceJson 内可选的轻量 contributes 声明（如自定义 providers/mcpTools/viewers）
@@ -156,7 +156,7 @@ class HikerAdapter {
             providerId: pid,
             role: pRole,
             pipeline: pPipe,
-            description: '${rawProv['description'] ?? '海阔扩展能力: ${rule.title}'}',
+            description: '${rawProv['description'] ?? '扩展能力: ${rule.title}'}',
             priority: int.tryParse('${rawProv['priority'] ?? 70}') ?? 70,
             customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, pRole, p) : null,
           ));
@@ -169,7 +169,7 @@ class HikerAdapter {
           mcpTools.add(ContributedMcpToolDescriptor(
             name: toolName,
             providerId: pid,
-            description: '${rawTool['description'] ?? '海阔规则工具: ${rule.title}'}',
+            description: '${rawTool['description'] ?? '扩展规则工具: ${rule.title}'}',
             pipeline: 'hiker:mcp',
             inputSchema: rawTool['inputSchema'] is Map
                 ? Map<String, dynamic>.from(rawTool['inputSchema'] as Map)
@@ -205,7 +205,7 @@ class HikerAdapter {
       mcpTools.add(ContributedMcpToolDescriptor(
         name: 'hiker_rule_$safeSuffix',
         providerId: pid,
-        description: '调用海阔规则「${rule.title}」执行发现/搜索/解析',
+        description: '调用扩展规则「${rule.title}」执行发现/搜索/解析',
         pipeline: 'hiker:eval',
         inputSchema: const {
           'type': 'object',

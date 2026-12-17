@@ -11,11 +11,15 @@ class FeatureGuideScripts {
     GuideChapter chapter, {
     required bool isOfflineOnly,
     bool hasActiveRules = true,
+    bool mcpEnabled = false,
+    bool allowLan = false,
   }) {
     final raw = switch (chapter) {
       GuideChapter.importGuide => _importSteps,
       GuideChapter.usageGuide => _usageSteps,
       GuideChapter.sidebarGuide => _sidebarSteps,
+      GuideChapter.mcpSetup =>
+        _mcpSteps(mcpEnabled: mcpEnabled, allowLan: allowLan),
     };
     return FeatureGuideFilter.filterSteps(
       raw,
@@ -29,13 +33,96 @@ class FeatureGuideScripts {
     bool hasActiveRules = true,
   }) {
     final chapters = hasActiveRules
-        ? const [GuideChapter.usageGuide, GuideChapter.sidebarGuide, GuideChapter.importGuide]
-        : const [GuideChapter.importGuide, GuideChapter.sidebarGuide, GuideChapter.usageGuide];
+        ? const [
+            GuideChapter.usageGuide,
+            GuideChapter.sidebarGuide,
+            GuideChapter.importGuide
+          ]
+        : const [
+            GuideChapter.importGuide,
+            GuideChapter.sidebarGuide,
+            GuideChapter.usageGuide
+          ];
     return [
       for (final c in chapters)
-        ...stepsForChapter(c, isOfflineOnly: isOfflineOnly, hasActiveRules: hasActiveRules),
+        ...stepsForChapter(c,
+            isOfflineOnly: isOfflineOnly, hasActiveRules: hasActiveRules),
     ];
   }
+
+  static List<FeatureGuideStep> _mcpSteps(
+          {required bool mcpEnabled, required bool allowLan}) =>
+      [
+        _mcpSettingsStep(),
+        _mcpGatewayStep(),
+        _mcpLocalStep(mcpEnabled),
+        _mcpLanStep(allowLan),
+        _mcpCopyConfigStep(),
+      ];
+
+  static FeatureGuideStep _mcpSettingsStep() => const FeatureGuideStep(
+        id: 'mcp_open_settings',
+        chapter: GuideChapter.mcpSetup,
+        title: '第 1 步：从侧边栏进入系统设置',
+        description: '教程已展开侧边栏。点击「系统设置」打开多端协同与中枢设置，再进入 AI 助手与 MCP 网关。',
+        icon: Icons.settings_outlined,
+        anchorId: FeatureGuideAnchors.sidebarNavSettings,
+        sidebarSectionName: 'apps',
+        advanceOnTargetTap: true,
+        targetHint: '打开系统设置',
+      );
+
+  static FeatureGuideStep _mcpGatewayStep() => const FeatureGuideStep(
+        id: 'mcp_open_gateway',
+        chapter: GuideChapter.mcpSetup,
+        title: '第 2 步：打开 AI 助手与 MCP 网关',
+        description: '在设置页找到「AI 助手与 MCP 网关」，点击高亮卡片进入本地服务配置；也可直接点击「下一步」自动跳转。',
+        icon: Icons.hub_outlined,
+        anchorId: FeatureGuideAnchors.settingsAgentMcp,
+        advanceOnTargetTap: true,
+        targetHint: '打开 MCP 网关设置',
+      );
+
+  static FeatureGuideStep _mcpLocalStep(bool enabled) => FeatureGuideStep(
+        id: enabled ? 'mcp_local_enabled' : 'mcp_local_enable',
+        chapter: GuideChapter.mcpSetup,
+        title: enabled ? '本地 MCP 已启用' : '第 3 步：启用本地 MCP 模式',
+        description: enabled
+            ? '当前本地 MCP 服务已启用。保持开关开启并点击「下一步」继续。'
+            : '点击高亮的开关启动本地 MCP 服务；若只在本机使用，之后可跳过局域网步骤。',
+        icon: Icons.power_settings_new_rounded,
+        anchorId: enabled ? null : FeatureGuideAnchors.agentMcpEnabled,
+        allowTargetTap: !enabled,
+        advanceOnTargetTap: !enabled,
+        targetHint: enabled ? null : '启用本地 MCP',
+      );
+
+  static FeatureGuideStep _mcpLanStep(bool enabled) => FeatureGuideStep(
+        id: enabled ? 'mcp_lan_enabled' : 'mcp_lan_optional',
+        chapter: GuideChapter.mcpSetup,
+        title: enabled ? '局域网接入已开启' : '第 4 步：按需允许局域网接入',
+        description: enabled
+            ? '当前已允许局域网 AI 接入。局域网设备需与本机处于同一可信网络，并使用 Bearer 配对令牌。'
+            : '需要其他设备连接时，开启高亮开关。连接设备需在同一可信局域网，访问时使用 Bearer 配对令牌；只在本机使用可点「下一步」跳过。',
+        icon: Icons.wifi_tethering_rounded,
+        anchorId: enabled ? null : FeatureGuideAnchors.agentMcpAllowLan,
+        allowTargetTap: !enabled,
+        advanceOnTargetTap: !enabled,
+        targetHint: enabled ? null : '可选：允许局域网 AI 接入',
+      );
+
+  static FeatureGuideStep _mcpCopyConfigStep() => const FeatureGuideStep(
+        id: 'mcp_copy_config',
+        chapter: GuideChapter.mcpSetup,
+        title: '第 5 步：复制 MCP 配置',
+        description:
+            '点击「复制 MCP 配置」即可复制当前 JSON。局域网模式会带上当前端点和 Bearer 令牌；若局域网地址尚未检测到，请先连接 Wi-Fi 并刷新地址。',
+        icon: Icons.content_copy_rounded,
+        anchorId: FeatureGuideAnchors.agentMcpCopyConfig,
+        fallbackAnchorId: FeatureGuideAnchors.agentMcpEnabled,
+        advanceOnTargetTap: true,
+        targetHint: '复制当前 MCP JSON 配置',
+      );
 
   static const List<FeatureGuideStep> _importSteps = [
     FeatureGuideStep(
@@ -51,8 +138,9 @@ class FeatureGuideScripts {
     FeatureGuideStep(
       id: 'import_empty_cmd',
       chapter: GuideChapter.importGuide,
-      title: '方式二：导入口令与本地包',
-      description: '点击高亮的「导入口令」按钮可粘贴规则口令或选择本地压缩包。点击「下一步」，我将为您直接弹出导入窗口！',
+      title: '方式二：导入口令',
+      description:
+          '点击高亮的「导入口令」打开文本导入窗口；文件/备份包导入与本地脚本目录扫描可从管理页「+」或「更多」菜单进入。点击「下一步」，我将为您直接弹出导入窗口！',
       icon: Icons.add_link_rounded,
       anchorId: FeatureGuideAnchors.rulesEmptyImportBtn,
       requiresEmptyRules: true,
@@ -62,7 +150,8 @@ class FeatureGuideScripts {
       id: 'import_manager_add',
       chapter: GuideChapter.importGuide,
       title: '小程序管理：右上角「+」导入总入口',
-      description: '已为您打开「小程序管理」页。右上角「+」按钮集合了「导入规则口令」「导入本地压缩包」「新建分组」与「新建规则」。点击「下一步」自动为您弹出导入弹窗！',
+      description:
+          '已为您打开「小程序管理」页。右上角「+」菜单集合了「导入规则口令」「导入文件/备份包」「扫描本地脚本目录」「新建分组」与「新建规则」；「更多」菜单也提供文件导入和目录扫描。点击「下一步」自动为您弹出导入弹窗！',
       icon: Icons.add_circle_outline_rounded,
       anchorId: FeatureGuideAnchors.rulesAddMenu,
       requiresActiveRules: true,
@@ -72,7 +161,8 @@ class FeatureGuideScripts {
       id: 'import_dialog_input',
       chapter: GuideChapter.importGuide,
       title: '口令导入窗：输入框位置',
-      description: '已为您自动弹出「导入小程序口令」窗口。把海阔口令、￥口令、base64:// 或 JSON 规则粘贴到这个输入框中即可识别。',
+      description:
+          '已为您自动弹出「导入小程序口令」窗口。把规则口令、￥口令、base64:// 或 JSON 规则粘贴到这个输入框中即可识别。',
       icon: Icons.edit_outlined,
       anchorId: FeatureGuideAnchors.ruleImportInput,
       targetHint: '在这里输入或粘贴口令',
@@ -84,19 +174,10 @@ class FeatureGuideScripts {
       id: 'import_dialog_paste',
       chapter: GuideChapter.importGuide,
       title: '口令导入窗：一键粘贴剪贴板',
-      description: '如果刚复制了规则口令，直接点击高亮的「粘贴剪贴板」按钮即可快速填入，省去长按粘贴操作。',
+      description: '如果刚复制了规则口令，点击输入框内的剪贴板图标即可快速填入，省去长按粘贴操作。',
       icon: Icons.content_paste_rounded,
       anchorId: FeatureGuideAnchors.ruleImportPasteBtn,
       targetHint: '一键读取剪贴板',
-    ),
-    FeatureGuideStep(
-      id: 'import_dialog_file',
-      chapter: GuideChapter.importGuide,
-      title: '方式三：导入本地规则文件或压缩包',
-      description: '如果您有本地保存的 .hiker、.hkzip、.hkpkg 规则包或完整备份，点击这个「导入文件/备份包」按钮即可选择文件导入。',
-      icon: Icons.folder_zip_outlined,
-      anchorId: FeatureGuideAnchors.ruleImportFileBtn,
-      targetHint: '选择本地规则包按钮',
     ),
     FeatureGuideStep(
       id: 'import_dialog_confirm',
@@ -144,7 +225,8 @@ class FeatureGuideScripts {
       id: 'usage_menu_switch',
       chapter: GuideChapter.usageGuide,
       title: '第 1 步：点击左上角菜单呼出负一屏',
-      description: '在主页点击左上角这个菜单按钮（或从左边缘向右滑动）即可打开侧边栏切换小程序。可直接点击该按钮，或点「下一步」由我帮您展开！',
+      description:
+          '在主页点击左上角这个菜单按钮（或从左边缘向右滑动）即可打开侧边栏切换小程序。可直接点击该按钮，或点「下一步」由我帮您展开！',
       icon: Icons.menu_open_rounded,
       anchorId: FeatureGuideAnchors.titleBarMenu,
       requiresActiveRules: true,
@@ -155,7 +237,8 @@ class FeatureGuideScripts {
       id: 'usage_pick_rule',
       chapter: GuideChapter.usageGuide,
       title: '第 2 步：在列表点击任意小程序切源',
-      description: '已为您展开侧边栏。在高亮的小程序列表区上下滚动，点击任意小程序卡片即可立刻切换并在主页加载内容。点「下一步」自动回到主页。',
+      description:
+          '已为您展开侧边栏。在高亮的小程序列表区上下滚动，点击任意小程序卡片即可立刻切换并在主页加载内容。点「下一步」自动回到主页。',
       icon: Icons.touch_app_outlined,
       anchorId: FeatureGuideAnchors.sidebarAppsList,
       requiresActiveRules: true,
@@ -189,7 +272,8 @@ class FeatureGuideScripts {
       id: 'usage_first_item',
       chapter: GuideChapter.usageGuide,
       title: '第 5 步：点击卡片进入详情剧场 / 长按菜单',
-      description: '点击高亮的内容卡片即可进入详情页（视频类自动停靠内嵌剧场播放、支持选集、收藏与多线聚合）；长按卡片可触发更多上下文操作。',
+      description:
+          '点击高亮的内容卡片即可进入详情页（视频类自动停靠内嵌剧场播放、支持选集、收藏与多线聚合）；长按卡片可触发更多上下文操作。',
       icon: Icons.smart_display_outlined,
       anchorId: FeatureGuideAnchors.homeFirstItem,
       requiresActiveRules: true,
@@ -206,7 +290,7 @@ class FeatureGuideScripts {
       icon: Icons.account_circle_outlined,
       anchorId: FeatureGuideAnchors.sidebarProfile,
       requiresCloudAuth: true,
-      sidebarSectionName: 'apps',
+      sidebarSectionName: 'history',
       targetHint: '云端通行证入口',
     ),
     FeatureGuideStep(
@@ -217,18 +301,28 @@ class FeatureGuideScripts {
       icon: Icons.event_available_outlined,
       anchorId: FeatureGuideAnchors.sidebarCheckin,
       requiresCloudAuth: true,
-      sidebarSectionName: 'apps',
+      sidebarSectionName: 'history',
       targetHint: '每日签到状态条',
+    ),
+    FeatureGuideStep(
+      id: 'sidebar_nav_history',
+      chapter: GuideChapter.sidebarGuide,
+      title: '导航 1：最近浏览（默认首屏）',
+      description: '打开侧边栏默认展示「最近浏览」，右侧可直接点开最近访问过的小程序、播放足迹或我的收藏续播。',
+      icon: Icons.history_rounded,
+      anchorId: FeatureGuideAnchors.sidebarNavHistory,
+      sidebarSectionName: 'history',
+      targetHint: '右侧已切换最近浏览',
     ),
     FeatureGuideStep(
       id: 'sidebar_nav_apps',
       chapter: GuideChapter.sidebarGuide,
-      title: '导航 1：小程序（默认工作台）',
-      description: '点击左侧「小程序」可随时回到主切换面板，右侧联动展示顶部工具栏与已安装小程序列表。',
+      title: '导航 2：我的程序',
+      description: '点击左侧「我的程序」可切换至全部小程序面板，右侧联动展示顶部工具栏与已安装小程序列表。',
       icon: Icons.apps_rounded,
       anchorId: FeatureGuideAnchors.sidebarNavApps,
       sidebarSectionName: 'apps',
-      targetHint: '右侧已联动小程序面板',
+      targetHint: '右侧已联动我的程序面板',
     ),
     FeatureGuideStep(
       id: 'sidebar_apps_search',
@@ -269,16 +363,6 @@ class FeatureGuideScripts {
       anchorId: FeatureGuideAnchors.sidebarAppsList,
       sidebarSectionName: 'apps',
       targetHint: '点击卡片即刻切换',
-    ),
-    FeatureGuideStep(
-      id: 'sidebar_nav_history',
-      chapter: GuideChapter.sidebarGuide,
-      title: '导航 2：最近与收藏',
-      description: '已自动为您切换至「最近与收藏」，右侧可直接点开历史运行过的小程序或收藏内容续播。',
-      icon: Icons.history_rounded,
-      anchorId: FeatureGuideAnchors.sidebarNavHistory,
-      sidebarSectionName: 'history',
-      targetHint: '右侧已切换历史收藏',
     ),
     FeatureGuideStep(
       id: 'sidebar_nav_downloads',
@@ -364,12 +448,13 @@ class FeatureGuideScripts {
     FeatureGuideStep(
       id: 'sidebar_nav_settings',
       chapter: GuideChapter.sidebarGuide,
-      title: '导航 11：设置中心',
-      description: '点击高亮的「设置」按钮将打开「多端协同与中枢设置」（WebDAV、局域网互传、外观与播控偏好，以及随时重看本新手引导）。',
+      title: '导航 11：系统设置',
+      description:
+          '点击高亮的「系统设置」按钮将打开「多端协同与中枢设置」（WebDAV、局域网互传、外观与播控偏好，以及随时重看本新手引导）。',
       icon: Icons.settings_outlined,
       anchorId: FeatureGuideAnchors.sidebarNavSettings,
       sidebarSectionName: 'apps',
-      targetHint: '点此直接打开设置',
+      targetHint: '点此直接打开系统设置',
     ),
   ];
 }

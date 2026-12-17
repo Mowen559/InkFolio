@@ -145,7 +145,7 @@ class HikerSqliteBackupReader {
         lower['group_lpcolumn']?.toString(),
         lower['group']?.toString(),
         lower['rulebaseurl']?.toString(),
-      ], fallback: '海阔导入');
+      ], fallback: '规则导入');
       final lastClick = lower['lastclick']?.toString().trim() ?? '';
       final extraMap = <String, dynamic>{
         if ((lower['params']?.toString() ?? '').isNotEmpty) 'params': lower['params'].toString(),
@@ -181,7 +181,7 @@ class HikerSqliteBackupReader {
       final ruleTitle = _firstNonEmpty([
         lower['group_lpcolumn']?.toString(),
         lower['group']?.toString(),
-      ], fallback: '海阔导入');
+      ], fallback: '规则导入');
       favoriteBatch.add({
         'id': HikerRule.generateStableId('$ruleTitle|$detailUrl|$title'),
         'rule_title': ruleTitle,

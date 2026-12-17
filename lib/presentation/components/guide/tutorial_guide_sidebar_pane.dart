@@ -102,7 +102,10 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
   }
 
   void _startInAppGuide([GuideChapter? chapter]) {
-    widget.onCloseSidebar?.call();
+    if (chapter != GuideChapter.sidebarGuide &&
+        chapter != GuideChapter.mcpSetup) {
+      widget.onCloseSidebar?.call();
+    }
     FeatureGuideAnchorRegistry.instance.requestStartGuide(chapter: chapter);
   }
 

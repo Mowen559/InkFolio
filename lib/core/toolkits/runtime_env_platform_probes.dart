@@ -81,7 +81,7 @@ class RuntimeEnvPlatformProbes {
       category: '外部按需依赖',
       available: false,
       platform: plat,
-      requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
+      requiredFor: 'TVBox .py 爬虫与 Python RPC',
       note: '$plat 系统沙箱禁止外部 Python 子进程，请使用桌面端或配置远端执行器。',
       canDownloadLocal: false,
     );
@@ -164,7 +164,7 @@ class RuntimeEnvPlatformProbes {
       if (!hasUnidbgPack) 'tvbox-unidbg-pack(ARM加固壳模拟)',
     ];
     final jarHint = tvboxReady
-        ? (hasUnidbgPack ? 'TVBox 全套 (.jar/.dex/.guard/unidbg) 与海阔反射已完备' : '基础 TVBox (.jar/.dex) 与海阔反射已就绪（待补 unidbg 原生壳模拟）')
+        ? (hasUnidbgPack ? 'TVBox 全套 (.jar/.dex/.guard/unidbg) 与 Java 反射已完备' : '基础 TVBox (.jar/.dex) 与 Java 反射已就绪（待补 unidbg 原生壳模拟）')
         : (hasJava ? '基础 Java 就绪（待补齐: ${missing.join(" / ")}）' : '未检测到 java');
     return RuntimeEnvItem(
       id: 'java',
@@ -172,7 +172,7 @@ class RuntimeEnvPlatformProbes {
       category: '外部按需依赖',
       available: hasJava,
       platform: plat,
-      requiredFor: 'TVBox .jar/.dex/.guard 全套本地沙箱与海阔反射（推荐拉取 Mowen559/lib 受管全套包）',
+      requiredFor: 'TVBox .jar/.dex/.guard 全套本地沙箱与 Java 反射（推荐拉取 Mowen559/lib 受管全套包）',
       binaryPath: javaBin,
       version: shortVer,
       installedItems: [

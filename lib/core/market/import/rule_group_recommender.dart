@@ -133,7 +133,7 @@ class RuleGroupRecommender {
         existingRules: existingRules,
       );
     }
-    final cleanTitle = (title == '海阔小程序规则' || title == '海阔小程序' || title.startsWith('云剪切板'))
+    final cleanTitle = (title == '扩展规则' || title == '海阔小程序规则' || title == '海阔小程序' || title.startsWith('云剪切板'))
         ? ''
         : title;
     final synthetic = HikerRule(

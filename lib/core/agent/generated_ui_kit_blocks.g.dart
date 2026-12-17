@@ -391,4 +391,137 @@ const List<Map<String, String>> kGeneratedUiKitBlocks = [
   ]
 }''',
   },
+  {
+    'id': 'immersive-hero',
+    'title': '沉浸式全幅大海报',
+    'category': 'ui',
+    'summary': '顶出血全幅视觉背景 + 底部融色渐变 + 居中片名与胶囊指示点。',
+    'snippet': r'''{
+  "id": "blk_immersive_hero",
+  "type": "HeroBanner",
+  "variant": "immersive-backdrop",
+  "bind": "${state.items}",
+  "onClick": [
+    {
+      "type": "navigate",
+      "page": "detail",
+      "params": {
+        "id": "${item.id}",
+        "title": "${item.title}",
+        "cover": "${item.cover}"
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'clean-poster-section',
+    'title': '净版分类栏目（全部 >）',
+    'category': 'ui',
+    'summary': 'Section(category-more-row) + 净版 3 列/6 列海报（右上角胶囊标签，无左上角标）。',
+    'snippet': r'''{
+  "id": "blk_clean_poster_sec",
+  "type": "Section",
+  "variant": "category-more-row",
+  "props": {
+    "title": "精选频道",
+    "trailingText": "全部 >",
+    "hideWhenEmpty": true
+  },
+  "children": [
+    {
+      "id": "blk_clean_poster_grid",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "desktop": 6,
+          "tablet": 4,
+          "mobile": 3
+        },
+        "gap": 12
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "blk_clean_poster_card",
+        "type": "MediaCard",
+        "variant": "clean-poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "badge": "${item.badge}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}",
+              "title": "${item.title}",
+              "cover": "${item.cover}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'floating-capsule-dock',
+    'title': '悬浮胶囊工具栏',
+    'category': 'ui',
+    'summary': '圆角药丸悬浮条，适合承载快捷视图切换与高亮搜索入口。',
+    'snippet': r'''{
+  "id": "blk_floating_dock",
+  "type": "FloatingBar",
+  "children": [
+    {
+      "id": "blk_dock_home",
+      "type": "ActionButton",
+      "variant": "ghost",
+      "props": {
+        "label": "推荐",
+        "icon": "home"
+      },
+      "onClick": [
+        {
+          "type": "toast",
+          "message": "切换推荐"
+        }
+      ]
+    },
+    {
+      "id": "blk_dock_live",
+      "type": "ActionButton",
+      "variant": "ghost",
+      "props": {
+        "label": "直播",
+        "icon": "tv"
+      },
+      "onClick": [
+        {
+          "type": "toast",
+          "message": "切换直播"
+        }
+      ]
+    },
+    {
+      "id": "blk_dock_search",
+      "type": "IconButton",
+      "variant": "capsule",
+      "props": {
+        "label": "搜索",
+        "icon": "search",
+        "iconOnly": true
+      },
+      "onClick": [
+        {
+          "type": "toast",
+          "message": "打开搜索"
+        }
+      ]
+    }
+  ]
+}''',
+  },
 ];

@@ -56,7 +56,7 @@ class _PlazaPublishDialogState extends State<PlazaPublishDialog> {
     if (!mounted) return;
     if (full.isDeepApp) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('原生 DeepApp 不支持发布到规则广场，规则分享仅接受海阔短口令')),
+        const SnackBar(content: Text('原生 DeepApp 不支持发布到规则广场，规则分享仅接受标准短口令')),
       );
       return;
     }
@@ -108,7 +108,7 @@ class _PlazaPublishDialogState extends State<PlazaPublishDialog> {
   Future<void> _submit() async {
     final text = _tokenCtrl.text.trim();
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请输入海阔短口令')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请输入规则短口令')));
       return;
     }
     if (text.startsWith('{') && text.endsWith('}')) {
@@ -169,7 +169,7 @@ class _PlazaPublishDialogState extends State<PlazaPublishDialog> {
                 controller: _tokenCtrl,
                 maxLines: 4,
                 decoration: InputDecoration(
-                  labelText: '海阔短口令 *（仅存短口令与元数据，<=4KB）',
+                  labelText: '规则短口令 *（仅存短口令与元数据，<=4KB）',
                   hintText: '例如：云6oooole/xxxxxx/... 或 ￥home_rule_url￥...',
                   border: const OutlineInputBorder(),
                   suffixIcon: _generatingShort

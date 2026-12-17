@@ -5,12 +5,28 @@ import 'package:flutter/services.dart';
 import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../../core/guide/feature_guide_models.dart';
 import 'feature_guide_bubble_card.dart';
+part 'feature_spotlight_overlay_presentation.dart';
 
 class _SpotlightSession {
   int index = 0;
   int preparedIndex = -1;
   bool preparing = true;
   Rect? targetRect;
+}
+
+class _FeatureGuideBackEntry extends PopEntry<Object?> {
+  final VoidCallback onBack;
+  @override
+  final ValueNotifier<bool> canPopNotifier = ValueNotifier(false);
+
+  _FeatureGuideBackEntry(this.onBack);
+
+  @override
+  void onPopInvokedWithResult(bool didPop, Object? result) {
+    if (!didPop) onBack();
+  }
+
+  void dispose() => canPopNotifier.dispose();
 }
 
 /// 聚光灯交互式引导控制器与遮罩宿主（支持挖孔点击穿透、脉冲指向、跨页置顶与小屏安全边界防溢出）
@@ -56,16 +72,21 @@ class FeatureSpotlightOverlay {
 
     final completer = Completer<bool>();
     final session = _SpotlightSession();
+    var isFinishing = false;
     late OverlayEntry entry;
 
     Future<void> finish(bool completed) async {
+      if (isFinishing) return;
+      isFinishing = true;
       if (_activeEntry == entry) {
         entry.remove();
         _activeEntry = null;
         _activeOverlay = null;
       }
       if (onCleanup != null) {
-        try { await onCleanup(); } catch (_) {}
+        try {
+          await onCleanup();
+        } catch (_) {}
       }
       if (completed) {
         onCompleted?.call();
@@ -120,7 +141,11 @@ class _SpotlightOverlayBody extends StatefulWidget {
 
 class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
     with SingleTickerProviderStateMixin {
-  final FocusScopeNode _focusScope = FocusScopeNode(debugLabel: 'feature-guide-scope');
+  final FocusScopeNode _focusScope =
+      FocusScopeNode(debugLabel: 'feature-guide-scope');
+  ModalRoute<dynamic>? _backGuardRoute;
+  late final _FeatureGuideBackEntry _backEntry =
+      _FeatureGuideBackEntry(widget.onSkip);
   late final AnimationController _pulseCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 950),
@@ -143,6 +168,8 @@ class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
 
   @override
   void dispose() {
+    _backGuardRoute?.unregisterPopEntry(_backEntry);
+    _backEntry.dispose();
     _pulseCtrl.dispose();
     _focusScope.dispose();
     super.dispose();
@@ -151,12 +178,23 @@ class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
   Future<Rect?> _resolveStepRect(FeatureGuideStep step) async {
     Rect? rect;
     if (step.anchorId != null) {
-      rect = await FeatureGuideAnchorRegistry.instance.ensureVisibleAndResolveRect(step.anchorId!);
+      rect = await FeatureGuideAnchorRegistry.instance
+          .ensureVisibleAndResolveRect(step.anchorId!);
     }
     if ((rect == null || rect.isEmpty) && step.fallbackAnchorId != null) {
-      rect = await FeatureGuideAnchorRegistry.instance.ensureVisibleAndResolveRect(step.fallbackAnchorId!);
+      rect = await FeatureGuideAnchorRegistry.instance
+          .ensureVisibleAndResolveRect(step.fallbackAnchorId!);
     }
     return rect;
+  }
+
+  void _guardCurrentRoute() {
+    final registry = FeatureGuideAnchorRegistry.instance;
+    final route = registry.activeModalRoute ?? ModalRoute.of(context);
+    if (identical(route, _backGuardRoute)) return;
+    _backGuardRoute?.unregisterPopEntry(_backEntry);
+    _backGuardRoute = route;
+    _backGuardRoute?.registerPopEntry(_backEntry);
   }
 
   Future<void> _resolveRectOnly() async {
@@ -167,6 +205,7 @@ class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
       widget.session.targetRect = rect;
       widget.session.preparing = false;
     });
+    _guardCurrentRoute();
   }
 
   Future<void> _loadCurrentStep() async {
@@ -187,6 +226,7 @@ class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
       widget.session.targetRect = rect;
       widget.session.preparing = false;
     });
+    _guardCurrentRoute();
   }
 
   void _goPrev() {
@@ -220,227 +260,94 @@ class _SpotlightOverlayBodyState extends State<_SpotlightOverlayBody>
     }
     const margin = 12.0;
     final availTop = holeRect.top - safePadding.top - margin;
-    final availBottom = screen.height - safePadding.bottom - holeRect.bottom - margin;
+    final availBottom =
+        screen.height - safePadding.bottom - holeRect.bottom - margin;
     final placeBelow = availBottom >= 220 || availBottom >= availTop;
     final badgeBelow = placeBelow ? (availTop < 32) : (availBottom >= 32);
-    final bubbleGap = (placeBelow && badgeBelow) || (!placeBelow && !badgeBelow) ? 34.0 : 12.0;
-    return (placeBelow: placeBelow, badgeBelow: badgeBelow, bubbleGap: bubbleGap);
+    final bubbleGap = (placeBelow && badgeBelow) || (!placeBelow && !badgeBelow)
+        ? 34.0
+        : 12.0;
+    return (
+      placeBelow: placeBelow,
+      badgeBelow: badgeBelow,
+      bubbleGap: bubbleGap
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _guardCurrentRoute();
+    });
     final step = widget.steps[widget.session.index];
     final mq = MediaQuery.of(context);
     final screen = mq.size;
     final safePadding = mq.padding + mq.viewInsets;
     final colors = Theme.of(context).colorScheme;
-    final holeRect = widget.session.targetRect?.inflate(6).intersect(Offset.zero & screen);
-    final allowHoleTap = holeRect != null && !holeRect.isEmpty && step.allowTargetTap;
+    final holeRect =
+        widget.session.targetRect?.inflate(6).intersect(Offset.zero & screen);
+    final allowHoleTap =
+        holeRect != null && !holeRect.isEmpty && step.allowTargetTap;
     final layout = _computeLayout(screen, safePadding, holeRect);
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) { if (!didPop) widget.onSkip(); },
-      child: FocusScope(
-        node: _focusScope,
-        autofocus: true,
-        onKeyEvent: (_, event) {
-          if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
-            widget.onSkip();
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _pulseCtrl,
-                builder: (_, __) => CustomPaint(
-                  size: screen,
-                  painter: _SpotlightHolePainter(
-                    holeRect: holeRect,
-                    scrimColor: Colors.black.withOpacity(0.66),
-                    borderColor: colors.primary,
-                    pulse: _pulseCtrl.value,
-                  ),
+    return FocusScope(
+      node: _focusScope,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          widget.onSkip();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _pulseCtrl,
+              builder: (_, __) => CustomPaint(
+                size: screen,
+                painter: _SpotlightHolePainter(
+                  holeRect: holeRect,
+                  scrimColor: Colors.black.withOpacity(0.66),
+                  borderColor: colors.primary,
+                  pulse: _pulseCtrl.value,
                 ),
-              ),
-            ),
-            ..._buildScrimHitBlockers(screen, allowHoleTap ? holeRect : null),
-            if (allowHoleTap && step.advanceOnTargetTap)
-              Positioned.fromRect(
-                rect: holeRect,
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerUp: (_) {
-                    Future<void>.delayed(const Duration(milliseconds: 180), () {
-                      if (mounted && !widget.session.preparing) _goNext();
-                    });
-                  },
-                ),
-              ),
-            if (!widget.session.preparing && holeRect != null && !holeRect.isEmpty)
-              _buildTargetPointerBadge(screen, safePadding, holeRect, step, colors, badgeBelow: layout.badgeBelow),
-            if (!widget.session.preparing)
-              _positionBubble(
-                screen: screen,
-                safePadding: safePadding,
-                holeRect: holeRect,
-                placeBelow: layout.placeBelow,
-                gap: layout.bubbleGap,
-                step: step,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 四象限遮罩拦截器：拦截挖孔外的背景点击，孔内留空以透传真实按钮点击
-  List<Widget> _buildScrimHitBlockers(Size screen, Rect? openHole) {
-    Widget blocker() => GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {});
-    if (openHole == null) return [Positioned.fill(child: blocker())];
-    return [
-      if (openHole.top > 0)
-        Positioned(left: 0, top: 0, right: 0, height: openHole.top, child: blocker()),
-      if (openHole.bottom < screen.height)
-        Positioned(left: 0, top: openHole.bottom, right: 0, bottom: 0, child: blocker()),
-      if (openHole.left > 0)
-        Positioned(left: 0, top: openHole.top, width: openHole.left, height: openHole.height, child: blocker()),
-      if (openHole.right < screen.width)
-        Positioned(left: openHole.right, top: openHole.top, right: 0, height: openHole.height, child: blocker()),
-    ];
-  }
-
-  Widget _buildTargetPointerBadge(
-    Size screen,
-    EdgeInsets safePadding,
-    Rect holeRect,
-    FeatureGuideStep step,
-    ColorScheme colors, {
-    required bool badgeBelow,
-  }) {
-    final hint = step.targetHint ?? (step.allowTargetTap ? '点亮按钮可点击' : '重点区域');
-    final rawTop = badgeBelow ? (holeRect.bottom + 4) : (holeRect.top - 26);
-    final top = rawTop.clamp(safePadding.top + 4, math.max(safePadding.top + 4, screen.height - safePadding.bottom - 30)).toDouble();
-    final maxW = math.max(120.0, screen.width - safePadding.horizontal - 20);
-    final left = holeRect.left.clamp(safePadding.left + 8, math.max(safePadding.left + 8, screen.width - safePadding.right - 168)).toDouble();
-
-    return Positioned(
-      top: top,
-      left: left,
-      child: IgnorePointer(
-        child: Material(
-          color: Colors.transparent,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxW),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: colors.primary,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(badgeBelow ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 12, color: colors.onPrimary),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      hint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: colors.onPrimary),
-                    ),
-                  ),
-                ],
               ),
             ),
           ),
-        ),
+          ..._buildScrimHitBlockers(screen, allowHoleTap ? holeRect : null),
+          if (allowHoleTap && step.advanceOnTargetTap)
+            Positioned.fromRect(
+              rect: holeRect,
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerUp: (_) {
+                  Future<void>.delayed(const Duration(milliseconds: 180), () {
+                    if (mounted && !widget.session.preparing) _goNext();
+                  });
+                },
+              ),
+            ),
+          if (!widget.session.preparing &&
+              holeRect != null &&
+              !holeRect.isEmpty)
+            _buildTargetPointerBadge(
+                screen, safePadding, holeRect, step, colors,
+                badgeBelow: layout.badgeBelow),
+          if (!widget.session.preparing)
+            _positionBubble(
+              screen: screen,
+              safePadding: safePadding,
+              holeRect: holeRect,
+              placeBelow: layout.placeBelow,
+              gap: layout.bubbleGap,
+              step: step,
+            ),
+        ],
       ),
-    );
-  }
-
-  Widget _positionBubble({
-    required Size screen,
-    required EdgeInsets safePadding,
-    required Rect? holeRect,
-    required bool placeBelow,
-    required double gap,
-    required FeatureGuideStep step,
-  }) {
-    const margin = 10.0;
-    final leftBound = safePadding.left + margin;
-    final rightBound = safePadding.right + margin;
-    final topBound = safePadding.top + margin;
-    final bottomBound = safePadding.bottom + margin;
-    final cardWidth = math.min(348.0, math.max(220.0, screen.width - leftBound - rightBound));
-
-    Widget buildCard(double maxH) => FeatureGuideBubbleCard(
-          step: step,
-          currentIndex: widget.session.index,
-          totalCount: widget.steps.length,
-          maxCardHeight: maxH,
-          onPrevious: widget.session.index > 0 ? _goPrev : null,
-          onNext: _goNext,
-          onSkip: widget.onSkip,
-          onQuickAction: step.quickAction != null && widget.onQuickAction != null
-              ? () => widget.onQuickAction!(step)
-              : null,
-        );
-
-    final usableH = math.max(160.0, screen.height - topBound - bottomBound);
-    if (holeRect == null || holeRect.isEmpty || holeRect.height > usableH * 0.56) {
-      return Positioned(
-        top: topBound,
-        bottom: bottomBound,
-        left: leftBound,
-        right: rightBound,
-        child: Align(alignment: Alignment.bottomCenter, child: buildCard(usableH * 0.62)),
-      );
-    }
-
-    final availBelow = (screen.height - bottomBound) - (holeRect.bottom + gap);
-    final availAbove = (holeRect.top - gap) - topBound;
-    if (availBelow < 165 && availAbove < 165) {
-      return Positioned(
-        top: topBound,
-        bottom: bottomBound,
-        left: leftBound,
-        right: rightBound,
-        child: Align(alignment: Alignment.bottomCenter, child: buildCard(usableH * 0.58)),
-      );
-    }
-
-    final double leftAnchor = (holeRect.center.dx - cardWidth / 2).clamp(
-      leftBound,
-      math.max(leftBound, screen.width - rightBound - cardWidth),
-    ).toDouble();
-
-    if (placeBelow) {
-      final topPos = (holeRect.bottom + gap).clamp(topBound, screen.height - bottomBound - 160).toDouble();
-      final maxH = math.max(160.0, (screen.height - bottomBound) - topPos);
-      return Positioned(
-        top: topPos,
-        bottom: bottomBound,
-        left: leftAnchor,
-        width: cardWidth,
-        child: Align(alignment: Alignment.topCenter, child: buildCard(maxH)),
-      );
-    }
-
-    final bottomPos = (screen.height - holeRect.top + gap).clamp(bottomBound, screen.height - topBound - 160).toDouble();
-    final maxH = math.max(160.0, (screen.height - topBound) - bottomPos);
-    return Positioned(
-      top: topBound,
-      bottom: bottomPos,
-      left: leftAnchor,
-      width: cardWidth,
-      child: Align(alignment: Alignment.bottomCenter, child: buildCard(maxH)),
     );
   }
 }
@@ -466,7 +373,8 @@ class _SpotlightHolePainter extends CustomPainter {
       return;
     }
     final rrect = RRect.fromRectAndRadius(holeRect!, const Radius.circular(12));
-    final overlayPath = Path.combine(PathOperation.difference, full, Path()..addRRect(rrect));
+    final overlayPath =
+        Path.combine(PathOperation.difference, full, Path()..addRRect(rrect));
     canvas.drawPath(overlayPath, Paint()..color = scrimColor);
 
     canvas.drawRRect(
@@ -487,5 +395,8 @@ class _SpotlightHolePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpotlightHolePainter old) =>
-      old.holeRect != holeRect || old.scrimColor != scrimColor || old.borderColor != borderColor || old.pulse != pulse;
+      old.holeRect != holeRect ||
+      old.scrimColor != scrimColor ||
+      old.borderColor != borderColor ||
+      old.pulse != pulse;
 }

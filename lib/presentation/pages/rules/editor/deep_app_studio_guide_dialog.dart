@@ -82,7 +82,7 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
                 _buildHeader(theme, scheme, meta),
                 const SizedBox(height: 14),
                 Text(
-                  '墨海原生规则采用声明式组件与数据管道构建，客户端暂未内置可视化画布（避免旧版海阔表单破坏结构）。您可通过桌面端 DeepCloud 工作台（/dsl-studio）或下方端侧 MCP 让 AI 直接修改并热预览：',
+                  '墨海原生规则采用声明式组件与数据管道构建，客户端暂未内置可视化画布（避免旧版脚本表单破坏结构）。您可通过桌面端 DeepCloud 工作台（/dsl-studio）或下方端侧 MCP 让 AI 直接修改并热预览：',
                   style: TextStyle(fontSize: 13, height: 1.5, color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
@@ -381,7 +381,7 @@ class DeepAppStudioRedirectPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      '客户端不对 DeepPage DSL 结构使用旧版海阔 JS 表单，避免破坏声明式组件与数据管道。外部 AI Agent 可通过 MCP 直接改稿、校验与热预览。',
+                      '客户端不对 DeepPage DSL 结构使用旧版 JS 表单，避免破坏声明式组件与数据管道。外部 AI Agent 可通过 MCP 直接改稿、校验与热预览。',
                       style: TextStyle(fontSize: 13.5, height: 1.45),
                     ),
                     const SizedBox(height: 16),

@@ -15,6 +15,7 @@ void main() {
       title: '吾爱破解',
       author: '官方内置',
       version: '2',
+      type: 'deep_app',
       url: 'https://example.com/1',
       colType: 'movie_1',
       group: '推荐',
@@ -24,6 +25,7 @@ void main() {
       title: '风影',
       author: '随风',
       version: '241123',
+      type: 'deep_app',
       url: 'https://example.com/2',
       colType: 'movie_1',
       group: '推荐',
@@ -33,6 +35,7 @@ void main() {
       title: '溜声音乐',
       author: '乐迷',
       version: '10',
+      type: 'deep_app',
       url: 'https://example.com/3',
       colType: 'movie_1',
       group: '音乐',
@@ -171,11 +174,12 @@ void main() {
       expect(find.byTooltip('更多操作'), findsNWidgets(3));
       expect(find.byTooltip('删除规则'), findsNothing);
 
-      // 统一「+ 新建与导入」菜单汇总导入规则口令/本地压缩包/新建分组/新建规则
+      // 统一「+ 新建与导入」菜单汇总口令、文件、目录、新建分组和新建规则入口
       await tester.tap(find.byTooltip('新建与导入'));
       await tester.pumpAndSettle();
       expect(find.text('导入规则口令'), findsOneWidget);
-      expect(find.text('导入本地压缩包'), findsOneWidget);
+      expect(find.text('导入文件/备份包'), findsOneWidget);
+      expect(find.text('扫描本地脚本目录'), findsOneWidget);
       expect(find.text('新建分组'), findsOneWidget);
       expect(find.text('新建规则'), findsOneWidget);
       await tester.tapAt(const Offset(10, 10));
@@ -185,6 +189,8 @@ void main() {
       await tester.tap(find.byTooltip('更多管理与工具'));
       await tester.pumpAndSettle();
       expect(find.text('管理分组'), findsOneWidget);
+      expect(find.text('导入文件/备份包'), findsOneWidget);
+      expect(find.text('扫描本地脚本目录'), findsOneWidget);
       expect(find.text('我的规则云空间'), findsOneWidget);
       expect(find.text('Java 兼容设置'), findsNothing);
       expect(find.text('网页规则编辑器 (Web IDE)'), findsNothing);

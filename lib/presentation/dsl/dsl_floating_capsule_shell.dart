@@ -1,0 +1,247 @@
+import 'dart:ui' show ImageFilter;
+import 'package:flutter/material.dart';
+import '../../core/config/appearance_config_service.dart';
+import '../components/tv_focusable_card.dart';
+import 'dsl_icon_or_image.dart';
+
+/// 移动端悬浮胶囊导览壳（`SidebarShell(variant: "floating-capsule")`）：
+/// 全出血视口 + 底部居中悬浮毛玻璃药丸（主导航）+ 右侧独立圆形搜索钮。
+class DslFloatingCapsuleMobileShell extends StatelessWidget {
+  final List<Map<String, dynamic>> items;
+  final String activeValue;
+  final bool loading;
+  final ScrollController? scrollController;
+  final FocusNode stageFocusNode;
+  final Widget child;
+  final IconData Function(String? icon) resolveIcon;
+  final void Function(String value, String label) onSelect;
+
+  const DslFloatingCapsuleMobileShell({
+    super.key,
+    required this.items,
+    required this.activeValue,
+    required this.loading,
+    required this.scrollController,
+    required this.stageFocusNode,
+    required this.child,
+    required this.resolveIcon,
+    required this.onSelect,
+  });
+
+  Widget _glassPill({
+    required BuildContext context,
+    required BorderRadius borderRadius,
+    EdgeInsetsGeometry? padding,
+    double? width,
+    double? height,
+    required Widget child,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+    final bg = isDark
+        ? const Color(0xFF1A2236).withOpacity(glass ? 0.78 : 0.94)
+        : Colors.white.withOpacity(glass ? 0.86 : 0.96);
+    final border = isDark ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.06);
+    final box = Container(
+      width: width,
+      height: height,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: borderRadius,
+        border: Border.all(color: border, width: 0.8),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.36 : 0.10),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: child,
+    );
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: glass ? BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: box) : box,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final searchItem = items.cast<Map<String, dynamic>?>().firstWhere(
+          (it) => '${it?['value'] ?? ''}' == 'search',
+          orElse: () => null,
+        );
+    final dockItems = items.where((it) => '${it['value'] ?? ''}' != 'search').toList(growable: false);
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
+    final topSafe = MediaQuery.viewPaddingOf(context).top;
+    final stagePadding = activeValue == 'home'
+        ? EdgeInsets.only(bottom: bottomSafe + 96)
+        : EdgeInsets.fromLTRB(14, topSafe + 48, 14, bottomSafe + 96);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Focus(
+          focusNode: stageFocusNode,
+          skipTraversal: true,
+          child: SingleChildScrollView(
+            controller: scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: stagePadding,
+            child: child,
+          ),
+        ),
+        if (loading)
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(minHeight: 2, backgroundColor: Colors.transparent),
+          ),
+        if (items.length > 1)
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottomSafe + 12,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (dockItems.isNotEmpty)
+                  Flexible(
+                    child: _glassPill(
+                      context: context,
+                      borderRadius: BorderRadius.circular(999),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final it in dockItems)
+                            _buildDockItem(context, it, theme: theme, accent: accent),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (searchItem != null) ...[
+                  const SizedBox(width: 10),
+                  _buildSearchCircle(context, searchItem, theme: theme, accent: accent),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDockItem(
+    BuildContext context,
+    Map<String, dynamic> it, {
+    required ThemeData theme,
+    required Color accent,
+  }) {
+    final val = '${it['value'] ?? ''}';
+    final label = '${it['label'] ?? val}';
+    final selected = val == activeValue;
+    final rawIcon = it['icon']?.toString();
+    final color = selected ? accent : theme.colorScheme.onSurface.withOpacity(0.76);
+
+    return TvFocusable(
+      scaleMultiplier: 1.04,
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => onSelect(val, label),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? accent.withOpacity(0.12) : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DslIconOrImage(rawIcon: rawIcon, fallbackIcon: resolveIcon(rawIcon), size: 19, color: color),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchCircle(
+    BuildContext context,
+    Map<String, dynamic> searchItem, {
+    required ThemeData theme,
+    required Color accent,
+  }) {
+    final val = '${searchItem['value'] ?? 'search'}';
+    final label = '${searchItem['label'] ?? '搜索'}';
+    final selected = val == activeValue;
+    return TvFocusable(
+      scaleMultiplier: 1.05,
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => onSelect(val, label),
+      builder: (_, __) => _glassPill(
+        context: context,
+        width: 50,
+        height: 50,
+        borderRadius: BorderRadius.circular(999),
+        child: Center(
+          child: Icon(
+            Icons.search_rounded,
+            size: 22,
+            color: selected ? accent : theme.colorScheme.onSurface,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶部悬浮标识包裹器：供 `Row(floatingTop: true)` 在移动端指示父 `Column` 将其浮层化。
+class DslFloatingTopTag extends StatelessWidget {
+  final Widget child;
+  const DslFloatingTopTag({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// 顶部悬浮操作层（当 `Column` 首节点为 `floatingTop: true` 时在移动端叠放于次节点上方安全区）。
+class DslFloatingTopOverlayColumn extends StatelessWidget {
+  final Widget floatingTop;
+  final Widget body;
+
+  const DslFloatingTopOverlayColumn({
+    super.key,
+    required this.floatingTop,
+    required this.body,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final topSafe = MediaQuery.viewPaddingOf(context).top;
+    return Stack(
+      children: [
+        body,
+        Positioned(
+          top: topSafe + 8,
+          left: 14,
+          right: 14,
+          child: floatingTop,
+        ),
+      ],
+    );
+  }
+}

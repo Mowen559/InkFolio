@@ -15,7 +15,7 @@ class AgentHikerWebEditorHtml {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>双轨规则 Web IDE (海阔 + DeepPage DSL) · DeepCloud</title>
+<title>双轨规则 Web IDE (扩展规则 + DeepPage DSL) · DeepCloud</title>
 <style>
 ${_css()}
 </style>
@@ -47,7 +47,7 @@ ${_css()}
     <aside class="sidebar">
       <div class="sidebar-head">
         <input id="ruleFilter" placeholder="搜索规则标题..." oninput="renderRuleList()" />
-        <button class="btn small" onclick="createEmptyHikerRule()">+ 海阔</button>
+        <button class="btn small" onclick="createEmptyHikerRule()">+ 扩展</button>
         <button class="btn primary small" onclick="openDslGenModal()">+ MCP DSL</button>
       </div>
       <div class="rule-list" id="ruleList">
@@ -197,7 +197,7 @@ ${_css()}
   <div class="debug-controls" style="margin-bottom:8px">
     <button class="chip active" data-gcat="all" onclick="setGuideCategory('all',this)">全部</button>
     <button class="chip" data-gcat="ui" onclick="setGuideCategory('ui',this)">通用组件积木</button>
-    <button class="chip" data-gcat="hiker_api" onclick="setGuideCategory('hiker_api',this)">海阔宿主函数</button>
+    <button class="chip" data-gcat="hiker_api" onclick="setGuideCategory('hiker_api',this)">扩展宿主函数</button>
     <button class="chip" data-gcat="dsl_primitive" onclick="setGuideCategory('dsl_primitive',this)">DeepPage 原语</button>
     <button class="chip" data-gcat="role_provider" onclick="setGuideCategory('role_provider',this)">已装服务</button>
     <input id="guideFilterInput" placeholder="搜索组件或函数..." oninput="renderGuideCards()" style="flex:1;min-width:150px" />

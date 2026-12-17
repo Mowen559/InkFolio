@@ -89,7 +89,7 @@ class AgentRulePreviewHandlers {
       if (!validation.valid) {
         return AgentResult.error(
           AgentErrorCode.invalidArgs,
-          '海阔规则草稿校验未通过: ${validation.errors.first.message}',
+          '扩展规则草稿校验未通过: ${validation.errors.first.message}',
           data: validation.toJson(),
         );
       }
@@ -98,7 +98,7 @@ class AgentRulePreviewHandlers {
       final id = args['id']?.toString().trim() ?? '';
       final title = args['title']?.toString().trim() ?? '';
       if (id.isEmpty && title.isEmpty) {
-        return AgentResult.error(AgentErrorCode.invalidArgs, '请提供海阔规则 rule JSON 或指定 title / id');
+        return AgentResult.error(AgentErrorCode.invalidArgs, '请提供规则 rule JSON 或指定 title / id');
       }
       final rules = await dataSource.loadRules();
       HikerRule? found;
@@ -109,7 +109,7 @@ class AgentRulePreviewHandlers {
         found = rules.cast<HikerRule?>().firstWhere((r) => r?.title == title, orElse: () => null);
       }
       if (found == null) {
-        return AgentResult.error(AgentErrorCode.notFound, '未找到可预览的海阔规则');
+        return AgentResult.error(AgentErrorCode.notFound, '未找到可预览的规则');
       }
       targetRule = found;
     }

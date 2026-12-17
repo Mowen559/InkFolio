@@ -224,7 +224,8 @@ class CloudShareDriveDialogs {
     BuildContext context, {
     String dialogTitle = '选择要上传的规则',
   }) async {
-    final rules = await AppDatabase.instance.getAllRules();
+    final allRules = await AppDatabase.instance.getAllRules();
+    final rules = allRules.where((r) => r.isDeepApp).toList();
     if (!context.mounted) return null;
 
     return showDialog<({HikerRule? rule, String? rawJson, String? title})>(
@@ -254,7 +255,7 @@ class CloudShareDriveDialogs {
               ),
               const SizedBox(height: 12),
               Text(
-                rules.isEmpty ? '本地暂未安装规则，可从上方选择本地文件上传。' : '从已安装规则中选择（海阔规则 / 墨海原生）：',
+                rules.isEmpty ? '本地暂未安装程序，可从上方选择本地文件上传。' : '从已安装程序中选择：',
                 style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).hintColor),
               ),
               if (rules.isNotEmpty) ...[
@@ -273,7 +274,7 @@ class CloudShareDriveDialogs {
                         dense: true,
                         leading: Icon(r.isDeepApp ? Icons.extension_rounded : Icons.code_rounded, size: 18),
                         title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text('${r.isDeepApp ? "墨海原生" : "海阔规则"} · v${r.version}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('原生应用 · v${r.version}', maxLines: 1, overflow: TextOverflow.ellipsis),
                         onTap: () => Navigator.of(ctx).pop((rule: r, rawJson: payload, title: r.title)),
                       );
                     },

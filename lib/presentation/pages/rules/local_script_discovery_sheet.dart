@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../../core/engine/bridge/local_script_discovery_helper.dart';
 import '../../../core/engine/bridge/storage_permission_helper.dart';
 import '../../../core/market/import/hiker_archive_import_service.dart';
+import '../../../core/market/import/hiker_archive_models.dart';
 
 /// 本地脚本文件夹可控递归探索与白盒按需导入对话框
 class LocalScriptDiscoverySheet {
@@ -51,27 +52,36 @@ class _DiscoveryResultDialogState extends State<_DiscoveryResultDialog> {
   void initState() {
     super.initState();
     for (final it in widget.result.items) {
-      if (it.isImportableRuleFile) _selectedPaths.add(it.fullPath);
+      if (it.isSupportedImportFile) _selectedPaths.add(it.fullPath);
     }
   }
 
   Future<void> _importSelectedRules() async {
     final targets = widget.result.items
-        .where((it) => _selectedPaths.contains(it.fullPath) && it.isImportableRuleFile)
+        .where((it) => _selectedPaths.contains(it.fullPath) && it.isSupportedImportFile)
         .toList();
     if (targets.isEmpty) return;
     setState(() => _importing = true);
     var totalRules = 0;
+    var totalSources = 0;
     try {
       for (final item in targets) {
         final res = await HikerArchiveImportService.instance.importFile(item.fullPath);
-        if (res.success) totalRules += res.ruleCount;
+        if (res.success) {
+          totalRules += res.ruleCount;
+          if (res.kind == HikerArchiveKind.pythonSource) totalSources += res.assetFileCount;
+        }
       }
       if (widget.onImported != null) await widget.onImported!();
       if (!mounted) return;
       Navigator.of(context).pop();
+      final parts = <String>[
+        if (totalRules > 0) '规则 $totalRules 条',
+        if (totalSources > 0) '扩展源 $totalSources 个',
+      ];
+      final detail = parts.isEmpty ? '' : '（${parts.join("，")}）';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导入 ${targets.length} 个规则文件（共 $totalRules 条规则）')),
+        SnackBar(content: Text('已导入 ${targets.length} 个脚本文件$detail')),
       );
     } finally {
       if (mounted) setState(() => _importing = false);
@@ -82,7 +92,7 @@ class _DiscoveryResultDialogState extends State<_DiscoveryResultDialog> {
   Widget build(BuildContext context) {
     final r = widget.result;
     final importableSelectedCount = r.items
-        .where((it) => _selectedPaths.contains(it.fullPath) && it.isImportableRuleFile)
+        .where((it) => _selectedPaths.contains(it.fullPath) && it.isSupportedImportFile)
         .length;
     return AlertDialog(
       title: Text('目录扫描结果 (${r.items.length} 个 · ${r.elapsedMs}ms)'),
@@ -153,7 +163,7 @@ class _DiscoveryResultDialogState extends State<_DiscoveryResultDialog> {
         if (importableSelectedCount > 0)
           FilledButton(
             onPressed: _importing ? null : _importSelectedRules,
-            child: Text(_importing ? '导入中...' : '导入选中规则 ($importableSelectedCount)'),
+            child: Text(_importing ? '导入中...' : '导入选中文件 ($importableSelectedCount)'),
           ),
       ],
     );

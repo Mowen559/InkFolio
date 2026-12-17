@@ -35,6 +35,11 @@ class FeatureGuideAnchors {
   static const String sidebarNavSponsor = 'sidebar.nav.sponsor';
   static const String sidebarNavSettings = 'sidebar.nav.settings';
 
+  static const String settingsAgentMcp = 'settings.agent_mcp';
+  static const String agentMcpEnabled = 'agent_mcp.enabled';
+  static const String agentMcpAllowLan = 'agent_mcp.allow_lan';
+  static const String agentMcpCopyConfig = 'agent_mcp.copy_config';
+
   static const String rulesAddMenu = 'rules.add_menu';
   static const String rulesEmptyRepoBtn = 'rules.empty.repo_btn';
   static const String rulesEmptyImportBtn = 'rules.empty.import_btn';
@@ -42,7 +47,6 @@ class FeatureGuideAnchors {
 
   static const String ruleImportInput = 'rule_import.input';
   static const String ruleImportPasteBtn = 'rule_import.paste_btn';
-  static const String ruleImportFileBtn = 'rule_import.file_btn';
   static const String ruleImportConfirmBtn = 'rule_import.confirm_btn';
 }
 
@@ -68,19 +72,23 @@ class _FeatureGuideAnchorState extends State<FeatureGuideAnchor> {
   void initState() {
     super.initState();
     if (widget.enabled) {
-      FeatureGuideAnchorRegistry.instance.attachContext(widget.anchorId, context);
+      FeatureGuideAnchorRegistry.instance
+          .attachContext(widget.anchorId, context);
     }
   }
 
   @override
   void didUpdateWidget(covariant FeatureGuideAnchor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.anchorId != widget.anchorId || oldWidget.enabled != widget.enabled) {
+    if (oldWidget.anchorId != widget.anchorId ||
+        oldWidget.enabled != widget.enabled) {
       if (oldWidget.enabled) {
-        FeatureGuideAnchorRegistry.instance.detachContext(oldWidget.anchorId, context);
+        FeatureGuideAnchorRegistry.instance
+            .detachContext(oldWidget.anchorId, context);
       }
       if (widget.enabled) {
-        FeatureGuideAnchorRegistry.instance.attachContext(widget.anchorId, context);
+        FeatureGuideAnchorRegistry.instance
+            .attachContext(widget.anchorId, context);
       }
     }
   }
@@ -88,7 +96,8 @@ class _FeatureGuideAnchorState extends State<FeatureGuideAnchor> {
   @override
   void dispose() {
     if (widget.enabled) {
-      FeatureGuideAnchorRegistry.instance.detachContext(widget.anchorId, context);
+      FeatureGuideAnchorRegistry.instance
+          .detachContext(widget.anchorId, context);
     }
     super.dispose();
   }
@@ -99,22 +108,29 @@ class _FeatureGuideAnchorState extends State<FeatureGuideAnchor> {
 
 /// 聚光灯锚点注册表与跨组件引导协调信号中心
 class FeatureGuideAnchorRegistry {
-  static final FeatureGuideAnchorRegistry instance = FeatureGuideAnchorRegistry._();
+  static final FeatureGuideAnchorRegistry instance =
+      FeatureGuideAnchorRegistry._();
   FeatureGuideAnchorRegistry._();
 
   final Map<String, GlobalKey> _keys = <String, GlobalKey>{};
-  final Map<String, List<BuildContext>> _contexts = <String, List<BuildContext>>{};
+  final Map<String, List<BuildContext>> _contexts =
+      <String, List<BuildContext>>{};
 
   /// 引导控制器请求侧边栏切换功能分区（由 HikerAccordionSidebar 监听响应）
-  final ValueNotifier<String?> requestedSidebarSection = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> requestedSidebarSection =
+      ValueNotifier<String?>(null);
 
   /// 外部页面（如 SyncPage 设置中心）请求在 HomePage 启动指定引导流
-  final ValueNotifier<({GuideChapter? chapter, int nonce})?> pendingGuideRequest =
+  final ValueNotifier<({GuideChapter? chapter, int nonce})?>
+      pendingGuideRequest =
       ValueNotifier<({GuideChapter? chapter, int nonce})?>(null);
 
   int _requestNonce = 0;
 
   void requestSidebarSection(String? sectionName) {
+    if (requestedSidebarSection.value == sectionName && sectionName != null) {
+      requestedSidebarSection.value = null;
+    }
     requestedSidebarSection.value = sectionName;
   }
 
@@ -134,8 +150,8 @@ class FeatureGuideAnchorRegistry {
     if (list.isEmpty) _contexts.remove(anchorId);
   }
 
-  GlobalKey keyFor(String anchorId) =>
-      _keys.putIfAbsent(anchorId, () => GlobalKey(debugLabel: 'guide_$anchorId'));
+  GlobalKey keyFor(String anchorId) => _keys.putIfAbsent(
+      anchorId, () => GlobalKey(debugLabel: 'guide_$anchorId'));
 
   GlobalKey? maybeKey(String anchorId) => _keys[anchorId];
 
@@ -154,6 +170,20 @@ class FeatureGuideAnchorRegistry {
     }
     final keyCtx = _keys[anchorId]?.currentContext;
     return (keyCtx != null && keyCtx.mounted) ? keyCtx : null;
+  }
+
+  /// Resolves the top visible page route so a root-overlay tutorial can guard
+  /// back navigation even though the overlay entry is outside that route.
+  ModalRoute<dynamic>? get activeModalRoute {
+    for (final contexts in _contexts.values) {
+      for (var i = contexts.length - 1; i >= 0; i--) {
+        final context = contexts[i];
+        if (!context.mounted) continue;
+        final route = ModalRoute.of(context);
+        if (route?.isCurrent == true) return route;
+      }
+    }
+    return null;
   }
 
   /// 解析当前锚点在全局屏幕坐标系中的边界矩形
@@ -176,7 +206,9 @@ class FeatureGuideAnchorRegistry {
     Duration scrollDuration = const Duration(milliseconds: 180),
   }) async {
     BuildContext? ctx = _resolveActiveContext(anchorId);
-    for (var attempt = 0; attempt < 3 && (ctx == null || !ctx.mounted); attempt++) {
+    for (var attempt = 0;
+        attempt < 3 && (ctx == null || !ctx.mounted);
+        attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       ctx = _resolveActiveContext(anchorId);
     }

@@ -61,7 +61,7 @@ class HikerRuleDevGuide {
     HikerCodeSnippet(
       label: 'js:',
       code: 'js:\n',
-      description: '声明海阔 JavaScript 脚本头',
+      description: '声明标准 JavaScript 脚本头',
     ),
     HikerCodeSnippet(
       label: 'setResult',

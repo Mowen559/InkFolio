@@ -3,11 +3,14 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
+import 'dsl_clean_poster_card.dart';
 import 'dsl_detail_and_episodes.dart';
+import 'dsl_floating_capsule_shell.dart';
 import 'dsl_floating_toolbar.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_hero_overlays.dart';
 import 'dsl_hero_showcase.dart';
+import 'dsl_immersive_hero_banner.dart';
 import 'dsl_v3_style_tokens.dart';
 
 typedef DslActionCallback = void Function(
@@ -308,43 +311,47 @@ class DslAtomicAndCards {
 
       case 'Row':
         final gap = double.tryParse(props['gap']?.toString() ?? '8') ?? 8;
-        final flexRow = DslV3StyleTokens.buildFlexRowIfNeeded(
-          children: node.children,
-          props: {...props, ...node.style},
-          gap: gap,
-          renderChild: (c) => buildChild(c, item: item, index: index),
-        );
-        if (flexRow != null) return flexRow;
-        if (props['justify'] == 'between' && node.children.length == 2) {
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(child: buildChild(node.children[0], item: item, index: index)),
-              buildChild(node.children[1], item: item, index: index),
-            ],
-          );
+        final isNarrow = MediaQuery.sizeOf(context).width < 600;
+        final isMobileViewport = MediaQuery.sizeOf(context).width < 720;
+        Widget wrapBetweenNarrow() => SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: gap,
+                runSpacing: gap,
+                children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
+              ),
+            );
+        final builtRow = DslV3StyleTokens.buildFlexRowIfNeeded(
+              children: node.children,
+              props: {...props, ...node.style},
+              gap: gap,
+              renderChild: (c) => buildChild(c, item: item, index: index),
+            ) ??
+            (props['justify'] == 'between' && node.children.length == 2
+                ? (isNarrow
+                    ? wrapBetweenNarrow()
+                    : Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: buildChild(node.children[0], item: item, index: index)), Flexible(child: buildChild(node.children[1], item: item, index: index))]))
+                : Wrap(
+                    alignment: props['justify'] == 'end' ? WrapAlignment.end : WrapAlignment.start,
+                    spacing: gap,
+                    runSpacing: gap,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
+                  ));
+        if (isMobileViewport && props['floatingTop'] == true) return DslFloatingTopTag(child: builtRow);
+        if (isMobileViewport && props['safeTopOnFlat'] == true) {
+          return Padding(padding: EdgeInsets.fromLTRB(14, MediaQuery.viewPaddingOf(context).top + 8, 14, 0), child: builtRow);
         }
-        if (props['justify'] == 'end') {
-          return Wrap(
-            alignment: WrapAlignment.end,
-            spacing: gap,
-            runSpacing: gap,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
-          );
-        }
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
-        );
+        return builtRow;
 
       case 'Column':
         return DslV3StyleTokens.buildColumn(
           children: node.children,
           props: props,
           boundedViewport: boundedViewport,
+          overlayFloatingTop: MediaQuery.sizeOf(context).width < 720,
           renderChild: (c) => buildChild(c, item: item, index: index),
         );
 
@@ -441,6 +448,7 @@ class DslAtomicAndCards {
         );
 
       case 'MediaCard':
+        if (variant == 'clean-poster') return DslCleanPosterCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: onTrigger);
         if (props['showCornerRibbon'] == false) {
           return DslEditorialMediaCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: onTrigger);
         }
@@ -457,6 +465,7 @@ class DslAtomicAndCards {
         final slides = boundData is List
             ? boundData.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const <Map<String, dynamic>>[];
+        if (variant == 'immersive-backdrop') return DslImmersiveHeroBanner(node: node, slides: slides, fullBleed: fullBleedHero, onTrigger: onTrigger);
         if (variant == 'split-poster-card') {
           return DslSplitHeroBanner(node: node, slides: slides, onTrigger: onTrigger);
         }

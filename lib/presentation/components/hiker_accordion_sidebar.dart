@@ -27,6 +27,8 @@ class HikerAccordionSidebar extends StatefulWidget {
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onClose;
   final ValueChanged<bool>? onRichPanelExpandedChanged;
+  final double? basePanelWidth;
+  final double? widePanelWidth;
   final bool autofocus;
 
   const HikerAccordionSidebar({
@@ -42,6 +44,8 @@ class HikerAccordionSidebar extends StatefulWidget {
     this.onOpenDownloads,
     this.onClose,
     this.onRichPanelExpandedChanged,
+    this.basePanelWidth,
+    this.widePanelWidth,
     this.autofocus = false,
   });
 
@@ -51,7 +55,7 @@ class HikerAccordionSidebar extends StatefulWidget {
 
 class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   static const List<String> _stdCategories = ['影视', '音乐', '小说', '漫画', '听书', '模板', '工具'];
-  SidebarNavSection _activeSection = SidebarNavSection.apps;
+  SidebarNavSection _activeSection = SidebarNavSection.history;
   String? _activeDynamicSlotKey;
   String _searchQuery = '';
   String _selectedGroup = '全部';
@@ -81,8 +85,14 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     final name = FeatureGuideAnchorRegistry.instance.requestedSidebarSection.value;
     if (!mounted || name == null) return;
     for (final s in SidebarNavSection.values) {
-      if (s.name == name && _activeSection != s) {
-        setState(() => _activeSection = s);
+      if (s.name == name) {
+        if (_activeSection != s || _activeDynamicSlotKey != null) {
+          setState(() {
+            _activeSection = s;
+            _activeDynamicSlotKey = null;
+          });
+          _notifyWideMode(const {SidebarNavSection.repo, SidebarNavSection.share, SidebarNavSection.capabilities, SidebarNavSection.feedback, SidebarNavSection.guide}.contains(s));
+        }
         break;
       }
     }
@@ -99,6 +109,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   }
 
   bool _isPrimaryRule(HikerRule r) {
+    if (!r.isDeepApp) return false;
     if (r.type == 'rule_interface' || r.type == 'sub_rule') return false;
     if (r.findRule == null && r.sourceJson != null && r.sourceJson!.contains('"type":"rule_interface"')) {
       return false;
@@ -188,8 +199,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     required bool offlineOnly,
   }) {
     return [
-      (id: SidebarNavSection.apps, label: '小程序', icon: Icons.apps_rounded, badge: '$totalApps'),
-      (id: SidebarNavSection.history, label: '最近与收藏', icon: Icons.history_rounded, badge: null),
+      (id: SidebarNavSection.history, label: '最近浏览', icon: Icons.history_rounded, badge: null),
+      (id: SidebarNavSection.apps, label: '我的程序', icon: Icons.apps_rounded, badge: '$totalApps'),
       (id: SidebarNavSection.downloads, label: '离线缓存', icon: Icons.download_for_offline_outlined, badge: null),
       (id: SidebarNavSection.repo, label: '规则仓库', icon: Icons.cloud_download_outlined, badge: null),
       (
@@ -206,7 +217,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
       (id: SidebarNavSection.feedback, label: '问题反馈', icon: Icons.feedback_outlined, badge: null),
       (id: SidebarNavSection.sponsor, label: '赞赏作者', icon: Icons.volunteer_activism_outlined, badge: null),
       if (widget.onOpenSettings != null)
-        (id: SidebarNavSection.settings, label: '设置', icon: Icons.settings_outlined, badge: null),
+        (id: SidebarNavSection.settings, label: '系统设置', icon: Icons.settings_outlined, badge: null),
     ];
   }
 
@@ -237,7 +248,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
         final isTv = DeviceProfile.isTv(context);
         final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
         final effectiveSection =
-            (offlineOnly && _activeSection == SidebarNavSection.invite) ? SidebarNavSection.apps : _activeSection;
+            (offlineOnly && _activeSection == SidebarNavSection.invite) ? SidebarNavSection.history : _activeSection;
         final primaryRules = widget.rules.where(_isPrimaryRule).toList();
         final capabilityCount = CapabilityBaseRegistry.instance.buildSnapshots(widget.rules).length;
         final groupOptions = _buildGroupOptions(primaryRules);
@@ -259,12 +270,18 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             }
           }
           final split = constraints.maxWidth >= 260;
-          final iconOnlyRail = constraints.maxWidth < 500 && activeDynamicPanel != null;
+          final refWidth = widget.basePanelWidth ?? constraints.maxWidth;
+          final targetPanelWidth = activeDynamicPanel != null
+              ? (widget.widePanelWidth ?? constraints.maxWidth)
+              : refWidth;
+          final iconOnlyRail = targetPanelWidth < 500 && activeDynamicPanel != null;
           final col1Width = iconOnlyRail
               ? 54.0
-              : (constraints.maxWidth < 500
-                  ? (constraints.maxWidth * 0.31).clamp(112.0, 148.0)
-                  : (isTv ? 200.0 : 168.0));
+              : (isTv
+                  ? 200.0
+                  : (refWidth < 500
+                      ? (refWidth * 0.31).clamp(112.0, 148.0)
+                      : 168.0));
 
           final secondPane = HikerSidebarSecondaryPane(
             section: effectiveSection,

@@ -42,14 +42,14 @@ class _WebEditorAccessAlert extends StatelessWidget {
 
     return AlertDialog(
       icon: Icon(Icons.language_rounded, color: theme.colorScheme.primary, size: 30),
-      title: const Text('海阔网页版规则编辑器 (Web IDE)'),
+      title: const Text('网页版规则编辑器 (Web IDE)'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             isRunning
-                ? '可在桌面或同局域网浏览器中直接打开下方地址编写、试跑并保存海阔规则：'
+                ? '可在桌面或同局域网浏览器中直接打开下方地址编写、试跑并保存扩展规则：'
                 : '当前端侧 MCP / Web 服务尚未启动，请前往「端侧 AI MCP 服务」开启开关。',
             style: const TextStyle(fontSize: 13, height: 1.4),
           ),
@@ -78,8 +78,8 @@ class _WebEditorAccessAlert extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 legacy52020.allowLan
-                    ? '海阔 52020 传统兼容端口已开放（免令牌，请仅在可信局域网使用）：$legacyUrl'
-                    : '海阔 52020 本机兼容入口：$legacyUrl',
+                    ? '52020 传统兼容端口已开放（免令牌，请仅在可信局域网使用）：$legacyUrl'
+                    : '52020 本机兼容入口：$legacyUrl',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: legacy52020.allowLan ? theme.colorScheme.error : theme.hintColor,

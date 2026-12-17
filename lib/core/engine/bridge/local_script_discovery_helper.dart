@@ -21,6 +21,7 @@ class DiscoveredLocalScript {
   });
 
   bool get isImportableRuleFile => ext == 'hiker' || ext == 'json' || ext == 'hkzip' || ext == 'hkpkg';
+  bool get isSupportedImportFile => isImportableRuleFile || ext == 'py';
 }
 
 /// 可控深度递归脚本扫描结果

@@ -70,7 +70,7 @@ class StorageCacheSection extends StatelessWidget {
         icon: Icons.folder_zip_outlined,
         tint: Colors.green.shade700,
         title: '备份与规则包导入',
-        subtitle: '支持 .dcbackup 及海阔 .hkzip / .zip / .db 离线迁移',
+        subtitle: '支持 .dcbackup 及 .hkzip / .zip / .db 离线迁移',
         trailingText: '导入',
         onTap: onImportBackup,
       ),

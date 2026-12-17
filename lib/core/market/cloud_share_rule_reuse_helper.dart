@@ -101,7 +101,7 @@ class CloudShareRuleReuseHelper {
         } catch (_) {}
       }
     }
-    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '海阔规则';
+    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '扩展规则';
     final hex = sha256.convert(utf8.encode(title)).toString().substring(0, 16);
     return 'hiker:$hex';
   }

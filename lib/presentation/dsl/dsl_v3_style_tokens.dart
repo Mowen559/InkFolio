@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import 'dsl_floating_capsule_shell.dart';
 
 class DslV3StyleTokens {
   DslV3StyleTokens._();
@@ -24,6 +25,20 @@ class DslV3StyleTokens {
       brightness: base.brightness,
     );
     return base.copyWith(colorScheme: nextScheme);
+  }
+
+  static Map<String, dynamic> buildEnvScope(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final isMobile = width < 600.0;
+    final isTablet = width >= 600.0 && width < 1200.0;
+    final isDesktop = width >= 1200.0;
+    return {
+      'viewportWidth': width.round(),
+      'isMobile': isMobile,
+      'isTablet': isTablet,
+      'isDesktop': isDesktop,
+      'breakpoint': isMobile ? 'mobile' : (isTablet ? 'tablet' : 'desktop'),
+    };
   }
 
   static Map<String, dynamic> resolveEffectiveStyle(BuildContext context, Map<String, dynamic> rawStyle) {
@@ -203,7 +218,10 @@ class DslV3StyleTokens {
       final hasFlex = node.style['flex'] is num && (node.style['flex'] as num) > 0;
       if (node.props['fullViewport'] == true || hasFlex) return true;
     }
+    if (node.thenChild != null && containsViewportWebEmbed(node.thenChild!)) return true;
     if (node.elseChild != null && containsViewportWebEmbed(node.elseChild!)) return true;
+    if (node.defaultCase != null && containsViewportWebEmbed(node.defaultCase!)) return true;
+    if (node.cases.values.any(containsViewportWebEmbed)) return true;
     return node.children.any(containsViewportWebEmbed);
   }
 
@@ -212,6 +230,7 @@ class DslV3StyleTokens {
     required Map<String, dynamic> props,
     required bool boundedViewport,
     required Widget Function(DeepNodeDefinition c) renderChild,
+    bool overlayFloatingTop = false,
   }) {
     final gap = double.tryParse('${props['gap'] ?? 0}') ?? 0;
     final items = <({DeepNodeDefinition node, Widget widget, int flex})>[];
@@ -223,6 +242,22 @@ class DslV3StyleTokens {
       items.add((node: c, widget: w, flex: isFlex ? (flexNum > 0 ? flexNum : 1) : 0));
     }
     final hasAnyFlex = items.any((e) => e.flex > 0);
+    if (overlayFloatingTop && !hasAnyFlex && items.length >= 2 && items.first.widget is DslFloatingTopTag) {
+      final body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 1; i < items.length; i++) ...[
+            if (i > 1 && gap > 0) SizedBox(height: gap),
+            items[i].widget,
+          ],
+        ],
+      );
+      return DslFloatingTopOverlayColumn(
+        floatingTop: (items.first.widget as DslFloatingTopTag).child,
+        body: body,
+      );
+    }
     Widget col = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: hasAnyFlex ? MainAxisSize.max : MainAxisSize.min,
@@ -235,6 +270,9 @@ class DslV3StyleTokens {
     );
     final maxW = double.tryParse('${props['maxWidth'] ?? ''}');
     if (maxW != null) col = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW), child: col);
+    if (props['scrollable'] == true && !hasAnyFlex) {
+      col = SingleChildScrollView(child: col);
+    }
     return props['centered'] == true ? Center(child: col) : col;
   }
 

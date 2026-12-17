@@ -76,7 +76,7 @@ class RuleShareService {
 
   /// 构造标准离线分享口令（携带海阔官方小程序识别前缀，供云剪贴板托管与离线兜底）
   String buildStandardRuleCommand(HikerRule rule) {
-    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '海阔规则';
+    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '扩展规则';
     final map = sanitizeRuleForExport(rule);
     final jsonStr = jsonEncode(map);
     final b64 = base64Encode(utf8.encode(jsonStr));
@@ -169,7 +169,7 @@ class RuleShareService {
     }
 
     final standardCmd = buildStandardRuleCommand(rule);
-    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '海阔规则';
+    final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '扩展规则';
     final providers = pickCloudPasteProviders(random: random);
 
     for (final provider in providers) {

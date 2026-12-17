@@ -116,7 +116,7 @@ class _DslShellSourceMountSheetState extends State<DslShellSourceMountSheet> {
                   child: TextField(
                     onChanged: (v) => setState(() => _query = v),
                     decoration: InputDecoration(
-                      hintText: '筛选可挂载到本壳的海阔影视小程序（共 ${_candidates.length} 条）...',
+                      hintText: '筛选可挂载到本壳的扩展影视源规则（共 ${_candidates.length} 条）...',
                       prefixIcon: const Icon(Icons.search_rounded, size: 18),
                       isDense: true,
                       filled: true,
@@ -129,7 +129,7 @@ class _DslShellSourceMountSheetState extends State<DslShellSourceMountSheet> {
                   child: _loading
                       ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
                       : filtered.isEmpty
-                          ? Center(child: Text('暂无可挂载的存量海阔规则', style: TextStyle(color: theme.hintColor)))
+                          ? Center(child: Text('暂无可挂载的扩展源规则', style: TextStyle(color: theme.hintColor)))
                           : ListView.separated(
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                               itemCount: filtered.length,
@@ -154,7 +154,7 @@ class _DslShellSourceMountSheetState extends State<DslShellSourceMountSheet> {
           Icon(Icons.filter_alt_rounded, color: theme.colorScheme.primary, size: 22),
           const SizedBox(width: 8),
           const Expanded(
-            child: Text('源展示策略与海阔规则挂载', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+            child: Text('源展示策略与扩展规则挂载', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
           ),
           IconButton(onPressed: () => Navigator.of(context).pop(false), icon: const Icon(Icons.close_rounded, size: 20)),
         ],
@@ -166,7 +166,7 @@ class _DslShellSourceMountSheetState extends State<DslShellSourceMountSheet> {
     const modes = [
       (policy: ShellSourceScopePolicy.pure, title: '纯净模式 (推荐)', desc: '仅原生源 + 下方已勾选'),
       (policy: ShellSourceScopePolicy.compatible, title: '智能兼容', desc: '自动纳入手四段式影视规则'),
-      (policy: ShellSourceScopePolicy.all, title: '全量显示', desc: '展示全部非工具海阔规则'),
+      (policy: ShellSourceScopePolicy.all, title: '全量显示', desc: '展示全部非工具扩展规则'),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

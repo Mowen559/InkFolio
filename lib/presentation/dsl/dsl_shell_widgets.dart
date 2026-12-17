@@ -5,6 +5,7 @@ import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
+import 'dsl_floating_capsule_shell.dart';
 import 'dsl_floating_toolbar.dart';
 import 'dsl_icon_or_image.dart';
 export 'dsl_editorial_theme_scope.dart';
@@ -22,6 +23,7 @@ class DslSidebarShell extends StatefulWidget {
   final Widget child;
   final FocusNode stageFocusNode;
   final void Function(String value, String label) onSelect;
+  final String variant;
 
   const DslSidebarShell({
     super.key,
@@ -35,6 +37,7 @@ class DslSidebarShell extends StatefulWidget {
     required this.stageFocusNode,
     required this.onSelect,
     this.scrollController,
+    this.variant = 'standard',
   });
 
   @override
@@ -316,6 +319,18 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         ? ((DeviceProfile.isDesktop(context) && WindowService.isWindows && !DeviceProfile.isTv(context)) ? 38.0 : 22.0)
         : 12.0;
     final items = _flatItems;
+    if (!isWide && widget.variant == 'floating-capsule') {
+      return DslFloatingCapsuleMobileShell(
+        items: items,
+        activeValue: widget.activeValue,
+        loading: widget.loading,
+        scrollController: widget.scrollController,
+        stageFocusNode: widget.stageFocusNode,
+        resolveIcon: _resolveIcon,
+        onSelect: widget.onSelect,
+        child: widget.child,
+      );
+    }
     var cursor = 0;
 
     final stageBody = DslStageFocusScope(

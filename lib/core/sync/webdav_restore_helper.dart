@@ -236,7 +236,7 @@ class WebDavRestoreHelper {
       if (res.success) {
         return SyncResult(
           success: true,
-          message: '海阔原生归档【$fileName】已成功恢复合流',
+          message: '本地归档【$fileName】已成功恢复合流',
           ruleCount: res.importedRules.length,
           historyCount: res.historyCount,
           favoriteCount: res.favoriteCount,
@@ -244,13 +244,13 @@ class WebDavRestoreHelper {
       } else {
         return SyncResult(
           success: false,
-          message: '解析海阔归档【$fileName】失败: ${res.message}',
+          message: '解析归档【$fileName】失败: ${res.message}',
         );
       }
     } catch (e) {
       return SyncResult(
         success: false,
-        message: '处理海阔压缩备份【$fileName】异常: $e',
+        message: '处理压缩备份【$fileName】异常: $e',
       );
     } finally {
       if (tempDir != null && await tempDir.exists()) {

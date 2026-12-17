@@ -173,7 +173,7 @@ class RuntimeEnvDetectorService {
           category: '外部按需依赖',
           available: true,
           platform: plat,
-          requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
+          requiredFor: 'TVBox .py 爬虫与 Python RPC',
           binaryPath: exe,
           version: ver.isNotEmpty ? 'Python $ver' : '可用',
           installedItems: installed,

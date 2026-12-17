@@ -28,7 +28,7 @@ class HikerFileImportHelper {
       final picked = await FilePicker.pickFiles(
         type: FileType.any,
         allowMultiple: false,
-        dialogTitle: '选择海阔小程序包 (.hkzip/.hkpkg/.hiker) 或备份压缩包 (.zip/.db)',
+        dialogTitle: '选择规则包 / Python 脚本 (.py/.hkzip/.hiker) 或备份包 (.zip/.db)',
       );
       if (picked == null || picked.files.isEmpty) return null;
       final path = picked.files.single.path;
@@ -93,7 +93,7 @@ class HikerFileImportHelper {
               children: [
                 SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
                 SizedBox(width: 16),
-                Expanded(child: Text('正在解析并导入海阔文件包，请稍候...', style: TextStyle(fontSize: 14))),
+                Expanded(child: Text('正在解析并导入文件包，请稍候...', style: TextStyle(fontSize: 14))),
               ],
             ),
           );
@@ -142,6 +142,7 @@ class HikerFileImportHelper {
       final file = File(filePath);
       if (!await file.exists()) return null;
       final lower = p.basename(filePath).toLowerCase();
+      if (lower.endsWith('.py')) return null;
       final sig = await HikerArchiveExtractUtils.detectFileSignature(filePath);
       if (sig == HikerFileSignature.sqlite || lower.endsWith('.db') || lower.endsWith('.dcbackup')) {
         return null;
@@ -192,14 +193,15 @@ class HikerFileImportHelper {
         result.kind == HikerArchiveKind.hkCollectionPackage ||
         result.kind == HikerArchiveKind.ruleTextFile;
 
-    if (result.success && isMiniProgramKind && result.importedRules.isNotEmpty) {
+    final deepRules = result.importedRules.where((r) => r.isDeepApp).toList();
+    if (result.success && isMiniProgramKind && deepRules.isNotEmpty) {
       final stats = <String>[
-        '小程序规则：${result.ruleCount} 个',
+        '程序：${deepRules.length} 个',
         if (result.assetFileCount > 0) '依赖与数据文件：${result.assetFileCount} 个',
       ];
       await RuleImportPostPrompt.showAndMaybeOpen(
         context: context,
-        importedRules: result.importedRules,
+        importedRules: deepRules,
         message: result.message,
         statLines: stats,
         warnings: result.warnings,
@@ -257,8 +259,16 @@ class HikerFileImportHelper {
               Text(result.message, style: const TextStyle(fontSize: 14)),
               if (result.success) ...[
                 const SizedBox(height: 10),
-                _buildStatLine('小程序规则', '${result.ruleCount} 个'),
-                if (result.assetFileCount > 0) _buildStatLine('依赖与数据文件', '${result.assetFileCount} 个'),
+                if (result.kind == HikerArchiveKind.pythonSource)
+                  _buildStatLine('扩展资源源', '${result.assetFileCount} 个')
+                else ...[
+                  if (result.importedRules.any((r) => r.isDeepApp))
+                    _buildStatLine('程序', '${result.importedRules.where((r) => r.isDeepApp).length} 个'),
+                  if (result.ruleCount > 0)
+                    _buildStatLine('扩展规则', '${result.ruleCount} 个'),
+                  if (result.assetFileCount > 0)
+                    _buildStatLine('依赖与数据文件', '${result.assetFileCount} 个'),
+                ],
                 if (result.historyCount > 0) _buildStatLine('历史记录', '${result.historyCount} 条'),
                 if (result.favoriteCount > 0) _buildStatLine('收藏记录', '${result.favoriteCount} 条'),
                 if (result.varCount > 0) _buildStatLine('配置与变量', '${result.varCount} 项'),

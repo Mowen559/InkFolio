@@ -26,7 +26,7 @@ Future<bool> showPlazaOwnerRefreshDialog(
           TextField(
             controller: tokenCtrl,
             maxLines: 3,
-            decoration: const InputDecoration(hintText: '可选：粘贴新的海阔短口令...', border: OutlineInputBorder(), isDense: true),
+            decoration: const InputDecoration(hintText: '可选：粘贴新的规则短口令...', border: OutlineInputBorder(), isDense: true),
           ),
         ],
       ),

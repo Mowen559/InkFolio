@@ -124,7 +124,7 @@ class HomeItemContextMenu extends StatelessWidget {
     try {
       await AppDatabase.instance.addFavorite(
         id: '${currentRule?.id ?? '0'}_${item.url.hashCode}',
-        ruleTitle: currentRule?.title ?? '海阔视界',
+        ruleTitle: currentRule?.title ?? '规则应用',
         title: HikerRichText.getPlainText(item.title),
         detailUrl: item.url ?? '',
         picUrl: item.img,

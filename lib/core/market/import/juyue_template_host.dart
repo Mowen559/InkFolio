@@ -266,7 +266,7 @@ class JuyueTemplateHost {
         var d = [];
         d.push({
           title: '““””<b><font color="#13B66A">聚阅 · 规则模板中枢</font></b>',
-          desc: '海阔视界聚阅子源解耦与模板运行容器',
+          desc: '聚阅子源解耦与模板运行容器',
           col_type: 'text_center_1',
           url: 'hiker://empty'
         });

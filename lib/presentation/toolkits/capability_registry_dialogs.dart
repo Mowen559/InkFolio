@@ -63,7 +63,7 @@ Future<List<HikerRule>?> showPickLocalRulesForCapabilityDialog(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${(r.group ?? '').trim().isEmpty ? "默认" : r.group} · ${r.isDeepApp ? "DSL 组件包" : "海阔规则"}',
+                                    '${(r.group ?? '').trim().isEmpty ? "默认" : r.group} · ${r.isDeepApp ? "DSL 组件包" : "扩展规则"}',
                                     style: const TextStyle(fontSize: 11.5),
                                   ),
                                   if (roles.isNotEmpty) ...[

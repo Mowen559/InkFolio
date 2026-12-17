@@ -215,7 +215,7 @@ class _CapabilityKitTabState extends State<_CapabilityKitTab> {
       for (final x in (catalog['uiBlocks'] as List).whereType<Map>())
         {'tag': 'UI积木', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
       for (final x in (catalog['hikerHostApis'] as List).whereType<Map>())
-        {'tag': '海阔API', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
+        {'tag': '扩展API', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
       for (final x in (catalog['dslPrimitives'] as List).whereType<Map>())
         {'tag': 'DSL原语', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
       for (final x in (catalog['installedRoleProviders'] as List).whereType<Map>())
@@ -274,7 +274,7 @@ class _CapabilityKitTabState extends State<_CapabilityKitTab> {
     const tabs = [
       ('ui', '通用组件积木'),
       ('guide', '注入与引用'),
-      ('hiker_api', '海阔宿主函数'),
+      ('hiker_api', '扩展宿主函数'),
       ('dsl_primitive', 'DSL 原语'),
       ('role_provider', '已装服务'),
     ];

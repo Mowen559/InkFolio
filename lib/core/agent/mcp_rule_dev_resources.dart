@@ -38,7 +38,7 @@ class McpRuleDevResources {
     },
     {
       'uri': hikerQuickstartUri,
-      'name': '海阔兼容规则快速上手与中立示例',
+      'name': '扩展兼容规则快速上手与中立示例',
       'description': '包含完整 HTML/JSON 规则示例、pdfa/pdfh/pd 选择器语法与 @lazyRule 写法',
       'mimeType': 'text/markdown',
     },
@@ -58,7 +58,7 @@ class McpRuleDevResources {
       'uri': hostCapabilitiesUri,
       'name': '墨海宿主基本能力函数与生态角色字典',
       'description':
-          '汇总海阔宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
+          '汇总扩展宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
       'mimeType': 'text/markdown',
     },
     {
@@ -115,7 +115,7 @@ class McpRuleDevResources {
 
   static String _buildHikerMarkdown() {
     final buf = StringBuffer()
-      ..writeln('# 海阔兼容规则快速上手与中立示例')
+      ..writeln('# 扩展兼容规则快速上手与中立示例')
       ..writeln()
       ..writeln('## 1. 完整 HTML 站点最小规则（首页 + 分类 + 搜索 + 二级选集 + lazyRule）')
       ..writeln('```json')

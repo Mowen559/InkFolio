@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../rule_import_service.dart';
+import 'hiker_python_source_import_helper.dart';
 import 'deepcloud_backup_bundle_reader.dart';
 import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_extract_utils.dart';
@@ -33,6 +34,9 @@ class HikerArchiveImportService {
     try {
       final signature = await HikerArchiveExtractUtils.detectFileSignature(filePath);
       final lowerName = p.basename(filePath).toLowerCase();
+      if (lowerName.endsWith('.py')) {
+        return await HikerPythonSourceImportHelper.importStandalonePyFile(filePath, sandboxRootOverride: sandboxRootOverride);
+      }
       final isSqlite = signature == HikerFileSignature.sqlite || (lowerName.endsWith('.db') && signature != HikerFileSignature.zip);
       final isZip = signature == HikerFileSignature.zip || lowerName.endsWith('.zip') || lowerName.endsWith('.dcbackup') || lowerName.endsWith('.hkzip') || lowerName.endsWith('.hkpkg');
       if (isSqlite || isZip) {
@@ -44,7 +48,7 @@ class HikerArchiveImportService {
         await _finalizeImport(summary.importedRules, activateFirst: activateImported);
         return HikerArchiveImportResult(
           success: summary.importedRules.isNotEmpty || summary.historyCount > 0 || summary.favoriteCount > 0,
-          kind: HikerArchiveKind.sqliteDatabase, message: '海阔备份数据库导入完成',
+          kind: HikerArchiveKind.sqliteDatabase, message: '备份数据库导入完成',
           importedRules: summary.importedRules, historyCount: summary.historyCount,
           favoriteCount: summary.favoriteCount, varCount: summary.varCount, warnings: summary.warnings,
         );
@@ -184,13 +188,15 @@ class HikerArchiveImportService {
         return await _importJsonBackupBundle(tempDir.path, rulesJsonFiles.first, sandboxRoot, respectTombstones: respectTombstones);
       }
 
-      // 4. 识别小程序合集包（*.hk合集.zip / *.hkpkg，或多规则压缩包）
-      return await _importCollectionPackage(
+      // 4. 识别合集包（*.hk合集.zip / *.hkpkg，或多规则压缩包）
+      final colRes = await _importCollectionPackage(
         tempDir.path, sandboxRoot,
         sandboxRootOverride: sandboxRootOverride, depth: depth,
         targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
         respectTombstones: respectTombstones,
       );
+      if (colRes.success || depth > 0) return colRes;
+      return (await HikerPythonSourceImportHelper.tryImportLocalZipFallback(zipPath, sandboxRootOverride: sandboxRootOverride)) ?? colRes;
     } finally {
       try {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
@@ -232,7 +238,7 @@ class HikerArchiveImportService {
     return HikerArchiveImportResult(
       success: true,
       kind: HikerArchiveKind.hikerFullBackup,
-      message: '海阔完整备份压缩包导入成功',
+      message: '完整备份压缩包导入成功',
       importedRules: sqlSummary.importedRules,
       historyCount: sqlSummary.historyCount,
       favoriteCount: sqlSummary.favoriteCount,
@@ -278,10 +284,7 @@ class HikerArchiveImportService {
         await dst.parent.create(recursive: true);
         await reqFile.copy(dst.path);
       }
-      await HikerArchiveBundleHelpers.syncRequireMapAndLibs(
-        requireJsonFile: reqFile,
-        sandboxRoot: sandboxRoot,
-      );
+      await HikerArchiveBundleHelpers.syncRequireMapAndLibs(requireJsonFile: reqFile, sandboxRoot: sandboxRoot);
       assets++;
     }
 
@@ -289,30 +292,15 @@ class HikerArchiveImportService {
     if (await dataZip.exists()) {
       final unpackedData = Directory(p.join(packageDir, '_unpacked_data'));
       try {
-        final count = await HikerArchiveExtractUtils.extractZipFileToDir(
-          dataZip.path,
-          unpackedData.path,
-        );
-        final effectiveDataSrc = HikerArchiveBundleHelpers.unwrapSingleMatchingSubdir(
-          unpackedData.path,
-          safeRuleFolder,
-          originalTitle,
-        );
-        await HikerArchiveExtractUtils.copyDirectoryContents(
-          effectiveDataSrc,
-          p.join(sandboxRoot, 'data', safeRuleFolder),
-        );
-        await HikerArchiveExtractUtils.copyDirectoryContents(
-          effectiveDataSrc,
-          p.join(sandboxRoot, 'rules', safeRuleFolder),
-        );
+        final count = await HikerArchiveExtractUtils.extractZipFileToDir(dataZip.path, unpackedData.path);
+        final effectiveDataSrc = HikerArchiveBundleHelpers.unwrapSingleMatchingSubdir(unpackedData.path, safeRuleFolder, originalTitle);
+        await HikerArchiveExtractUtils.copyDirectoryContents(effectiveDataSrc, p.join(sandboxRoot, 'data', safeRuleFolder));
+        await HikerArchiveExtractUtils.copyDirectoryContents(effectiveDataSrc, p.join(sandboxRoot, 'rules', safeRuleFolder));
         assets += count;
       } catch (e) {
         warnings.add('解压小程序 data.zip 失败: $e');
       } finally {
-        try {
-          if (await unpackedData.exists()) await unpackedData.delete(recursive: true);
-        } catch (_) {}
+        try { if (await unpackedData.exists()) await unpackedData.delete(recursive: true); } catch (_) {}
       }
     }
 
@@ -440,7 +428,7 @@ class HikerArchiveImportService {
     if (allRules.isEmpty && assets == 0 && history == 0 && favorites == 0) {
       return const HikerArchiveImportResult(
         success: false, kind: HikerArchiveKind.hkCollectionPackage,
-        message: '压缩包中未识别到海阔备份数据库、小程序包或有效规则文件',
+        message: '压缩包中未识别到备份数据库、小程序包或有效规则文件',
       );
     }
 

@@ -83,7 +83,8 @@ class DynamicDanmakuPluginCoordinator {
     if (_preferredLoaded) return _cachedPreferredId;
     _preferredLoaded = true;
     try {
-      final saved = (await AppDatabase.instance.getVar(_preferredVarKey))?.trim();
+      final saved =
+          (await AppDatabase.instance.getVar(_preferredVarKey))?.trim();
       _cachedPreferredId = (saved != null && saved.isNotEmpty) ? saved : null;
     } catch (_) {}
     return _cachedPreferredId;
@@ -92,7 +93,8 @@ class DynamicDanmakuPluginCoordinator {
   static Future<void> setPreferredProviderId(String? providerId) async {
     applyPreferredProviderSync(providerId);
     try {
-      await AppDatabase.instance.putVar(_preferredVarKey, _cachedPreferredId ?? '');
+      await AppDatabase.instance
+          .putVar(_preferredVarKey, _cachedPreferredId ?? '');
       if (_cachedPreferredId != null) {
         await ContributionRegistry.instance.savePersistedPreferences();
       }
@@ -105,21 +107,29 @@ class DynamicDanmakuPluginCoordinator {
     _cachedPreferredId = (clean != null && clean.isNotEmpty) ? clean : null;
     _preferredLoaded = true;
     if (_cachedPreferredId != null) {
-      final all = ContributionRegistry.instance.providers.listByRole('danmaku-provider', onlyEnabled: false);
-      final preferredKeys = all.where((p) => p.providerId == _cachedPreferredId).map((p) => p.uniqueKey);
-      final others = all.where((p) => p.providerId != _cachedPreferredId).map((p) => p.uniqueKey);
-      ContributionRegistry.instance.providers.setOrder([...preferredKeys, ...others]);
+      final all = ContributionRegistry.instance.providers
+          .listByRole('danmaku-provider', onlyEnabled: false);
+      final preferredKeys = all
+          .where((p) => p.providerId == _cachedPreferredId)
+          .map((p) => p.uniqueKey);
+      final others = all
+          .where((p) => p.providerId != _cachedPreferredId)
+          .map((p) => p.uniqueKey);
+      ContributionRegistry.instance.providers
+          .setOrder([...preferredKeys, ...others]);
     }
   }
 
-  static Future<void> setPluginEnabled(DanmakuInjectedPluginInfo plugin, bool enabled) async {
+  static Future<void> setPluginEnabled(
+      DanmakuInjectedPluginInfo plugin, bool enabled) async {
     applyPluginEnabledSync(plugin, enabled);
     try {
       await ContributionRegistry.instance.savePersistedPreferences();
     } catch (_) {}
   }
 
-  static void applyPluginEnabledSync(DanmakuInjectedPluginInfo plugin, bool enabled) {
+  static void applyPluginEnabledSync(
+      DanmakuInjectedPluginInfo plugin, bool enabled) {
     for (final d in plugin.descriptors) {
       ContributionRegistry.instance.providers.setEnabled(d.uniqueKey, enabled);
     }
@@ -132,9 +142,11 @@ class DynamicDanmakuPluginCoordinator {
 
   static Future<List<DanmakuInjectedPluginInfo>> listInjectedProviders() async {
     final preferredId = await getPreferredProviderId();
-    final all = ContributionRegistry.instance.providers.listByRole('danmaku-provider', onlyEnabled: false);
+    final all = ContributionRegistry.instance.providers
+        .listByRole('danmaku-provider', onlyEnabled: false);
     for (final d in all) {
-      if (!d.providerId.startsWith('hiker:') && !_appNameCache.containsKey(d.providerId)) {
+      if (!d.providerId.startsWith('hiker:') &&
+          !_appNameCache.containsKey(d.providerId)) {
         try {
           final pkg = await DslAppRepository.resolveAppById(d.providerId);
           if (pkg != null && pkg.name.trim().isNotEmpty) {
@@ -146,8 +158,10 @@ class DynamicDanmakuPluginCoordinator {
     return _buildProviderList(preferredId: preferredId);
   }
 
-  static List<DanmakuInjectedPluginInfo> _buildProviderList({String? preferredId}) {
-    final all = ContributionRegistry.instance.providers.listByRole('danmaku-provider', onlyEnabled: false);
+  static List<DanmakuInjectedPluginInfo> _buildProviderList(
+      {String? preferredId}) {
+    final all = ContributionRegistry.instance.providers
+        .listByRole('danmaku-provider', onlyEnabled: false);
     final grouped = <String, List<ContributedProviderDescriptor>>{};
     for (final d in all) {
       grouped.putIfAbsent(d.providerId, () => []).add(d);
@@ -156,7 +170,8 @@ class DynamicDanmakuPluginCoordinator {
     for (final entry in grouped.entries) {
       final list = entry.value;
       final first = list.first;
-      final enabled = list.any((d) => ContributionRegistry.instance.providers.isEnabled(d.uniqueKey));
+      final enabled = list.any((d) =>
+          ContributionRegistry.instance.providers.isEnabled(d.uniqueKey));
       out.add(DanmakuInjectedPluginInfo(
         providerId: entry.key,
         primaryUniqueKey: first.uniqueKey,
@@ -169,7 +184,8 @@ class DynamicDanmakuPluginCoordinator {
       ));
     }
     if (preferredId != null) {
-      out.sort((a, b) => a.isPreferred == b.isPreferred ? 0 : (a.isPreferred ? -1 : 1));
+      out.sort((a, b) =>
+          a.isPreferred == b.isPreferred ? 0 : (a.isPreferred ? -1 : 1));
     }
     return out;
   }
@@ -194,20 +210,25 @@ class DynamicDanmakuPluginCoordinator {
       };
       try {
         final raw = d.customInvoker != null
-            ? await d.customInvoker!(params).timeout(const Duration(seconds: 12))
+            ? await d.customInvoker!(params)
+                .timeout(const Duration(seconds: 12))
             : await _invokeDeepApp(
                 plugin.providerId,
                 d.pipeline.isNotEmpty ? d.pipeline : 'fetchDanmaku',
                 params,
               ).timeout(const Duration(seconds: 12));
-        final normalized = await DanmakuPluginPayloadNormalizer.normalizeDanmakuPayload(
+        final normalized =
+            await DanmakuPluginPayloadNormalizer.normalizeDanmakuPayload(
           raw,
           defaultLabel: plugin.displayName,
           loadTarget: loadTarget,
         );
-        if (normalized != null && normalized.items.isNotEmpty) return normalized;
+        if (normalized != null && normalized.items.isNotEmpty) {
+          return normalized;
+        }
       } catch (e) {
-        debugPrint('[DynamicDanmakuCoordinator] 插件 ${plugin.displayName} 自动匹配异常: $e');
+        debugPrint(
+            '[DynamicDanmakuCoordinator] 插件 ${plugin.displayName} 自动匹配异常: $e');
       }
     }
 
@@ -215,7 +236,8 @@ class DynamicDanmakuPluginCoordinator {
     if (!plugins.any((p) => p.isHikerPlugin)) {
       try {
         final rules = await AppDatabase.instance.getAllRules();
-        final dmRule = HikerDanmakuPluginResolver.findInstalledDanmakuPlugin(rules);
+        final dmRule =
+            HikerDanmakuPluginResolver.findInstalledDanmakuPlugin(rules);
         if (dmRule != null) {
           return await HikerDanmakuPluginResolver.resolve(
             dmRule: dmRule,
@@ -241,7 +263,9 @@ class DynamicDanmakuPluginCoordinator {
     if (kw.isEmpty) return const [];
     final plugins = await listInjectedProviders();
     final targets = plugins.where((p) {
-      if (providerIdFilter != null && providerIdFilter.isNotEmpty) return p.providerId == providerIdFilter;
+      if (providerIdFilter != null && providerIdFilter.isNotEmpty) {
+        return p.providerId == providerIdFilter;
+      }
       return p.isEnabled;
     }).toList();
     if (targets.isEmpty) return const [];
@@ -258,15 +282,18 @@ class DynamicDanmakuPluginCoordinator {
             'videoUrl': videoUrl ?? '',
           };
           final raw = d.customInvoker != null
-              ? await d.customInvoker!(params).timeout(const Duration(seconds: 15))
-              : await _invokeDeepAppSearch(plugin, d, params).timeout(const Duration(seconds: 15));
+              ? await d.customInvoker!(params)
+                  .timeout(const Duration(seconds: 15))
+              : await _invokeDeepAppSearch(plugin, d, params)
+                  .timeout(const Duration(seconds: 15));
           return DanmakuPluginPayloadNormalizer.normalizeCandidateList(
             raw,
             defaultProviderId: plugin.providerId,
             defaultLabel: plugin.displayName,
           );
         } catch (e) {
-          debugPrint('[DynamicDanmakuCoordinator] 插件 ${plugin.displayName} 搜索异常: $e');
+          debugPrint(
+              '[DynamicDanmakuCoordinator] 插件 ${plugin.displayName} 搜索异常: $e');
           return const <DanmakuPluginSearchCandidate>[];
         }
       }),
@@ -278,7 +305,8 @@ class DynamicDanmakuPluginCoordinator {
     DanmakuPluginSearchCandidate candidate,
   ) async {
     final plugins = await listInjectedProviders();
-    final plugin = plugins.where((p) => p.providerId == candidate.providerId).firstOrNull;
+    final plugin =
+        plugins.where((p) => p.providerId == candidate.providerId).firstOrNull;
     if (plugin == null) return const [];
     final d = _pickSearchDescriptor(plugin.descriptors);
     final params = {
@@ -293,14 +321,16 @@ class DynamicDanmakuPluginCoordinator {
     try {
       final raw = d.customInvoker != null
           ? await d.customInvoker!(params).timeout(const Duration(seconds: 15))
-          : await _invokeDeepAppSearch(plugin, d, params).timeout(const Duration(seconds: 15));
+          : await _invokeDeepAppSearch(plugin, d, params)
+              .timeout(const Duration(seconds: 15));
       return DanmakuPluginPayloadNormalizer.normalizeCandidateList(
         raw,
         defaultProviderId: plugin.providerId,
         defaultLabel: candidate.sourceLabel,
       );
     } catch (e) {
-      debugPrint('[DynamicDanmakuCoordinator] 展开候选集失败 (${candidate.title}): $e');
+      debugPrint(
+          '[DynamicDanmakuCoordinator] 展开候选集失败 (${candidate.title}): $e');
       return const [];
     }
   }
@@ -318,9 +348,11 @@ class DynamicDanmakuPluginCoordinator {
     if (inline != null && inline.items.isNotEmpty) return inline;
 
     final plugins = await listInjectedProviders();
-    final plugin = plugins.where((p) => p.providerId == candidate.providerId).firstOrNull;
+    final plugin =
+        plugins.where((p) => p.providerId == candidate.providerId).firstOrNull;
     if (plugin == null) {
-      if (candidate.actionUrl.isNotEmpty && !candidate.actionUrl.contains('lazyRule=')) {
+      if (candidate.actionUrl.isNotEmpty &&
+          !candidate.actionUrl.contains('lazyRule=')) {
         return loadTarget(candidate.actionUrl, candidate.sourceLabel);
       }
       return null;
@@ -338,12 +370,12 @@ class DynamicDanmakuPluginCoordinator {
       'candidate': candidate.rawPayload,
     };
     final raw = d.customInvoker != null
-        ? await d.customInvoker!(params).timeout(const Duration(seconds: 18))
+        ? await d.customInvoker!(params).timeout(const Duration(seconds: 40))
         : await _invokeDeepApp(
             plugin.providerId,
             await _pickDeepAppLoadPipeline(plugin, d),
             params,
-          ).timeout(const Duration(seconds: 18));
+          ).timeout(const Duration(seconds: 40));
 
     return DanmakuPluginPayloadNormalizer.normalizeDanmakuPayload(
       raw,
@@ -353,11 +385,21 @@ class DynamicDanmakuPluginCoordinator {
     );
   }
 
-  static ContributedProviderDescriptor _pickAutoDescriptor(List<ContributedProviderDescriptor> list) =>
-      list.where((d) => d.pipeline == 'fetchDanmaku' || d.pipeline == 'hiker:danmaku').firstOrNull ?? list.first;
+  static ContributedProviderDescriptor _pickAutoDescriptor(
+          List<ContributedProviderDescriptor> list) =>
+      list
+          .where((d) =>
+              d.pipeline == 'fetchDanmaku' || d.pipeline == 'hiker:danmaku')
+          .firstOrNull ??
+      list.first;
 
-  static ContributedProviderDescriptor _pickSearchDescriptor(List<ContributedProviderDescriptor> list) =>
-      list.where((d) => d.pipeline == 'searchDanmaku' || d.pipeline == 'hiker:danmaku').firstOrNull ?? list.first;
+  static ContributedProviderDescriptor _pickSearchDescriptor(
+          List<ContributedProviderDescriptor> list) =>
+      list
+          .where((d) =>
+              d.pipeline == 'searchDanmaku' || d.pipeline == 'hiker:danmaku')
+          .firstOrNull ??
+      list.first;
 
   static Future<dynamic> _invokeDeepAppSearch(
     DanmakuInjectedPluginInfo plugin,
@@ -365,19 +407,29 @@ class DynamicDanmakuPluginCoordinator {
     Map<String, dynamic> params,
   ) async {
     if (debugDeepAppInvokerOverride != null) {
-      final pipe = plugin.descriptors.any((d) => d.pipeline == 'searchDanmaku') ? 'searchDanmaku' : fallback.pipeline;
+      final pipe = plugin.descriptors.any((d) => d.pipeline == 'searchDanmaku')
+          ? 'searchDanmaku'
+          : fallback.pipeline;
       return debugDeepAppInvokerOverride!(plugin.providerId, pipe, params);
     }
     final pkg = await DslAppRepository.resolveAppById(plugin.providerId);
     if (pkg == null) return null;
-    final pipe = pkg.pipelines.containsKey('searchDanmaku') ? 'searchDanmaku' : fallback.pipeline;
+    final pipe = pkg.pipelines.containsKey('searchDanmaku')
+        ? 'searchDanmaku'
+        : fallback.pipeline;
     if (!pkg.pipelines.containsKey(pipe)) return null;
-    return (await DslIsolateExecutor().execute(pkg, pipe, {'params': params, 'state': const {}, 'route': params}, bypassCache: true)).data;
+    return (await DslIsolateExecutor().execute(
+            pkg, pipe, {'params': params, 'state': const {}, 'route': params},
+            bypassCache: true))
+        .data;
   }
 
-  static Future<String> _pickDeepAppLoadPipeline(DanmakuInjectedPluginInfo plugin, ContributedProviderDescriptor d) async {
+  static Future<String> _pickDeepAppLoadPipeline(
+      DanmakuInjectedPluginInfo plugin, ContributedProviderDescriptor d) async {
     if (debugDeepAppInvokerOverride != null) {
-      return plugin.descriptors.any((x) => x.pipeline == 'fetchDanmaku') ? 'fetchDanmaku' : d.pipeline;
+      return plugin.descriptors.any((x) => x.pipeline == 'fetchDanmaku')
+          ? 'fetchDanmaku'
+          : d.pipeline;
     }
     final pkg = await DslAppRepository.resolveAppById(plugin.providerId);
     if (pkg != null) {
@@ -387,19 +439,27 @@ class DynamicDanmakuPluginCoordinator {
     return d.pipeline;
   }
 
-  static Future<dynamic> _invokeDeepApp(String providerId, String pipeline, Map<String, dynamic> params) async {
-    if (debugDeepAppInvokerOverride != null) return debugDeepAppInvokerOverride!(providerId, pipeline, params);
+  static Future<dynamic> _invokeDeepApp(
+      String providerId, String pipeline, Map<String, dynamic> params) async {
+    if (debugDeepAppInvokerOverride != null) {
+      return debugDeepAppInvokerOverride!(providerId, pipeline, params);
+    }
     final pkg = await DslAppRepository.resolveAppById(providerId);
     if (pkg == null || !pkg.pipelines.containsKey(pipeline)) return null;
-    return (await DslIsolateExecutor().execute(pkg, pipeline, {'params': params, 'state': const {}, 'route': params})).data;
+    return (await DslIsolateExecutor().execute(pkg, pipeline,
+            {'params': params, 'state': const {}, 'route': params}))
+        .data;
   }
 
-  static String _resolveSyncDisplayName(String providerId, List<ContributedProviderDescriptor> list) {
+  static String _resolveSyncDisplayName(
+      String providerId, List<ContributedProviderDescriptor> list) {
     final cached = _appNameCache[providerId];
     if (cached != null && cached.isNotEmpty) return cached;
     for (final d in list) {
       final desc = d.description.trim();
-      if (desc.isNotEmpty) return desc.replaceFirst(RegExp(r'^海阔弹幕插件[:：]\s*'), '').trim();
+      if (desc.isNotEmpty) {
+        return desc.replaceFirst(RegExp(r'^(?:海阔|扩展)弹幕插件[:：]\s*'), '').trim();
+      }
     }
     return providerId.replaceFirst(RegExp(r'^hiker:'), '').trim();
   }

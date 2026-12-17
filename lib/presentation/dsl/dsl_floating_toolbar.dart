@@ -21,8 +21,9 @@ class DslStageFocusScope extends InheritedWidget {
     required super.child,
   });
 
-  static DslStageFocusController? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<DslStageFocusScope>()?.controller;
+  static DslStageFocusController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<DslStageFocusScope>()
+      ?.controller;
 
   @override
   bool updateShouldNotify(covariant DslStageFocusScope oldWidget) =>
@@ -177,6 +178,8 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.pause_rounded;
       case 'skip_next':
         return Icons.skip_next_rounded;
+      case 'skip_previous':
+        return Icons.skip_previous_rounded;
       case 'refresh':
         return Icons.refresh_rounded;
       case 'headphones':
@@ -239,6 +242,13 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.checklist_rounded;
       case 'sort':
         return Icons.sort_rounded;
+      case 'more':
+      case 'more_vert':
+        return Icons.more_vert_rounded;
+      case 'history':
+        return Icons.history_rounded;
+      case 'home':
+        return Icons.home_rounded;
       case 'back':
         return Icons.arrow_back_rounded;
       case 'close':
@@ -250,7 +260,9 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.delete_outline_rounded;
       default:
         if (raw.trim().isNotEmpty) return Icons.circle_outlined;
-        if (label != null && label.contains('返回')) return Icons.arrow_back_rounded;
+        if (label != null && label.contains('返回')) {
+          return Icons.arrow_back_rounded;
+        }
         if (label != null && label.contains('刷新')) return Icons.refresh_rounded;
         return null;
     }
@@ -265,88 +277,103 @@ class DslActionIconButton extends StatelessWidget {
     final isDanger = variant == 'danger' || props['tone'] == 'danger';
     final isTonal = variant == 'tonal' || variant == 'soft';
     final isGhost = variant == 'ghost';
+    final isDisabled = props['disabled'] == true;
     final isActive = props['active'] == true || props['checked'] == true;
     final label = props['label']?.toString() ?? '';
     final rawIcon = '${props['icon'] ?? ''}';
     final iconData = (isActive && rawIcon == 'favorite')
         ? Icons.favorite_rounded
         : _resolveIcon(rawIcon, label);
-    final hasCustomNetIcon = rawIcon.trim().startsWith('http://') || rawIcon.trim().startsWith('https://');
-    final accent = isDanger ? theme.colorScheme.error : theme.colorScheme.primary;
+    final hasCustomNetIcon = rawIcon.trim().startsWith('http://') ||
+        rawIcon.trim().startsWith('https://');
+    final accent =
+        isDanger ? theme.colorScheme.error : theme.colorScheme.primary;
 
-    return Tooltip(
-      message: iconOnly ? label : '',
-      child: TvFocusable(
-        scaleMultiplier: 1.04,
-        borderRadius: BorderRadius.circular(999),
-        showFocusBorder: true,
-        focusBorderColor: accent,
-        onTap: () => onTrigger(node.onClick, item: item, index: index),
-        builder: (_, focused) {
-          final idleBg = isPrimary
-              ? accent
-              : isTonal
-                  ? accent.withOpacity(isDark ? 0.20 : 0.12)
-                  : isGhost
-                      ? Colors.transparent
-                      : (isActive
-                          ? accent.withOpacity(isDark ? 0.24 : 0.12)
-                          : (isDark ? Colors.white.withOpacity(0.06) : theme.cardColor));
-          final bg = isPrimary
-              ? (focused ? accent.withOpacity(0.88) : idleBg)
-              : (focused ? accent.withOpacity(isDark ? 0.26 : 0.14) : idleBg);
-          final fg = isPrimary
-              ? theme.colorScheme.onPrimary
-              : (focused || isActive || isDanger)
-                  ? accent
-                  : isTonal
-                      ? accent
-                      : theme.colorScheme.onSurface.withOpacity(0.88);
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: EdgeInsets.symmetric(
-              horizontal: iconOnly ? 9.5 : 14,
-              vertical: iconOnly ? 9.5 : 8,
-            ),
-            decoration: isGhost
-                ? BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999))
-                : BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: isPrimary
-                          ? accent
-                          : (focused || isActive || isDanger)
-                              ? accent.withOpacity(0.75)
-                              : (isDark ? Colors.white.withOpacity(0.14) : theme.dividerColor),
-                      width: (focused || isActive) ? 1.1 : 0.85,
+    return Opacity(
+      opacity: isDisabled ? 0.42 : 1,
+      child: Tooltip(
+        message: iconOnly ? label : '',
+        child: TvFocusable(
+          scaleMultiplier: 1.04,
+          borderRadius: BorderRadius.circular(999),
+          showFocusBorder: true,
+          focusBorderColor: accent,
+          canRequestFocus: !isDisabled,
+          onTap: isDisabled
+              ? null
+              : () => onTrigger(node.onClick, item: item, index: index),
+          builder: (_, focused) {
+            final idleBg = isPrimary
+                ? accent
+                : isTonal
+                    ? accent.withOpacity(isDark ? 0.20 : 0.12)
+                    : isGhost
+                        ? Colors.transparent
+                        : (isActive
+                            ? accent.withOpacity(isDark ? 0.24 : 0.12)
+                            : (isDark
+                                ? Colors.white.withOpacity(0.06)
+                                : theme.cardColor));
+            final bg = isPrimary
+                ? (focused ? accent.withOpacity(0.88) : idleBg)
+                : (focused ? accent.withOpacity(isDark ? 0.26 : 0.14) : idleBg);
+            final fg = isPrimary
+                ? theme.colorScheme.onPrimary
+                : (focused || isActive || isDanger)
+                    ? accent
+                    : isTonal
+                        ? accent
+                        : theme.colorScheme.onSurface.withOpacity(0.88);
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              padding: EdgeInsets.symmetric(
+                horizontal: iconOnly ? 9.5 : 14,
+                vertical: iconOnly ? 9.5 : 8,
+              ),
+              decoration: isGhost
+                  ? BoxDecoration(
+                      color: bg, borderRadius: BorderRadius.circular(999))
+                  : BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: isPrimary
+                            ? accent
+                            : (focused || isActive || isDanger)
+                                ? accent.withOpacity(0.75)
+                                : (isDark
+                                    ? Colors.white.withOpacity(0.14)
+                                    : theme.dividerColor),
+                        width: (focused || isActive) ? 1.1 : 0.85,
+                      ),
                     ),
-                  ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (hasCustomNetIcon || iconData != null || iconOnly)
-                  DslIconOrImage(
-                    rawIcon: rawIcon,
-                    fallbackIcon: iconData ?? Icons.bolt_rounded,
-                    size: 16,
-                    color: fg,
-                  ),
-                if (!iconOnly) ...[
-                  if (hasCustomNetIcon || iconData != null) const SizedBox(width: 6),
-                  Text(
-                    label.isNotEmpty ? label : '执行',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasCustomNetIcon || iconData != null || iconOnly)
+                    DslIconOrImage(
+                      rawIcon: rawIcon,
+                      fallbackIcon: iconData ?? Icons.bolt_rounded,
+                      size: 16,
                       color: fg,
                     ),
-                  ),
+                  if (!iconOnly) ...[
+                    if (hasCustomNetIcon || iconData != null)
+                      const SizedBox(width: 6),
+                    Text(
+                      label.isNotEmpty ? label : '执行',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
   }

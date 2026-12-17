@@ -13,6 +13,7 @@ import 'market_page.dart';
 import 'rules/editor/deep_app_studio_guide_dialog.dart';
 import 'rules/hiker_file_import_helper.dart';
 import 'rules/hiker_rule_editor_page.dart';
+import 'rules/local_script_discovery_sheet.dart';
 import 'rules/rule_batch_views.dart';
 import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
@@ -80,6 +81,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     final mainRules = SecretSpaceService.instance.filterVisibleRules(
       widget.initialRules!
           .where((r) =>
+              r.isDeepApp &&
               r.type != 'rule_interface' &&
               r.type != 'sub_rule' &&
               !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
@@ -109,6 +111,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
       final mainRules = SecretSpaceService.instance.filterVisibleRules(
         rules
             .where((r) =>
+                r.isDeepApp &&
                 r.type != 'rule_interface' &&
                 r.type != 'sub_rule' &&
                 !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
@@ -308,6 +311,15 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
             .push(MaterialPageRoute(builder: (_) => const CloudShareDrivePage()))
             .then((_) => _loadRules(silent: true));
       },
+      onImportPackageFile: () => HikerFileImportHelper.pickAndImportFile(
+        context: context,
+        onImported: () => _loadRules(silent: true),
+        onOpenRule: _selectAndApplyRule,
+      ),
+      onScanLocalScripts: () => LocalScriptDiscoverySheet.pickAndDiscover(
+        context: context,
+        onImported: () => _loadRules(silent: true),
+      ),
     );
   }
 
@@ -445,6 +457,11 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                       showImport();
                     } else if (action == 'import_pkg') {
                       HikerFileImportHelper.pickAndImportFile(context: context, onImported: () => _loadRules(silent: true), onOpenRule: _selectAndApplyRule);
+                    } else if (action == 'scan_local_scripts') {
+                      LocalScriptDiscoverySheet.pickAndDiscover(
+                        context: context,
+                        onImported: () => _loadRules(silent: true),
+                      );
                     } else if (action == 'create_group') {
                       RuleGroupDialogs.showCreateGroupDialog(context: context, availableGroups: _availableGroups, onReloadRules: _loadRules, onGroupCreated: (g) { if (mounted) setState(() => _selectedGroup = g); });
                     } else if (action == 'create_rule') {
@@ -456,7 +473,9 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                     return [
                       const PopupMenuItem(value: 'import_cmd', child: Row(children: [Icon(Icons.add_link_rounded, size: 18), SizedBox(width: 10), Text('导入规则口令')])),
                       if (!isTv)
-                        const PopupMenuItem(value: 'import_pkg', child: Row(children: [Icon(Icons.folder_zip_outlined, size: 18), SizedBox(width: 10), Text('导入本地压缩包')])),
+                        const PopupMenuItem(value: 'import_pkg', child: Row(children: [Icon(Icons.folder_zip_outlined, size: 18), SizedBox(width: 10), Text('导入文件/备份包')])),
+                      if (!isTv)
+                        const PopupMenuItem(value: 'scan_local_scripts', child: Row(children: [Icon(Icons.account_tree_outlined, size: 18), SizedBox(width: 10), Text('扫描本地脚本目录')])),
                       const PopupMenuDivider(height: 8),
                       const PopupMenuItem(value: 'create_group', child: Row(children: [Icon(Icons.create_new_folder_outlined, size: 18), SizedBox(width: 10), Text('新建分组')])),
                       if (!isTv)

@@ -146,7 +146,7 @@ class RuleSingleShareSheet {
 
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       final picked = await FilePicker.saveFile(
-        dialogTitle: '导出海阔小程序包 (.hkzip)',
+        dialogTitle: '导出离线规则包 (.hkzip)',
         fileName: defaultName,
         type: FileType.custom,
         allowedExtensions: const ['hkzip', 'zip'],

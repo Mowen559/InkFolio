@@ -263,7 +263,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
           controller: inputCtrl,
           maxLines: 6,
           decoration: const InputDecoration(
-            hintText: '粘贴标准海阔规则 JSON 或海阔分享口令...',
+            hintText: '粘贴标准规则 JSON 或规则分享口令...',
             border: OutlineInputBorder(),
           ),
         ),
@@ -283,7 +283,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     if (!mounted) return;
     if (resolved.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未能从输入内容解析出有效海阔规则')),
+        const SnackBar(content: Text('未能从输入内容解析出有效规则')),
       );
       return;
     }
@@ -368,13 +368,13 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
                 } else if (v == 'copy_cmd') {
                   final cmd = RuleShareService.instance.buildStandardRuleCommand(_draft.buildDraftRule());
                   Clipboard.setData(ClipboardData(text: cmd));
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制标准海阔规则口令')));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制标准规则口令')));
                 }
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'import', child: Text('从口令 / JSON 导入回填')),
                 PopupMenuItem(value: 'copy_json', child: Text('复制规则 JSON')),
-                PopupMenuItem(value: 'copy_cmd', child: Text('导出标准海阔分享口令')),
+                PopupMenuItem(value: 'copy_cmd', child: Text('导出标准分享口令')),
               ],
             ),
             Padding(

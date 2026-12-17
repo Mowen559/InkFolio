@@ -294,7 +294,7 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
 
   Widget _buildBody() {
     if (_draftRule == null) {
-      return const Center(child: Text('等待外部 AI / MCP 推送海阔规则草稿…'));
+      return const Center(child: Text('等待外部 AI / MCP 推送扩展规则草稿…'));
     }
     if (_loading && _result == null) {
       return const Center(child: CircularProgressIndicator());

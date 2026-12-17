@@ -33,6 +33,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         return DslSidebarShell(
           brandTitle: '${props['brandTitle'] ?? widget.pkg.name}',
           activeValue: '${props['activeValue'] ?? ''}',
+          variant: node.variant ?? 'default',
           sections: rawSecs,
           footerItems: rawFooter,
           sidebarWidth: sbWidth,
@@ -115,7 +116,8 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
         final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
         final isSourceGrid = node.itemTemplate?.type == 'SourceCard';
-        final aspect = isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : 0.64;
+        final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ??
+            (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : 0.64);
         if (recs.isEmpty) {
           final emptyText = '${props['emptyText'] ?? '暂无数据 · 可在右上角切换或添加数据源'}';
           final accent = theme.colorScheme.primary;
@@ -202,6 +204,34 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
           onSubmitted: node.onSubmit.isEmpty
               ? null
               : (v) => widget.onTriggerActions(node.onSubmit, item: item, index: index, event: {'value': v, 'keyword': v}),
+        );
+
+      case 'Select':
+        return DslFormSelect.fromProps(
+          nodeId: node.id,
+          props: props,
+          form: widget.form,
+          onFormChanged: widget.onFormChanged,
+          onChanged: node.onChange.isEmpty
+              ? null
+              : (v, label) => widget.onTriggerActions(node.onChange, item: item, index: index, event: {'value': v, 'label': label}),
+        );
+
+      case 'Switch':
+        return DslFormSwitch.fromProps(
+          nodeId: node.id,
+          props: props,
+          form: widget.form,
+          onFormChanged: widget.onFormChanged,
+          onChanged: node.onChange.isEmpty
+              ? null
+              : (v) => widget.onTriggerActions(node.onChange, item: item, index: index, event: {'value': v}),
+        );
+
+      case 'RichText':
+        return DslRichTextCard(
+          title: '${props['title'] ?? ''}',
+          text: '${props['text'] ?? ''}',
         );
 
       case 'SourceCard':

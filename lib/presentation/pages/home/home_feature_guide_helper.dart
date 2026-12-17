@@ -11,6 +11,7 @@ import '../../components/guide/feature_guide_hub_dialog.dart';
 import '../../components/guide/feature_spotlight_overlay.dart';
 import '../../components/market_onboarding_dialog.dart';
 import '../market_page.dart';
+import '../sync/agent_bridge_subpage.dart';
 import '../rules/hiker_file_import_helper.dart';
 import '../rules/rule_import_dialog.dart';
 import '../rules_manager_page.dart';
@@ -23,8 +24,10 @@ class HomeGuideActions {
   final HikerRule? Function() currentRule;
   final bool Function() hasRules;
   final bool Function() isSidebarOpen;
+  final bool Function()? isSidebarVisible;
   final VoidCallback openSidebar;
   final VoidCallback closeSidebar;
+  final VoidCallback? openSettings;
 
   const HomeGuideActions({
     required this.onReloadRules,
@@ -32,8 +35,10 @@ class HomeGuideActions {
     required this.currentRule,
     required this.hasRules,
     required this.isSidebarOpen,
+    this.isSidebarVisible,
     required this.openSidebar,
     required this.closeSidebar,
+    this.openSettings,
   });
 }
 
@@ -41,6 +46,7 @@ class _GuideDemoSession {
   final ModalRoute<dynamic>? homeRoute;
   bool pushedRulesManager = false;
   bool openedImportDialog = false;
+  bool pushedMcpSettingsPage = false;
 
   _GuideDemoSession(this.homeRoute);
 }
@@ -52,16 +58,23 @@ class HomeFeatureGuideHelper {
   static bool _isPrompting = false;
 
   /// 冷启动顺序执行：先完成仓库推荐安装引导，再按需展示首次功能引导中心
-  static Future<void> runColdStartSequence(BuildContext context, HomeGuideActions actions) async {
+  static Future<void> runColdStartSequence(
+      BuildContext context, HomeGuideActions actions) async {
     if (!AppSettings.instance.hasAcceptedUserAgreement) return;
-    await MarketOnboardingDialog.runIfNeeded(context, onInstalled: () => unawaited(actions.onReloadRules()));
-    if (!context.mounted || AppSettings.instance.hasCompletedFeatureGuide || _isPrompting) return;
-    if (FeatureSpotlightOverlay.isShowing || ModalRoute.of(context)?.isCurrent == false) return;
+    await MarketOnboardingDialog.runIfNeeded(context,
+        onInstalled: () => unawaited(actions.onReloadRules()));
+    if (!context.mounted ||
+        AppSettings.instance.hasCompletedFeatureGuide ||
+        _isPrompting) return;
+    if (FeatureSpotlightOverlay.isShowing ||
+        ModalRoute.of(context)?.isCurrent == false) return;
 
     _isPrompting = true;
     try {
       await Future<void>.delayed(const Duration(milliseconds: 220));
-      if (!context.mounted || AppSettings.instance.hasCompletedFeatureGuide) return;
+      if (!context.mounted || AppSettings.instance.hasCompletedFeatureGuide) {
+        return;
+      }
       if (ModalRoute.of(context)?.isCurrent == false) return;
       await openGuideHub(context, actions);
     } finally {
@@ -82,18 +95,23 @@ class HomeFeatureGuideHelper {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !context.mounted) return;
       final actions = actionsBuilder();
-      unawaited(req.chapter == null ? openGuideHub(context, actions) : startTour(context, actions, chapter: req.chapter));
+      unawaited(req.chapter == null
+          ? openGuideHub(context, actions)
+          : startTour(context, actions, chapter: req.chapter));
     });
   }
 
   /// 打开「新手功能引导中心」弹窗，允许开启全程引导或单篇专题引导
-  static Future<void> openGuideHub(BuildContext context, HomeGuideActions actions) {
+  static Future<void> openGuideHub(
+      BuildContext context, HomeGuideActions actions) {
     return FeatureGuideHubDialog.show(
       context,
       hasActiveRules: actions.hasRules(),
       onStartFullTour: () => startTour(context, actions),
-      onStartChapter: (chapter) => startTour(context, actions, chapter: chapter),
-      onDismiss: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+      onStartChapter: (chapter) =>
+          startTour(context, actions, chapter: chapter),
+      onDismiss: () =>
+          unawaited(AppSettings.instance.markFeatureGuideCompleted()),
     );
   }
 
@@ -106,11 +124,17 @@ class HomeFeatureGuideHelper {
     final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
     final activeRules = actions.hasRules();
     final steps = chapter == null
-        ? FeatureGuideScripts.fullTourSteps(isOfflineOnly: offlineOnly, hasActiveRules: activeRules)
-        : FeatureGuideScripts.stepsForChapter(chapter, isOfflineOnly: offlineOnly, hasActiveRules: activeRules);
+        ? FeatureGuideScripts.fullTourSteps(
+            isOfflineOnly: offlineOnly, hasActiveRules: activeRules)
+        : FeatureGuideScripts.stepsForChapter(chapter,
+            isOfflineOnly: offlineOnly,
+            hasActiveRules: activeRules,
+            mcpEnabled: AppSettings.instance.enableAgentMcpServer,
+            allowLan: AppSettings.instance.enableLanAgentBridge);
     if (steps.isEmpty || !context.mounted) return;
 
     final session = _GuideDemoSession(ModalRoute.of(context));
+    final focusBeforeGuide = FocusManager.instance.primaryFocus;
 
     await FeatureSpotlightOverlay.show(
       context,
@@ -118,9 +142,14 @@ class HomeFeatureGuideHelper {
       onPrepareStep: (step) => _prepareStep(context, step, actions, session),
       onQuickAction: (step) => _dispatchQuickAction(context, step, actions),
       onCleanup: () => _cleanupSession(context, actions, session),
-      onCompleted: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
-      onSkipped: () => unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+      onCompleted: () =>
+          unawaited(AppSettings.instance.markFeatureGuideCompleted()),
+      onSkipped: () =>
+          unawaited(AppSettings.instance.markFeatureGuideCompleted()),
     );
+    if (context.mounted && focusBeforeGuide?.context?.mounted == true) {
+      focusBeforeGuide!.requestFocus();
+    }
   }
 
   static Future<void> _prepareStep(
@@ -132,10 +161,12 @@ class HomeFeatureGuideHelper {
     if (!context.mounted) return;
     final isSidebarStep = step.chapter == GuideChapter.sidebarGuide ||
         step.id == 'import_repo_sidebar' ||
-        step.id == 'usage_pick_rule';
+        step.id == 'usage_pick_rule' ||
+        step.id == 'mcp_open_settings';
     final isImportDialogStep = step.id.startsWith('import_dialog_');
-    final isRulesManagerStep =
-        step.id == 'import_empty_repo' || step.id == 'import_empty_cmd' || step.id == 'import_manager_add';
+    final isRulesManagerStep = step.id == 'import_empty_repo' ||
+        step.id == 'import_empty_cmd' ||
+        step.id == 'import_manager_add';
 
     if (isSidebarStep) {
       await _cleanupDemoRoutes(context, session);
@@ -144,22 +175,52 @@ class HomeFeatureGuideHelper {
         await Future<void>.delayed(const Duration(milliseconds: 280));
       }
       if (step.sidebarSectionName != null) {
-        FeatureGuideAnchorRegistry.instance.requestSidebarSection(step.sidebarSectionName);
+        FeatureGuideAnchorRegistry.instance
+            .requestSidebarSection(step.sidebarSectionName);
         await WidgetsBinding.instance.endOfFrame;
       }
       return;
     }
 
-    if (actions.isSidebarOpen()) {
-      actions.closeSidebar();
-      await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (step.id == 'mcp_local_enable' || step.id == 'mcp_local_enabled') {
+      await _prepareMcpSettingsPage(context, session);
+      return;
+    }
+
+    if (step.id == 'mcp_open_gateway') {
+      final anchors = FeatureGuideAnchorRegistry.instance;
+      if (anchors.resolveTargetRect(FeatureGuideAnchors.settingsAgentMcp) ==
+          null) {
+        actions.openSettings?.call();
+      }
+      if (actions.isSidebarVisible?.call() ?? actions.isSidebarOpen()) {
+        if (actions.isSidebarOpen()) {
+          actions.closeSidebar();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 260));
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (!context.mounted) return;
+      // Arm route cleanup before the user opens the gateway from this step.
+      session.pushedMcpSettingsPage = true;
+      await anchors
+          .ensureVisibleAndResolveRect(FeatureGuideAnchors.settingsAgentMcp);
+      await WidgetsBinding.instance.endOfFrame;
+      if (context.mounted) FeatureSpotlightOverlay.bringToFront();
+      return;
+    }
+
+    if (actions.isSidebarVisible?.call() ?? actions.isSidebarOpen()) {
+      if (actions.isSidebarOpen()) actions.closeSidebar();
+      await Future<void>.delayed(const Duration(milliseconds: 260));
     }
     if (!context.mounted) return;
 
     if (isRulesManagerStep || isImportDialogStep) {
       if (!session.pushedRulesManager) {
         session.pushedRulesManager = true;
-        unawaited(Navigator.of(context).push(MaterialPageRoute(
+        unawaited(Navigator.of(context)
+            .push(MaterialPageRoute(
           builder: (c) => RulesManagerPage(
             initialRules: actions.hasRules() ? null : const [],
             reloadAfterSeed: true,
@@ -168,7 +229,8 @@ class HomeFeatureGuideHelper {
               actions.onSwitchRule(r);
             },
           ),
-        )).whenComplete(() {
+        ))
+            .whenComplete(() {
           session.pushedRulesManager = false;
           session.openedImportDialog = false;
         }));
@@ -199,20 +261,61 @@ class HomeFeatureGuideHelper {
     await _cleanupDemoRoutes(context, session);
   }
 
-  static Future<void> _cleanupDemoRoutes(BuildContext context, _GuideDemoSession session) async {
+  static Future<void> _prepareMcpSettingsPage(
+    BuildContext context,
+    _GuideDemoSession session,
+  ) async {
+    final anchors = FeatureGuideAnchorRegistry.instance;
+    await WidgetsBinding.instance.endOfFrame;
     if (!context.mounted) return;
-    if (session.openedImportDialog || session.pushedRulesManager) {
+
+    if (anchors.resolveTargetRect(FeatureGuideAnchors.agentMcpEnabled) ==
+        null) {
+      session.pushedMcpSettingsPage = true;
+      unawaited(Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => const AgentBridgeSubpage(),
+      )));
+    } else {
+      session.pushedMcpSettingsPage = true;
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+    if (context.mounted) FeatureSpotlightOverlay.bringToFront();
+  }
+
+  static Future<void> _cleanupDemoRoutes(
+    BuildContext context,
+    _GuideDemoSession session, {
+    bool includeMcpSettingsPage = false,
+  }) async {
+    if (!context.mounted) return;
+    final hasMcpSettingsPage = includeMcpSettingsPage &&
+        session.pushedMcpSettingsPage &&
+        FeatureGuideAnchorRegistry.instance
+                .resolveTargetRect(FeatureGuideAnchors.agentMcpEnabled) !=
+            null;
+    if (session.openedImportDialog ||
+        session.pushedRulesManager ||
+        hasMcpSettingsPage) {
       final homeRoute = session.homeRoute;
       if (homeRoute != null) {
-        Navigator.of(context, rootNavigator: true).popUntil((r) => r == homeRoute || r.isFirst);
+        Navigator.of(context, rootNavigator: true)
+            .popUntil((r) => r == homeRoute || r.isFirst);
       } else {
-        if (session.openedImportDialog) await Navigator.of(context, rootNavigator: true).maybePop();
-        if (context.mounted && session.pushedRulesManager) await Navigator.of(context).maybePop();
+        if (session.openedImportDialog) {
+          await Navigator.of(context, rootNavigator: true).maybePop();
+        }
+        if (context.mounted && session.pushedRulesManager) {
+          await Navigator.of(context).maybePop();
+        }
       }
       session.openedImportDialog = false;
       session.pushedRulesManager = false;
+      session.pushedMcpSettingsPage = false;
       await Future<void>.delayed(const Duration(milliseconds: 220));
-      if (FeatureSpotlightOverlay.isShowing) FeatureSpotlightOverlay.bringToFront();
+      if (FeatureSpotlightOverlay.isShowing) {
+        FeatureSpotlightOverlay.bringToFront();
+      }
     }
   }
 
@@ -221,7 +324,7 @@ class HomeFeatureGuideHelper {
     HomeGuideActions actions,
     _GuideDemoSession session,
   ) async {
-    await _cleanupDemoRoutes(context, session);
+    await _cleanupDemoRoutes(context, session, includeMcpSettingsPage: true);
     if (actions.isSidebarOpen()) actions.closeSidebar();
   }
 
@@ -234,7 +337,8 @@ class HomeFeatureGuideHelper {
     if (!context.mounted) return;
     switch (step.quickAction) {
       case GuideQuickAction.openMarket:
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MarketPage()));
+        await Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const MarketPage()));
       case GuideQuickAction.openRuleImportDialog:
         RuleImportDialog.showImportDialog(
           context: context,
@@ -258,7 +362,8 @@ class HomeFeatureGuideHelper {
           onOpenRule: actions.onSwitchRule,
         );
       case GuideQuickAction.openSearch:
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SearchPage(rule: actions.currentRule())));
+        await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => SearchPage(rule: actions.currentRule())));
       case GuideQuickAction.openSidebar:
         actions.openSidebar();
       case null:

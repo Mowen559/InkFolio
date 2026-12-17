@@ -71,7 +71,7 @@ class LocalResourceImportService {
     final result = await FilePicker.pickFiles(
       type: FileType.any,
       allowMultiple: false,
-      dialogTitle: '从 ZIP 本地包导入（支持带 py / 配置附件的 TVBox 本地包或海阔合集包）',
+      dialogTitle: '从 ZIP 本地包导入（支持带 py / 配置附件的 TVBox 本地包或合集包）',
     );
     final path = result?.files.singleOrNull?.path;
     if (path == null || path.trim().isEmpty) return null;

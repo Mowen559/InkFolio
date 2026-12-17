@@ -1,11 +1,11 @@
 import 'dart:convert';
-import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_host_bridge.dart';
 import 'dsl_resource_source_store.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
+import 'yingke_live_state_store.dart';
 import 'widget_models.dart';
 import 'widget_repository_store.dart';
 
@@ -55,8 +55,12 @@ class DslSourceProjectionService {
 
   static const String _prefPolicyKey = 'source_scope_policy';
   static const String _prefMountedKey = 'mounted_hiker_rule_ids';
+  static List<HikerRule>? _ruleMetadataSnapshot;
+  static int _ruleMetadataSnapshotEpoch = -1;
+  static final Map<String, Future<List<Map<String, dynamic>>>> _inFlightProjections = {};
 
-  static final RegExp _nonMediaGroupRegex = RegExp(r'小说|漫画|听书|音频|有声|广播|工具|助手|组件|壁纸|聚合|阅读');
+  static final RegExp _nonMediaGroupRegex =
+      RegExp(r'小说|漫画|听书|音频|有声|广播|工具|助手|组件|壁纸|聚合|阅读');
   static const List<String> _groupOrder = [
     '媒体服务器',
     'TVBox / 爬虫',
@@ -66,35 +70,56 @@ class DslSourceProjectionService {
     '组件模块',
     '工具包能力',
     '多源矩阵',
-    '海阔兼容源',
+    '扩展兼容源',
   ];
 
   static Future<ShellSourceScopeConfig> loadScopeConfig(String appId) async {
     final prefs = await DslHostBridge.loadAppPrefs(appId);
-    final policy = ShellSourceScopePolicy.fromString(prefs[_prefPolicyKey]?.toString());
+    final policy =
+        ShellSourceScopePolicy.fromString(prefs[_prefPolicyKey]?.toString());
     final rawMounted = prefs[_prefMountedKey];
-    final mounted = rawMounted is List ? rawMounted.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toSet() : <String>{};
+    final mounted = rawMounted is List
+        ? rawMounted.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toSet()
+        : <String>{};
     return ShellSourceScopeConfig(policy: policy, mountedRuleIds: mounted);
   }
 
-  static Future<void> saveScopeConfig(String appId, ShellSourceScopeConfig cfg) async {
+  static Future<void> saveScopeConfig(
+      String appId, ShellSourceScopeConfig cfg) async {
     await DslHostBridge.saveAppPrefs(appId, {
       _prefPolicyKey: cfg.policy.value,
       _prefMountedKey: cfg.mountedRuleIds.toList()..sort(),
     });
   }
 
+  static bool _isAppShellMap(Map decoded) {
+    final style = decoded['styleRecipe'];
+    if (style is Map && style['chrome'] == 'app-shell') return true;
+    final app = decoded['app'];
+    final entryPage = (app is Map ? app['entryPage']?.toString() : null) ?? 'home';
+    final pages = decoded['pages'];
+    if (pages is Map) {
+      final entry = pages[entryPage];
+      if (entry is Map && entry['root'] is Map && entry['root']['type'] == 'SidebarShell') return true;
+    }
+    return false;
+  }
+
   /// 判断 DeepApp 是否属于可浏览片单的内容型应用（剔除壳本身及纯功能工具包）
   static bool isCatalogDeepApp(HikerRule rule, String hostAppId) {
     if (rule.id == hostAppId || !rule.isDeepApp) return false;
     final raw = (rule.sourceJson ?? '').trim();
-    if (raw.isEmpty || DeepAppPackage.isAppShellSourceJson(raw)) return false;
-    if (rule.id.startsWith('toolkit-') && rule.id != 'toolkit-tmdb-scraper') return false;
+    if (raw.isEmpty) return false;
+    if (rule.id.startsWith('toolkit-') && rule.id != 'toolkit-tmdb-scraper') {
+      return false;
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return false;
+      if (decoded is! Map || _isAppShellMap(decoded)) return false;
       final appId = '${(decoded['app'] is Map ? decoded['app']['id'] : '') ?? ''}'.trim();
-      if (appId.startsWith('toolkit-') && appId != 'toolkit-tmdb-scraper') return false;
+      if (appId.startsWith('toolkit-') && appId != 'toolkit-tmdb-scraper') {
+        return false;
+      }
       final pipes = decoded['pipelines'];
       return pipes is Map && pipes.containsKey('fetchHome') && pipes.containsKey('fetchDetail');
     } catch (_) {
@@ -104,7 +129,9 @@ class DslSourceProjectionService {
 
   /// 静态评估存量海阔规则与四段式媒体壳的兼容度
   static HikerCompatTier evaluateHikerCompatibility(HikerRule rule) {
-    if (rule.isDeepApp || rule.type == 'rule_interface' || rule.type == 'sub_rule') {
+    if (rule.isDeepApp ||
+        rule.type == 'rule_interface' ||
+        rule.type == 'sub_rule') {
       return HikerCompatTier.excluded;
     }
     final grp = (rule.group ?? '').trim();
@@ -113,26 +140,55 @@ class DslSourceProjectionService {
     final find = (rule.findRule ?? '').trim();
     final detail = (rule.detailFindRule ?? '').trim();
     if (find.isEmpty || detail.isEmpty) return HikerCompatTier.experimental;
-    if (find.contains('x5WebView') && !find.contains('setResult')) return HikerCompatTier.experimental;
+    if (find.contains('x5WebView') && !find.contains('setResult')) {
+      return HikerCompatTier.experimental;
+    }
     return HikerCompatTier.compatible;
   }
 
   static Future<List<Map<String, dynamic>>> loadProjectedSources(
     String appId, {
     String activeSourceId = '',
-  }) async {
-    final prefs = await DslHostBridge.loadAppPrefs(appId);
-    final scope = await loadScopeConfig(appId);
-    final customPages = await _safe(() => WidgetRepositoryStore.loadCustomPages(), const <CustomPageDef>[]);
-    final widgets = await _safe(() => WidgetRepositoryStore.loadWidgets(), const <ForwardWidgetEntry>[]);
-    final tmdbCfg = await _safe(() => TmdbToolkitService.loadConfig(), const TmdbConfig());
-    final tkSources = await _safe(() => DslResourceSourceStore.loadAll(), const <ToolkitResourceEntry>[]);
-    final rules = await _safe(() => AppDatabase.instance.getAllRules(), const <HikerRule>[]);
-    final activeRuleId = await _safe(() => AppDatabase.instance.getActiveRuleId(), null);
+  }) {
+    final dedupeKey = '$appId::$activeSourceId::${AppDatabase.ruleCacheEpoch}';
+    final existing = _inFlightProjections[dedupeKey];
+    if (existing != null) return existing;
+    final fut = _loadProjectedSourcesImpl(appId, activeSourceId: activeSourceId)
+        .whenComplete(() => _inFlightProjections.remove(dedupeKey));
+    _inFlightProjections[dedupeKey] = fut;
+    return fut;
+  }
 
-    final effectiveActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto')
-        ? activeSourceId
-        : '${prefs['activeSourceId'] ?? ''}'.trim();
+  static Future<List<Map<String, dynamic>>> _loadProjectedSourcesImpl(
+    String appId, {
+    String activeSourceId = '',
+  }) async {
+    late final Map<String, dynamic> prefs;
+    late final ShellSourceScopeConfig scope;
+    late final List<CustomPageDef> customPages;
+    late final List<ForwardWidgetEntry> widgets;
+    late final TmdbConfig tmdbCfg;
+    late final List<ToolkitResourceEntry> tkSources;
+    late final Map<String, dynamic> liveState;
+    late final List<HikerRule> rules;
+    String? activeRuleId;
+
+    await Future.wait([
+      DslHostBridge.loadAppPrefs(appId).then((v) => prefs = v),
+      loadScopeConfig(appId).then((v) => scope = v),
+      _safe(() => WidgetRepositoryStore.loadCustomPages(), const <CustomPageDef>[]).then((v) => customPages = v),
+      _safe(() => WidgetRepositoryStore.loadWidgets(), const <ForwardWidgetEntry>[]).then((v) => widgets = v),
+      _safe(() => TmdbToolkitService.loadConfig(), const TmdbConfig()).then((v) => tmdbCfg = v),
+      _safe(() => DslResourceSourceStore.loadAll(), const <ToolkitResourceEntry>[]).then((v) => tkSources = v),
+      _safe(() => YingkeLiveStateStore.load(appId), YingkeLiveStateStore.emptyState()).then((v) => liveState = v),
+      _safe(loadRuleMetadataSnapshot, const <HikerRule>[]).then((v) => rules = v),
+      _safe(() => AppDatabase.instance.getActiveRuleId(), null).then((v) => activeRuleId = v),
+    ]);
+
+    final effectiveActive =
+        (activeSourceId.isNotEmpty && activeSourceId != 'auto')
+            ? activeSourceId
+            : '${prefs['activeSourceId'] ?? ''}'.trim();
 
     return projectSources(
       hostAppId: appId,
@@ -144,8 +200,64 @@ class DslSourceProjectionService {
       tmdbConfigured: tmdbCfg.isConfigured,
       tmdbLanguage: tmdbCfg.language,
       toolkitSources: tkSources,
+      liveState: liveState,
       rules: rules,
       activeRuleId: activeRuleId,
+    );
+  }
+
+  static Future<List<HikerRule>> loadRuleMetadataSnapshot() async {
+    final epoch = AppDatabase.ruleCacheEpoch;
+    final cached = _ruleMetadataSnapshot;
+    if (cached != null && _ruleMetadataSnapshotEpoch == epoch) return cached;
+
+    final loaded = await AppDatabase.instance.getRuleSourceProjectionMetadata();
+    final compact = loaded
+        .map(_compactCatalogRule)
+        .whereType<HikerRule>()
+        .toList(growable: false);
+    if (epoch == AppDatabase.ruleCacheEpoch) {
+      _ruleMetadataSnapshot = List.unmodifiable(compact);
+      _ruleMetadataSnapshotEpoch = epoch;
+      return _ruleMetadataSnapshot!;
+    }
+    return compact;
+  }
+
+  static HikerRule? _compactCatalogRule(HikerRule rule) {
+    if (!rule.isDeepApp) return rule;
+    if (!isCatalogDeepApp(rule, '')) return null;
+
+    final decoded = jsonDecode(rule.sourceJson!);
+    final app = decoded is Map && decoded['app'] is Map
+        ? Map<String, dynamic>.from(decoded['app'] as Map)
+        : const <String, dynamic>{};
+    final pipelines = {
+      'fetchHome': const {'steps': <dynamic>[]},
+      'fetchDetail': const {'steps': <dynamic>[]},
+    };
+    return HikerRule(
+      id: rule.id,
+      title: rule.title,
+      author: rule.author,
+      version: rule.version,
+      url: rule.url,
+      colType: rule.colType,
+      type: 'deep_app',
+      className: rule.className,
+      classUrl: rule.classUrl,
+      icon: rule.icon,
+      group: rule.group,
+      sourceJson: jsonEncode({
+        'kind': 'DeepApp',
+        'app': {
+          'id': app['id']?.toString() ?? rule.id,
+          'name': app['name']?.toString() ?? rule.title,
+          'version': app['version'] ?? rule.version,
+          'entryPage': app['entryPage']?.toString() ?? 'home',
+        },
+        'pipelines': pipelines,
+      }),
     );
   }
 
@@ -159,6 +271,7 @@ class DslSourceProjectionService {
     bool tmdbConfigured = false,
     String tmdbLanguage = 'zh-CN',
     List<ToolkitResourceEntry> toolkitSources = const [],
+    Map<String, dynamic> liveState = const {},
     List<HikerRule> rules = const [],
     String? activeRuleId,
   }) {
@@ -180,8 +293,20 @@ class DslSourceProjectionService {
       });
     }
 
+    final liveStatuses = liveState['sources'] is Map
+        ? Map<String, dynamic>.from(liveState['sources'] as Map)
+        : const <String, dynamic>{};
     for (final tk in toolkitSources) {
-      out.add(tk.toSourceCardMap(isActive: tk.id == activeSourceId));
+      final card = tk.toSourceCardMap(isActive: tk.id == activeSourceId);
+      final liveStatus = liveStatuses[tk.id];
+      if (tk.kind == 'live_playlist' && liveStatus is Map) {
+        card['channelCount'] =
+            int.tryParse('${liveStatus['channelCount'] ?? 0}') ?? 0;
+        card['liveLoadStatus'] = '${liveStatus['status'] ?? ''}';
+        card['lastLoadAtMs'] =
+            int.tryParse('${liveStatus['updatedAtMs'] ?? 0}') ?? 0;
+      }
+      out.add(card);
     }
     for (final p in customPages) {
       out.add({
@@ -232,7 +357,9 @@ class DslSourceProjectionService {
 
     for (final r in rules) {
       if (isCatalogDeepApp(r, hostAppId)) {
-        final isActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto') ? r.id == activeSourceId : r.id == activeRuleId && out.isEmpty;
+        final isActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto')
+            ? r.id == activeSourceId
+            : r.id == activeRuleId && out.isEmpty;
         out.add({
           'id': r.id,
           'value': r.id,
@@ -252,22 +379,30 @@ class DslSourceProjectionService {
       final tier = evaluateHikerCompatibility(r);
       final isMounted = scope.mountedRuleIds.contains(r.id);
       final visible = isMounted ||
-          (scope.policy == ShellSourceScopePolicy.compatible && tier == HikerCompatTier.compatible) ||
-          (scope.policy == ShellSourceScopePolicy.all && tier != HikerCompatTier.excluded);
+          (scope.policy == ShellSourceScopePolicy.compatible &&
+              tier == HikerCompatTier.compatible) ||
+          (scope.policy == ShellSourceScopePolicy.all &&
+              tier != HikerCompatTier.excluded);
       if (!visible) continue;
 
-      final isActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto') ? r.id == activeSourceId : r.id == activeRuleId && out.isEmpty;
+      final isActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto')
+          ? r.id == activeSourceId
+          : r.id == activeRuleId && out.isEmpty;
       out.add({
         'id': r.id,
         'value': r.id,
         'label': r.title,
         'title': r.title,
-        'group': '海阔兼容源',
-        'badge': isMounted ? '已挂载 · 海阔' : (tier == HikerCompatTier.compatible ? '海阔兼容' : '实验兼容'),
-        'statusText': isActive ? '当前使用' : (tier == HikerCompatTier.compatible ? '四段式兼容' : '部分兼容'),
+        'group': '扩展兼容源',
+        'badge': isMounted
+            ? '已挂载 · 扩展'
+            : (tier == HikerCompatTier.compatible ? '扩展兼容' : '实验兼容'),
+        'statusText': isActive
+            ? '当前使用'
+            : (tier == HikerCompatTier.compatible ? '四段式兼容' : '部分兼容'),
         'active': isActive,
         'url': r.url,
-        'metricLeft': '海阔小程序',
+        'metricLeft': '扩展规则',
         'metricRight': 'v${r.version}',
       });
     }
@@ -285,7 +420,7 @@ class DslSourceProjectionService {
         'id': 'whitebox-empty',
         'title': '待接入白盒源',
         'badge': '纯净模式',
-        'statusText': '点击右上角 + 添加源，或在设置挂载海阔规则',
+        'statusText': '点击右上角 + 添加源，或在设置挂载扩展规则',
         'active': false,
         'url': '',
         'metricLeft': '-',

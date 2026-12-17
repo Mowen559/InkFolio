@@ -20,6 +20,7 @@ class RuleManagerMoreToolsView extends StatelessWidget {
   final VoidCallback? onHealthCheck;
   final VoidCallback? onManageGroups;
   final VoidCallback? onImportPackageFile;
+  final VoidCallback? onScanLocalScripts;
   final VoidCallback? onOpenCloudDrive;
   final VoidCallback? onCreateRule;
   final VoidCallback? onOpenWidgetHub;
@@ -34,6 +35,7 @@ class RuleManagerMoreToolsView extends StatelessWidget {
     this.onHealthCheck,
     this.onManageGroups,
     this.onImportPackageFile,
+    this.onScanLocalScripts,
     this.onOpenCloudDrive,
     this.onCreateRule,
     this.onOpenWidgetHub,
@@ -139,9 +141,16 @@ class RuleManagerMoreToolsView extends StatelessWidget {
         if (!isTv && onImportPackageFile != null)
           buildTile(
             icon: Icons.folder_zip_outlined,
-            title: '导入本地压缩包',
-            subtitle: '支持 .hkzip 小程序包与海阔备份归档',
+            title: '导入文件/备份包',
+            subtitle: '支持规则文件、Python 扩展源、小程序包与备份归档',
             onTap: onImportPackageFile!,
+          ),
+        if (!isTv && onScanLocalScripts != null)
+          buildTile(
+            icon: Icons.account_tree_outlined,
+            title: '扫描本地脚本目录',
+            subtitle: '选择目录并发现可导入的脚本规则',
+            onTap: onScanLocalScripts!,
           ),
         if (onOpenCloudDrive != null && !CloudAuthService.instance.isOfflineOnlyMode)
           buildTile(
@@ -303,6 +312,13 @@ class RuleManagerMoreSheet {
     required bool hasRules,
     required VoidCallback onManageGroups,
     required VoidCallback onOpenCloudDrive,
+    VoidCallback? onEnterBatchMode,
+    VoidCallback? onHealthCheck,
+    VoidCallback? onImportPackageFile,
+    VoidCallback? onScanLocalScripts,
+    VoidCallback? onCreateRule,
+    VoidCallback? onOpenWidgetHub,
+    VoidCallback? onOpenWebIde,
   }) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -361,8 +377,15 @@ class RuleManagerMoreSheet {
                 RuleManagerMoreToolsView(
                   hasRules: hasRules,
                   includeSidebarTools: false,
+                  onEnterBatchMode: onEnterBatchMode,
+                  onHealthCheck: onHealthCheck,
                   onManageGroups: onManageGroups,
                   onOpenCloudDrive: onOpenCloudDrive,
+                  onImportPackageFile: onImportPackageFile,
+                  onScanLocalScripts: onScanLocalScripts,
+                  onCreateRule: onCreateRule,
+                  onOpenWidgetHub: onOpenWidgetHub,
+                  onOpenWebIde: onOpenWebIde,
                 ),
               ],
             ),

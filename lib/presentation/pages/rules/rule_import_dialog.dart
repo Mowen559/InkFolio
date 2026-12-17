@@ -10,8 +10,6 @@ import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import 'clipboard_media_action_dialog.dart';
-import 'hiker_file_import_helper.dart';
-import 'local_script_discovery_sheet.dart';
 import 'rule_import_group_selector.dart';
 import 'rule_import_post_prompt.dart';
 import 'tv_rule_import_dialog.dart';
@@ -272,6 +270,25 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
     });
   }
 
+  Future<void> _pasteClipboard() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text ?? '';
+      if (text.trim().isNotEmpty) {
+        _controller.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+        _inputFocusNode.requestFocus();
+        return;
+      }
+    } catch (_) {}
+    if (!mounted || !widget.hostContext.mounted) return;
+    ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+      const SnackBar(content: Text('未读取到剪贴板文本，请复制口令后重试或长按输入框粘贴')),
+    );
+  }
+
   void _recomputeRecommendation() {
     final raw = _controller.text.trim();
     if (raw.isEmpty || raw.contains('@import=') || raw.length > 4096) {
@@ -338,72 +355,21 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
                   maxLines: 4,
                   contextMenuBuilder: (ctx, editableTextState) =>
                       AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     hintText: '支持一次粘贴多条短口令（云6oooole... + 小程序：名称）、￥口令、base64:// 或 JSON 规则...',
+                    suffixIcon: FeatureGuideAnchor(
+                      anchorId: FeatureGuideAnchors.ruleImportPasteBtn,
+                      child: IconButton(
+                        key: const ValueKey('rule_import_paste_icon'),
+                        tooltip: '粘贴剪贴板',
+                        icon: const Icon(Icons.content_paste_rounded, size: 18),
+                        onPressed: _pasteClipboard,
+                      ),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FeatureGuideAnchor(
-                    anchorId: FeatureGuideAnchors.ruleImportFileBtn,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        Navigator.of(context).pop();
-                        await HikerFileImportHelper.pickAndImportFile(
-                          context: widget.hostContext,
-                          onImported: widget.onReloadRules,
-                          onOpenRule: widget.onOpenRule,
-                        );
-                      },
-                      icon: const Icon(Icons.folder_zip_outlined, size: 16),
-                      label: const Text('导入文件/备份包'),
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.of(context).pop();
-                      await LocalScriptDiscoverySheet.pickAndDiscover(
-                        context: widget.hostContext,
-                        onImported: widget.onReloadRules,
-                      );
-                    },
-                    icon: const Icon(Icons.account_tree_outlined, size: 16),
-                    label: const Text('扫描本地脚本目录'),
-                  ),
-                  FeatureGuideAnchor(
-                    anchorId: FeatureGuideAnchors.ruleImportPasteBtn,
-                    child: TextButton.icon(
-                      onPressed: () async {
-                        try {
-                          final data = await Clipboard.getData(Clipboard.kTextPlain);
-                          final text = data?.text ?? '';
-                          if (text.trim().isNotEmpty) {
-                            _controller.value = TextEditingValue(
-                              text: text,
-                              selection: TextSelection.collapsed(offset: text.length),
-                            );
-                            _inputFocusNode.requestFocus();
-                            return;
-                          }
-                        } catch (_) {}
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(widget.hostContext).showSnackBar(
-                            const SnackBar(content: Text('未读取到剪贴板文本，请点击输入框后长按选择「粘贴」')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.content_paste_rounded, size: 16),
-                      label: const Text('粘贴剪贴板'),
-                    ),
-                  ),
-                ],
-              ),
               if (!isInterface) ...[
                 const SizedBox(height: 12),
                 RuleImportGroupSelector(
@@ -427,7 +393,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
               ],
               const SizedBox(height: 6),
               Text(
-                '支持海阔小程序包 (.hkzip/.hk小程序.zip)、合集包 (.hkpkg)、规则文件 (.hiker/.json/.txt) 及海阔完整备份 (.zip/.db)',
+                '支持离线小程序包 (.hkzip)、合集包 (.hkpkg)、规则文件 (.hiker/.json/.txt) 及完整备份 (.zip/.db)',
                 style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
               ),
             ],

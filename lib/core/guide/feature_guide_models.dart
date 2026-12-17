@@ -5,6 +5,7 @@ enum GuideChapter {
   importGuide,
   usageGuide,
   sidebarGuide,
+  mcpSetup,
 }
 
 extension GuideChapterMeta on GuideChapter {
@@ -12,18 +13,21 @@ extension GuideChapterMeta on GuideChapter {
         GuideChapter.importGuide => '小程序导入',
         GuideChapter.usageGuide => '小程序使用',
         GuideChapter.sidebarGuide => '侧边栏全功能',
+        GuideChapter.mcpSetup => 'MCP 接入',
       };
 
   String get subtitle => switch (this) {
         GuideChapter.importGuide => '自动带您定位仓库、+ 菜单与口令/文件导入按钮',
         GuideChapter.usageGuide => '连贯体验菜单切源、搜索、筛选与内容卡片入口',
         GuideChapter.sidebarGuide => '双栏真实联动：逐项高亮并展示右侧对应面板',
+        GuideChapter.mcpSetup => '开启本地服务、设置局域网并复制 MCP 配置',
       };
 
   IconData get icon => switch (this) {
         GuideChapter.importGuide => Icons.download_for_offline_outlined,
         GuideChapter.usageGuide => Icons.explore_outlined,
         GuideChapter.sidebarGuide => Icons.view_sidebar_outlined,
+        GuideChapter.mcpSetup => Icons.hub_outlined,
       };
 }
 

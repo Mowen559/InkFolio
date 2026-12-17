@@ -218,7 +218,7 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
       }
       if (uiContext != null && uiContext.mounted) {
         ScaffoldMessenger.maybeOf(uiContext)?.showSnackBar(
-          SnackBar(content: Text('未找到存量海阔规则「$ruleQuery」，请先导入该规则')),
+          SnackBar(content: Text('未找到存量扩展规则「$ruleQuery」，请先导入该规则')),
         );
       }
       return;

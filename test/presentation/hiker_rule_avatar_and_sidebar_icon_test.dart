@@ -53,6 +53,7 @@ void main() {
           id: 'r_b64',
           title: '阅动漫',
           group: '影视',
+          type: 'deep_app',
           author: '小',
           url: 'https://ydm.example.com',
           icon: _samplePngDataUri,
@@ -61,6 +62,7 @@ void main() {
           id: 'r_rel',
           title: '云盘君',
           group: '影视',
+          type: 'deep_app',
           author: '小',
           url: 'https://pan.example.com/index',
           icon: '/static/logo.png',
@@ -69,6 +71,7 @@ void main() {
           id: 'r_builtin',
           title: '声浪FM',
           group: '音乐',
+          type: 'deep_app',
           author: '官方',
           url: 'hiker://empty',
           icon: 'hiker://images/ic_play',
@@ -77,6 +80,7 @@ void main() {
           id: 'r_empty',
           title: '无图站点',
           group: '漫画',
+          type: 'deep_app',
           author: '0°CAI',
           url: 'hiker://empty',
           icon: '',
@@ -96,6 +100,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+      await tester.pumpAndSettle();
 
       // 四条规则均使用 HikerRuleAvatar，不再全员硬编码单字 Container
       expect(find.byType(HikerRuleAvatar), findsNWidgets(4));

@@ -5,18 +5,21 @@ import '../components/tv_focusable_card.dart';
 Widget buildDslSectionHeaderWidget(
   BuildContext context,
   Map<String, dynamic> props, {
+  String variant = 'default',
   Widget? trailingWidget,
   VoidCallback? onTrailingTap,
 }) {
   final theme = Theme.of(context);
+  final isDark = theme.brightness == Brightness.dark;
   final title = props['title']?.toString() ?? '';
   final subtitle = props['subtitle']?.toString() ?? '';
   final trailingText = props['trailingText']?.toString() ?? '';
   if (title.isEmpty && trailingWidget == null && trailingText.isEmpty) return const SizedBox.shrink();
+  final isCategoryMoreRow = variant == 'category-more-row';
   return Padding(
-    padding: const EdgeInsets.only(top: 10, bottom: 14),
+    padding: EdgeInsets.only(top: isCategoryMoreRow ? 14 : 10, bottom: isCategoryMoreRow ? 12 : 14),
     child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: isCategoryMoreRow ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Column(
@@ -35,6 +38,35 @@ Widget buildDslSectionHeaderWidget(
         if (trailingWidget != null) ...[
           const SizedBox(width: 10),
           trailingWidget,
+        ] else if (trailingText.isNotEmpty && isCategoryMoreRow) ...[
+          const SizedBox(width: 10),
+          TvFocusable(
+            scaleMultiplier: 1.04,
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTrailingTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white.withOpacity(0.10) : Colors.black.withOpacity(0.05),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.07),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    trailingText.replaceAll('>', '').trim(),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface.withOpacity(0.82)),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(Icons.chevron_right_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.72)),
+                ],
+              ),
+            ),
+          ),
         ] else if (trailingText.isNotEmpty) ...[
           const SizedBox(width: 10),
           TvFocusable(
