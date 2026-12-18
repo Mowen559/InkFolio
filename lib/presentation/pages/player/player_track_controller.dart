@@ -13,6 +13,7 @@ import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/multi_line_racing_engine.dart';
 import '../../../core/player/player_recovery_coordinator.dart';
 import '../../../core/player/player_stall_watchdog.dart';
+import '../../../core/player/streaming/backup_line_probe_helper.dart';
 import '../../../core/player/video_fast_loader_service.dart';
 import '../../../core/router/hiker_action_parser.dart';
 export '../../../core/player/player_stall_watchdog.dart' show PlayerStallWatchdog, StallRecoveryAction;
@@ -96,46 +97,26 @@ class PlayerTrackController {
     required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
-  }) async {
-    final request = episodeRequest;
-    if (request == null || !isCurrentEpisode(request)) return false;
-    if (currentTrack != null) failedTrackUrls.add(currentTrack.url);
-
-    for (final track in List<M3u8Track>.of(m3u8Tracks)) {
-      if (!failedTrackUrls.add(track.url)) continue;
-      if (await openAlternateTrack(track, request)) return true;
-      if (!isCurrentEpisode(request)) return false;
-    }
-
-    if (episodes == null || currentEpIndex < 0 || currentEpIndex >= episodes.length) {
-      return false;
-    }
-
-    final ep = episodes[currentEpIndex];
-    if (ep['backupSources'] != null) {
-      try {
-        final rawBackups = jsonDecode(ep['backupSources']!) as List;
-        final backups = rawBackups.where((b) {
-          final u = b['url']?.toString().trim() ?? '';
-          return u.isNotEmpty && !failedTrackUrls.contains(u) && u != resolvedPlayUrl;
-        }).toList();
-
-        if (backups.isNotEmpty) {
-          final nextSource = backups.first;
-          final nextUrl = nextSource['url']?.toString().trim() ?? '';
-          if (nextUrl.isNotEmpty) {
-            onBackupIndexChanged(currentBackupIndex + 1);
-            await Future.delayed(const Duration(milliseconds: 350));
-            if (!isCurrentEpisode(request)) return false;
-            final currentPos = position > Duration.zero ? position : pendingResumePosition;
-            await initPlayer(nextUrl, inheritPosition: currentPos);
-            return true;
-          }
-        }
-      } catch (_) {}
-    }
-    return false;
-  }
+    String? ruleTitle,
+  }) =>
+      BackupLineProbeHelper.tryFailoverToBackup(
+        episodeRequest: episodeRequest,
+        currentTrack: currentTrack,
+        m3u8Tracks: m3u8Tracks,
+        failedTrackUrls: failedTrackUrls,
+        episodes: episodes,
+        currentEpIndex: currentEpIndex,
+        currentBackupIndex: currentBackupIndex,
+        resolvedPlayUrl: resolvedPlayUrl,
+        position: position,
+        pendingResumePosition: pendingResumePosition,
+        isCurrentEpisode: isCurrentEpisode,
+        openAlternateTrack: openAlternateTrack,
+        initPlayer: initPlayer,
+        onBackupIndexChanged: onBackupIndexChanged,
+        showOsd: showOsd,
+        ruleTitle: ruleTitle,
+      );
 
   /// 多线并发兜底解析：全部线路同时发起解析，首条有效直链就绪即起播，超时与外部切集均立即取消在途分支
   static Future<({M3u8Track chosen, List<M3u8Track> tracks})?> resolveFallbackTracksFastFirst({
@@ -458,6 +439,13 @@ class PlayerTrackController {
         await disableHwDecode();
         if (!isCurrentEpisode(request)) return true;
         if (await reopenMedia(activeUrl, forceProxy: false)) return true;
+      } else if (step == RecoveryStep.noCleanM3u8Fallback && activeUrl != null) {
+        tracker.hasTriedNoCleanM3u8 = true;
+        final noCleanUri = Uri.tryParse(activeUrl);
+        if (noCleanUri != null) {
+          final qp = Map<String, String>.from(noCleanUri.queryParameters)..['no_clean'] = '1';
+          if (await reopenMedia(noCleanUri.replace(queryParameters: qp).toString(), forceProxy: true)) return true;
+        }
       } else if (step == RecoveryStep.headlessSniffFallback && upstreamUrl != null && trySniffAndReopen != null) {
         tracker.hasTriedSniffFallback = true;
         final parsed = HikerActionParser.extractUrlAndHeaders(upstreamUrl, initialHeaders: currentTrack?.headers ?? const {});

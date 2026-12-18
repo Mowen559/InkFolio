@@ -25,7 +25,9 @@ import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
 import '../../core/player/dash_mpd_resolver.dart';
 import '../../core/player/dlna_service.dart';
+import '../../core/player/disc/disc_playback_resolver.dart';
 import '../../core/player/episode_preloader_service.dart';
+import '../../core/player/streaming/cenc_range_proxy_service.dart';
 import '../../core/player/hiker_media_action.dart';
 import '../../core/player/m3u8_quality_service.dart';
 import '../../core/player/magnet/magnet_manager.dart';
@@ -421,26 +423,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _subscriptions.clear();
     _clock.dispose();
     for (final node in [
-      _keyboardFocusNode, _progressBarFocusNode, _playPauseFocusNode, _episodesFocusNode,
-      _speedFocusNode, _qualityFocusNode, _fitFocusNode, _danmakuFocusNode,
-      _moreSettingsFocusNode, _prevEpFocusNode, _nextEpFocusNode, _rewindFocusNode,
+      _keyboardFocusNode, _progressBarFocusNode, _playPauseFocusNode, _episodesFocusNode, _speedFocusNode, _qualityFocusNode,
+      _fitFocusNode, _danmakuFocusNode, _moreSettingsFocusNode, _prevEpFocusNode, _nextEpFocusNode, _rewindFocusNode,
       _fastForwardFocusNode, _topBackFocusNode, _topPipFocusNode, _topCastFocusNode,
     ]) { node.dispose(); }
-    if (!widget.embeddedMode && !kIsWeb && Platform.isAndroid) {
-      _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
-    }
+    if (!widget.embeddedMode && !kIsWeb && Platform.isAndroid) _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
     _saveDisposeProgressAndHandoff();
     if (!widget.embeddedMode && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      SystemChrome.setPreferredOrientations(
-        DeviceProfile.preferredOrientationsFor(
-          _isPhoneOnExit ? DeviceFormFactor.phone : DeviceFormFactor.tablet,
-        ),
-      );
+      SystemChrome.setPreferredOrientations(DeviceProfile.preferredOrientationsFor(_isPhoneOnExit ? DeviceFormFactor.phone : DeviceFormFactor.tablet));
     }
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
       disposePlayerSafely(_player);
-      if (!widget.embeddedMode) WarmPlayerSlot.instance.scheduleWarmUp();
+      if (!widget.embeddedMode) {
+        CencRangeProxyService.clearCache();
+        WarmPlayerSlot.instance.scheduleWarmUp();
+      }
       unawaited(MagnetStreamingManager.instance.stopStreamForUrl(widget.videoUrl).catchError((_) => false));
     }
     super.dispose();

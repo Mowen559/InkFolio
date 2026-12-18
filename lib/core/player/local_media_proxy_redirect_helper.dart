@@ -6,6 +6,7 @@ import '../router/parser/hiker_action_models.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'm3u8_cleaner_service.dart';
 import 'player_stall_watchdog.dart';
+import 'streaming/hls_ad_probe_helper.dart';
 
 /// 本地流媒体代理上游重定向随行头守卫与背压转发助手
 ///
@@ -195,15 +196,31 @@ class LocalMediaProxyRedirectHelper {
     required String baseUrl,
     required int fallbackPort,
     String? rawHeaders,
+    SegmentHeadFetcher? probeSegmentHead,
   }) async {
-    final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
+    final cleanAds = request.uri.queryParameters['no_clean'] != '1' &&
+        request.uri.queryParameters['clean_ads'] != '0';
+    var effectiveBody = rawBody;
+    final isMaster = rawBody.contains('#EXT-X-STREAM-INF');
+    final isLiveWithSeq = rawBody.contains('#EXTM3U') &&
+        !isMaster &&
+        !rawBody.contains('#EXT-X-ENDLIST') &&
+        rawBody.contains('#EXT-X-MEDIA-SEQUENCE');
+    if (cleanAds && !isMaster && !isLiveWithSeq && rawBody.contains('#EXTM3U')) {
+      effectiveBody = await HlsAdProbeHelper.cleanWithImplicitAdProbe(
+        baseUrl,
+        rawBody,
+        fetchHead: probeSegmentHead,
+      );
+    }
     final rewritten = rewriteM3u8(
-      m3u8Content: rawBody,
+      m3u8Content: effectiveBody,
       baseUrl: baseUrl,
       proxyHost: request.headers.host ?? '127.0.0.1:$fallbackPort',
       fallbackPort: fallbackPort,
       headersJson: rawHeaders,
-      cleanAds: cleanAds,
+      cleanAds: false,
+      propagateNoClean: !cleanAds,
     );
     final rewrittenBytes = utf8.encode(rewritten);
     request.response.statusCode = HttpStatus.ok;
@@ -224,6 +241,7 @@ class LocalMediaProxyRedirectHelper {
     required int fallbackPort,
     String? headersJson,
     bool cleanAds = true,
+    bool propagateNoClean = false,
   }) {
     final isLivePlaylist = m3u8Content.contains('#EXTM3U') &&
         !m3u8Content.contains('#EXT-X-STREAM-INF') &&
@@ -236,6 +254,7 @@ class LocalMediaProxyRedirectHelper {
     final baseUri = Uri.tryParse(baseUrl);
     final lines = cleanedContent.split('\n');
     final sb = StringBuffer();
+    final noCleanFlag = propagateNoClean || !cleanAds;
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -243,13 +262,19 @@ class LocalMediaProxyRedirectHelper {
         sb.write('\n');
         continue;
       }
-      if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
+      if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP') || line.startsWith('#EXT-X-MEDIA')) {
         final uriMatch = RegExp(r'URI="([^"]+)"').firstMatch(line);
         if (uriMatch != null) {
           final rawKeyUri = uriMatch.group(1)!;
           try {
             final resolvedKeyUri = (baseUri != null ? baseUri.resolve(rawKeyUri) : Uri.parse(rawKeyUri)).toString();
-            final proxyKeyUri = buildSegmentProxyUrl(proxyHost, fallbackPort, resolvedKeyUri, headersJson);
+            final proxyKeyUri = buildSegmentProxyUrl(
+              proxyHost,
+              fallbackPort,
+              resolvedKeyUri,
+              headersJson,
+              noClean: noCleanFlag && line.startsWith('#EXT-X-MEDIA'),
+            );
             line = line.replaceFirst('URI="$rawKeyUri"', 'URI="$proxyKeyUri"');
           } catch (_) {}
         }
@@ -257,7 +282,14 @@ class LocalMediaProxyRedirectHelper {
       } else if (!line.startsWith('#')) {
         try {
           final resolvedTsUri = (baseUri != null ? baseUri.resolve(line) : Uri.parse(line)).toString();
-          sb.writeln(buildSegmentProxyUrl(proxyHost, fallbackPort, resolvedTsUri, headersJson));
+          final isSubPlaylist = i > 0 && lines[i - 1].trim().startsWith('#EXT-X-STREAM-INF');
+          sb.writeln(buildSegmentProxyUrl(
+            proxyHost,
+            fallbackPort,
+            resolvedTsUri,
+            headersJson,
+            noClean: noCleanFlag && (isSubPlaylist || resolvedTsUri.toLowerCase().contains('.m3u8')),
+          ));
         } catch (_) {
           // 单行畸形 URI 跳过，避免整份 M3U8 重写崩溃
         }
@@ -273,11 +305,15 @@ class LocalMediaProxyRedirectHelper {
     String proxyHost,
     int fallbackPort,
     String segmentUrl,
-    String? headersJson,
-  ) {
+    String? headersJson, {
+    bool noClean = false,
+  }) {
     final params = <String, String>{'url': segmentUrl};
     if (headersJson != null && headersJson.isNotEmpty) {
       params['headers'] = headersJson;
+    }
+    if (noClean) {
+      params['no_clean'] = '1';
     }
     return Uri(
       scheme: 'http',

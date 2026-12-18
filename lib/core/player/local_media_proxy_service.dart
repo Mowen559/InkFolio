@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/netdisk_account_store.dart';
+import 'disc/disc_proxy_handler.dart';
+import 'streaming/cenc_range_proxy_service.dart';
 import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_web_proxy_service.dart';
 import 'hls_remux_helper.dart';
@@ -231,6 +233,7 @@ class LocalMediaProxyService {
       if (await LocalEphemeralHtmlHandler.tryHandle(request)) return;
       if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
       if (await LocalSpiderProxyHandler.tryHandle(request)) return;
+      if (await DiscProxyHandler.tryHandle(request, _port)) return;
       final path = request.uri.path;
       if (path.startsWith('/cached-m3u8/')) {
         final key = path.substring('/cached-m3u8/'.length).replaceAll('.m3u8', '');
@@ -251,6 +254,11 @@ class LocalMediaProxyService {
         return;
       }
 
+      if (path == '/cenc') {
+        await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true));
+        return;
+      }
+
       if (path != '/proxy') {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
@@ -261,9 +269,9 @@ class LocalMediaProxyService {
         await HikerCencProxyHandler.handleDanmaku(request);
         return;
       }
-      if (request.uri.queryParameters.containsKey('rg') &&
-          request.uri.queryParameters.containsKey('k')) {
-        await HikerCencProxyHandler.handleCencVideo(request, _getUpstreamClient(direct: true));
+      if (request.uri.queryParameters.containsKey('k') &&
+          request.uri.queryParameters.containsKey('u')) {
+        await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true));
         return;
       }
 
@@ -441,6 +449,26 @@ class LocalMediaProxyService {
           baseUrl: effectiveBaseUrl,
           fallbackPort: _port,
           rawHeaders: rawHeaders,
+          probeSegmentHead: (segUrl) async {
+            final segUri = Uri.tryParse(segUrl);
+            if (segUri == null || !segUri.hasScheme) return null;
+            final client = _getUpstreamClient(direct: true);
+            final req = await client.getUrl(segUri).timeout(const Duration(milliseconds: 600));
+            requestHeaders.forEach((k, v) {
+              if (k.toLowerCase() != 'range' && k.toLowerCase() != 'host') req.headers.set(k, v);
+            });
+            req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
+            final resp = await req.close().timeout(const Duration(milliseconds: 600));
+            if (resp.statusCode != HttpStatus.ok && resp.statusCode != HttpStatus.partialContent) {
+              await resp.drain<void>().catchError((_) {});
+              return null;
+            }
+            return LocalMediaProxyRedirectHelper.readBoundedStream(
+              resp,
+              maxBytes: 8192,
+              timeout: const Duration(milliseconds: 600),
+            );
+          },
         );
       } else {
         await LocalMediaProxyRedirectHelper.pipeWithBackpressure(remoteRes, request);

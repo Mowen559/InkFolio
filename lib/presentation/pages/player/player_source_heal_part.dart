@@ -73,6 +73,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (_isCurrentEpisode(request)) _handleMagnetTarget(trimmedTarget, request, inheritPosition);
       return;
     }
+    if (DiscPlaybackResolver.isDiscTarget(trimmedTarget)) {
+      unawaited(_handleDiscTarget(trimmedTarget, request, inheritPosition));
+      return;
+    }
 
     final isInitialLive = PlayerStallWatchdog.isLikelyLiveUrl(trimmedTarget) || PlayerStallWatchdog.isLikelyLiveUrl(_effectiveVideoUrl);
     final resumeFuture = isInitialLive ? Future<int?>.value(null) : _lookupSavedResumeSeconds(trimmedTarget, trimmedTarget, inheritPosition);
@@ -83,11 +87,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (_isCurrentEpisode(request)) {
         final detailErr = DslEpisodePlayResolver.consumeLastError();
         _resolvingSource = false;
-        _mutateState(() {
-          _isBuffering = false;
-          _isInitialized = true;
-          _playbackError = (detailErr != null && detailErr.isNotEmpty) ? detailErr : '未能解析出有效播放地址';
-        });
+        _mutateState(() { _isBuffering = false; _isInitialized = true; _playbackError = (detailErr != null && detailErr.isNotEmpty) ? detailErr : '未能解析出有效播放地址'; });
         _syncAutoPipPolicy();
       }
       return;
@@ -95,15 +95,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
     if (preserveExistingTracks && preTracks.isNotEmpty) {
       final restored = PlayerTrackQualityEnricher.mergePreservedTracksAfterSwitch(
-        preservedTracks: preTracks,
-        switchedFrom: preTrack ?? _currentTrack,
-        resolvedBatch: _m3u8Tracks,
-        failedTrackUrls: _failedTrackUrls,
+        preservedTracks: preTracks, switchedFrom: preTrack ?? _currentTrack, resolvedBatch: _m3u8Tracks, failedTrackUrls: _failedTrackUrls,
       );
-      _mutateState(() {
-        _m3u8Tracks = restored.tracks;
-        if (restored.currentTrack != null) _currentTrack = restored.currentTrack;
-      });
+      _mutateState(() { _m3u8Tracks = restored.tracks; if (restored.currentTrack != null) _currentTrack = restored.currentTrack; });
     }
 
     final openTarget = _normalizeFileTarget(cleanUrl);
@@ -146,6 +140,14 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (clearInit) _bufferPosition = Duration.zero;
     });
     _syncAutoPipPolicy();
+  }
+
+  Future<void> _handleDiscTarget(String target, Completer<void> req, Duration? inheritPosition) async {
+    final res = await DiscPlaybackResolver.openAsPlaylist(target, headers: _currentHeaders);
+    if (!_isCurrentEpisode(req)) return;
+    if (res == null) { _mutateState(() { _resolvingSource = false; _isBuffering = false; _playbackError = '未能解析盘片标题'; }); return; }
+    _mutateState(() { _episodesOverride = res.episodes; _currentEpIndex = 0; });
+    unawaited(_initPlayer(res.primaryUrl, inheritPosition: inheritPosition));
   }
 
   void _handleMagnetTarget(String trimmedTarget, Completer<void> request, Duration? inheritPosition) {
@@ -473,7 +475,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         currentEpIndex: _currentEpIndex, currentBackupIndex: _currentBackupIndex, resolvedPlayUrl: _resolvedPlayUrl, pendingResumePosition: _pendingResumePosition,
         position: _progressGuard.effectiveResumePosition(currentPosition: _position, pendingResumePosition: _pendingResumePosition) ?? _position,
         isCurrentEpisode: _isCurrentEpisode, openAlternateTrack: (track, req) => _openAlternateTrack(track, req, skipProbe: true),
-        initPlayer: _initPlayerPreservingTracks, onBackupIndexChanged: (nextIdx) => _currentBackupIndex = nextIdx, showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+        initPlayer: _initPlayerPreservingTracks, onBackupIndexChanged: (nextIdx) => _currentBackupIndex = nextIdx, showOsd: (text, icon) => _showOsd(text: text, icon: icon), ruleTitle: widget.ruleTitle,
       );
   String _formatPlaybackError(String rawErr, String? playUrl) => PlayerTrackController.formatPlaybackError(rawErr, playUrl);
   void _retryCurrentEpisode() async {

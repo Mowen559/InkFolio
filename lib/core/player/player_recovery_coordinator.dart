@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../browser/hiker_browser_service.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -14,6 +17,7 @@ import 'player_stall_watchdog.dart';
 enum RecoveryStep {
   ignore,
   softwareDecodeFallback,
+  noCleanM3u8Fallback,
   headlessSniffFallback,
   localProxyFallback,
   failoverTrackOrBackup,
@@ -27,6 +31,7 @@ class EpisodeRecoveryTracker {
   static const Duration lazyRefreshCooldown = Duration(seconds: 5);
 
   bool hasTriedSwDecode = false;
+  bool hasTriedNoCleanM3u8 = false;
   bool hasTriedSniffFallback = false;
   bool hasTriedProxyFallback = false;
   int lazyRefreshAttempts = 0;
@@ -99,6 +104,7 @@ class EpisodeRecoveryTracker {
 
   void reset() {
     hasTriedSwDecode = false;
+    hasTriedNoCleanM3u8 = false;
     hasTriedSniffFallback = false;
     hasTriedProxyFallback = false;
     lazyRefreshAttempts = 0;
@@ -237,6 +243,14 @@ class PlayerRecoveryCoordinator {
     if (!tracker.hasTriedSwDecode && isHardwareDecodeError(errorText)) {
       return RecoveryStep.softwareDecodeFallback;
     }
+    final isCleanedM3u8Proxy = !tracker.hasTriedNoCleanM3u8 &&
+        isLoopbackProxyUrl(activeUrl) &&
+        !(activeUrl ?? '').contains('no_clean=1') &&
+        M3u8QualityService.instance.isM3u8(upstreamUrl ?? activeUrl ?? '') &&
+        !errorText.contains('403');
+    if (isCleanedM3u8Proxy) {
+      return RecoveryStep.noCleanM3u8Fallback;
+    }
     if (!tracker.hasTriedSniffFallback && isSniffableFormatError(errorText, upstreamUrl ?? activeUrl)) {
       return RecoveryStep.headlessSniffFallback;
     }
@@ -305,6 +319,39 @@ class PlayerRecoveryCoordinator {
         LocalCredentialVaultService.matchStreamHeadersSync(cleanUrl).isNotEmpty;
   }
 
+  static const MethodChannel _tvboxJarChannel = MethodChannel('deepcloud/tvbox_jar');
+
+  static bool _isPlayerOwnedProxyUri(Uri? parsed) {
+    if (parsed == null || parsed.path != '/proxy') return false;
+    final qp = parsed.queryParameters;
+    return qp.containsKey('url') ||
+        qp.containsKey('dm') ||
+        (qp.containsKey('rg') && qp.containsKey('k'));
+  }
+
+  static Future<String?> resolveAndroidTvboxProxyUrl(
+    String cleanUrl, {
+    int? portOverride,
+  }) async {
+    final trimmed = cleanUrl.trim();
+    if (!trimmed.toLowerCase().startsWith('proxy://')) return null;
+    if (portOverride == null && (kIsWeb || !Platform.isAndroid)) return null;
+    var port = portOverride ?? 0;
+    if (port <= 0) {
+      try {
+        port = await _tvboxJarChannel.invokeMethod<int>('getProxyPort') ?? 0;
+      } catch (_) {
+        port = 0;
+      }
+    }
+    if (port <= 0) return null;
+    var rawRest = trimmed.substring('proxy://'.length).trim();
+    while (rawRest.startsWith('/') || rawRest.startsWith('?')) {
+      rawRest = rawRest.substring(1);
+    }
+    return rawRest.isEmpty ? 'http://127.0.0.1:$port/proxy' : 'http://127.0.0.1:$port/proxy?$rawRest';
+  }
+
   /// 按需将命中 WebProxyRule、远程 M3U8（自动去广告清洗）或网盘鉴权流的链接包装进 LocalMediaProxyService
   static Future<({String url, Map<String, String> headers, bool proxied})>
       prepareMediaTarget(
@@ -313,23 +360,31 @@ class PlayerRecoveryCoordinator {
     String? ruleTitle,
     bool forceProxy = false,
     bool autoCleanM3u8 = true,
+    int? androidTvboxProxyPortOverride,
   }) async {
     final explicitFastThreads = LocalMediaProxyFastRangeHelper.parseFastPlayThreads(rawUrl);
     final extracted = HikerActionParser.extractUrlAndHeaders(
       rawUrl,
       initialHeaders: headers,
     );
-    final cleanUrl = extracted.url.trim();
+    var cleanUrl = extracted.url.trim();
     final enrichedHeaders = enrichPlaybackHeaders(
       cleanUrl,
       extracted.headers,
       ruleTitle: ruleTitle,
     );
+    final resolvedTvboxProxy = await resolveAndroidTvboxProxyUrl(
+      cleanUrl,
+      portOverride: androidTvboxProxyPortOverride,
+    );
+    if (resolvedTvboxProxy != null) {
+      return (url: resolvedTvboxProxy, headers: enrichedHeaders, proxied: true);
+    }
     if (isLoopbackProxyUrl(cleanUrl)) {
       var targetUrl = cleanUrl;
       var ready = true;
       final parsed = Uri.tryParse(cleanUrl);
-      if (parsed != null && parsed.path == '/proxy') {
+      if (_isPlayerOwnedProxyUri(parsed)) {
         var activePort = LocalMediaProxyService.instance.port;
         if (activePort <= 0) {
           try {
@@ -338,7 +393,7 @@ class PlayerRecoveryCoordinator {
             ready = false;
           }
         }
-        if (activePort > 0 && parsed.port != activePort) {
+        if (activePort > 0 && parsed!.port != activePort) {
           targetUrl = parsed.replace(port: activePort).toString();
         } else if (activePort <= 0) {
           ready = false;
