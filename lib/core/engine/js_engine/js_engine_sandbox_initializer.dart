@@ -122,7 +122,7 @@ class JsEngineSandboxInitializer {
     );
 
     if (!isWarmReuse) {
-      jsRuntime.evaluate(HikerSandboxKernel.buildMicroKernelScript());
+      jsRuntime.evaluate('${HikerSandboxKernel.buildMicroKernelScript()}\nnull;');
       registerChannels(preloadedVars);
     } else {
       registerChannels(preloadedVars);
@@ -174,11 +174,15 @@ class JsEngineSandboxInitializer {
         isWarmReuse: true,
       );
       final curPreSig = '${rule.title}|${(rule.preRule ?? '').trim().hashCode}|${(rule.preRule ?? '').trim().length}';
-      final sigCheck = jsRuntime.evaluate('String(globalThis.__basePreRuleSig || "")').stringResult;
+      var sigCheck = '';
+      try {
+        final sigRes = jsRuntime.evaluate('try { String(globalThis.__basePreRuleSig || "") } catch(_) { "" }');
+        if (!sigRes.isError) sigCheck = sigRes.stringResult;
+      } catch (_) {}
       if (sigCheck != curPreSig) {
         await executePreRule(force: true);
         final safeSig = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(curPreSig));
-        jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $safeSig; } catch(_) {}');
+        jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $safeSig; } catch(_) {} null;');
       }
       JsEngineWarmReset.injectInitialItems(jsRuntime, initialItems);
       return SandboxInitSnapshot(
@@ -211,7 +215,7 @@ class JsEngineSandboxInitializer {
           JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(resolved.preloadedUrl)),
     );
 
-    final initEvalRet = jsRuntime.evaluate(envScript);
+    final initEvalRet = jsRuntime.evaluate('$envScript\nnull;');
     if (initEvalRet.isError) {
       debugPrint('[HikerJsEngine] envScript ERROR: ${initEvalRet.stringResult}');
     }
@@ -244,13 +248,14 @@ class JsEngineSandboxInitializer {
           getCode: globalThis.getCode
         };
       } catch(_) {}
+      null;
     ''');
 
     await executePreRule();
     final coldPreSig = JsCodeSanitizer.sanitizeJsonForJs(
       jsonEncode('${rule.title}|${(rule.preRule ?? '').trim().hashCode}|${(rule.preRule ?? '').trim().length}'),
     );
-    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $coldPreSig; } catch(_) {}');
+    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); globalThis.__basePreRuleSig = $coldPreSig; } catch(_) {} null;');
     JsEngineWarmReset.injectInitialItems(jsRuntime, initialItems);
 
     return SandboxInitSnapshot(
@@ -381,6 +386,7 @@ class JsEngineSandboxInitializer {
         jsRuntime.evaluate('''
           global.config = $mergeExpr;
           window.config = global.config;
+          null;
         ''');
       }
     } catch (_) {}

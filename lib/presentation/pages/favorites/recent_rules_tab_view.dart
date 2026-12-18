@@ -37,32 +37,46 @@ class RecentRulesTabView extends StatelessWidget {
     final cs = theme.colorScheme;
 
     if (entries.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: cs.primary.withOpacity(0.08),
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final tight = constraints.maxHeight < 220;
+          return SingleChildScrollView(
+            padding: EdgeInsets.all(tight ? 12 : 32),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - (tight ? 24 : 64)).clamp(0.0, double.infinity),
+              ),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: tight ? 48 : 76,
+                      height: tight ? 48 : 76,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: cs.primary.withOpacity(0.08),
+                      ),
+                      child: Icon(Icons.history_rounded, size: tight ? 24 : 38, color: cs.primary),
+                    ),
+                    SizedBox(height: tight ? 8 : 16),
+                    Text(
+                      '暂无最近访问的小程序',
+                      style: TextStyle(fontSize: tight ? 14 : 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '在主页打开或切换小程序后，系统将默认保存最近访问的 30 个小程序',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: tight ? 11 : 12, color: theme.hintColor),
+                    ),
+                  ],
                 ),
-                child: Icon(Icons.history_rounded, size: 38, color: cs.primary),
               ),
-              const SizedBox(height: 16),
-              const Text('暂无最近访问的小程序', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              Text(
-                '在主页打开或切换小程序后，系统将默认保存最近访问的 30 个小程序',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: theme.hintColor),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       );
     }
 

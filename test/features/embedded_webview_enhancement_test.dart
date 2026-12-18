@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:deepcloud_mobile/core/engine/sandbox/hiker_storage_bridge.dart';
 import 'package:deepcloud_mobile/core/network/http_client.dart';
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_embedded_webview.dart';
+import 'package:deepcloud_mobile/presentation/components/webview/hiker_x5_bridge_script.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -326,6 +328,79 @@ void main() {
       await tester.tap(find.text('cdn.example.com/…/backup.mp4'));
       await tester.pumpAndSettle();
       expect(playedStream, 'https://cdn.example.com/backup.mp4');
+    });
+  });
+
+  group('HikerX5BridgeScript 页面 \$ 选择器防劫持测试', () {
+    test('11. onLoadStop 重复注入 buildBridgeEnvironmentScript 不覆盖页面自定义 \$ 且保留 \$\$\$', () async {
+      final bridgeScript = HikerX5BridgeScript.buildBridgeEnvironmentScript(
+        'https://a22e4fb87dda7e9cf.app.workbuddy.host/?sharecode=N4GRCIDCL2',
+      );
+      const harness = r'''
+const vm = require('vm');
+const script = process.env.DC_BRIDGE_SCRIPT;
+const dom = {
+  play: { id: 'play', textContent: '▶', onclick: null },
+  list: { id: 'list', classList: { added: [], add(c) { this.added.push(c); } } },
+  clock: { id: 'clock', textContent: '' }
+};
+const sandbox = {
+  console,
+  URLSearchParams,
+  document: { cookie: '', getElementById: (id) => dom[id] || null },
+  location: { search: '?sharecode=N4GRCIDCL2' },
+  addEventListener() {},
+  btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+  atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+  XMLHttpRequest: function() {}
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+
+// 1. 模拟 AT_DOCUMENT_START：页面尚未定义 $，应暴露 $ 与 $$$
+vm.runInContext(script, sandbox);
+const atStartDollarIsHiker = Boolean(sandbox.$ && sandbox.$.__isHikerDollar);
+const atStartTripleWorks = sandbox.$$$('https://example.com').lazyRule(() => 'ok').toString().includes('@lazyRule=');
+
+// 2. 模拟网页内联脚本定义 var $ = function(x){return document.getElementById(x)};
+vm.runInContext('var $ = function(x){ return document.getElementById(x); };', sandbox);
+
+// 3. 模拟 onLoadStop 再次注入 buildBridgeEnvironmentScript
+vm.runInContext(script, sandbox);
+const playEl = sandbox.$('play');
+sandbox.$('list').classList.add('show');
+sandbox.$('clock').textContent = '12:00:00';
+const afterStopTripleWorks = sandbox.$$$('https://example.com').lazyRule(() => 'ok').toString().includes('@lazyRule=');
+
+// 4. 模拟 extra.js 调用 eval(fba.getInternalJs())
+vm.runInContext('new Function(fba.getInternalJs())();', sandbox);
+const afterInternalJsPlayEl = sandbox.$('play');
+
+console.log(JSON.stringify({
+  atStartDollarIsHiker,
+  atStartTripleWorks,
+  preservedPlayId: playEl && playEl.id,
+  listAdded: dom.list.classList.added,
+  clockText: dom.clock.textContent,
+  afterStopTripleWorks,
+  afterInternalJsPlayId: afterInternalJsPlayEl && afterInternalJsPlayEl.id
+}));
+''';
+      final res = await Process.run(
+        'node',
+        ['-e', harness],
+        environment: {'DC_BRIDGE_SCRIPT': bridgeScript},
+      );
+      expect(res.exitCode, 0, reason: 'Node harness failed: ${res.stderr}');
+      final data = jsonDecode((res.stdout as String).trim()) as Map<String, dynamic>;
+      expect(data['atStartDollarIsHiker'], isTrue);
+      expect(data['atStartTripleWorks'], isTrue);
+      expect(data['preservedPlayId'], 'play');
+      expect(data['listAdded'], ['show']);
+      expect(data['clockText'], '12:00:00');
+      expect(data['afterStopTripleWorks'], isTrue);
+      expect(data['afterInternalJsPlayId'], 'play');
     });
   });
 }

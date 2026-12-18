@@ -1,5 +1,6 @@
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
+import '../engine/netdisk_episode_cleaner.dart';
 import '../engine/series_analyzer.dart';
 import 'episode_token_index.dart';
 import 'line_aggregator_helpers.dart';
@@ -146,16 +147,39 @@ class MultiLineAggregator {
     final keySuffix = specialTag != null ? '_$specialTag' : '';
     final richDisplay = SeriesAnalyzer.cleanEpisodeTitle(rawTitle);
 
+    final cleanedMeta = NetdiskEpisodeCleaner.parse(rawTitle);
     final sePair = LineAggregatorHelpers.parseSeasonEpisodePair(rawTitle);
     if (sePair != null) {
+      final useCleanLabel = cleanedMeta.isExplicitSeasonEpisode &&
+          (richDisplay.isEmpty || richDisplay.length > 14 || rawTitle.contains('.'));
       return (
         key: 'S${sePair.season}-E${sePair.episode}$keySuffix',
-        displayTitle: richDisplay.isNotEmpty ? richDisplay : '${sePair.season}-${sePair.episode}',
+        displayTitle: useCleanLabel
+            ? cleanedMeta.formattedEpisodeLabel
+            : (richDisplay.isNotEmpty ? richDisplay : '${sePair.season}-${sePair.episode}'),
         sortOrder: sePair.season * 10000 + sePair.episode,
       );
     }
 
-    // 2. 阿拉伯数字 / 中文数字标准匹配
+    // 2. 网盘去噪后集号 + 阿拉伯数字 / 中文数字标准匹配
+    if ((cleanedMeta.isExplicitSeasonEpisode || !_dateEpRegex.hasMatch(clean)) &&
+        cleanedMeta.episode != null &&
+        cleanedMeta.episode! > 0 &&
+        cleanedMeta.episode! < 10000) {
+      final epNum = cleanedMeta.episode!;
+      if (cleanedMeta.season != null) {
+        return (
+          key: 'S${cleanedMeta.season}-E$epNum$keySuffix',
+          displayTitle: cleanedMeta.formattedEpisodeLabel,
+          sortOrder: cleanedMeta.season! * 10000 + epNum,
+        );
+      }
+      return (
+        key: '$epNum$keySuffix',
+        displayTitle: specialTag != null && richDisplay.isNotEmpty ? richDisplay : '第 $epNum 集',
+        sortOrder: epNum,
+      );
+    }
     final arabicMatch = _arabicEpRegex.firstMatch(clean) ?? _prefixedEpRegex.firstMatch(clean) ?? _pureDigitsRegex.firstMatch(clean);
     final num = arabicMatch?.group(1) != null ? int.tryParse(arabicMatch!.group(1)!) : null;
     if (num != null && num > 0 && num < 10000) {

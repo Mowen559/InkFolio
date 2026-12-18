@@ -202,5 +202,35 @@ void main() {
         await server.close(force: true);
       }
     });
+
+    test('6. RuleDaoResilientLoader.queryRulesBatched 对多条中等体量规则分批提取且不丢字段', () async {
+      for (var i = 1; i <= 6; i++) {
+        await AppDatabase.instance.insertOrUpdateRule(
+          HikerRule(
+            id: 'batch_rule_$i',
+            title: '分批规则$i',
+            url: 'https://batch$i.example',
+            findRule: 'js:${'A' * 30000}',
+          ),
+        );
+      }
+
+      final rows = await RuleDaoResilientLoader.queryRulesBatched(
+        testDb,
+        where: "id LIKE 'batch_rule_%'",
+        orderBy: 'id ASC',
+        maxBatchBytes: 65000,
+      );
+      expect(rows.length, 6);
+      expect(rows.map((r) => r['id']).toList(), [
+        'batch_rule_1',
+        'batch_rule_2',
+        'batch_rule_3',
+        'batch_rule_4',
+        'batch_rule_5',
+        'batch_rule_6',
+      ]);
+      expect((rows.first['find_rule'] as String).length, 30003);
+    });
   });
 }

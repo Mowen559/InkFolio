@@ -157,11 +157,11 @@ class DslResourcePackStore {
 
   static Future<void> remove(String id) async {
     final current = List<DslResourcePack>.from(await loadAll());
-    final before = current.length;
+    final removed = current.where((p) => p.id == id).toList();
+    if (removed.isEmpty) return;
     current.removeWhere((p) => p.id == id);
-    if (current.length != before) {
-      await _saveList(current);
-    }
+    await _saveList(current);
+    await AppDatabase.instance.recordTombstone('dsl_resource_packs', id, entityTitle: removed.first.title);
   }
 
   static Future<void> _saveList(List<DslResourcePack> list) async {
@@ -202,6 +202,9 @@ extension DslResourceSourcePackOps on DslResourceSourceStore {
       DslResourceSourceStore.storageKey,
       jsonEncode(current.map((e) => e.toJson()).toList()),
     );
+    for (final entry in removed) {
+      await AppDatabase.instance.recordTombstone('dsl_resource_sources', entry.id, entityTitle: entry.title);
+    }
     return removed;
   }
 }

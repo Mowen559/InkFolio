@@ -1,7 +1,13 @@
+import 'unified_source_domain.dart';
+
 /// 模块化小程序能力工具包的统一中立资源模型（零内置商业域名/凭证）
 class ToolkitResourceEntry {
   final String id;
-  final String kind; // emby | jellyfin | fnos | tvbox_cms | tvbox_py | tvbox_cat | tvbox_jar | live_playlist | webdav | alist | alipan | quark
+  final String
+      kind; // emby | jellyfin | fnos | tvbox_cms | tvbox_py | tvbox_cat | tvbox_jar | live_playlist | webdav | alist | alipan | quark | app_contributed_source | audio_custom_script | audio_api | audio_discover | audiobook_source
+  final String domain; // video | audio | audiobook | novel | comic | tool | web
+  final String originType; // user_imported | rule_registered | rule_probed
+  final String ownerAppId;
   final String title;
   final String baseUrl;
   final String username;
@@ -11,15 +17,25 @@ class ToolkitResourceEntry {
   final String group;
   final String spiderUrl;
   final String packId;
+  final String pipeline;
+  final String scriptCode;
+  final bool enabled;
+  final int sortOrder;
+  final List<String> roles;
   final List<String> backupUrls;
   final bool proxyEnabled;
   final int updatedAtMs;
   final List<Map<String, dynamic>> cachedChannels;
+  final String liveLoadStatus;
+  final int liveLastLoadAtMs;
 
   const ToolkitResourceEntry({
     required this.id,
     required this.kind,
     required this.title,
+    this.domain = '',
+    this.originType = UnifiedSourceDomain.originUserImported,
+    this.ownerAppId = '',
     this.baseUrl = '',
     this.username = '',
     this.secret = '',
@@ -28,18 +44,48 @@ class ToolkitResourceEntry {
     this.group = '',
     this.spiderUrl = '',
     this.packId = '',
+    this.pipeline = '',
+    this.scriptCode = '',
+    this.enabled = true,
+    this.sortOrder = 100,
+    this.roles = const [],
     this.backupUrls = const [],
     this.proxyEnabled = false,
     this.updatedAtMs = 0,
     this.cachedChannels = const [],
+    this.liveLoadStatus = '',
+    this.liveLastLoadAtMs = 0,
   });
+
+  String get effectiveDomain =>
+      UnifiedSourceDomain.inferDomain(explicitDomain: domain, kind: kind, group: group, roles: roles);
+
+  List<String> get effectiveRoles =>
+      roles.isNotEmpty ? roles : UnifiedSourceDomain.inferDefaultRoles(kind, effectiveDomain);
+
+  bool get isAppContributed =>
+      originType == UnifiedSourceDomain.originRuleRegistered ||
+      originType == UnifiedSourceDomain.originRuleProbed ||
+      ownerAppId.isNotEmpty;
+
+  bool get isAudioDomain =>
+      effectiveDomain == UnifiedSourceDomain.audio || effectiveDomain == UnifiedSourceDomain.audiobook;
 
   bool get isDesktopUnsupportedJar => kind == 'tvbox_jar';
   bool get isJarSpider => kind == 'tvbox_jar';
-  bool get isMediaServer => kind == 'emby' || kind == 'jellyfin' || kind == 'fnos';
-  bool get isNetdisk => kind == 'webdav' || kind == 'alist' || kind == 'alipan' || kind == 'quark';
+  bool get isMediaServer =>
+      kind == 'emby' || kind == 'jellyfin' || kind == 'fnos';
+  bool get isNetdisk =>
+      kind == 'webdav' ||
+      kind == 'alist' ||
+      kind == 'alipan' ||
+      kind == 'quark';
 
   String get canonicalGroup {
+    if (effectiveDomain == UnifiedSourceDomain.audio) return '音乐音源';
+    if (effectiveDomain == UnifiedSourceDomain.audiobook) return '有声听书';
+    if (effectiveDomain == UnifiedSourceDomain.novel) return '小说书源';
+    if (effectiveDomain == UnifiedSourceDomain.comic) return '漫画源';
     if (isMediaServer) return '媒体服务器';
     if (kind == 'live_playlist') return '直播频道';
     if (isNetdisk) return '网盘挂载';
@@ -49,6 +95,20 @@ class ToolkitResourceEntry {
 
   String get badgeLabel {
     switch (kind) {
+      case 'app_contributed_source':
+        return ownerAppId.isNotEmpty ? '来自规则' : '规则源';
+      case 'audio_custom_script':
+        return '音频脚本';
+      case 'audio_discover':
+        return '歌单榜单';
+      case 'audio_api':
+        return '音频接口';
+      case 'audiobook_source':
+        return '听书源';
+      case 'book_source':
+        return '小说书源';
+      case 'comic_source':
+        return '漫画源';
       case 'emby':
         return 'Emby';
       case 'jellyfin':
@@ -83,6 +143,9 @@ class ToolkitResourceEntry {
   }
 
   ToolkitResourceEntry copyWith({
+    String? domain,
+    String? originType,
+    String? ownerAppId,
     String? title,
     String? baseUrl,
     String? username,
@@ -92,14 +155,24 @@ class ToolkitResourceEntry {
     String? group,
     String? spiderUrl,
     String? packId,
+    String? pipeline,
+    String? scriptCode,
+    bool? enabled,
+    int? sortOrder,
+    List<String>? roles,
     List<String>? backupUrls,
     bool? proxyEnabled,
     int? updatedAtMs,
     List<Map<String, dynamic>>? cachedChannels,
+    String? liveLoadStatus,
+    int? liveLastLoadAtMs,
   }) =>
       ToolkitResourceEntry(
         id: id,
         kind: kind,
+        domain: domain ?? this.domain,
+        originType: originType ?? this.originType,
+        ownerAppId: ownerAppId ?? this.ownerAppId,
         title: title ?? this.title,
         baseUrl: baseUrl ?? this.baseUrl,
         username: username ?? this.username,
@@ -109,15 +182,28 @@ class ToolkitResourceEntry {
         group: group ?? this.group,
         spiderUrl: spiderUrl ?? this.spiderUrl,
         packId: packId ?? this.packId,
+        pipeline: pipeline ?? this.pipeline,
+        scriptCode: scriptCode ?? this.scriptCode,
+        enabled: enabled ?? this.enabled,
+        sortOrder: sortOrder ?? this.sortOrder,
+        roles: roles ?? this.roles,
         backupUrls: backupUrls ?? this.backupUrls,
         proxyEnabled: proxyEnabled ?? this.proxyEnabled,
         updatedAtMs: updatedAtMs ?? this.updatedAtMs,
         cachedChannels: cachedChannels ?? this.cachedChannels,
+        liveLoadStatus: liveLoadStatus ?? this.liveLoadStatus,
+        liveLastLoadAtMs: liveLastLoadAtMs ?? this.liveLastLoadAtMs,
       );
 
-  factory ToolkitResourceEntry.fromJson(Map<String, dynamic> j) => ToolkitResourceEntry(
+  factory ToolkitResourceEntry.fromJson(Map<String, dynamic> j) =>
+      ToolkitResourceEntry(
         id: j['id']?.toString() ?? '',
         kind: j['kind']?.toString() ?? '',
+        domain: j['domain']?.toString() ?? '',
+        originType: j['originType']?.toString().trim().isNotEmpty == true
+            ? j['originType'].toString().trim()
+            : UnifiedSourceDomain.originUserImported,
+        ownerAppId: j['ownerAppId']?.toString() ?? '',
         title: j['title']?.toString() ?? '',
         baseUrl: j['baseUrl']?.toString() ?? '',
         username: j['username']?.toString() ?? '',
@@ -127,6 +213,16 @@ class ToolkitResourceEntry {
         group: j['group']?.toString() ?? '',
         spiderUrl: j['spiderUrl']?.toString() ?? '',
         packId: j['packId']?.toString() ?? '',
+        pipeline: j['pipeline']?.toString() ?? '',
+        scriptCode: j['scriptCode']?.toString() ?? '',
+        enabled: j['enabled'] != false,
+        sortOrder: int.tryParse('${j['sortOrder'] ?? 100}') ?? 100,
+        roles: j['roles'] is List
+            ? (j['roles'] as List)
+                .map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList()
+            : const [],
         backupUrls: j['backupUrls'] is List
             ? (j['backupUrls'] as List)
                 .map((e) => e.toString().trim())
@@ -141,11 +237,16 @@ class ToolkitResourceEntry {
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList()
             : const [],
+        liveLoadStatus: j['liveLoadStatus']?.toString() ?? '',
+        liveLastLoadAtMs: int.tryParse('${j['liveLastLoadAtMs'] ?? 0}') ?? 0,
       );
 
   Map<String, dynamic> toJson({bool redactSecret = false}) => {
         'id': id,
         'kind': kind,
+        'domain': effectiveDomain,
+        if (originType != UnifiedSourceDomain.originUserImported) 'originType': originType,
+        if (ownerAppId.isNotEmpty) 'ownerAppId': ownerAppId,
         'title': title,
         'baseUrl': baseUrl,
         'username': username,
@@ -155,10 +256,17 @@ class ToolkitResourceEntry {
         'group': group,
         if (spiderUrl.isNotEmpty) 'spiderUrl': spiderUrl,
         if (packId.isNotEmpty) 'packId': packId,
+        if (pipeline.isNotEmpty) 'pipeline': pipeline,
+        if (scriptCode.isNotEmpty && !redactSecret) 'scriptCode': scriptCode,
+        'enabled': enabled,
+        'sortOrder': sortOrder,
+        if (roles.isNotEmpty) 'roles': roles,
         if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
         if (proxyEnabled) 'proxyEnabled': true,
         'updatedAtMs': updatedAtMs,
         if (cachedChannels.isNotEmpty) 'cachedChannels': cachedChannels,
+        if (liveLoadStatus.isNotEmpty) 'liveLoadStatus': liveLoadStatus,
+        if (liveLastLoadAtMs > 0) 'liveLastLoadAtMs': liveLastLoadAtMs,
       };
 
   /// 转为 `SourceCard` / `SelectPill` 统一数据源条目（脱敏，绝不泄漏密码/Token）
@@ -166,14 +274,26 @@ class ToolkitResourceEntry {
         'id': id,
         'value': id,
         'kind': kind,
+        'domain': effectiveDomain,
+        'originType': originType,
+        if (ownerAppId.isNotEmpty) 'ownerAppId': ownerAppId,
+        'enabled': enabled,
+        'sortOrder': sortOrder,
         'label': title,
         'title': title,
         'group': canonicalGroup,
         if (group.trim().isNotEmpty) 'subGroup': group.trim(),
         'badge': badgeLabel,
-        'statusText': isActive ? '当前使用' : (isJarSpider ? 'Spider/Jar' : '已接入'),
+        'statusText': !enabled ? '已停用' : (isActive ? '当前使用' : (isJarSpider ? 'Spider/Jar' : '已接入')),
         'active': isActive,
         'url': baseUrl,
+        if (kind == 'live_playlist') ...{
+          'channelCount': cachedChannels.length,
+          'liveLoadStatus': liveLoadStatus.isNotEmpty
+              ? liveLoadStatus
+              : (cachedChannels.isNotEmpty ? 'ready' : ''),
+          'lastLoadAtMs': liveLastLoadAtMs,
+        },
         if (packId.isNotEmpty) 'packId': packId,
         if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
         if (proxyEnabled) 'proxyEnabled': true,

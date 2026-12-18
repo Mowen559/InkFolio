@@ -287,5 +287,73 @@ void main() {
       final restoredTileWidth = tester.getSize(find.byKey(const ValueKey('sidebar_nav_apps'))).width;
       expect(restoredTileWidth, greaterThan(100.0));
     });
+
+    testWidgets('桌面宽屏在普通项、宽面板项与动态插槽间切换时左栏宽度恒定不抖动', (tester) async {
+      ContributionRegistry.instance.registerBundle(
+        const ContributionBundle(
+          providerId: 'together-room',
+          slots: [
+            ContributedSlotDescriptor(
+              id: 'together_sidebar',
+              providerId: 'together-room',
+              slot: 'sidebar.panel',
+              label: '一起听·看',
+              icon: 'groups',
+              entryPage: 'sidebar_room',
+            ),
+          ],
+        ),
+      );
+      addTearDown(() => ContributionRegistry.instance.unregisterPackage('together-room'));
+
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final ctrl = AnimationController(vsync: const TestVSync(), duration: const Duration(milliseconds: 200))
+        ..value = 1.0;
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                HomeMinusOneDrawer(
+                  animation: ctrl,
+                  controller: ctrl,
+                  panelWidth: HomeMinusOneDrawer.panelWidthFor(1280),
+                  rules: [HikerRule(id: '1', title: '测试规则', author: 'a', url: 'hiker://empty')],
+                  currentRule: null,
+                  onSelectRule: (_) {},
+                  onRefreshRules: () {},
+                  onOpenImport: () {},
+                  onClose: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final baseTileWidth = tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width;
+
+      for (final target in [
+        find.byKey(const ValueKey('sidebar_nav_feedback')),
+        find.byKey(const ValueKey('sidebar_nav_sponsor')),
+        find.text('一起听·看'),
+        find.byKey(const ValueKey('sidebar_nav_history')),
+      ]) {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pump();
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        expect(tester.takeException(), isNull);
+      }
+    });
   });
 }

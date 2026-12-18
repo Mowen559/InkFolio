@@ -183,7 +183,7 @@ jobs:
         run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
       - name: Build Universal APK (Release)
-        run: flutter build apk --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+        run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
       - name: Preserve Mobile Universal APK before TV Build
         shell: bash
@@ -192,7 +192,7 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${{ needs.prepare.outputs.tag }}.apk"
 
       - name: Build Android TV Universal APK (Release)
-        run: flutter build apk --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }} --android-project-arg tv=true
+        run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }} --android-project-arg tv=true
 
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
@@ -633,11 +633,11 @@ jobs:
             echo "- **构建时间 (UTC)**：$(date -u '+%Y-%m-%d %H:%M:%S')"
             echo ""
 
-            echo "### 📱 Android 选包说明（直接下载独立 APK，无需解压）"
+            echo "### 📱 Android 选包说明（直接下载独立 APK，无需解压；同版本全端统一 versionCode）"
             echo "- **现代主流手机（推荐）**：\`MoHai-arm64-v8a-${TAG}.apk\`"
             echo "- **老旧 32 位手机 / 机顶盒**：\`MoHai-armeabi-v7a-${TAG}.apk\`"
             echo "- **不确定架构通用包**：\`MoHai-universal-${TAG}.apk\`"
-            echo "- **智能电视 / 电视盒子专用（当贝/Android TV 兼容版）**：\`MoHai-TV-universal-${TAG}.apk\`"
+            echo "- **智能电视 / 电视盒子专用（Android 6.0+ / 当贝 / Android TV 兼容版）**：\`MoHai-TV-universal-${TAG}.apk\`"
             echo ""
             echo "### 💻 桌面端选包说明"
             echo "- **Windows 安装程序（推荐）**：\`MoHai-x64-${TAG}.exe\`（或绿色免安装版 \`MoHai-x64-${TAG}.zip\`）"
@@ -662,11 +662,22 @@ jobs:
             echo ""
             echo "### 📦 发行资产与校验信息"
             echo ""
+            PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^[:space:]]+).*/\1/' || true)
+            BUILD_NUM="${PUBSPEC_VER#*+}"
+            [ "$BUILD_NUM" = "$PUBSPEC_VER" ] && BUILD_NUM=""
+            rm -f release-assets/checksums.txt
+            {
+              echo "# tag=${TAG}"
+              echo "# pubspec_version=${PUBSPEC_VER}"
+              echo "# build_number=${BUILD_NUM}"
+            } > release-assets/checksums.txt
             for f in release-assets/*; do
               [ -f "$f" ] || continue
               fname=$(basename "$f")
+              [ "$fname" = "checksums.txt" ] && continue
               fhash=$(sha256sum "$f" | awk '{print $1}')
               fsize=$(awk -v s="$(stat -c%s "$f")" 'BEGIN { printf "%.1f MB", s/1048576 }')
+              echo "${fhash}  ${fname}" >> release-assets/checksums.txt
               echo "- \`${fname}\` (${fsize}): \`${fhash}\`"
             done
           } > release-body.md

@@ -478,7 +478,7 @@ class DownloadService extends ChangeNotifier {
     _activeTokens.remove(id);
     _liveDirectSessions[id]?.isStopped = true;
     _liveStatus[id] = 'failed';
-    final msg = error.toString().replaceFirst('Exception: ', '');
+    final msg = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
     await AppDatabase.instance.updateDownloadStatus(id, 'failed', errorMessage: msg);
     _bumpStructureAndNotify();
     _pumpQueue();

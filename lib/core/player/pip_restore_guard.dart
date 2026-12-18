@@ -35,6 +35,11 @@ class PipRestoreGuard {
   DateTime? _armedAt;
   DateTime? _lastSeekAt;
   int _correctionCount = 0;
+  bool _armedFromSteadyState = false;
+  Duration? _suppressedSpotAnchor;
+  DateTime? _suppressedSpotUntil;
+  Duration? _lastSteadyTriggerAnchor;
+  DateTime? _lastSteadyTriggerAt;
 
   bool get isArmed => _anchorPosition != null && _armedAt != null;
   Duration? get anchorPosition => _anchorPosition;
@@ -51,14 +56,24 @@ class PipRestoreGuard {
     _armedAt = now ?? DateTime.now();
     _lastSeekAt = null;
     _correctionCount = 0;
+    _armedFromSteadyState = false;
+    _suppressedSpotAnchor = null;
+    _suppressedSpotUntil = null;
   }
 
   /// 解除守护（用户手动拖动进度、切集、播完或已稳定接续后调用）
-  void disarm() {
+  void disarm({bool clearSuppression = false}) {
     _anchorPosition = null;
     _armedAt = null;
     _lastSeekAt = null;
     _correctionCount = 0;
+    _armedFromSteadyState = false;
+    if (clearSuppression) {
+      _suppressedSpotAnchor = null;
+      _suppressedSpotUntil = null;
+      _lastSteadyTriggerAnchor = null;
+      _lastSteadyTriggerAt = null;
+    }
   }
 
   /// 计算当前时刻应当所处的连续播放位置
@@ -91,7 +106,14 @@ class PipRestoreGuard {
     bool isResolvingSource = false,
     DateTime? now,
   }) {
-    if (isUserSeeking || isResumePending || isResolvingSource) {
+    if (isUserSeeking) {
+      _suppressedSpotAnchor = null;
+      _suppressedSpotUntil = null;
+      _lastSteadyTriggerAnchor = null;
+      _lastSteadyTriggerAt = null;
+      return const PipPositionDecision.accept();
+    }
+    if (isResumePending || isResolvingSource) {
       return const PipPositionDecision.accept();
     }
 
@@ -110,21 +132,54 @@ class PipRestoreGuard {
         return const PipPositionDecision.accept();
       }
 
+      final maxCorr = _armedFromSteadyState ? 1 : _maxCorrections;
       if (enginePos.inSeconds < target.inSeconds - 3) {
-        if (_correctionCount < _maxCorrections &&
+        if (_correctionCount < maxCorr &&
             (_lastSeekAt == null || t.difference(_lastSeekAt!) >= _seekCooldown)) {
           _correctionCount++;
           _lastSeekAt = t;
           return PipPositionDecision.recoverSeek(target);
+        }
+        if (_armedFromSteadyState &&
+            (_lastSeekAt == null || t.difference(_lastSeekAt!) >= _seekCooldown)) {
+          _suppressedSpotAnchor = target;
+          _suppressedSpotUntil = t.add(const Duration(seconds: 45));
+          disarm();
+          return const PipPositionDecision.accept();
         }
         return const PipPositionDecision.ignoreTransient();
       }
       return const PipPositionDecision.accept();
     }
 
-    // 稳态兜底：播放中未触发用户拖动/切集，引擎却因 Android Surface 重建骤降至 0~3 秒
+    // 稳态兜底：播放中未触发用户拖动/切集，引擎却因 Android Surface 重建骤降至 0~3 秒；
+    // 若同一位置附近重复骤降，则判定为中插广告/断层 PTS 归零并抑制回跳，防止 4.6 秒循环卡死
     if (currentUiPos.inSeconds > 5 && enginePos.inSeconds <= 3) {
+      if (_suppressedSpotAnchor != null &&
+          currentUiPos.inSeconds >= _suppressedSpotAnchor!.inSeconds + 20) {
+        _suppressedSpotAnchor = null;
+        _suppressedSpotUntil = null;
+      }
+      final inSuppressedSpot = _suppressedSpotAnchor != null &&
+          _suppressedSpotUntil != null &&
+          t.isBefore(_suppressedSpotUntil!) &&
+          (currentUiPos - _suppressedSpotAnchor!).abs() <= const Duration(seconds: 15);
+      if (inSuppressedSpot) {
+        return const PipPositionDecision.accept();
+      }
+      final repeatedSameSpot = _lastSteadyTriggerAnchor != null &&
+          _lastSteadyTriggerAt != null &&
+          t.difference(_lastSteadyTriggerAt!) <= const Duration(seconds: 30) &&
+          (currentUiPos - _lastSteadyTriggerAnchor!).abs() <= const Duration(seconds: 15);
+      if (repeatedSameSpot) {
+        _suppressedSpotAnchor = currentUiPos;
+        _suppressedSpotUntil = t.add(const Duration(seconds: 45));
+        return const PipPositionDecision.accept();
+      }
+      _lastSteadyTriggerAnchor = currentUiPos;
+      _lastSteadyTriggerAt = t;
       arm(currentUiPos, wasPlaying: true, now: t);
+      _armedFromSteadyState = true;
       _correctionCount = 1;
       _lastSeekAt = t;
       return PipPositionDecision.recoverSeek(currentUiPos);

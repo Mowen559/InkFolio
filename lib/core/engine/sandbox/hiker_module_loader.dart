@@ -72,6 +72,7 @@ class HikerModuleLoader {
       RuleDependencyHistoryScript.build(),
       ModuleEvalGuardScript.build(),
       ModuleResolverApiScript.build(),
+      'null;',
     ].join('\n');
 
     final evalRet = jsRuntime.evaluate(moduleLoaderScript);

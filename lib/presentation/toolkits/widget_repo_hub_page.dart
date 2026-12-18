@@ -182,14 +182,14 @@ class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
             padding: const EdgeInsets.all(20),
             children: [
               if (_busy) const Padding(padding: EdgeInsets.only(bottom: 12), child: LinearProgressIndicator()),
-              // 运行能力横幅（突破桌面限制，全端运行 QuickJS 沙箱）
+              // 运行能力横幅（全端通用组件，桌面与移动端均在隔离沙箱运行）
               Card(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                 child: ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   leading: _roundBadge(const Color(0xFF10B981), Icons.verified_rounded),
-                  title: const Text('全端组件引擎已就绪（桌面与移动端通用）', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-                  subtitle: const Text('已在跨端隔离沙箱内置 Widget.http / Widget.html / Widget.tmdb / Widget.storage，突破仅限安卓限制', style: TextStyle(fontSize: 12.5)),
+                  title: const Text('全端通用组件', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                  subtitle: const Text('已在跨端隔离沙箱内置 Widget.http / Widget.html / Widget.tmdb / Widget.storage，桌面与移动端通用', style: TextStyle(fontSize: 12.5)),
                 ),
               ),
               const SizedBox(height: 18),

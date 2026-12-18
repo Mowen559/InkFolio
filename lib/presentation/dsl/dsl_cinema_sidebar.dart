@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../components/tv_focusable_card.dart';
 
-/// 影院深邃黑曜石画布主题包装器（消除浅色系统下巨幕与下方片库的刺眼白底割裂感）
+/// 影院样式 DSL 主题包装器，沿用宿主的全局背景模式与语义配色。
 class DslCinemaThemeScope extends StatelessWidget {
   final bool enabled;
   final Widget child;
@@ -17,21 +17,20 @@ class DslCinemaThemeScope extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!enabled) return child;
     final parent = Theme.of(context);
-    final cinemaTheme = ThemeData.dark(useMaterial3: true).copyWith(
-      scaffoldBackgroundColor: const Color(0xFF111319),
-      cardColor: const Color(0xFF191C26),
-      dividerColor: Colors.white.withOpacity(0.08),
-      hintColor: const Color(0xFF8B92A5),
-      colorScheme: ColorScheme.dark(
-        primary: parent.colorScheme.primary,
-        surface: const Color(0xFF111319),
-        onSurface: const Color(0xFFF3F4F6),
-        surfaceContainerHighest: const Color(0xFF1F2432),
+    final colors = parent.colorScheme;
+    final cinemaTheme = parent.copyWith(
+      scaffoldBackgroundColor: parent.scaffoldBackgroundColor,
+      cardColor: parent.cardColor,
+      dividerColor: colors.outlineVariant,
+      hintColor: colors.onSurfaceVariant,
+      colorScheme: colors.copyWith(
+        surface: parent.scaffoldBackgroundColor,
+        surfaceContainerHighest: parent.cardColor,
       ),
     );
     return Theme(
       data: cinemaTheme,
-      child: ColoredBox(color: const Color(0xFF111319), child: child),
+      child: ColoredBox(color: cinemaTheme.scaffoldBackgroundColor, child: child),
     );
   }
 }
@@ -77,13 +76,15 @@ class DslCinemaSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final width = isTv ? 156.0 : 142.0;
     return Container(
       width: width,
       height: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xFF0D0F14),
-        border: Border(right: BorderSide(color: Colors.white.withOpacity(0.05), width: 0.8)),
+        color: colors.surface,
+        border: Border(right: BorderSide(color: colors.outlineVariant, width: 0.8)),
       ),
       padding: EdgeInsets.fromLTRB(10, topSafe + 10, 10, 20),
       child: SingleChildScrollView(
@@ -104,7 +105,7 @@ class DslCinemaSidebar extends StatelessWidget {
                 focusNode: idx < focusNodes.length ? focusNodes[idx] : null,
                 scaleMultiplier: 1.03,
                 borderRadius: BorderRadius.circular(10),
-                focusBorderColor: Colors.white,
+                focusBorderColor: colors.primary,
                 showFocusBorder: true,
                 onTap: () => onSelectCategory?.call(val, opt['label']),
                 onCustomKeyEvent: (node, event) {
@@ -135,8 +136,8 @@ class DslCinemaSidebar extends StatelessWidget {
                     padding: EdgeInsets.symmetric(horizontal: 12, vertical: isTv ? 10 : 8.5),
                     decoration: BoxDecoration(
                       color: focused
-                          ? Colors.white.withOpacity(0.16)
-                          : (selected ? Colors.white.withOpacity(0.08) : Colors.transparent),
+                          ? colors.primary.withOpacity(0.16)
+                          : (selected ? colors.surfaceContainerHighest : Colors.transparent),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
@@ -144,7 +145,7 @@ class DslCinemaSidebar extends StatelessWidget {
                         Icon(
                           icon,
                           size: isTv ? 19 : 17,
-                          color: highlighted ? Colors.white : const Color(0xFF8B92A5),
+                          color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
                         ),
                         const SizedBox(width: 11),
                         Expanded(
@@ -155,7 +156,7 @@ class DslCinemaSidebar extends StatelessWidget {
                             style: TextStyle(
                               fontSize: isTv ? 14.5 : 13.5,
                               fontWeight: highlighted ? FontWeight.w700 : FontWeight.w400,
-                              color: highlighted ? Colors.white : const Color(0xFF9CA3AF),
+                              color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
                             ),
                           ),
                         ),

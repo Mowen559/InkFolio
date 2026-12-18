@@ -127,6 +127,72 @@ https://cdn-b.com/2.png
         expect(cleaned.contains('b${blk}_s0.ts'), isTrue, reason: '高频断层正片块 $blk 不应被误判为中插广告');
       }
     });
+
+    test('6. 长片含 8 处中插 2s 分片广告不被 highDiscDensity 误放行且全量剔除', () {
+      final lines = <String>['#EXTM3U', '#EXT-X-VERSION:3'];
+      for (var part = 0; part < 9; part++) {
+        lines.add(_buildMainSegments('https://cdn.movie.com/m$part', 40, dur: 10));
+        if (part < 8) {
+          lines.add('#EXT-X-DISCONTINUITY');
+          for (var a = 0; a < 12; a++) {
+            lines.add('#EXTINF:2.0,');
+            lines.add('https://cdn.movie.com/m$part/ad_${part}_$a.ts');
+          }
+          lines.add('#EXT-X-DISCONTINUITY');
+        }
+      }
+      lines.add('#EXT-X-ENDLIST');
+
+      final cleaned = M3u8CleanerService.instance.fixM3u8(
+        'https://cdn.movie.com/index.m3u8',
+        lines.join('\n'),
+      );
+      for (var part = 0; part < 8; part++) {
+        expect(cleaned.contains('ad_${part}_0.ts'), isFalse, reason: '第 $part 处 12x2s 广告应被剔除');
+      }
+      expect(cleaned.contains('https://cdn.movie.com/m8/seg_39.ts'), isTrue);
+    });
+
+    test('7. 同主域异子域、同域异目录夹心广告与 CUE-OUT/CUE-IN 广告自动剔除', () {
+      final manifest = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        _buildMainSegments('https://v1.cdn.com/vod/movie', 30, dur: 10),
+        // 1) 同主域不同子域 + 断层
+        '#EXT-X-DISCONTINUITY',
+        '#EXTINF:5.0,',
+        'https://ad.cdn.com/clip/1.ts',
+        '#EXTINF:5.0,',
+        'https://ad.cdn.com/clip/2.ts',
+        '#EXT-X-DISCONTINUITY',
+        _buildMainSegments('https://v1.cdn.com/vod/movie', 20, dur: 10),
+        // 2) 无 DISCONTINUITY 的同域异目录夹心广告
+        '#EXTINF:4.0,',
+        'https://v1.cdn.com/promo/mid_0.ts',
+        '#EXTINF:4.0,',
+        'https://v1.cdn.com/promo/mid_1.ts',
+        _buildMainSegments('https://v1.cdn.com/vod/movie', 20, dur: 10),
+        // 3) SCTE-35 CUE-OUT / CUE-IN 广告
+        '#EXT-X-CUE-OUT:10',
+        '#EXTINF:5.0,',
+        'https://v1.cdn.com/vod/movie/cue_ad_0.ts',
+        '#EXTINF:5.0,',
+        'https://v1.cdn.com/vod/movie/cue_ad_1.ts',
+        '#EXT-X-CUE-IN',
+        _buildMainSegments('https://v1.cdn.com/vod/movie', 10, dur: 10),
+        '#EXT-X-ENDLIST',
+      ].join('\n');
+
+      final cleaned = M3u8CleanerService.instance.fixM3u8(
+        'https://v1.cdn.com/vod/movie/index.m3u8',
+        manifest,
+      );
+      expect(cleaned.contains('ad.cdn.com'), isFalse);
+      expect(cleaned.contains('promo/mid_0.ts'), isFalse);
+      expect(cleaned.contains('cue_ad_0.ts'), isFalse);
+      expect(cleaned.contains('https://v1.cdn.com/vod/movie/seg_29.ts'), isTrue);
+      expect(cleaned.contains('https://v1.cdn.com/vod/movie/seg_9.ts'), isTrue);
+    });
   });
 
   group('PlayerEofAndProgressGuard 早产 EOF 与断点防重置验证', () {
@@ -234,6 +300,19 @@ https://cdn-b.com/2.png
         ),
         isTrue,
       );
+    });
+
+    test('8. 未手动 seek 时禁止广告低位时间戳覆写更高历史进度', () {
+      final guard = PlayerEofAndProgressGuard();
+      guard.recordPosition(
+        const Duration(seconds: 3598),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+      expect(guard.shouldBlockBackwardHistoryOverwrite(const Duration(seconds: 12)), isTrue);
+      guard.recordManualSeek(const Duration(seconds: 12));
+      expect(guard.shouldBlockBackwardHistoryOverwrite(const Duration(seconds: 12)), isFalse);
     });
   });
 }

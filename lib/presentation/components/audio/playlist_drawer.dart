@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/player/audio_service.dart';
 import '../tv_focusable_card.dart';
+import 'audiobook_chapter_drawer_bar.dart';
 
 /// 播放队列与听书选集底部抽屉 (PlaylistDrawer)
 class PlaylistDrawer extends StatefulWidget {
@@ -26,12 +27,22 @@ class PlaylistDrawer extends StatefulWidget {
 class _PlaylistDrawerState extends State<PlaylistDrawer> {
   static const double _listItemExtent = 64.0;
   bool _isGridView = false;
+  int _selectedRangeIndex = 0;
   final ScrollController _listScrollController = ScrollController();
   final ScrollController _gridScrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    final audio = widget.audio;
+    final isAudiobook = audio.currentTrack?.effectiveIsAudiobook ?? false;
+    final displayList = isAudiobook && !audio.audiobookAscOrder ? audio.playlist.reversed.toList() : audio.playlist;
+    final curIdx = displayList.indexWhere((t) => t.id == audio.currentTrack?.id);
+    if (isAudiobook && displayList.length > AudiobookChapterRangeBar.pageSize && curIdx >= 0) {
+      _selectedRangeIndex = curIdx ~/ AudiobookChapterRangeBar.pageSize;
+    } else {
+      _selectedRangeIndex = -1;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent(animate: false));
   }
 
@@ -46,11 +57,19 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     if (!mounted) return;
     final audio = widget.audio;
     final playlist = audio.playlist;
-    final isAudiobook = audio.currentTrack?.isAudiobook ?? false;
+    final isAudiobook = audio.currentTrack?.effectiveIsAudiobook ?? false;
     final displayList = isAudiobook && !audio.audiobookAscOrder
         ? playlist.reversed.toList()
         : playlist;
-    final currentIdx = displayList.indexWhere((t) => t.id == audio.currentTrack?.id);
+    final curInFull = displayList.indexWhere((t) => t.id == audio.currentTrack?.id);
+    if (isAudiobook && displayList.length > AudiobookChapterRangeBar.pageSize && curInFull >= 0 && _selectedRangeIndex >= 0) {
+      final targetBucket = curInFull ~/ AudiobookChapterRangeBar.pageSize;
+      if (_selectedRangeIndex != targetBucket) {
+        setState(() => _selectedRangeIndex = targetBucket);
+      }
+    }
+    final sliced = isAudiobook ? AudiobookChapterRangeBar.sliceList(displayList, _selectedRangeIndex) : displayList;
+    final currentIdx = sliced.indexWhere((t) => t.id == audio.currentTrack?.id);
     if (currentIdx < 0) return;
 
     final controller = (_isGridView && isAudiobook)
@@ -112,11 +131,14 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     final isTv = DeviceProfile.isTv(context);
     final audio = widget.audio;
     final playlist = audio.playlist;
-    final isAudiobook = audio.currentTrack?.isAudiobook ?? false;
+    final isAudiobook = audio.currentTrack?.effectiveIsAudiobook ?? false;
 
     final displayList = isAudiobook && !audio.audiobookAscOrder
         ? playlist.reversed.toList()
         : playlist;
+    final visibleList = isAudiobook
+        ? AudiobookChapterRangeBar.sliceList(displayList, _selectedRangeIndex)
+        : displayList;
 
     return Focus(
       onKeyEvent: (_, event) {
@@ -213,12 +235,18 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
               ),
             ),
             const Divider(height: 1),
+            if (isAudiobook && displayList.length > AudiobookChapterRangeBar.pageSize)
+              AudiobookChapterRangeBar(
+                totalCount: displayList.length,
+                selectedRangeIndex: _selectedRangeIndex,
+                onSelectRange: (next) => setState(() => _selectedRangeIndex = next),
+              ),
             Expanded(
               child: playlist.isEmpty
                   ? const Center(child: Text('播放列表为空'))
                   : _isGridView && isAudiobook
-                      ? _buildGridView(displayList, audio, theme, isTv)
-                      : _buildListView(displayList, audio, theme, isTv),
+                      ? _buildGridView(visibleList, audio, theme, isTv)
+                      : _buildListView(visibleList, audio, theme, isTv),
             ),
           ],
         ),

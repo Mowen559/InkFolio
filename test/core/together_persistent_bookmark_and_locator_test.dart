@@ -22,6 +22,8 @@ class _MemSyncplayTransport implements SyncplayTransport {
   final _chatCtrl = StreamController<SyncplayChatMessage>.broadcast();
   final _rosterCtrl = StreamController<List<String>>.broadcast();
   final List<String> sentChats = [];
+  final List<({double positionSeconds, bool paused, bool force})> publishes =
+      [];
   bool disconnected = false;
   String? _name;
 
@@ -42,12 +44,14 @@ class _MemSyncplayTransport implements SyncplayTransport {
   Future<void> connect({required bool enableTls}) async {}
 
   @override
-  Future<void> joinRoom({required String room, required String username}) async {
+  Future<void> joinRoom(
+      {required String room, required String username}) async {
     _name = username;
   }
 
   @override
-  Future<void> setFile({required String name, double duration = 0, int size = 0}) async {}
+  Future<void> setFile(
+      {required String name, double duration = 0, int size = 0}) async {}
 
   @override
   Future<void> sendChat(String message) async => sentChats.add(message);
@@ -56,7 +60,13 @@ class _MemSyncplayTransport implements SyncplayTransport {
   Future<void> requestList() async {}
 
   @override
-  Future<void> publish({required double positionSeconds, required bool paused, bool force = false}) async {}
+  Future<void> publish(
+      {required double positionSeconds,
+      required bool paused,
+      bool force = false}) async {
+    publishes
+        .add((positionSeconds: positionSeconds, paused: paused, force: force));
+  }
 
   @override
   Future<void> disconnect() async {
@@ -72,12 +82,15 @@ class _MemSyncplayTransport implements SyncplayTransport {
 class _RejectAllHttpAdapter implements HttpClientAdapter {
   final List<String> paths = [];
   @override
-  Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? reqStream, Future<void>? cancel) async {
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<List<int>>? reqStream, Future<void>? cancel) async {
     paths.add(options.path);
     return ResponseBody.fromString(
       '{"code":"200","data":{"id":"cloud-1","name":"大厅房","ownerId":"u1","ownerNickname":"小云","roomType":"AUDIO","status":"ACTIVE"}}',
       200,
-      headers: {Headers.contentTypeHeader: ['application/json']},
+      headers: {
+        Headers.contentTypeHeader: ['application/json']
+      },
     );
   }
 
@@ -91,7 +104,8 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => '.dart_tool/test_support_together_bookmarks',
     );
@@ -153,17 +167,56 @@ void main() {
       bookmarkStore: store,
     );
 
-    final room = await service.createRoom(
-      roomName: '永久追剧屋',
-      roomType: TogetherRoomType.video,
-      persistent: true,
-      controlMode: TogetherControlMode.coControl,
+    expect(
+      await service.saveRelayEndpoint(
+        '',
+        defaultControl: TogetherControlMode.coControl,
+      ),
+      isTrue,
+    );
+    final room = await service.ensureDefaultRoomAndSync(
+      preferredType: TogetherRoomType.video,
     );
     expect(room, isNotNull);
     expect(httpAdapter.paths, isEmpty, reason: '固定私人房建房零自家服务器请求');
     expect(isDcPartyInvite(room!.inviteCode!), isTrue);
     expect(service.isHost, isTrue);
     expect(service.bookmarks, hasLength(1));
+    expect(service.bookmarks.single.controlMode, TogetherControlMode.coControl);
+
+    service.updateActiveRuleMedia(const TogetherActiveRuleMedia(
+      title: '晴天',
+      artist: '周杰伦',
+      playUrl: 'https://cdn.example.com/audio.mp3',
+      mediaKind: 'AUDIO',
+      positionMs: 10500,
+      isPlaying: true,
+    ));
+    expect(await service.syncActiveMediaToRoom(), isTrue);
+    expect(service.currentRoom?.roomId, room.roomId);
+    expect(service.currentRoom?.roomType, TogetherRoomType.audio);
+    expect(service.currentMedia?.mediaKind, 'AUDIO');
+    expect(service.syncedPositionMs, 10500);
+    expect(service.isPlaying, isTrue);
+    expect(createdTransports.first.publishes.last,
+        (positionSeconds: 10.5, paused: false, force: true));
+
+    service.updateActiveRuleMedia(const TogetherActiveRuleMedia(
+      title: '测试视频',
+      artist: '测试系列',
+      playUrl: 'https://cdn.example.com/video.m3u8',
+      mediaKind: 'VIDEO',
+      positionMs: 22000,
+      isPlaying: false,
+    ));
+    expect(await service.syncActiveMediaToRoom(), isTrue);
+    expect(service.currentRoom?.roomId, room.roomId);
+    expect(service.currentRoom?.roomType, TogetherRoomType.video);
+    expect(service.currentMedia?.mediaKind, 'VIDEO');
+    expect(service.syncedPositionMs, 22000);
+    expect(service.isPlaying, isFalse);
+    expect(createdTransports.first.publishes.last,
+        (positionSeconds: 22.0, paused: true, force: true));
 
     await service.leaveRoom();
     expect(service.isInRoom, isFalse);
@@ -171,21 +224,32 @@ void main() {
     expect(service.bookmarks, hasLength(1), reason: '退房后书签依然长期保留');
 
     // 通过同一个 joinByInvite 粘贴永久口令，自动走 Syncplay 重聚而不请求 cloud API
-    final rejoined = await service.joinByInvite(room.inviteCode!);
+    final rejoined = await service.joinByInvite('一起听看房间口令：${room.inviteCode!}');
     expect(rejoined?.roomId, room.roomId);
     expect(httpAdapter.paths, isEmpty);
     expect(service.toSnapshotMap()['hasBookmarks'], isTrue);
     expect(service.toSnapshotMap()['transportMode'], 'SYNCPLAY');
 
     await service.leaveRoom();
+
+    // 默认入口复用已有房间；邀请中的 VIDEO 只记录创建时媒体，不限制后续音频进入。
+    final reused = await service.ensureDefaultRoomAndSync(
+        preferredType: TogetherRoomType.audio);
+    expect(reused?.roomId, room.roomId);
+    expect(service.bookmarks, hasLength(1));
+    expect(createdTransports, hasLength(3));
+    await service.leaveRoom();
   });
 
   test('TogetherDslBridge 暴露中立书签快照且无未定义错误', () async {
-    final snap = await TogetherDslBridge.executeHostQuery({'action': 'snapshot'});
+    final snap =
+        await TogetherDslBridge.executeHostQuery({'action': 'snapshot'});
     expect(snap['ok'], isTrue);
     expect(snap.containsKey('bookmarks'), isTrue);
     expect(snap.containsKey('transportMode'), isTrue);
     expect(snap.containsKey('effectiveEndpoint'), isTrue);
+    expect(snap['defaultControlMode'], 'HOST_ONLY');
+    expect(snap['defaultControlModeLabel'], '仅房主控播');
     expect(snap.containsKey('canRetryRuleLocator'), isTrue);
   });
 
@@ -209,7 +273,8 @@ void main() {
       ),
     );
 
-    final coordinator = TogetherPlaybackCoordinator.forTesting(roomService: service);
+    final coordinator =
+        TogetherPlaybackCoordinator.forTesting(roomService: service);
     coordinator.ensureStarted();
     coordinator.registerVideoStage(
       isPlaying: () => true,
@@ -226,7 +291,13 @@ void main() {
 
     // 模拟房主推送了绑签夸克直链 + RuleLocator
     service.applyRoomStatePayload({
-      'room': {'id': 'r1', 'name': '网盘剧场', 'ownerId': 'host-1', 'ownerNickname': '房主', 'roomType': 'VIDEO'},
+      'room': {
+        'id': 'r1',
+        'name': '网盘剧场',
+        'ownerId': 'host-1',
+        'ownerNickname': '房主',
+        'roomType': 'VIDEO'
+      },
       'currentTrack': {
         'trackId': 'ep2',
         'title': '凡人修仙传 第2集',
@@ -262,18 +333,22 @@ void main() {
       );
     };
 
-    final ok = await coordinator.handleMemberPlaybackError('HTTP 403 Forbidden');
+    final ok =
+        await coordinator.handleMemberPlaybackError('HTTP 403 Forbidden');
     expect(ok, isTrue);
-    expect(replacedUrls, contains('https://member-quark.example.com/fresh-ok.mp4'));
+    expect(replacedUrls,
+        contains('https://member-quark.example.com/fresh-ok.mp4'));
     expect(service.lastError, contains('云深'));
 
     // 本机缺规则场景 -> 明确设置 missingRuleName
-    RuleLocatorResolver.debugResolveOverride = (locator) async => const RuleLocatorResult(
-          status: RuleLocatorStatus.missingRule,
-          ruleName: '未知规则X',
-          message: '本机未安装规则《未知规则X》，请前往规则仓库安装后点击重试接力',
-        );
-    final failOk = await service.tryResolveCurrentMediaViaRuleLocator(userTriggered: true);
+    RuleLocatorResolver.debugResolveOverride =
+        (locator) async => const RuleLocatorResult(
+              status: RuleLocatorStatus.missingRule,
+              ruleName: '未知规则X',
+              message: '本机未安装规则《未知规则X》，请前往规则仓库安装后点击重试接力',
+            );
+    final failOk =
+        await service.tryResolveCurrentMediaViaRuleLocator(userTriggered: true);
     expect(failOk, isFalse);
     expect(service.missingRuleName, '未知规则X');
     await service.resetForTesting();

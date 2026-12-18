@@ -3,6 +3,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/browser/headless_media_sniffer.dart';
 import '../../../core/browser/service/headless_webview_fetcher.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/router/hiker_action_parser.dart';
 
 /// 内嵌 WebView 配置解析器与多流嗅探池
@@ -20,6 +21,8 @@ class EmbeddedWebviewConfig {
   final String? onLoadStartJs;
   final String? onLoadStopJs;
   final bool showToolbar;
+  final bool showProgress;
+  final bool canBack;
   final bool autoPlaySniffed;
 
   const EmbeddedWebviewConfig({
@@ -32,6 +35,8 @@ class EmbeddedWebviewConfig {
     required this.onLoadStartJs,
     required this.onLoadStopJs,
     required this.showToolbar,
+    this.showProgress = true,
+    this.canBack = false,
     required this.autoPlaySniffed,
   });
 
@@ -74,6 +79,8 @@ class EmbeddedWebviewConfig {
     }
 
     final toolbarVisible = showToolbarOverride ?? _parseShowToolbar(map);
+    final showProgressFlag = _parseBool(map['showProgress'], fallback: true);
+    final canBackFlag = _parseBool(map['canBack'], fallback: false);
     final autoPlay = _parseBool(
       map['autoPlaySniffed'] ?? map['autoPlay'],
       fallback: true,
@@ -89,6 +96,8 @@ class EmbeddedWebviewConfig {
       onLoadStartJs: startJs,
       onLoadStopJs: stopJs,
       showToolbar: toolbarVisible,
+      showProgress: showProgressFlag,
+      canBack: canBackFlag,
       autoPlaySniffed: autoPlay,
     );
   }
@@ -292,5 +301,20 @@ class SniffedMediaPool {
     if (uri == null || uri.host.isEmpty) return url;
     final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
     return seg.isNotEmpty ? '${uri.host}/…/$seg' : uri.host;
+  }
+
+  /// 对 `#EXT-X-STREAM-INF` Master M3U8 文本按最高 `BANDWIDTH` 挑选子流 URL
+  static String selectHighestBandwidthVariant(
+    String masterPlaylistContent,
+    String baseUrl, {
+    Map<String, String> headers = const {},
+  }) {
+    if (!masterPlaylistContent.contains('#EXT-X-STREAM-INF')) return baseUrl;
+    final tracks = M3u8QualityService.instance.parseMasterPlaylist(
+      masterPlaylistContent,
+      baseUrl,
+      headers: headers,
+    );
+    return tracks.isNotEmpty ? tracks.first.url : baseUrl;
   }
 }

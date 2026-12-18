@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../presentation/pages/rules/hiker_file_import_helper.dart';
+import '../player/audio_service.dart';
+import '../player/lyrics/lyric_match_engine.dart';
+import 'os_local_reader_open_helper.dart';
 import 'rule_import_service.dart';
 
 /// 跨终端操作系统「打开方式」文件路由与冷启动防竞态协调器。
@@ -13,13 +16,28 @@ class OsFileOpenCoordinator {
     '.hkzip', '.hiker', '.hkpkg', '.dcbackup', '.dcskin', '.dcapp', '.dcsnap', '.zip', '.json', '.txt', '.db',
   };
 
-  static const Set<String> _mediaExts = {
-    '.mp4', '.mkv', '.webm', '.mov', '.avi', '.flv', '.ts', '.m3u8', '.mp3', '.flac', '.aac', '.m4a', '.wav', '.ogg',
+  static const Set<String> _videoExts = {
+    '.mp4', '.mkv', '.webm', '.mov', '.avi', '.flv', '.ts', '.m3u8',
   };
+
+  static const Set<String> _audioExts = {
+    '.mp3', '.flac', '.aac', '.m4a', '.wav', '.ogg', '.opus',
+  };
+
+  static const Set<String> _bookExts = {'.epub'};
+  static const Set<String> _comicExts = {'.cbz'};
+  static const Set<String> _lyricExts = {'.lrc'};
 
   final List<String> _pendingPaths = [];
   GlobalKey<NavigatorState>? _navigatorKey;
   bool _draining = false;
+
+  @visibleForTesting
+  Future<void> Function(AudioTrack track)? playAudioOverride;
+  @visibleForTesting
+  Future<void> Function(String route, Object? args)? pushNamedOverride;
+  @visibleForTesting
+  void Function(String lrc, {String? sourceLabel})? applyLyricOverride;
 
   static String? normalizeLaunchArg(String? raw) {
     if (raw == null) return null;
@@ -40,7 +58,11 @@ class OsFileOpenCoordinator {
     }
     final lower = trimmed.toLowerCase();
     final isSupported = _ruleOrArchiveExts.any(lower.endsWith) ||
-        _mediaExts.any(lower.endsWith) ||
+        _videoExts.any(lower.endsWith) ||
+        _audioExts.any(lower.endsWith) ||
+        _bookExts.any(lower.endsWith) ||
+        _comicExts.any(lower.endsWith) ||
+        _lyricExts.any(lower.endsWith) ||
         lower.endsWith('.hk小程序.zip') ||
         lower.endsWith('.hk合集.zip');
     return isSupported ? trimmed : null;
@@ -58,10 +80,9 @@ class OsFileOpenCoordinator {
     return null;
   }
 
-  static bool isMediaPath(String path) {
-    final lower = path.toLowerCase();
-    return _mediaExts.any(lower.endsWith);
-  }
+  static bool isVideoPath(String path) => _videoExts.any(path.toLowerCase().endsWith);
+  static bool isAudioPath(String path) => _audioExts.any(path.toLowerCase().endsWith);
+  static bool isMediaPath(String path) => isVideoPath(path) || isAudioPath(path);
 
   void enqueueLaunchArgs(List<String> args, {bool verifyExists = true}) {
     final path = extractLaunchFilePath(args, verifyExists: verifyExists);
@@ -101,15 +122,106 @@ class OsFileOpenCoordinator {
     }
   }
 
+  Future<void> _dispatchRoute(String route, Object? args) async {
+    if (pushNamedOverride != null) {
+      await pushNamedOverride!(route, args);
+      return;
+    }
+    _navigatorKey?.currentState?.pushNamed(route, arguments: args);
+  }
+
+  @visibleForTesting
+  Future<void> dispatchFileForTesting(BuildContext context, String filePath) =>
+      _dispatchSingleFile(context, filePath);
+
   Future<void> _dispatchSingleFile(BuildContext context, String filePath) async {
     if (!File(filePath).existsSync()) return;
-    if (isMediaPath(filePath)) {
-      _navigatorKey?.currentState?.pushNamed('/player', arguments: {
+    final lower = filePath.toLowerCase();
+
+    if (isAudioPath(lower)) {
+      final track = AudioTrack(
+        id: 'local_${filePath.hashCode}',
+        title: p.basenameWithoutExtension(filePath),
+        artist: '本地音频',
+        url: filePath,
+      );
+      if (playAudioOverride != null) {
+        await playAudioOverride!(track);
+      } else {
+        await AudioService.instance.playTrack(track, playlist: [track]);
+      }
+      await _dispatchRoute('/audio_stage', null);
+      return;
+    }
+
+    if (isVideoPath(lower)) {
+      await _dispatchRoute('/player', {
         'videoUrl': filePath,
         'title': p.basenameWithoutExtension(filePath),
       });
       return;
     }
+
+    if (lower.endsWith('.lrc')) {
+      final lrc = await LyricMatchEngine.readLrcFileWithEncodingFallback(filePath);
+      if (lrc != null && lrc.trim().isNotEmpty) {
+        if (applyLyricOverride != null) {
+          applyLyricOverride!(lrc, sourceLabel: '本地 LRC 文件');
+        } else {
+          AudioService.instance.setLyric(lrc, sourceLabel: '本地 LRC 文件');
+        }
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text('已加载本地歌词：${p.basename(filePath)}')),
+          );
+        }
+      }
+      return;
+    }
+
+    if (lower.endsWith('.epub')) {
+      final payload = await OsLocalReaderOpenHelper.parseEpubFile(filePath);
+      if (payload != null) {
+        await _dispatchRoute('/novel_reader', {
+          'bookTitle': payload.bookTitle,
+          'chapterTitle': payload.chapters.first['title'],
+          'content': payload.chapters.first['content'],
+          'chapters': payload.chapters,
+          'initialIndex': 0,
+        });
+      }
+      return;
+    }
+
+    if (lower.endsWith('.cbz')) {
+      final payload = await OsLocalReaderOpenHelper.extractCbzFile(filePath);
+      if (payload != null) {
+        await _dispatchRoute('/comic_reader', {
+          'comicTitle': payload.comicTitle,
+          'episodeTitle': '第 1 话',
+          'images': payload.imagePaths,
+          'episodes': const [],
+          'initialIndex': 0,
+        });
+      }
+      return;
+    }
+
+    if (lower.endsWith('.txt')) {
+      final payload = await OsLocalReaderOpenHelper.parseTxtFile(filePath);
+      if (payload != null) {
+        await _dispatchRoute('/novel_reader', {
+          'bookTitle': payload.bookTitle,
+          'chapterTitle': payload.chapters.first['title'],
+          'content': payload.chapters.first['content'],
+          'chapters': payload.chapters,
+          'initialIndex': 0,
+        });
+        return;
+      }
+    }
+
+    if (!context.mounted) return;
     await HikerFileImportHelper.importFileFromPath(
       context,
       filePath,

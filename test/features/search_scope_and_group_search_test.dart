@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
+import 'package:deepcloud_mobile/presentation/pages/search/search_engine_controller.dart';
 import 'package:deepcloud_mobile/presentation/pages/search_page.dart';
 
 void main() {
@@ -47,7 +50,13 @@ void main() {
       group: '工具',
     );
 
-    final allRules = [ruleMovie1, ruleMovie2, ruleComic1, ruleNovel1, ruleNoSearch];
+    final allRules = [
+      ruleMovie1,
+      ruleMovie2,
+      ruleComic1,
+      ruleNovel1,
+      ruleNoSearch
+    ];
 
     test('1. 验证 SearchScope 模式实体定义与标签联动', () {
       final scopeAll = SearchScope.all();
@@ -67,7 +76,8 @@ void main() {
 
     test('2. 验证根据搜索范围获取规则池（整组聚合 vs 单小程序独占）', () {
       // 辅助提取范围规则方法 (与 SearchPage 逻辑一致)
-      List<HikerRule> filterScopeRules(SearchScope scope, List<HikerRule> rules) {
+      List<HikerRule> filterScopeRules(
+          SearchScope scope, List<HikerRule> rules) {
         switch (scope.type) {
           case SearchScopeType.all:
             return rules;
@@ -90,18 +100,22 @@ void main() {
       expect(allScopeResult.length, 5);
 
       // 2. 影视分组聚合范围 (必须只包含影视组内规则)
-      final movieScopeResult = filterScopeRules(SearchScope.group('影视'), allRules);
+      final movieScopeResult =
+          filterScopeRules(SearchScope.group('影视'), allRules);
       expect(movieScopeResult.length, 2);
-      expect(movieScopeResult.map((e) => e.title), containsAll(['全看影视', 'T9影院']));
+      expect(
+          movieScopeResult.map((e) => e.title), containsAll(['全看影视', 'T9影院']));
       expect(movieScopeResult.map((e) => e.title), isNot(contains('阅漫')));
 
       // 3. 漫画分组聚合范围
-      final comicScopeResult = filterScopeRules(SearchScope.group('漫画'), allRules);
+      final comicScopeResult =
+          filterScopeRules(SearchScope.group('漫画'), allRules);
       expect(comicScopeResult.length, 1);
       expect(comicScopeResult.first.title, '阅漫');
 
       // 4. 单小程序独占搜索范围
-      final singleScopeResult = filterScopeRules(SearchScope.single(ruleComic1), allRules);
+      final singleScopeResult =
+          filterScopeRules(SearchScope.single(ruleComic1), allRules);
       expect(singleScopeResult.length, 1);
       expect(singleScopeResult.first.id, 'rule_comic_01');
     });
@@ -109,8 +123,10 @@ void main() {
     test('3. 验证具备搜索能力规则的准确萃取（排除无搜索能力的工具类规则）', () {
       List<HikerRule> getSearchableRules(List<HikerRule> targetRules) {
         return targetRules.where((r) {
-          final hasSearchUrl = r.searchUrl != null && r.searchUrl!.trim().isNotEmpty;
-          final hasSearchFind = r.searchFind != null && r.searchFind!.trim().isNotEmpty;
+          final hasSearchUrl =
+              r.searchUrl != null && r.searchUrl!.trim().isNotEmpty;
+          final hasSearchFind =
+              r.searchFind != null && r.searchFind!.trim().isNotEmpty;
           return hasSearchUrl || hasSearchFind;
         }).toList();
       }
@@ -217,6 +233,68 @@ void main() {
       final groupScope = SearchScope.group('影视');
       expect(shouldShowAggregateChip(groupScope), isTrue);
       expect(getAggregateLabel(groupScope, 8), '影视组聚合 (8)');
+    });
+
+    test('快源先显示，慢源合并，单源失败不会清除成功结果', () async {
+      final slowResult = Completer<List<RuleItem>>();
+      final fastRule = HikerRule(
+        id: 'fast',
+        title: '快速来源',
+        url: 'https://fast.example',
+      );
+      final slowRule = HikerRule(
+        id: 'slow',
+        title: '慢速来源',
+        url: 'https://slow.example',
+      );
+      final brokenRule = HikerRule(
+        id: 'broken',
+        title: '故障来源',
+        url: 'https://broken.example',
+      );
+      final controller = SearchEngineController(
+        searchExecutorOverride: (rule, _) async {
+          if (rule.id == 'slow') return slowResult.future;
+          if (rule.id == 'broken') {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            throw StateError('source unavailable');
+          }
+          return [RuleItem(title: '快速结果', url: 'https://result.example/fast')];
+        },
+      );
+      final firstUpdate = Completer<void>();
+      final firstResultWatch = Stopwatch()..start();
+      final epoch = controller.currentEpoch;
+      final searching = controller.executeConcurrentSearch(
+        targetRules: [fastRule, slowRule, brokenRule],
+        keyword: '测试关键词',
+        epoch: epoch,
+        isMounted: () => true,
+        onResultsUpdated: () {
+          if (!firstUpdate.isCompleted) firstUpdate.complete();
+        },
+      );
+
+      await firstUpdate.future.timeout(const Duration(seconds: 1));
+      firstResultWatch.stop();
+      debugPrint(
+        '[PERF] search_sources=3 first_result_us=${firstResultWatch.elapsedMicroseconds}',
+      );
+      expect(controller.ruleResultsMap['fast']?.single.title, '快速结果');
+      expect(controller.ruleResultsMap.containsKey('slow'), isFalse);
+      expect(controller.ruleResultsMap['aggregate']?.single.title, '快速结果');
+
+      slowResult.complete([
+        RuleItem(title: '慢速结果', url: 'https://result.example/slow'),
+      ]);
+      await searching;
+      expect(
+        controller.ruleResultsMap['aggregate']!.map((item) => item.title),
+        containsAll(['快速结果', '慢速结果']),
+      );
+      expect(controller.ruleErrors.keys, ['broken']);
+      expect(controller.ruleResultsMap['fast']?.single.title, '快速结果');
+      controller.dispose();
     });
 
     testWidgets('7. Widget树验证：单独搜索时完全隐藏下方规则筛选标签栏，不占用垂直空间', (tester) async {

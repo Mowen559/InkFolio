@@ -145,6 +145,7 @@ class _ComicScrollViewportState extends State<ComicScrollViewport> {
         key: widget.tracker.viewportKey,
         controller: widget.controller,
         padding: EdgeInsets.zero,
+        cacheExtent: 1200,
         itemCount: widget.itemCount,
         itemBuilder: (ctx, idx) => KeyedSubtree(
           key: widget.tracker.keyFor(idx),

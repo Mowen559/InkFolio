@@ -16,14 +16,15 @@ import 'compact_filter_dropdown.dart';
 import 'guide/tutorial_guide_sidebar_pane.dart';
 import 'hiker_curved_rule_picker.dart';
 
-/// 第一栏功能导航枚举：合并重叠搜索/小程序，新增独立「教程引导」「规则分享」「能力底座」与「我的邀请」。
-enum SidebarNavSection { apps, history, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
+/// 第一栏功能导航枚举：首位为「最近浏览」，其次为「我的程序」「离线缓存」等核心入口。
+enum SidebarNavSection { history, apps, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
 
 typedef SidebarGroupOption = ({String id, String label, int count});
 
 /// 负一屏第二栏动态联动内容区：
-/// 1. 「小程序」顶栏单行内聚搜索框 + 分组下拉选择 ▾ + 管理入口，点击列表小程序直接启动；
-/// 2. 「最近与收藏」「离线缓存」「规则仓库」「更多」「问题反馈」随第一栏切换即时渲染。
+/// 1. 默认首屏为「最近浏览」，内嵌最近小程序/播放足迹/我的收藏三页签；
+/// 2. 「我的程序」顶栏单行内聚搜索框 + 分组下拉选择 ▾ + 管理入口，点击列表小程序直接启动；
+/// 3. 「离线缓存」「规则仓库」「更多」「问题反馈」随第一栏切换即时渲染。
 class HikerSidebarSecondaryPane extends StatelessWidget {
   final SidebarNavSection section;
   final List<HikerRule> allRules;

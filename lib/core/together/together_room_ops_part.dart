@@ -11,7 +11,8 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     await ensureBookmarksLoaded();
     if (persistent) {
       return _runAsyncEntry(() async {
-        final created = await TogetherRoomPersistentHelper.createPersistentBookmark(
+        final created =
+            await TogetherRoomPersistentHelper.createPersistentBookmark(
           store: _bookmarkStore,
           relaySettings: _relaySettings,
           auth: _auth(),
@@ -29,7 +30,9 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
         'userId': auth.userId,
         'nickname': auth.nickname,
         'avatar': auth.avatar,
-        'name': roomName.trim().isEmpty ? '${auth.nickname}的${roomType.label}房' : roomName.trim(),
+        'name': roomName.trim().isEmpty
+            ? '${auth.nickname}的${roomType.label}房'
+            : roomName.trim(),
         'roomType': roomType.apiValue,
         if (initialTrack != null) 'track': initialTrack,
       }),
@@ -50,7 +53,9 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
   /// 统一口令加房入口：自动识别 DCPARTY1. 永久加密口令与 6 位云端短码
   Future<TogetherRoomInfo?> joinByInvite(String inviteCode) async {
     await ensureBookmarksLoaded();
-    final trimmed = inviteCode.trim();
+    final input = inviteCode.trim();
+    final trimmed =
+        TogetherInviteClipboardParser.extract(input)?.inviteCode ?? input;
     if (isDcPartyInvite(trimmed)) {
       final res = await TogetherRoomPersistentHelper.upsertFromInviteToken(
         store: _bookmarkStore,
@@ -77,12 +82,16 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
 
   Future<TogetherRoomInfo?> enterBookmark(String bookmarkId) async {
     await ensureBookmarksLoaded();
-    final b = _bookmarks.where((e) => e.bookmarkId == bookmarkId || e.roomKey == bookmarkId).firstOrNull;
+    final b = _bookmarks
+        .where((e) => e.bookmarkId == bookmarkId || e.roomKey == bookmarkId)
+        .firstOrNull;
     if (b == null) {
       _fail('未找到对应的固定房间书签');
       return null;
     }
-    return b.transportMode == TogetherTransportMode.cloud ? joinRoom(b.roomKey) : _enterPersistentBookmark(b);
+    return b.transportMode == TogetherTransportMode.cloud
+        ? joinRoom(b.roomKey)
+        : _enterPersistentBookmark(b);
   }
 
   Future<void> deleteBookmark(String bookmarkId) async {
@@ -100,7 +109,8 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     _notify();
   }
 
-  Future<bool> saveRelayEndpoint(String rawEndpoint, {TogetherControlMode? defaultControl}) async {
+  Future<bool> saveRelayEndpoint(String rawEndpoint,
+      {TogetherControlMode? defaultControl}) async {
     await ensureBookmarksLoaded();
     final res = await TogetherRoomPersistentHelper.saveRelaySettings(
       store: _bookmarkStore,
@@ -114,29 +124,6 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     return true;
   }
 
-  Future<String?> createInviteCode() async {
-    final room = currentRoom;
-    if (room == null) return null;
-    if (_transportMode == TogetherTransportMode.syncplay && (room.inviteCode?.isNotEmpty == true)) {
-      return room.inviteCode;
-    }
-    try {
-      final code = await _api.createInviteCode(room.roomId);
-      if (code != null && code.isNotEmpty) {
-        _state.currentRoom = TogetherRoomInfo(
-          roomId: room.roomId, roomName: room.roomName, ownerId: room.ownerId, ownerName: room.ownerName,
-          roomType: room.roomType, controlPolicy: room.controlPolicy, memberCount: room.memberCount,
-          maxMembers: room.maxMembers, status: room.status, currentTrack: room.currentTrack, inviteCode: code,
-        );
-        _notify();
-        return code;
-      }
-    } catch (e) {
-      _fail('$e');
-    }
-    return null;
-  }
-
   Future<void> leaveRoom() async {
     final room = currentRoom;
     final auth = _auth();
@@ -146,13 +133,17 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
         await _api.deleteRoomShare(oldShareId, userId: auth.userId);
       } catch (_) {}
     }
-    if (_transportMode == TogetherTransportMode.cloud && room != null && auth.userId.isNotEmpty) {
+    if (_transportMode == TogetherTransportMode.cloud &&
+        room != null &&
+        auth.userId.isNotEmpty) {
       try {
-        await _api.postAction('/api/music/room/leave', {'roomId': room.roomId, 'userId': auth.userId});
+        await _api.postAction('/api/music/room/leave',
+            {'roomId': room.roomId, 'userId': auth.userId});
       } catch (_) {}
     }
     await _resetRoomSession();
-    if (_transportMode == TogetherTransportMode.cloud || oldShareId.isNotEmpty) {
+    if (_transportMode == TogetherTransportMode.cloud ||
+        oldShareId.isNotEmpty) {
       await listRooms();
     }
   }
@@ -168,9 +159,12 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
       }
       await _activeAdapter?.closeRoom();
       await _resetRoomSession(
-        closedNotice: _transportMode == TogetherTransportMode.syncplay ? '已结束本次聚会（固定书签仍保留）' : '房间已解散',
+        closedNotice: _transportMode == TogetherTransportMode.syncplay
+            ? '已结束本次聚会（固定书签仍保留）'
+            : '房间已解散',
       );
-      if (_transportMode == TogetherTransportMode.cloud || oldShareId.isNotEmpty) {
+      if (_transportMode == TogetherTransportMode.cloud ||
+          oldShareId.isNotEmpty) {
         await listRooms();
       }
       return true;
@@ -180,80 +174,17 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
   }
 
   /// 房主将当前房间发布至「房间共享列表」，供其他用户直接点击加入一起看
-  Future<bool> publishRoomShare() async {
-    if (!isInRoom || !isHost) return _fail('仅房主可将房间发布到共享列表');
-    final auth = _auth();
-    if (!auth.isLoggedIn || auth.userId.isEmpty) {
-      return _fail('发布到共享列表需先登录云端账号（也可直接复制口令发给好友）');
+  Future<bool> syncActiveMediaToRoom(
+      {TogetherActiveRuleMedia? override}) async {
+    if (!isHost) {
+      return _fail('仅房主可将当前播放同步到房间');
     }
-    final invite = (currentRoom?.inviteCode?.isNotEmpty == true)
-        ? currentRoom!.inviteCode!
-        : (await createInviteCode() ?? '');
-    if (invite.isEmpty) return _fail('未获取到有效邀请口令');
-    final curMedia = currentMedia ??
-        (_activeRuleMedia != null
-            ? TogetherMediaItem(
-                trackId: 'active',
-                title: _activeRuleMedia!.seriesTitle?.isNotEmpty == true
-                    ? _activeRuleMedia!.seriesTitle!
-                    : _activeRuleMedia!.title,
-                ruleTitle: _activeRuleMedia!.ruleTitle,
-              )
-            : null);
-    try {
-      final saved = await _api.publishRoomShare({
-        if (_publishedShareId.isNotEmpty) 'shareId': _publishedShareId,
-        'roomKey': currentRoom!.roomId,
-        'roomName': currentRoom!.roomName,
-        'roomType': currentRoom!.roomType.apiValue,
-        'transportMode': _transportMode.apiValue,
-        'controlPolicy': _controlMode.apiValue,
-        'ownerId': auth.userId,
-        'ownerNickname': auth.nickname,
-        'mediaTitle': curMedia?.title ?? '',
-        'ruleTitle': curMedia?.ruleTitle ?? '',
-        'inviteToken': invite,
-        'memberCount': members.isNotEmpty ? members.length : (currentRoom!.memberCount > 0 ? currentRoom!.memberCount : 1),
-        'maxMembers': currentRoom!.maxMembers,
-      });
-      _publishedShareId = saved?.shareId ?? '';
-      _roomShares = await _api.listRoomShares();
-      _notify();
-      return true;
-    } catch (e) {
-      return _fail(_formatError(e));
-    }
-  }
-
-  Future<bool> revokeRoomShare() async {
-    final sid = _publishedShareId;
-    if (sid.isEmpty) return true;
-    try {
-      await _api.deleteRoomShare(sid, userId: _auth().userId);
-      _publishedShareId = '';
-      _roomShares = await _api.listRoomShares();
-      _notify();
-      return true;
-    } catch (e) {
-      return _fail(_formatError(e));
-    }
-  }
-
-  Future<String?> buildInviteShareText() async {
-    final room = currentRoom;
-    if (room == null) return null;
-    final code = (room.inviteCode?.isNotEmpty == true) ? room.inviteCode! : (await createInviteCode() ?? '');
-    if (code.isEmpty) return null;
-    final media = currentMedia?.title.trim() ?? _activeRuleMedia?.title.trim() ?? '';
-    final mediaPart = media.isNotEmpty ? '，正在观看《$media》' : '';
-    return '【墨海云笈 · ${room.roomType.label}】${room.ownerName} 邀请你加入「${room.roomName}」$mediaPart，打开「一起听·看 → 口令加房」粘贴加入：$code';
-  }
-
-  Future<bool> syncActiveMediaToRoom({TogetherActiveRuleMedia? override}) async {
-    if (!isHost) return _fail('仅房主可将当前播放同步到房间');
     final media = override ?? _activeRuleMedia;
-    if (media == null || media.playUrl.trim().isEmpty) return _fail('当前没有可同步的规则播放媒体');
-    if (isLocalRelayUrl(media.playUrl) && !(media.ruleLocator?.isValid ?? false)) {
+    if (media == null || media.playUrl.trim().isEmpty) {
+      return _fail('当前没有可同步的规则播放媒体');
+    }
+    if (isLocalRelayUrl(media.playUrl) &&
+        !(media.ruleLocator?.isValid ?? false)) {
       return _fail('本地代理地址不可直享，请先等待解析出上游直链或公网链接');
     }
     final payload = media.toSwitchPayload();
@@ -264,13 +195,21 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
       'pickedByName': _auth().nickname,
     });
     if (_transportMode == TogetherTransportMode.syncplay) {
-      final ok = await _activeAdapter?.switchMedia(item, positionMs: media.positionMs, playing: media.isPlaying) ?? false;
+      final ok = await _activeAdapter?.switchMedia(item,
+              positionMs: media.positionMs, playing: media.isPlaying) ??
+          false;
       if (ok && currentRoom != null) {
-        _state.currentMedia = item;
+        _state.setCurrentMedia(item);
+        _state.syncedPositionMs = media.positionMs;
+        _state.isPlaying = media.isPlaying;
+        _state.playbackSeq += 1;
+        _state.lastStateSyncAtMs = DateTime.now().millisecondsSinceEpoch;
         _state.mediaSeq += 1;
         await _bookmarkStore.updateLastMedia(
           roomKey: currentRoom!.roomId,
-          mediaTitle: media.seriesTitle?.isNotEmpty == true ? media.seriesTitle! : media.title,
+          mediaTitle: media.seriesTitle?.isNotEmpty == true
+              ? media.seriesTitle!
+              : media.title,
           episodeTitle: media.episodeTitle ?? '',
           positionMs: media.positionMs,
           locator: media.ruleLocator,
@@ -280,39 +219,67 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
       }
       return ok;
     }
-    return _postHostAndRefresh('/api/music/room/${currentRoom!.roomId}/switch-media', {'operatorUserId': _auth().userId, ...payload});
+    return _postHostAndRefresh(
+        '/api/music/room/${currentRoom!.roomId}/switch-media',
+        {'operatorUserId': _auth().userId, ...payload});
   }
 
   Future<bool> switchMediaPayload(Map<String, dynamic> payload) async {
-    if (!isHost) return _fail('仅房主可切换房间播放内容');
-    final url = '${payload['playUrl'] ?? ''}'.trim();
-    if (url.isEmpty || isLocalRelayUrl(url)) return _fail('媒体直链无效或为本地回环地址，无法共享给其他成员');
-    final cleanHeaders = payload['headers'] is Map ? sanitizeSharedHeaders(payload['headers'] as Map) : const <String, String>{};
-    if (_transportMode == TogetherTransportMode.syncplay) {
-      final item = TogetherMediaItem.fromJson({...payload, 'headers': cleanHeaders, 'pickedByName': _auth().nickname});
-      return await _activeAdapter?.switchMedia(item, positionMs: _state.syncedPositionMs, playing: _state.isPlaying) ?? false;
+    if (!isHost) {
+      return _fail('仅房主可切换房间播放内容');
     }
-    return _postHostAndRefresh('/api/music/room/${currentRoom!.roomId}/switch-media', {
+    final url = '${payload['playUrl'] ?? ''}'.trim();
+    if (url.isEmpty || isLocalRelayUrl(url)) {
+      return _fail('媒体直链无效或为本地回环地址，无法共享给其他成员');
+    }
+    final cleanHeaders = payload['headers'] is Map
+        ? sanitizeSharedHeaders(payload['headers'] as Map)
+        : const <String, String>{};
+    if (_transportMode == TogetherTransportMode.syncplay) {
+      final item = TogetherMediaItem.fromJson({
+        ...payload,
+        'headers': cleanHeaders,
+        'pickedByName': _auth().nickname
+      });
+      final ok = await _activeAdapter?.switchMedia(item,
+              positionMs: _state.syncedPositionMs, playing: _state.isPlaying) ??
+          false;
+      if (ok) {
+        _state.setCurrentMedia(item);
+        _state.mediaSeq += 1;
+        _notify();
+      }
+      return ok;
+    }
+    return _postHostAndRefresh(
+        '/api/music/room/${currentRoom!.roomId}/switch-media', {
       ...payload,
       'headers': cleanHeaders,
       'operatorUserId': _auth().userId,
     });
   }
 
-  Future<bool> hostPlayback({required String action, int? positionMs, bool? playing}) async {
+  Future<bool> hostPlayback(
+      {required String action, int? positionMs, bool? playing}) async {
     final allowCoControl = _transportMode == TogetherTransportMode.syncplay &&
         _controlMode == TogetherControlMode.coControl &&
         (action == 'PAUSE' || action == 'PLAY' || action == 'SEEK');
     if (!isHost && !allowCoControl) return _fail('仅房主可控制播放进度与启停');
     final pos = positionMs ?? _state.syncedPositionMs;
-    final playFlag = playing ?? (action == 'PLAY' || action == 'RESUME' || _state.isPlaying);
-    return await _activeAdapter?.publishPlayback(action: action, positionMs: pos, playing: playFlag, force: true) ?? false;
+    final playFlag =
+        playing ?? (action == 'PLAY' || action == 'RESUME' || _state.isPlaying);
+    return await _activeAdapter?.publishPlayback(
+            action: action, positionMs: pos, playing: playFlag, force: true) ??
+        false;
   }
 
-  Future<bool> nextTrack() => _cloudHostPost((rid, uid) => ('/api/music/room/$rid/next', {'operatorUserId': uid}));
+  Future<bool> nextTrack() => _cloudHostPost(
+      (rid, uid) => ('/api/music/room/$rid/next', {'operatorUserId': uid}));
 
-  Future<bool> jumpToTrack(String trackId) =>
-      _cloudHostPost((rid, uid) => ('/api/music/room/$rid/jump', {'operatorUserId': uid, 'trackId': trackId}));
+  Future<bool> jumpToTrack(String trackId) => _cloudHostPost((rid, uid) => (
+        '/api/music/room/$rid/jump',
+        {'operatorUserId': uid, 'trackId': trackId}
+      ));
 
   Future<bool> sendChat(String content) async {
     final text = content.trim();
@@ -320,15 +287,17 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     try {
       final ok = await _activeAdapter?.sendChat(text) ?? false;
       if (ok && _transportMode == TogetherTransportMode.syncplay) {
+        final now = DateTime.now();
         _state.applyTransportEvent(
           TogetherChatReceivedEvent(TogetherChatMessage(
-            id: 'local_${DateTime.now().microsecondsSinceEpoch}',
+            id: 'local_${now.microsecondsSinceEpoch}',
             userId: _auth().nickname,
             nickname: _auth().nickname,
             content: text,
+            timestamp: now.millisecondsSinceEpoch.toString(),
             isOwner: isHost,
           )),
-          DateTime.now().millisecondsSinceEpoch,
+          now.millisecondsSinceEpoch,
         );
         _notify();
       }
@@ -338,7 +307,8 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     }
   }
 
-  Future<bool> tryResolveCurrentMediaViaRuleLocator({String? errorText, bool userTriggered = false}) async {
+  Future<bool> tryResolveCurrentMediaViaRuleLocator(
+      {String? errorText, bool userTriggered = false}) async {
     final media = _state.currentMedia;
     if (media == null || _locatorResolving) return false;
     final key = '${media.trackId}::${media.playUrl ?? ''}';
@@ -348,7 +318,8 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     _missingRuleName = '';
     _notify();
     try {
-      final res = await TogetherRoomPersistentHelper.resolveMediaFallback(media);
+      final res =
+          await TogetherRoomPersistentHelper.resolveMediaFallback(media);
       if (res.resolved && res.updated != null) {
         _state.currentMedia = res.updated;
         _state.mediaSeq += 1;
@@ -363,13 +334,19 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
   }
 
   /// 一键默认进入/自动创建 4 人私人房，并自动同步当前正在播放的音视频，免去手动填表创建
-  Future<TogetherRoomInfo?> ensureDefaultRoomAndSync({TogetherRoomType? preferredType}) async {
+  Future<TogetherRoomInfo?> ensureDefaultRoomAndSync(
+      {TogetherRoomType? preferredType}) async {
     final active = _activeRuleMedia;
     final effectiveType = preferredType ??
-        (active?.mediaKind.toUpperCase() == 'VIDEO' ? TogetherRoomType.video : TogetherRoomType.audio);
+        (active?.mediaKind.toUpperCase() == 'VIDEO'
+            ? TogetherRoomType.video
+            : TogetherRoomType.audio);
     if (isInRoom) {
-      if (isHost && active != null && currentMedia == null &&
-          (!isLocalRelayUrl(active.playUrl) || (active.ruleLocator?.isValid ?? false))) {
+      if (isHost &&
+          active != null &&
+          !_matchesActiveMedia(currentMedia, active) &&
+          (!isLocalRelayUrl(active.playUrl) ||
+              (active.ruleLocator?.isValid ?? false))) {
         await syncActiveMediaToRoom();
       }
       return currentRoom;
@@ -377,9 +354,7 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
     await ensureBookmarksLoaded();
     final existing = _bookmarks
         .where((b) =>
-            b.isHostOwner &&
-            b.transportMode == TogetherTransportMode.syncplay &&
-            b.roomType == effectiveType)
+            b.isHostOwner && b.transportMode == TogetherTransportMode.syncplay)
         .firstOrNull;
     final room = existing != null
         ? await _enterPersistentBookmark(existing)
@@ -387,19 +362,26 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
             roomName: '${_auth().nickname}的${effectiveType.label}房',
             roomType: effectiveType,
             persistent: true,
-            controlMode: TogetherControlMode.hostOnly,
+            controlMode: _relaySettings.defaultControlMode,
           );
-    if (room != null && isHost && active != null &&
-        (!isLocalRelayUrl(active.playUrl) || (active.ruleLocator?.isValid ?? false))) {
+    if (room != null &&
+        isHost &&
+        active != null &&
+        (!isLocalRelayUrl(active.playUrl) ||
+            (active.ruleLocator?.isValid ?? false))) {
       await syncActiveMediaToRoom();
     }
     return room;
   }
 
   Future<bool> kickMember(String targetNameOrId) async {
-    if (!isHost) return _fail('仅房主可移出成员');
+    if (!isHost) {
+      return _fail('仅房主可移出成员');
+    }
     final clean = targetNameOrId.trim();
-    if (clean.isEmpty || clean == _auth().nickname || clean == _auth().userId) return false;
+    if (clean.isEmpty || clean == _auth().nickname || clean == _auth().userId) {
+      return false;
+    }
     final ok = await _activeAdapter?.kickMember(clean) ?? false;
     if (ok) _notify();
     return ok;
@@ -412,4 +394,19 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
         : TogetherControlMode.hostOnly;
     _notify();
   }
+}
+
+bool _matchesActiveMedia(
+    TogetherMediaItem? current, TogetherActiveRuleMedia active) {
+  if (current == null ||
+      current.mediaKind.toUpperCase() != active.mediaKind.toUpperCase()) {
+    return false;
+  }
+  final currentUrl = current.playUrl?.trim() ?? '';
+  final activeUrl = active.playUrl.trim();
+  if (currentUrl.isNotEmpty && activeUrl.isNotEmpty) {
+    return currentUrl == activeUrl;
+  }
+  return current.title == active.title &&
+      current.episodeIndex == active.episodeIndex;
 }

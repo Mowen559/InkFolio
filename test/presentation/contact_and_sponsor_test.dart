@@ -272,7 +272,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
 
     final sponsorNav = find.byKey(const ValueKey('sidebar_nav_sponsor'));
     expect(sponsorNav, findsOneWidget);

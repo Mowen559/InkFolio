@@ -7,7 +7,14 @@ import '../../core/auth/oidc_webview_bridge.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../components/webview/embedded_webview_bridge.dart';
 import '../components/webview/embedded_webview_config.dart';
+import '../components/webview/embedded_webview_content_resolver.dart';
+import '../components/webview/embedded_webview_cookie_sync.dart';
+import '../components/webview/embedded_webview_sniff_hook.dart';
+import 'dsl_web_embed_bridge_wiring.dart';
+import 'dsl_web_media_launcher.dart';
+import 'dsl_web_tab_pool_widget.dart';
 
 typedef DslWebEventEmitter = void Function(
   List<Map<String, dynamic>> actions, {
@@ -34,9 +41,15 @@ class DslWebEmbedWidget extends StatefulWidget {
   final Map<String, dynamic> props;
   final DslWebEmbedRegistry? registry;
   final DslWebEventEmitter onEmitEvent;
+  final String? tabId;
+  final bool isTabActive;
+  final bool tabMuted;
 
   @visibleForTesting
   static DslWebViewTestBuilder? debugWebViewBuilder;
+
+  @visibleForTesting
+  static void Function(String targetKey, String action, dynamic value)? debugCommandObserver;
 
   const DslWebEmbedWidget({
     super.key,
@@ -44,6 +57,9 @@ class DslWebEmbedWidget extends StatefulWidget {
     required this.props,
     required this.onEmitEvent,
     this.registry,
+    this.tabId,
+    this.isTabActive = true,
+    this.tabMuted = false,
   });
 
   @override
@@ -51,6 +67,7 @@ class DslWebEmbedWidget extends StatefulWidget {
 }
 
 class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWebEmbedHandle {
+  final EmbeddedWebviewBridge _bridge = EmbeddedWebviewBridge();
   InAppWebViewController? _controller;
   String _activeUrl = '';
   String _lastRequestedPropUrl = '';
@@ -59,26 +76,56 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   int _progress = 0;
   String? _errorMsg;
   bool _blocked = false;
+  bool _muted = false;
 
-  String get _targetId => widget.node.id;
+  String get _slotKey => widget.tabId != null && widget.tabId!.isNotEmpty
+      ? '${widget.node.id}::${widget.tabId}'
+      : widget.node.id;
+
+  void _registerInto(DslWebEmbedRegistry? reg) {
+    if (reg == null) return;
+    reg.register(_slotKey, this);
+    if (widget.tabId != null && widget.isTabActive) {
+      reg.register(widget.node.id, this);
+    }
+  }
+
+  void _unregisterFrom(DslWebEmbedRegistry? reg, String prevNodeId, String? prevTabId) {
+    if (reg == null) return;
+    final prevSlot = prevTabId != null && prevTabId.isNotEmpty ? '$prevNodeId::$prevTabId' : prevNodeId;
+    reg.unregister(prevSlot, this);
+    if (prevTabId != null) reg.unregister(prevNodeId, this);
+  }
+
+  bool get _delegatesToPool =>
+      widget.tabId == null && widget.props['tabs'] is List && (widget.props['tabs'] as List).isNotEmpty;
 
   @override
   void initState() {
     super.initState();
+    _muted = widget.tabMuted;
+    if (_delegatesToPool) return;
     _uaMode = widget.props['ua']?.toString().trim().isNotEmpty == true
         ? widget.props['ua'].toString().trim()
         : 'desktop';
     _syncPropUrl(widget.props['url']?.toString() ?? '', initial: true);
-    widget.registry?.register(_targetId, this);
+    _registerInto(widget.registry);
     HikerAdBlocker.instance.ensureLoaded();
   }
 
   @override
   void didUpdateWidget(covariant DslWebEmbedWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.registry != widget.registry || oldWidget.node.id != widget.node.id) {
-      oldWidget.registry?.unregister(oldWidget.node.id, this);
-      widget.registry?.register(_targetId, this);
+    if (_delegatesToPool) return;
+    if (oldWidget.registry != widget.registry ||
+        oldWidget.node.id != widget.node.id ||
+        oldWidget.tabId != widget.tabId ||
+        oldWidget.isTabActive != widget.isTabActive) {
+      _unregisterFrom(oldWidget.registry, oldWidget.node.id, oldWidget.tabId);
+      _registerInto(widget.registry);
+    }
+    if (oldWidget.tabMuted != widget.tabMuted) {
+      unawaited(setMuted(widget.tabMuted));
     }
     final nextUa = widget.props['ua']?.toString().trim() ?? '';
     if (nextUa.isNotEmpty && nextUa != _uaMode && nextUa != (oldWidget.props['ua']?.toString().trim() ?? '')) {
@@ -89,8 +136,10 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
 
   @override
   void dispose() {
-    widget.registry?.unregister(_targetId, this);
-    _controller = null;
+    if (!_delegatesToPool) {
+      _unregisterFrom(widget.registry, widget.node.id, widget.tabId);
+      _controller = null;
+    }
     super.dispose();
   }
 
@@ -120,7 +169,10 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   void _emit(String eventName, Map<String, dynamic> payload) {
     final acts = widget.node.events[eventName];
     if (acts != null && acts.isNotEmpty && mounted) {
-      widget.onEmitEvent(acts, event: payload);
+      widget.onEmitEvent(acts, event: {
+        ...payload,
+        if (widget.tabId != null && widget.tabId!.isNotEmpty) 'tabId': widget.tabId,
+      });
     }
   }
 
@@ -177,6 +229,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   @override
   Future<void> setUa(String ua) async {
     if (mounted) setState(() => _uaMode = ua);
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'setUa', ua);
     final ctrl = _controller;
     if (ctrl == null) return;
     final cfg = EmbeddedWebviewConfig.fromRaw(rawUrl: _activeUrl, extra: {'ua': ua});
@@ -186,7 +239,72 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   }
 
   @override
+  Future<void> setMuted(bool muted) async {
+    _muted = muted;
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'setMuted', muted);
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    try {
+      await ctrl.evaluateJavascript(
+        source: EmbeddedWebviewSniffHook.buildSetTabMutedJs(muted, pauseInactive: muted),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> clearSiteData({String? url}) async {
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'clearSiteData', url ?? _activeUrl);
+    await EmbeddedWebviewCookieSync.clearSiteData(controller: _controller, url: url ?? _activeUrl);
+    await _controller?.reload();
+  }
+
+  @override
+  Future<void> syncCookie({String? url}) async {
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'syncCookie', url ?? _activeUrl);
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final cfg = EmbeddedWebviewConfig.fromRaw(rawUrl: _activeUrl, extra: {'ua': _uaMode});
+    await EmbeddedWebviewCookieSync.syncFromController(
+      controller: ctrl,
+      effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
+      uri: url != null && url.isNotEmpty ? WebUri(url) : null,
+      ruleTitle: 'dsl_browser',
+      bridge: _bridge,
+      forcePersist: true,
+    );
+  }
+
+  @override
+  Future<void> openMedia({
+    required String url,
+    Map<String, String> headers = const {},
+    String title = '',
+  }) async {
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'openMedia', url);
+    if (!mounted) return;
+    await DslWebMediaLauncher.openDetectedMedia(
+      context,
+      url: url,
+      headers: headers,
+      title: title.isNotEmpty ? title : '网页媒体',
+    );
+  }
+
+  @override
+  Future<void> closeTab({String? tabId}) async {
+    DslWebEmbedWidget.debugCommandObserver?.call(_slotKey, 'closeTab', tabId ?? widget.tabId ?? '');
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_delegatesToPool) {
+      return DslWebTabPoolWidget(
+        node: widget.node,
+        props: widget.props,
+        registry: widget.registry,
+        onEmitEvent: widget.onEmitEvent,
+      );
+    }
     final theme = Theme.of(context);
     final emptyText = widget.props['emptyText']?.toString().trim().isNotEmpty == true
         ? widget.props['emptyText'].toString().trim()
@@ -216,10 +334,10 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
     }
 
     if (_blocked || (_activeUrl.isEmpty && _errorMsg != null)) {
-      return _buildMessageBox(theme, icon: Icons.gpp_bad_outlined, message: _errorMsg ?? '已阻止不安全网址', minHeight: minH);
+      return DslWebEmbedBridgeWiring.buildMessageBox(theme, icon: Icons.gpp_bad_outlined, message: _errorMsg ?? '已阻止不安全网址', minHeight: minH);
     }
     if (_activeUrl.isEmpty) {
-      return _buildMessageBox(theme, icon: Icons.public_outlined, message: emptyText, minHeight: minH);
+      return DslWebEmbedBridgeWiring.buildMessageBox(theme, icon: Icons.public_outlined, message: emptyText, minHeight: minH);
     }
 
     final cfg = EmbeddedWebviewConfig.fromRaw(
@@ -237,22 +355,23 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
         fit: StackFit.expand,
         children: [
           InAppWebView(
-            key: ValueKey('dsl_web_${widget.node.id}'),
+            key: ValueKey('dsl_web_$_slotKey'),
             initialUrlRequest: URLRequest(url: WebUri(_activeUrl)),
-            initialSettings: InAppWebViewSettings(
-              userAgent: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
-              javaScriptEnabled: true,
-              supportMultipleWindows: allowNewTabs,
-              javaScriptCanOpenWindowsAutomatically: false,
-              allowsInlineMediaPlayback: true,
-              mediaPlaybackRequiresUserGesture: false,
-              allowFileAccessFromFileURLs: false,
-              allowUniversalAccessFromFileURLs: false,
-              useShouldInterceptRequest: !Platform.isWindows,
-              contentBlockers: cfg.buildContentBlockers(),
-            ),
+            initialUserScripts: DslWebEmbedBridgeWiring.buildUserScripts(_activeUrl),
+            initialSettings: DslWebEmbedBridgeWiring.buildSettings(cfg: cfg, allowNewTabs: allowNewTabs),
             onWebViewCreated: (ctrl) {
               _controller = ctrl;
+              DslWebEmbedBridgeWiring.registerAllHandlers(
+                controller: ctrl,
+                bridge: _bridge,
+                contextProvider: () => context,
+                isMounted: () => mounted,
+                currentUrlProvider: () => _activeUrl,
+                onMediaDetected: (u, mediaType, headers) =>
+                    _emit('onMediaDetected', {'url': u, 'mediaType': mediaType, 'headers': headers}),
+                onOpenMedia: (u) => unawaited(openMedia(url: u)),
+                onLoadNextUrl: (u) => loadUrl(u),
+              );
               unawaited(OidcWebviewBridge.instance.syncSessionCookie(hasActiveWebView: true));
             },
             onLoadStart: (ctrl, uri) {
@@ -263,6 +382,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               }
               if (mounted) setState(() { _loading = true; _errorMsg = null; _progress = 10; });
               _emit('onProgress', {'progress': 10, 'loading': true});
+              unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
               _syncNavState(ctrl);
             },
             onProgressChanged: (_, p) {
@@ -281,6 +401,14 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               }
               if (mounted) setState(() { _loading = false; _progress = 100; });
               _emit('onProgress', {'progress': 100, 'loading': false});
+              unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
+              unawaited(EmbeddedWebviewCookieSync.syncFromController(
+                controller: ctrl,
+                effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
+                uri: uri,
+                ruleTitle: 'dsl_browser',
+                bridge: _bridge,
+              ));
               _syncNavState(ctrl);
             },
             onUpdateVisitedHistory: (ctrl, uri, _) {
@@ -290,6 +418,14 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
                 _emit('onUrlChange', {'url': next});
               }
               _syncNavState(ctrl);
+            },
+            onDownloadStartRequest: (_, req) {
+              _emit('onDownloadRequest', {
+                'url': req.url.toString(),
+                'filename': req.suggestedFilename ?? '',
+                'mimeType': req.mimeType ?? '',
+                'contentLength': req.contentLength,
+              });
             },
             onCreateWindow: (ctrl, req) async {
               final target = req.request.url?.toString() ?? '';
@@ -303,20 +439,15 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               }
               return false;
             },
-            shouldOverrideUrlLoading: (_, navAction) async {
-              final target = navAction.request.url?.toString() ?? '';
-              final norm = normalizeDslWebUrl(target);
-              if (norm.blocked) return NavigationActionPolicy.CANCEL;
-              final scheme = navAction.request.url?.scheme.toLowerCase() ?? '';
-              if (scheme != 'http' && scheme != 'https' && scheme != 'about') {
-                return NavigationActionPolicy.CANCEL;
-              }
-              OidcWebviewBridge.instance.syncIfAuthorizeUrl(navAction.request.url, hasActiveWebView: true);
-              return NavigationActionPolicy.ALLOW;
-            },
+            shouldOverrideUrlLoading: (_, navAction) async => EmbeddedWebviewContentResolver.handleOverrideUrlLoading(
+              navAction.request.url,
+              currentUrl: _activeUrl,
+              context: context,
+            ),
             shouldInterceptRequest: (_, req) async {
               if (Platform.isWindows) return null;
-              if (HikerAdBlocker.instance.shouldBlock(req.url.toString())) {
+              final reqUrl = req.url.toString();
+              if (HikerAdBlocker.instance.shouldBlock(reqUrl)) {
                 return WebResourceResponse(
                   contentType: 'text/plain',
                   data: Uint8List(0),
@@ -324,7 +455,17 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
                   reasonPhrase: 'Blocked',
                 );
               }
+              DslWebEmbedBridgeWiring.checkAndReportUrlIfMedia(
+                reqUrl,
+                (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),
+              );
               return null;
+            },
+            onLoadResource: (_, resource) {
+              DslWebEmbedBridgeWiring.checkAndReportUrlIfMedia(
+                resource.url.toString(),
+                (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),
+              );
             },
             onReceivedError: (_, req, err) {
               if (req.isForMainFrame != true) return;
@@ -340,44 +481,13 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               child: LinearProgressIndicator(value: _progress > 0 ? _progress / 100.0 : null, minHeight: 2),
             ),
           if (_errorMsg != null)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Material(
-                color: theme.colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(_errorMsg!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: theme.colorScheme.onErrorContainer))),
-                      TextButton(onPressed: reload, child: const Text('重试')),
-                    ],
-                  ),
-                ),
-              ),
+            DslWebEmbedBridgeWiring.buildErrorBanner(
+              theme: theme,
+              errorMsg: _errorMsg!,
+              onReload: reload,
+              onToggleUa: () => setUa(_uaMode == 'desktop' ? 'mobile' : 'desktop'),
+              onClearSiteData: () => clearSiteData(),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMessageBox(ThemeData theme, {required IconData icon, required String message, required double minHeight}) {
-    return Container(
-      constraints: BoxConstraints(minHeight: minHeight),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor.withOpacity(0.5)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 32, color: theme.hintColor),
-          const SizedBox(height: 8),
-          Text(message, style: TextStyle(fontSize: 13, color: theme.hintColor)),
         ],
       ),
     );

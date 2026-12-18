@@ -1,6 +1,7 @@
 ﻿import 'dart:convert';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
+import 'netdisk_episode_cleaner.dart';
 import 'series_analyzer.dart';
 import '../player/line_aggregator_helpers.dart';
 import '../player/multi_line_aggregator.dart';
@@ -103,16 +104,22 @@ class EpisodeCluster {
       return false;
     }
 
-    // 1. 显式带有海阔动态播放嗅探/解析或流媒体特征
+    // 1. 显式带有海阔动态播放嗅探/解析、流媒体或漫画图集特征
     if (url.contains('@lazyRule=') ||
         url.contains('lazyRule=') ||
         url.contains('x5Lazy://') ||
         url.contains('.m3u8') ||
         url.contains('.mp4') ||
         url.contains('video://') ||
-        url.contains('hiker://video')) {
-      // 排除全宽大卡片 (pic_1_card 等往往是推荐卡片)
-      if (col == ArticleColType.pic1Card) {
+        url.contains('hiker://video') ||
+        url.contains('pics://') ||
+        url.contains('hiker://pics')) {
+      // 排除全宽大卡片 (pic_1_card 等往往是推荐卡片)，但保留明确的选集章节标题
+      final isExplicitTitle = RegExp(
+        r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|P|E|vol)\s*\d+$',
+        caseSensitive: false,
+      ).hasMatch(title);
+      if (col == ArticleColType.pic1Card && !isExplicitTitle) {
         return false;
       }
       return true;
@@ -266,8 +273,9 @@ class EpisodeCluster {
     bool isEpisodeSibling(RuleItem it) {
       final url = (it.url ?? '').trim();
       if (url.isEmpty || url == 'hiker://empty') return false;
-      if (it.colType == ArticleColType.text1 ||
-          it.colType == ArticleColType.pic1Card ||
+      final isCardBoundary = it.colType == ArticleColType.text1 ||
+          it.colType == ArticleColType.pic1Card;
+      if ((isCardBoundary && (it.colType != anchorItem.colType || !isPlayableEpisode(it))) ||
           it.colType == ArticleColType.line ||
           it.colType == ArticleColType.lineBlank ||
           it.colType == ArticleColType.blankBlock ||
@@ -354,20 +362,15 @@ class EpisodeCluster {
     return jsonEncode({'urls': urls, 'names': names});
   }
 
-  /// 提取自然语言通用集数 Key (如 "第01集" -> "1", "EP02" -> "2", "1-12" -> "S1-E12")
+  /// 提取自然语言通用集数 Key (如 "第01集" -> "1", "EP02" -> "2", "S02E05"/"1-12" -> "S1-E12")
   static String extractUniversalEpisodeKey(String rawTitle) {
     final sePair = LineAggregatorHelpers.parseSeasonEpisodePair(rawTitle);
-    if (sePair != null) {
-      return 'S${sePair.season}-E${sePair.episode}';
-    }
+    if (sePair != null) return 'S${sePair.season}-E${sePair.episode}';
+    final parsed = NetdiskEpisodeCleaner.parse(rawTitle);
+    if (parsed.episode != null) return parsed.episodeKey;
     final clean = SeriesAnalyzer.cleanEpisodeTitle(rawTitle);
-
-    // 匹配数字集数: 第01集 / EP02 / 01 / 1
     final numMatch = RegExp(r'(?:第|EP|E|P)?\s*0*(\d+)\s*(?:集|话|期)?', caseSensitive: false).firstMatch(clean);
-    if (numMatch != null && numMatch.group(1) != null) {
-      return numMatch.group(1)!;
-    }
-
+    if (numMatch != null && numMatch.group(1) != null) return numMatch.group(1)!;
     return clean;
   }
 

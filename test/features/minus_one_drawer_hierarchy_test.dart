@@ -65,15 +65,18 @@ void main() {
       ),
     );
 
-    // A. 初始收起态：抽屉未展开，找不到侧边栏搜索框
+    // A. 初始收起态：抽屉未展开，找不到侧边栏内容
+    expect(find.text('最近浏览'), findsNothing);
     expect(find.text('搜索小程序、作者或分组'), findsNothing);
     expect(find.text('在「毒舌电影」或全网搜索...'), findsOneWidget);
 
-    // B. 动画推进到完全展开态
+    // B. 动画推进到完全展开态：默认首位打开「最近浏览」，切换「小程序」后搜索框与列表渲染在最顶层
     controller.value = 1.0;
     await tester.pumpAndSettle();
+    expect(find.text('最近浏览'), findsWidgets);
 
-    // 展开后：侧边栏搜索框、紧凑分组下拉与小程序列表完整渲染在最顶层，且不再展示 IDE 工作台入口
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+    await tester.pumpAndSettle();
     expect(find.text('搜索小程序、作者或分组'), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_group_dropdown')), findsOneWidget);
     expect(find.text('毒舌电影'), findsOneWidget);

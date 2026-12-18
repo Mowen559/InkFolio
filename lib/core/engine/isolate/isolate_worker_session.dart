@@ -122,7 +122,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     askHost: askHost,
   );
 
-  engine.jsRuntime.evaluate('Object.defineProperty(globalThis, "__hikerJavaEnhanced", {value: $nativeJavaEnhanced})');
+  engine.jsRuntime.evaluate('Object.defineProperty(globalThis, "__hikerJavaEnhanced", {value: $nativeJavaEnhanced}); null;');
   output.send(('ready', commands.sendPort));
   String publishedHtml = '';
   var publishedCookies = <String, String>{};

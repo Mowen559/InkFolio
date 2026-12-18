@@ -250,5 +250,49 @@ void main() {
         search2.dispose();
       }
     });
+
+    test('启用 Java 兼容增强且上页残留 Proxy/无原型/异常 toString 对象时，温热复用不抛 JSValue cannot convert to string', () async {
+      final rule = HikerRule(
+        id: 'warm_java_dirty_global_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        nativeJavaCompatibility: true,
+        findRule: 'js:setResult([]);',
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      final first = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await first.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      final r1 = await first.executeCode(r'''js:
+        globalThis.__dirtyProxy = new Proxy(function() {}, {
+          get: function(_, prop) {
+            if (prop === Symbol.toPrimitive) return function() { throw new Error('boom'); };
+            return undefined;
+          }
+        });
+        globalThis.__dirtyNullProto = Object.create(null);
+        globalThis.__dirtyBadToString = { toString: function() { throw new Error('bad toString'); } };
+        setResult([{ title: 'first-ok', url: 'hiker://empty' }]);
+      ''');
+      expect(r1.single.title, equals('first-ok'));
+      first.recycleOrDispose();
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(1));
+
+      final warm = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      try {
+        await warm.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(0));
+        final r2 = await warm.executeCode(r'''js:
+          var cleaned = typeof globalThis.__dirtyProxy === 'undefined' &&
+              typeof globalThis.__dirtyNullProto === 'undefined' &&
+              typeof globalThis.__dirtyBadToString === 'undefined';
+          var hasJavaBridge = typeof findJavaClass === 'function' && typeof hasJavaClass === 'function';
+          setResult([{ title: (cleaned && hasJavaBridge) ? 'warm-ok' : 'broken', url: 'hiker://empty' }]);
+        ''');
+        expect(r2.single.title, equals('warm-ok'));
+      } finally {
+        warm.dispose();
+      }
+    });
   });
 }

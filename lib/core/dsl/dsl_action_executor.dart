@@ -36,7 +36,8 @@ class DslActionExecutor {
   static List<dynamic> mergeUniqueRecords(dynamic existing, List<dynamic> incoming) =>
       DslStateHelpers.mergeUniqueRecords(existing, incoming);
 
-  static ({String pipeline, String assignTo})? inferFeedFromActions(List<Map<String, dynamic>> actions, {Map<String, dynamic>? state}) =>
+  static ({String pipeline, String assignTo})? inferFeedFromActions(List<Map<String, dynamic>> actions,
+          {Map<String, dynamic>? state}) =>
       DslActionPrimitivesHelper.inferFeedFromActions(actions, state: state);
 
   static Map<String, dynamic> writeStatePath(Map<String, dynamic> prev, String path, dynamic value) =>
@@ -57,7 +58,8 @@ class DslActionExecutor {
     required void Function(Map<String, dynamic> nextState) onStateUpdated,
     void Function(Map<String, dynamic> nextAppState)? onAppStateUpdated,
     required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
-    void Function(String pageKey, Map<String, dynamic> params, String mode, List<Map<String, dynamic>>? onReturn)? onNavigateEx,
+    void Function(String pageKey, Map<String, dynamic> params, String mode, List<Map<String, dynamic>>? onReturn)?
+        onNavigateEx,
     void Function(int delta, Map<String, dynamic>? result)? onNavigateBack,
     FutureOr<bool> Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
     Future<bool> Function(String url, String ua)? onAuthChallenge,
@@ -174,8 +176,7 @@ class DslActionExecutor {
           'prefs': prefs,
           if (key == 'activeSourceId' && '${act['value'] ?? ''}'.trim().isNotEmpty)
             'activeSourceId': '${act['value']}'.trim(),
-          if (key == 'category' || key == 'activeCategory')
-            'category': '${act['value'] ?? ''}'.trim(),
+          if (key == 'category' || key == 'activeCategory') 'category': '${act['value'] ?? ''}'.trim(),
         };
         onStateUpdated(workingState);
       } else if (type == 'openModal' && uiContext != null && uiContext.mounted) {
@@ -187,7 +188,12 @@ class DslActionExecutor {
               runSub(nestedActs, extraForm: extraForm, extraEvent: extraEvent),
         );
       } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
-        await pipelineExecutor.capabilityPolicy.run(DslIsolateExecutor.principalFor(pkg), () => DslCapabilityPolicy.require('hostAction', '${act['target'] ?? ''}'), token: cancelToken);
+        final hostTarget = '${act['target'] ?? ''}'.trim();
+        if (hostTarget != 'browserTabs' && hostTarget != 'browserStore') {
+          await pipelineExecutor.capabilityPolicy.run(
+              DslIsolateExecutor.principalFor(pkg), () => DslCapabilityPolicy.require('hostAction', hostTarget),
+              token: cancelToken);
+        }
         if (!uiContext.mounted) return;
         final openRes = await DslActionPrimitivesHelper.executeOpenHost(
           uiContext: uiContext,
@@ -225,8 +231,12 @@ class DslActionExecutor {
         );
       } else if (type == 'navigate') {
         await DslProtocolRouterHelper.handleNavigate(
-          rawAct: rawAct, act: act, pkg: pkg, pipelineExecutor: pipelineExecutor,
-          onNavigate: onNavigate, onNavigateEx: onNavigateEx,
+          rawAct: rawAct,
+          act: act,
+          pkg: pkg,
+          pipelineExecutor: pipelineExecutor,
+          onNavigate: onNavigate,
+          onNavigateEx: onNavigateEx,
           onNavigateApp: onNavigateApp == null ? null : (a, p, m) async => await onNavigateApp(a, p, m),
           runFallback: (fb) => runSub(fb),
         );
@@ -255,13 +265,16 @@ class DslActionExecutor {
           onStateUpdated: onStateUpdated,
           cancelToken: cancelToken,
           uiContext: uiContext,
-          runNestedActions: (acts, nextSt, {extraEvent}) =>
-              runSub(acts, baseState: nextSt, extraEvent: extraEvent),
+          runNestedActions: (acts, nextSt, {extraEvent}) => runSub(acts, baseState: nextSt, extraEvent: extraEvent),
         );
       } else if (type == 'runFunction') {
         final out = await DslFunctionRunner.execute(
-          pkg: pkg, step: act, stepCtx: scope, inputData: workingState,
-          customRunner: pipelineExecutor.customFunctionRunner, cancelToken: cancelToken,
+          pkg: pkg,
+          step: act,
+          stepCtx: scope,
+          inputData: workingState,
+          customRunner: pipelineExecutor.customFunctionRunner,
+          cancelToken: cancelToken,
         );
         final assignTo = act['assignTo']?.toString() ?? '';
         if (assignTo.isNotEmpty) {
@@ -270,7 +283,10 @@ class DslActionExecutor {
         }
       } else if (type == 'openHikerPage') {
         await DslHikerInteropHelper.handleOpenHikerPage(
-          uiContext: uiContext, rawAct: rawAct, evaluatedAct: act, runFallback: runSub,
+          uiContext: uiContext,
+          rawAct: rawAct,
+          evaluatedAct: act,
+          runFallback: runSub,
         );
       } else if (type == 'toast' && uiContext != null && uiContext.mounted) {
         final msg = act['message']?.toString() ?? '';
@@ -284,7 +300,8 @@ class DslActionExecutor {
           if (!res.ok) {
             final onErr = rawAct['onError'];
             if (onErr is List && onErr.isNotEmpty) {
-              await runSub(onErr.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(), extraEvent: {'error': res.error ?? 'webCommand failed'});
+              await runSub(onErr.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+                  extraEvent: {'error': res.error ?? 'webCommand failed'});
             } else if (res.error != null && uiContext != null && uiContext.mounted) {
               ScaffoldMessenger.of(uiContext).showSnackBar(SnackBar(content: Text(res.error!)));
             }
@@ -371,7 +388,8 @@ class DslActionExecutor {
             return;
           }
         }
-        actionHeaders = Map<String, String>.from(DslCredentialBroker.resolve(actionHeaders, DslIsolateExecutor.principalFor(pkg)) as Map);
+        actionHeaders = Map<String, String>.from(
+            DslCredentialBroker.resolve(actionHeaders, DslIsolateExecutor.principalFor(pkg)) as Map);
         streamUrl = DslHikerInteropHelper.packHeadersIntoUrl(streamUrl, actionHeaders);
 
         final playPayload = encodeMultiSourcePayload(
@@ -387,28 +405,42 @@ class DslActionExecutor {
           return;
         }
 
-        final isAudio = DslAudioQueueBuilder.isAudioPlayback(act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
+        final isAudio = DslAudioQueueBuilder.isAudioPlayback(
+            act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
         final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
         final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
         final fullTitle = '$seriesTitle $epTitle'.trim();
         final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope);
-        final drawerEpisodes = extractDrawerEpisodes(scope);
-        final safeEpIndex = DslEpisodePlayResolver.resolveEpisodeIndex(scope: scope, drawerEpisodes: drawerEpisodes, epTitle: epTitle);
+        final isLiveChannelQueue = act['liveChannelQueue'] == true;
+        final drawerEpisodes = isLiveChannelQueue
+            ? DslPlayPayloadHelper.buildLiveChannelEpisodes(act['episodes'])
+            : extractDrawerEpisodes(scope);
+        final liveChannelKey = '${act['liveChannelKey'] ?? ''}'.trim();
+        final safeEpIndex = isLiveChannelQueue
+            ? DslPlayPayloadHelper.resolveLiveChannelIndex(drawerEpisodes, liveChannelKey)
+            : DslEpisodePlayResolver.resolveEpisodeIndex(
+                scope: scope, drawerEpisodes: drawerEpisodes, epTitle: epTitle);
+        final playerDetailExtra = <String, dynamic>{
+          ...playbackCtx.detailExtra,
+          if (isLiveChannelQueue) '__isLiveChannelQueue': true,
+        };
         final routeInitPos = scope['route'] is Map ? (scope['route']['initialProgress'] as num?)?.toInt() : null;
 
-        unawaited(DslHistoryFavoriteBridge.recordInitialPlaybackHistory(
-          pkg: pkg,
-          seriesTitle: seriesTitle,
-          episodeTitle: epTitle,
-          detailUri: playbackCtx.detailUri,
-          videoUrl: isAudio && streamUrl.isNotEmpty ? streamUrl : playPayload,
-          coverUrl: playbackCtx.coverUrl,
-          mediaType: isAudio ? 'audio' : 'video',
-          sourceRef: playbackCtx.sourceRef,
-          detailExtra: playbackCtx.detailExtra,
-          episodes: drawerEpisodes,
-          episodeIndex: safeEpIndex,
-        ));
+        if (!isLiveChannelQueue) {
+          unawaited(DslHistoryFavoriteBridge.recordInitialPlaybackHistory(
+            pkg: pkg,
+            seriesTitle: seriesTitle,
+            episodeTitle: epTitle,
+            detailUri: playbackCtx.detailUri,
+            videoUrl: isAudio && streamUrl.isNotEmpty ? streamUrl : playPayload,
+            coverUrl: playbackCtx.coverUrl,
+            mediaType: isAudio ? 'audio' : 'video',
+            sourceRef: playbackCtx.sourceRef,
+            detailExtra: playerDetailExtra,
+            episodes: drawerEpisodes,
+            episodeIndex: safeEpIndex,
+          ));
+        }
 
         if (isAudio) {
           final queue = DslAudioQueueBuilder.buildQueue(
@@ -450,7 +482,7 @@ class DslActionExecutor {
               'seriesTitle': seriesTitle,
               'ruleTitle': pkg.name,
               if (playbackCtx.detailUri.isNotEmpty) 'detailUrl': playbackCtx.detailUri,
-              'detailExtra': playbackCtx.detailExtra,
+              'detailExtra': playerDetailExtra,
               if (drawerEpisodes != null) 'episodes': drawerEpisodes,
               'initialEpisodeIndex': safeEpIndex,
               if (routeInitPos != null && routeInitPos > 3) 'initialPosition': Duration(seconds: routeInitPos),

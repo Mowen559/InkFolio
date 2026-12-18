@@ -269,7 +269,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     setState(() {
       _inlineEpisodeIndex = epIdx;
       _inlinePlayback = InlinePlaybackRequest(
-        sessionKey: 'dsl_${widget.pkg.id}_${(detailUrl ?? seriesTitle ?? title)}',
+        sessionKey: 'dsl_${widget.pkg.id}_$_pageKey',
         videoUrl: videoUrl,
         sourceUrl: sourceUrl,
         title: title,

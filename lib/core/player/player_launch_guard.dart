@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'active_media_coordinator.dart';
 import 'audio_service.dart';
 
 /// 全局剧集点击防连点与全屏音/视频播放器单实例路由守卫
@@ -146,10 +147,25 @@ class PlayerLaunchGuard {
     BuildContext context, {
     required Map<String, dynamic> arguments,
   }) {
-    if (!context.mounted || !canPushVideoPlayer()) {
+    if (!context.mounted) {
       return Future<T?>.value(null);
     }
-    final navigator = Navigator.of(context);
+    return pushNamedVideoPlayerWithNavigator<T>(
+      Navigator.of(context),
+      arguments: arguments,
+    );
+  }
+
+  /// 独占式通过 [NavigatorState] 压入命名路由 `/player`（供全局悬浮窗等无局部路由上下文场景复用）
+  static Future<T?> pushNamedVideoPlayerWithNavigator<T extends Object?>(
+    NavigatorState? navigator, {
+    required Map<String, dynamic> arguments,
+    bool pauseExistingVideo = true,
+  }) {
+    if (navigator == null || !navigator.mounted || !canPushVideoPlayer()) {
+      return Future<T?>.value(null);
+    }
+    if (pauseExistingVideo) ActiveMediaCoordinator.instance.pauseActiveVideo();
     return _trackVideoPush<T>(() => navigator.pushNamed<T>('/player', arguments: arguments));
   }
 
@@ -158,10 +174,12 @@ class PlayerLaunchGuard {
     BuildContext context,
     Route<T> route, {
     bool rootNavigator = false,
+    bool pauseExistingVideo = true,
   }) {
     if (!context.mounted || !canPushVideoPlayer()) {
       return Future<T?>.value(null);
     }
+    if (pauseExistingVideo) ActiveMediaCoordinator.instance.pauseActiveVideo();
     final navigator = Navigator.of(context, rootNavigator: rootNavigator);
     return _trackVideoPush<T>(() => navigator.push<T>(route));
   }

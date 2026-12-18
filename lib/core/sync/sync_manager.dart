@@ -5,6 +5,8 @@ import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
 import '../market/rule_import_service.dart';
 import 'sync_models.dart';
+import 'cloud_account_sync_service.dart';
+import 'webdav_domain_sync_service.dart';
 import 'webdav_network_guard.dart';
 import 'webdav_sync_service.dart';
 import 'webdav_sync_state.dart';
@@ -22,8 +24,10 @@ class SyncManager extends ChangeNotifier {
   WebDavConfig _webDavConfig = const WebDavConfig();
   WebDavSyncState _syncState = const WebDavSyncState();
   SyncResult? _lastSyncResult;
+  SyncResult? _lastCloudSyncResult;
   bool _isSyncing = false;
   Timer? _pushDebounceTimer;
+  Timer? _cloudDebounceTimer;
   bool _pendingUrgentPush = false;
   bool _pendingPushAfterSync = false;
   @visibleForTesting
@@ -36,12 +40,13 @@ class SyncManager extends ChangeNotifier {
   WebDavConfig get webDavConfig => _webDavConfig;
   WebDavSyncState get syncState => _syncState;
   SyncResult? get lastSyncResult => _lastSyncResult;
+  SyncResult? get lastCloudSyncResult => _lastCloudSyncResult;
   bool get isSyncing => _isSyncing;
 
   /// 初始化并加载配置（遵循用户自动拉取/Wi-Fi/频率策略，绝不在每次启动盲目全量下载）
   Future<void> init() async {
-    AppDatabase.instance.onUserDataChanged = () => scheduleAsyncWebDavPush(urgent: false);
-    AppDatabase.instance.onUrgentUserDataChanged = () => scheduleAsyncWebDavPush(urgent: true);
+    AppDatabase.instance.onUserDataChanged = () => _handleUserDataChanged(urgent: false);
+    AppDatabase.instance.onUrgentUserDataChanged = () => _handleUserDataChanged(urgent: true);
     final rawConfig = await AppDatabase.instance.getVar('sys_webdav_config');
     if (rawConfig != null && rawConfig.isNotEmpty) {
       try {
@@ -53,13 +58,19 @@ class SyncManager extends ChangeNotifier {
     notifyListeners();
 
     if (CloudAuthService.instance.isLoggedIn) {
+      unawaited(syncCloudAccount());
       unawaited(syncWebDavFromCloudAndPull(triggerDataSync: false).then((_) => maybeAutoPullOnStartup()));
     } else if (_webDavConfig.autoSyncOnStartup && _webDavConfig.url.isNotEmpty) {
       unawaited(maybeAutoPullOnStartup());
     }
   }
 
-  /// 按 Wi-Fi 守卫、自启动开关与频率冷却决定是否在启动时增量拉取 WebDAV
+  void _handleUserDataChanged({required bool urgent}) {
+    scheduleAsyncWebDavPush(urgent: urgent);
+    scheduleCloudAccountSync(urgent: urgent);
+  }
+
+  /// 按 Wi-Fi 守卫、自启动开关与频率冷却决定是否在启动时增量同步（优先使用 V2 分域树）
   Future<SyncResult?> maybeAutoPullOnStartup() async {
     if (_isSyncing || !_webDavConfig.autoSyncOnStartup || _webDavConfig.url.trim().isEmpty) {
       return null;
@@ -77,7 +88,7 @@ class SyncManager extends ChangeNotifier {
       return null;
     }
     await WebDavSyncState.save(state.copyWith(lastAutoPullAt: now));
-    return await pullFromWebDav(forceFull: false, includeHikerIngest: state.lastSnapshotAt == 0);
+    return await syncDomainWebDav();
   }
 
   /// 保存 WebDAV 配置（已登录且 syncToCloud=true 时同步加密托管至云端，不触发盲目并发上传）
@@ -113,9 +124,10 @@ class SyncManager extends ChangeNotifier {
     _lastSyncResult = null;
     await WebDavSyncState.resetAllCursorsAndState();
     _syncState = await WebDavSyncState.load();
-    await AppDatabase.instance.runWithoutChangeNotification(
-      () => AppDatabase.instance.putVar('sys_webdav_config', ''),
-    );
+    await AppDatabase.instance.runWithoutChangeNotification(() async {
+      await AppDatabase.instance.putVar('sys_webdav_config', '');
+      await AppDatabase.instance.putVar(WebDavSyncState.legacyCursorKey, '');
+    });
     notifyListeners();
   }
 
@@ -140,12 +152,14 @@ class SyncManager extends ChangeNotifier {
     return false;
   }
 
-  /// 数据变动后异步防抖增量推送（受 autoPushEnabled、wifiOnly、syncIntervalMinutes 严格守护）
+  /// 数据变动后异步防抖增量推送（受 autoPushEnabled 与 wifiOnly 守护；本地已发生真实写入时不再被 15 分钟拉取冷却延后丢推）
   void scheduleAsyncWebDavPush({bool urgent = false}) {
     if (!_webDavConfig.autoPushEnabled || _webDavConfig.url.trim().isEmpty) {
       return;
     }
-    if (urgent) _pendingUrgentPush = true;
+    final recentUrgent =
+        DateTime.now().millisecondsSinceEpoch - AppDatabase.instance.lastUrgentMutationAt < 5000;
+    if (urgent || recentUrgent) _pendingUrgentPush = true;
     if (_isSyncing) {
       _pendingPushAfterSync = true;
       return;
@@ -157,6 +171,14 @@ class SyncManager extends ChangeNotifier {
     });
   }
 
+  void scheduleCloudAccountSync({bool urgent = false}) {
+    if (!CloudAuthService.instance.isLoggedIn) return;
+    _cloudDebounceTimer?.cancel();
+    _cloudDebounceTimer = Timer(Duration(seconds: urgent ? 2 : 5), () {
+      unawaited(syncCloudAccount());
+    });
+  }
+
   void _flushPendingPushAfterSync() {
     if (!_pendingPushAfterSync) return;
     final urgent = _pendingUrgentPush;
@@ -165,7 +187,6 @@ class SyncManager extends ChangeNotifier {
   }
 
   Future<void> _executeScheduledPush() async {
-    final isUrgent = _pendingUrgentPush;
     _pendingUrgentPush = false;
     if (_isSyncing || !_webDavConfig.autoPushEnabled || _webDavConfig.url.trim().isEmpty) {
       return;
@@ -174,19 +195,54 @@ class SyncManager extends ChangeNotifier {
     if (!netCheck.allowed) {
       return;
     }
-    final state = await WebDavSyncState.load();
-    final hasUnpushedUrgent = AppDatabase.instance.lastUrgentMutationAt > state.lastAutoPushAt;
-    if (!isUrgent && !hasUnpushedUrgent && _webDavConfig.syncIntervalMinutes > 0) {
-      final elapsedMs = DateTime.now().millisecondsSinceEpoch - state.lastAutoPushAt;
-      final intervalMs = _webDavConfig.syncIntervalMinutes * 60 * 1000;
-      if (state.lastAutoPushAt > 0 && elapsedMs < intervalMs) {
-        final remaining = Duration(milliseconds: (intervalMs - elapsedMs).clamp(1000, intervalMs));
-        _pushDebounceTimer?.cancel();
-        _pushDebounceTimer = Timer(remaining, () => unawaited(_executeScheduledPush()));
-        return;
-      }
-    }
     await pushToWebDav(forceFull: false);
+    if (_webDavConfig.url.trim().isNotEmpty && !_isSyncing) {
+      await syncDomainWebDav();
+    }
+  }
+
+  /// 执行一次 WebDAV V2 分域文件树双向同步（参照我的听书/Legado 按域增量合并）
+  Future<SyncResult> syncDomainWebDav({bool migrateLegacyIfAbsent = true}) async {
+    if (_isSyncing) {
+      return SyncResult(success: true, skipped: true, message: '同步正在执行中');
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result = await WebDavDomainSyncService.instance.sync(
+        _webDavConfig,
+        migrateLegacyIfAbsent: migrateLegacyIfAbsent,
+      );
+      _syncState = await WebDavSyncState.load();
+      _lastSyncResult = result;
+      if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
+        RuleImportService.changeNotifier.notifyRuleChanged();
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+      _flushPendingPushAfterSync();
+    }
+  }
+
+  /// 执行一次云端账号超轻漫游同步（仅核心能力、收藏、偏好设置；绝不上传历史记录）
+  Future<SyncResult> syncCloudAccount() async {
+    final result = await CloudAccountSyncService.instance.syncForCurrentUser();
+    _lastCloudSyncResult = result;
+    notifyListeners();
+    return result;
+  }
+
+  /// 双通道一键协同：云端账号超轻同步 + WebDAV V2 分域同步
+  Future<SyncResult> syncAll() async {
+    if (CloudAuthService.instance.isLoggedIn) {
+      await syncCloudAccount();
+    }
+    if (_webDavConfig.url.trim().isNotEmpty) {
+      return await syncDomainWebDav();
+    }
+    return _lastCloudSyncResult ?? SyncResult(success: true, skipped: true, message: '已同步云端轻量状态，建议配置 WebDAV 以同步全部源与历史');
   }
 
   /// 推送至 WebDAV (默认仅推送轻量增量补丁，forceFull=true 执行全量快照推送)

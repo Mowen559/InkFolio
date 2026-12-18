@@ -30,13 +30,13 @@ class HikerSidebarQuickActions extends StatelessWidget {
         primary: true
       ),
       (
-        label: '最近与收藏',
+        label: '最近浏览',
         icon: Icons.history_rounded,
         onTap: onOpenHistory,
         primary: false
       ),
       (
-        label: '设置',
+        label: '系统设置',
         icon: Icons.settings_outlined,
         onTap: onOpenSettings,
         primary: false

@@ -186,7 +186,7 @@ class _CloudSidebarInvitePaneState extends State<CloudSidebarInvitePane> {
 
     final summary = _summary;
     return ListView(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
       children: [
         if (summary != null && summary.lifetimeQuota > 0)
           CloudMyInviteCard(

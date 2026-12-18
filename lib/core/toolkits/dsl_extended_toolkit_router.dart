@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import 'package:flutter/foundation.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
+import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../player/player_picture_config_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_toolkit_catalog_router.dart';
@@ -201,6 +203,8 @@ class DslExtendedToolkitRouter {
         return RuntimeEnvInstallerService.installManifestOfflineZip(zipFile: File(zipPath), component: comp);
       case 'installFromFile':
         return RuntimeEnvInstallerService.installFromFile(runtimeId: runtimeId);
+      case 'uninstall':
+        return RuntimeEnvInstallerService.uninstall(runtimeId: runtimeId);
       case 'installDeps':
         final rawPkgs = step['packages'];
         final pkgs = rawPkgs is List ? rawPkgs.map((e) => '$e').toList() : null;
@@ -251,7 +255,7 @@ class DslExtendedToolkitRouter {
       final dirPath = '${step['dirPath'] ?? step['baseUrl'] ?? ''}'.trim();
       final entry = sourceId.isNotEmpty ? await DslResourceSourceStore.findById(sourceId) : null;
       final resolvedDir = dirPath.isNotEmpty ? dirPath : (entry?.baseUrl ?? '');
-      return CatVodNodeHostClient.instance.probeSource(
+      return CatVodRestrictedFallbackHelper.probeWithRelay(
         sourceId.isNotEmpty ? sourceId : 'catvod_probe',
         resolvedDir,
         dio,
@@ -267,12 +271,19 @@ class DslExtendedToolkitRouter {
     if (entry == null) {
       return action == 'categories' ? const [{'label': '全部', 'value': ''}] : const [];
     }
-    return handleCatVodStage(
+    return CatVodRestrictedFallbackHelper.executeCatalogStageWithRelay(
       entry,
       stage: action,
       step: step,
       dio: dio,
       cancelToken: cancelToken,
+      localRunner: () => handleCatVodStage(
+        entry,
+        stage: action,
+        step: step,
+        dio: dio,
+        cancelToken: cancelToken,
+      ),
     );
   }
 
@@ -322,6 +333,10 @@ class DslExtendedToolkitRouter {
       dio: dio,
       cancelToken: cancelToken,
     );
+
+    if (Zone.current[#dcPreserveCatVodErr] == true && raw is Map && raw['__err'] != null) {
+      return raw;
+    }
 
     if (stage == 'categories') {
       final cls = (raw is Map && raw['class'] is List) ? raw['class'] as List : const [];

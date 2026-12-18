@@ -13,6 +13,9 @@ class HistoryListTabView extends StatelessWidget {
   final List<Map<String, dynamic>> displayList;
   final String selectedHistoryRule;
   final Map<String, HikerRule> rulesByTitle;
+  final bool hasMore;
+  final bool isLoadingMore;
+  final VoidCallback onLoadMore;
   final ValueChanged<String> onSelectHistoryRule;
   final ValueChanged<Map<String, dynamic>> onOpenHistoryItem;
 
@@ -24,6 +27,9 @@ class HistoryListTabView extends StatelessWidget {
     required this.displayList,
     required this.selectedHistoryRule,
     required this.rulesByTitle,
+    required this.hasMore,
+    required this.isLoadingMore,
+    required this.onLoadMore,
     required this.onSelectHistoryRule,
     required this.onOpenHistoryItem,
   });
@@ -50,7 +56,8 @@ class HistoryListTabView extends StatelessWidget {
                 height: 76,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+                  color:
+                      Theme.of(context).colorScheme.primary.withOpacity(0.08),
                 ),
                 child: Icon(
                   Icons.history_toggle_off_rounded,
@@ -59,12 +66,14 @@ class HistoryListTabView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text('暂无播放足迹', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const Text('暂无播放足迹',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Text(
                 '播放任意视频或听书节目后，系统将自动在此记录断点续播进度',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                style:
+                    TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
               ),
             ],
           ),
@@ -81,7 +90,8 @@ class HistoryListTabView extends StatelessWidget {
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surface,
               border: Border(
-                bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.08)),
+                bottom: BorderSide(
+                    color: Theme.of(context).dividerColor.withOpacity(0.08)),
               ),
             ),
             child: CompactFilterDropdown<String>(
@@ -92,15 +102,20 @@ class HistoryListTabView extends StatelessWidget {
                   (
                     value: r,
                     label: r,
-                    count: (r == '全部') ? history.length : (historyRuleCounts[r] ?? 0),
-                    icon: r == '全部' ? Icons.apps_rounded : Icons.widgets_outlined,
+                    count: (r == '全部')
+                        ? history.length
+                        : (historyRuleCounts[r] ?? 0),
+                    icon:
+                        r == '全部' ? Icons.apps_rounded : Icons.widgets_outlined,
                   ),
               ],
               prefix: '来源',
               icon: Icons.widgets_outlined,
               tooltip: '按小程序筛选足迹',
               onSelected: onSelectHistoryRule,
-              onReset: selectedHistoryRule != '全部' ? () => onSelectHistoryRule('全部') : null,
+              onReset: selectedHistoryRule != '全部'
+                  ? () => onSelectHistoryRule('全部')
+                  : null,
             ),
           ),
         Expanded(
@@ -111,18 +126,49 @@ class HistoryListTabView extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.filter_list_off_rounded, size: 36, color: Colors.grey.withOpacity(0.5)),
+                        Icon(Icons.filter_list_off_rounded,
+                            size: 36, color: Colors.grey.withOpacity(0.5)),
                         const SizedBox(height: 12),
-                        Text('「$selectedHistoryRule」暂无播放记录', style: const TextStyle(color: Colors.grey)),
+                        Text('「$selectedHistoryRule」暂无播放记录',
+                            style: const TextStyle(color: Colors.grey)),
+                        if (hasMore) ...[
+                          const SizedBox(height: 8),
+                          isLoadingMore
+                              ? const CircularProgressIndicator()
+                              : TextButton(
+                                  onPressed: onLoadMore,
+                                  child: const Text('继续查找更早记录'),
+                                ),
+                        ],
                       ],
                     ),
                   ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(12),
-                  itemCount: displayList.length,
+                  itemCount: displayList.length + (hasMore ? 1 : 0),
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (ctx, idx) => _buildHistoryCard(context, displayList[idx]),
+                  itemBuilder: (ctx, idx) {
+                    if (idx == displayList.length) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: isLoadingMore
+                              ? const SizedBox.square(
+                                  dimension: 22,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : TextButton.icon(
+                                  onPressed: onLoadMore,
+                                  icon: const Icon(Icons.expand_more_rounded),
+                                  label: const Text('加载更早记录'),
+                                ),
+                        ),
+                      );
+                    }
+                    return _buildHistoryCard(context, displayList[idx]);
+                  },
                 ),
         ),
       ],
@@ -140,7 +186,8 @@ class HistoryListTabView extends StatelessWidget {
       matchedRule: rulesByTitle[rawRule],
     );
     final display = HistoryDisplayFormatter.format(item, kind: mediaKind);
-    final isAudioKind = mediaKind == HistoryMediaKind.audio || mediaKind == HistoryMediaKind.audiobook;
+    final isAudioKind = mediaKind == HistoryMediaKind.audio ||
+        mediaKind == HistoryMediaKind.audiobook;
     final itemIcon = mediaKind == HistoryMediaKind.audiobook
         ? Icons.headphones_rounded
         : (mediaKind == HistoryMediaKind.audio
@@ -172,7 +219,9 @@ class HistoryListTabView extends StatelessWidget {
               Flexible(
                 child: Text(
                   display.title,
-                  style: TextStyle(fontSize: isNarrow ? 13.5 : 15, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      fontSize: isNarrow ? 13.5 : 15,
+                      fontWeight: FontWeight.bold),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -181,7 +230,8 @@ class HistoryListTabView extends StatelessWidget {
                 const SizedBox(width: 6),
                 Flexible(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 1.5),
                     decoration: BoxDecoration(
                       color: colorScheme.primaryContainer.withOpacity(0.75),
                       borderRadius: BorderRadius.circular(6),
@@ -223,7 +273,9 @@ class HistoryListTabView extends StatelessWidget {
                 Flexible(
                   child: Text(
                     display.ruleLabel,
-                    style: TextStyle(fontSize: 10.5, color: Theme.of(context).hintColor.withOpacity(0.72)),
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        color: Theme.of(context).hintColor.withOpacity(0.72)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -233,18 +285,21 @@ class HistoryListTabView extends StatelessWidget {
           );
           final actionButton = FilledButton.tonal(
             style: FilledButton.styleFrom(
-              padding: EdgeInsets.symmetric(horizontal: isNarrow ? 10 : 14, vertical: isNarrow ? 4 : 8),
+              padding: EdgeInsets.symmetric(
+                  horizontal: isNarrow ? 10 : 14, vertical: isNarrow ? 4 : 8),
               minimumSize: isNarrow ? const Size(0, 28) : null,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               visualDensity: VisualDensity.compact,
             ),
             onPressed: () => onOpenHistoryItem(item),
-            child: Text(actionLabel, style: TextStyle(fontSize: isNarrow ? 11.5 : 13)),
+            child: Text(actionLabel,
+                style: TextStyle(fontSize: isNarrow ? 11.5 : 13)),
           );
 
           return Card(
             margin: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             child: Padding(
               padding: EdgeInsets.all(isNarrow ? 10 : 12),
               child: isNarrow
@@ -267,7 +322,11 @@ class HistoryListTabView extends StatelessWidget {
                                       display.artistSubtitle,
                                       style: TextStyle(
                                         fontSize: 11.5,
-                                        color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                                        color: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium
+                                            ?.color
+                                            ?.withOpacity(0.78),
                                       ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -303,7 +362,11 @@ class HistoryListTabView extends StatelessWidget {
                                   display.artistSubtitle,
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                                    color: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.color
+                                        ?.withOpacity(0.78),
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

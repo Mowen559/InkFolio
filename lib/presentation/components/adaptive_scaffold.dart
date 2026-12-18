@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
-import 'tv_focusable_card.dart';
+import 'adaptive_scaffold_mobile_landscape.dart';
 import 'deep_cloud_title_bar.dart';
 import 'tv_focus_viewport.dart';
 
@@ -94,11 +94,20 @@ class AdaptiveScaffold extends StatelessWidget {
     final isTablet = formFactor == DeviceFormFactor.tablet;
     final isCompact = DeviceProfile.isCompact(context);
 
-    // 1. 手机紧凑屏：标准原生移动沉浸体验 (纯主页保留红框顶栏；其余子页面/二级页面完全不占位)
-    if (!isDesktop &&
-        !isTv &&
-        !isTablet &&
-        (formFactor == DeviceFormFactor.phone || isCompact)) {
+    // 1. 手机紧凑屏：横屏切换紧凑侧边导航轨以释放纵向高度；竖屏保留原生底栏
+    if (!isDesktop && !isTv && !isTablet && (formFactor == DeviceFormFactor.phone || isCompact)) {
+      final mediaSize = MediaQuery.sizeOf(context);
+      if (mediaSize.width > mediaSize.height && mediaSize.height < 500) {
+        return buildPhoneLandscapeScaffold(
+          context: context, currentIndex: currentIndex, onNavigationChanged: onNavigationChanged,
+          destinations: destinations, body: body, appBar: appBar, floatingActionButton: floatingActionButton,
+          drawer: drawer, onBrandTap: onBrandTap, onMenuTap: onMenuTap, onSearchTap: onSearchTap,
+          brandTooltip: brandTooltip, searchPlaceholder: searchPlaceholder, title: title, onBackTap: onBackTap,
+          showSearch: showSearch, showMenuButton: showMenuButton, showTitleBar: showTitleBar,
+          extendBodyBehindTitleBar: extendBodyBehindTitleBar, isScrolledOverHero: isScrolledOverHero,
+          showNavigationBar: showNavigationBar,
+        );
+      }
       final phoneTitleBar = appBar ??
           (showTitleBar
               ? DeepCloudTitleBar(
@@ -215,7 +224,14 @@ class AdaptiveScaffold extends StatelessWidget {
                 Expanded(
                   child: Row(
                     children: [
-                      _buildTvSideBar(context),
+                      buildAdaptiveTvSideBar(
+                        context: context,
+                        currentIndex: currentIndex,
+                        onNavigationChanged: onNavigationChanged,
+                        destinations: destinations,
+                        onBrandTap: onBrandTap,
+                        brandTooltip: brandTooltip,
+                      ),
                       const VerticalDivider(width: 1, thickness: 1),
                       Expanded(
                         child: Column(
@@ -428,104 +444,6 @@ class AdaptiveScaffold extends StatelessWidget {
           label: Text(item.label),
         );
       }).toList(),
-    );
-  }
-
-  /// 构建专为电视遥控器设计的侧边栏
-  Widget _buildTvSideBar(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: 100,
-      color: theme.colorScheme.surface,
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // DeepCloud Logo / 徽标（支持遥控器焦点与点击呼出负一屏）
-          TvFocusable(
-            onTap: onBrandTap,
-            borderRadius: BorderRadius.circular(11),
-            scaleMultiplier: 1.08,
-            child: Tooltip(
-              message: brandTooltip ?? '小程序负一屏',
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: Image.asset(
-                  'assets/images/brand_icon.png',
-                  width: 42,
-                  height: 42,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Icon(
-                    Icons.cloud_sync_outlined,
-                    size: 36,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 28),
-          // 导航按钮列表 (显式 padding: EdgeInsets.zero 防止继承 TV 端 MediaQuery.padding 导致横向挤压歪斜)
-          Expanded(
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              itemCount: destinations.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 14),
-              itemBuilder: (ctx, index) {
-                final item = destinations[index];
-                final isSelected = index == currentIndex;
-                return TvFocusable(
-                  onTap: () => onNavigationChanged(index),
-                  borderRadius: BorderRadius.circular(16),
-                  scaleMultiplier: 1.06,
-                  child: Container(
-                    width: double.infinity,
-                    alignment: Alignment.center,
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? theme.colorScheme.primaryContainer
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Icon(
-                          isSelected ? item.selectedIcon : item.icon,
-                          color: isSelected
-                              ? theme.colorScheme.onPrimaryContainer
-                              : theme.colorScheme.onSurfaceVariant,
-                          size: 26,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                            color: isSelected
-                                ? theme.colorScheme.onPrimaryContainer
-                                : theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

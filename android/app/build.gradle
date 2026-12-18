@@ -158,6 +158,13 @@ android {
             profile.manifest.srcFile 'src/tv/AndroidManifest.xml'
         }
     }
+
+    // 统一分架构包 (--split-per-abi) 与通用/TV 包的 versionCode，屏蔽 Flutter 默认 +1000/+2000 偏移
+    applicationVariants.configureEach { variant ->
+        variant.outputs.configureEach { output ->
+            output.versionCodeOverride = variant.versionCode
+        }
+    }
 }
 
 flutter {

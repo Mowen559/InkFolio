@@ -39,6 +39,7 @@ class HikerShimBridge {
           return Math.floor(Number(v) || 0);
         };
       }
+      null;
     ''');
 
     // 0.5 注入标准 CryptoJS 全功能加密套件
@@ -53,7 +54,7 @@ class HikerShimBridge {
     }
 
     if (cryptoCode.isNotEmpty) {
-      final resCrypto = jsRuntime.evaluate(cryptoCode);
+      final resCrypto = jsRuntime.evaluate('$cryptoCode\nnull;');
       if (resCrypto.isError) {
         debugPrint('[HikerShimBridge] CryptoJS 预装载告警: ${resCrypto.stringResult}');
       }
@@ -71,13 +72,13 @@ class HikerShimBridge {
     }
 
     if (shimCode.isNotEmpty) {
-      final res1 = jsRuntime.evaluate(shimCode);
+      final res1 = jsRuntime.evaluate('$shimCode\nnull;');
       if (res1.isError) {
         debugPrint('[HikerShimBridge] shimCode evaluate 异常: ${res1.stringResult}');
       }
 
       // 2. 先挂载统一宿主原语契约 __hostBridge，再由 HikerCoreShim 绑定标准库、fetchCache 与原生反射桩
-      jsRuntime.evaluate(HikerHostBridgeShim.build());
+      jsRuntime.evaluate('${HikerHostBridgeShim.build()}\nnull;');
       jsRuntime.evaluate('''
         (function() {
           var savedSetResult = global.setResult;
@@ -199,13 +200,14 @@ class HikerShimBridge {
             window.window0 = global.window0;
           }
         })();
+        null;
       ''');
 
       // 3. 注入专用模块垫片
-      jsRuntime.evaluate(HikerDslBuilder.getJsDslShim());
-      jsRuntime.evaluate(HikerDomBridge.getJsDomShim());
-      jsRuntime.evaluate(HikerCryptoBridge.getJsCryptoShim());
-      final resEnv = jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+      jsRuntime.evaluate('${HikerDslBuilder.getJsDslShim()}\nnull;');
+      jsRuntime.evaluate('${HikerDomBridge.getJsDomShim()}\nnull;');
+      jsRuntime.evaluate('${HikerCryptoBridge.getJsCryptoShim()}\nnull;');
+      final resEnv = jsRuntime.evaluate('${HikerJsShims.getCookieAndFetchEnvelopeShim()}\nnull;');
       if (resEnv.isError) {
         debugPrint('[HikerShimBridge] CookieAndFetchEnvelopeShim 异常: ${resEnv.stringResult}');
       }

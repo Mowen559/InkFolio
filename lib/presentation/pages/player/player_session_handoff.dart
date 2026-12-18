@@ -105,6 +105,7 @@ class PlayerSessionHandoff {
             FadeTransition(opacity: animation, child: child),
       ),
       rootNavigator: true,
+      pauseExistingVideo: false,
     );
   }
 }

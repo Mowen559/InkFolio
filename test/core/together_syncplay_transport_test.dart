@@ -22,6 +22,7 @@ class _FakeSyncplayTransport implements SyncplayTransport {
   bool tlsUsed = false;
   bool disconnected = false;
   String? overrideAssignedName;
+  String? joinedRoom;
 
   @override
   Stream<SyncplayRoomEvent> get roomEvents => _roomCtrl.stream;
@@ -42,12 +43,15 @@ class _FakeSyncplayTransport implements SyncplayTransport {
   }
 
   @override
-  Future<void> joinRoom({required String room, required String username}) async {
+  Future<void> joinRoom(
+      {required String room, required String username}) async {
     overrideAssignedName ??= username;
+    joinedRoom = room;
   }
 
   @override
-  Future<void> setFile({required String name, double duration = 0, int size = 0}) async {
+  Future<void> setFile(
+      {required String name, double duration = 0, int size = 0}) async {
     setFiles.add(name);
   }
 
@@ -60,7 +64,10 @@ class _FakeSyncplayTransport implements SyncplayTransport {
   Future<void> requestList() async {}
 
   @override
-  Future<void> publish({required double positionSeconds, required bool paused, bool force = false}) async {
+  Future<void> publish(
+      {required double positionSeconds,
+      required bool paused,
+      bool force = false}) async {
     publishes.add((pos: positionSeconds, paused: paused, force: force));
   }
 
@@ -81,7 +88,8 @@ class _FakeSyncplayTransport implements SyncplayTransport {
 }
 
 void main() {
-  test('SyncplayAckTracker 严格回执 ignoringOnTheFly.server 与 latencyCalculation', () {
+  test('SyncplayAckTracker 严格回执 ignoringOnTheFly.server 与 latencyCalculation',
+      () {
     final tracker = SyncplayAckTracker();
     tracker.observe({
       'ignoringOnTheFly': {'server': 3},
@@ -139,7 +147,8 @@ void main() {
     expect(parsed.ownerFingerprint, fp);
 
     // 篡改一个字符即验签失败
-    final tampered = token.substring(0, token.length - 2) + (token.endsWith('A') ? 'B' : 'A');
+    final tampered = token.substring(0, token.length - 2) +
+        (token.endsWith('A') ? 'B' : 'A');
     expect(parseDcPartyInvite(tampered), isNull);
 
     final media = TogetherMediaItem(
@@ -147,7 +156,10 @@ void main() {
       title: '庆余年 第3集',
       playUrl: 'https://cdn.example.com/long/${'x' * 380}.m3u8',
       mediaKind: 'VIDEO',
-      headers: const {'Cookie': 'secret=1', 'Referer': 'https://vod.example.com'},
+      headers: const {
+        'Cookie': 'secret=1',
+        'Referer': 'https://vod.example.com'
+      },
       ruleTitle: '疯狂影视',
       seriesTitle: '庆余年',
       episodeIndex: 2,
@@ -163,7 +175,8 @@ void main() {
     final cmds = buildDcMediaCommands(media);
     expect(cmds.length, greaterThan(1));
     for (final c in cmds) {
-      expect(('$dcControlPrefix$c').length, lessThanOrEqualTo(kDcChatMessageLimit));
+      expect(('$dcControlPrefix$c').length,
+          lessThanOrEqualTo(kDcChatMessageLimit));
     }
 
     final assembler = DcMediaAssembler();
@@ -193,7 +206,11 @@ void main() {
     final sub = adapter.events.listen(events.add);
 
     await adapter.connect(TogetherConnectParams(
-      room: const TogetherRoomInfo(roomId: 'dc_testroom1234', roomName: '私人房', ownerId: 'u2', ownerName: '房主'),
+      room: const TogetherRoomInfo(
+          roomId: 'dc_testroom1234',
+          roomName: '私人房',
+          ownerId: 'u2',
+          ownerName: '房主'),
       nickname: '观众甲',
       userId: 'u2',
       endpoint: 'syncplay.pl:8996',
@@ -206,7 +223,8 @@ void main() {
     // 路人试图伪造房主或踢人 -> 被拦截
     fake.emitChat('路人乙', '${dcControlPrefix}host:wrong_fp:000000000000');
     fake.emitChat('路人乙', '${dcControlPrefix}kick:观众甲');
-    final spoofCmds = buildDcMediaCommands(const TogetherMediaItem(trackId: 'bad', title: '恶意片', playUrl: 'https://evil.com/1.mp4'));
+    final spoofCmds = buildDcMediaCommands(const TogetherMediaItem(
+        trackId: 'bad', title: '恶意片', playUrl: 'https://evil.com/1.mp4'));
     for (final c in spoofCmds) {
       fake.emitChat('路人乙', '$dcControlPrefix$c');
     }
@@ -217,15 +235,20 @@ void main() {
     // 真房主携带有效指纹 -> 放行
     final proof = createHostClaimProof(hostSecret, 'dc_testroom1234');
     fake.emitChat('真房主', '${dcControlPrefix}host:$proof');
-    final realCmds = buildDcMediaCommands(const TogetherMediaItem(trackId: 'ok', title: '好剧', playUrl: 'https://cdn.example.com/ok.m3u8'));
+    final realCmds = buildDcMediaCommands(const TogetherMediaItem(
+        trackId: 'ok',
+        title: '好剧',
+        playUrl: 'https://cdn.example.com/ok.m3u8'));
     for (final c in realCmds) {
       fake.emitChat('真房主', '$dcControlPrefix$c');
     }
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(events.whereType<TogetherMediaSwitchedEvent>().single.media.title, '好剧');
+    expect(events.whereType<TogetherMediaSwitchedEvent>().single.media.title,
+        '好剧');
 
     // HOST_ONLY 模式下忽略普通成员普通状态
-    fake.emitState(const SyncplayRemoteState(positionSeconds: 99, paused: true, doSeek: false, setBy: '路人乙'));
+    fake.emitState(const SyncplayRemoteState(
+        positionSeconds: 99, paused: true, doSeek: false, setBy: '路人乙'));
     await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(events.whereType<TogetherStateSyncEvent>(), isEmpty);
 
@@ -234,7 +257,65 @@ void main() {
     expect(fake.disconnected, isTrue);
   });
 
-  test('SyncplayClient STARTTLS 升级移交现有订阅，绝不抛出 Stream has already been listened to', () async {
+  test('Syncplay 房主有新成员加入时复用房间并补发当前媒体和播放状态', () async {
+    late _FakeSyncplayTransport fake;
+    final adapter = SyncplayTransportAdapter(
+      transportFactory: (host, port) => fake = _FakeSyncplayTransport(),
+    );
+    final events = <TogetherTransportEvent>[];
+    final sub = adapter.events.listen(events.add);
+    const roomKey = 'dc_same_room_across_media';
+
+    await adapter.connect(TogetherConnectParams(
+      room: const TogetherRoomInfo(
+          roomId: roomKey, roomName: '长期房间', ownerId: 'host', ownerName: '房主'),
+      nickname: '房主',
+      userId: 'host',
+      endpoint: 'syncplay.pl:8996',
+      isHost: true,
+      hostSecret: generateHostSecret(),
+    ));
+    final media = const TogetherMediaItem(
+      trackId: 'episode-2',
+      title: '测试视频',
+      playUrl: 'https://media.example/video.m3u8',
+      mediaKind: 'VIDEO',
+    );
+    await adapter.switchMedia(media, positionMs: 43210, playing: true);
+    await adapter.sendChat('房间消息');
+    final command = '$dcControlPrefix${buildDcMediaCommands(media).first}';
+
+    fake._roomCtrl.add(const SyncplayRoomEvent(
+      kind: SyncplayRoomEventKind.userJoined,
+      username: '新成员',
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(fake.joinedRoom, roomKey);
+    expect(fake.sentChats.where((message) => message == command), hasLength(2));
+    expect(fake.sentChats, contains('房间消息'));
+    expect(fake.setFiles, hasLength(1),
+        reason: '媒体文件只切换一次，晚到成员状态由 Syncplay 继续转发');
+    expect(fake.publishes.last, (pos: 43.21, paused: false, force: true));
+    expect(adapter.isConnected, isTrue);
+    expect(fake.disconnected, isFalse);
+    expect(
+      events
+          .whereType<TogetherMembersUpdatedEvent>()
+          .last
+          .members
+          .map((m) => m.nickname),
+      containsAll(['房主', '新成员']),
+    );
+    expect(events.whereType<TogetherTransportClosedEvent>(), isEmpty);
+
+    await sub.cancel();
+    await adapter.disconnect();
+  });
+
+  test(
+      'SyncplayClient STARTTLS 升级移交现有订阅，绝不抛出 Stream has already been listened to',
+      () async {
     final server = await ServerSocket.bind('127.0.0.1', 0);
     addTearDown(() => server.close());
 
@@ -292,7 +373,8 @@ void main() {
 
     await expectLater(
       () => client.connect(enableTls: true),
-      throwsA(isA<StateError>().having((e) => e.message, 'message', contains('STARTTLS'))),
+      throwsA(isA<StateError>()
+          .having((e) => e.message, 'message', contains('STARTTLS'))),
     );
   });
 
@@ -308,7 +390,11 @@ void main() {
     final sub = adapter.events.listen(events.add);
 
     await adapter.connect(const TogetherConnectParams(
-      room: TogetherRoomInfo(roomId: 'dc_four_cap', roomName: '四人上限房', ownerId: 'u1', ownerName: '房主'),
+      room: TogetherRoomInfo(
+          roomId: 'dc_four_cap',
+          roomName: '四人上限房',
+          ownerId: 'u1',
+          ownerName: '房主'),
       nickname: '路人5',
       userId: 'u5',
       endpoint: 'syncplay.pl:8996',
@@ -318,9 +404,49 @@ void main() {
     fake._rosterCtrl.add(['房主', '友1', '友2', '友3', '路人5']);
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
-    expect(events.whereType<TogetherTransportNoticeEvent>().any((e) => e.message.contains('最多 4 人')), isTrue);
+    expect(
+        events
+            .whereType<TogetherTransportNoticeEvent>()
+            .any((e) => e.message.contains('最多 4 人')),
+        isTrue);
     expect(events.whereType<TogetherTransportClosedEvent>(), isNotEmpty);
     expect(fake.disconnected, isTrue);
     await sub.cancel();
+  });
+
+  test('SyncplayTransportAdapter 过滤自己发送被服务端回传的普通聊天消息', () async {
+    late _FakeSyncplayTransport fake;
+    final adapter = SyncplayTransportAdapter(
+      transportFactory: (host, port) {
+        fake = _FakeSyncplayTransport()..overrideAssignedName = 'admin';
+        return fake;
+      },
+    );
+    final chats = <TogetherChatReceivedEvent>[];
+    final sub = adapter.events
+        .where((e) => e is TogetherChatReceivedEvent)
+        .cast<TogetherChatReceivedEvent>()
+        .listen(chats.add);
+
+    await adapter.connect(const TogetherConnectParams(
+      room: TogetherRoomInfo(
+          roomId: 'dc_echo',
+          roomName: '去重测试房',
+          ownerId: 'u1',
+          ownerName: 'admin'),
+      nickname: 'admin',
+      userId: 'u1',
+      endpoint: 'syncplay.pl:8996',
+      isHost: true,
+    ));
+
+    fake.emitChat('admin', '哈哈哈');
+    fake.emitChat('guest1', 'hello');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(chats.map((e) => '${e.message.nickname}:${e.message.content}'),
+        ['guest1:hello']);
+    await sub.cancel();
+    await adapter.disconnect();
   });
 }

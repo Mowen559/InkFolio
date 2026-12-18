@@ -4,7 +4,10 @@ part of '../player_page.dart';
 extension _PlayerPlaybackPart on _PlayerPageState {
   /// 校验流媒体是否已完整加载出画就绪，并在解码管线稳态后显式执行精准跳转
   void _checkAndApplyResumeIfReady([Duration? currentEnginePos]) {
-    if (_isEffectiveLivePlayback) { _clearResumeGuard(); return; }
+    if (_isEffectiveLivePlayback) {
+      _clearResumeGuard();
+      return;
+    }
     if (!_isResumePending || _hasAppliedResume) return;
     final target = _pendingResumePosition;
     if (target == null || target.inSeconds <= 3) {
@@ -16,17 +19,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       return;
     }
 
-    if (_duration.inSeconds <= target.inSeconds) {
+    if (!PlayerEofAndProgressGuard.canSeekToResumeTarget(target: target, duration: _duration)) {
       _firstShortDurationAt ??= DateTime.now();
       final elapsed = DateTime.now().difference(_firstShortDurationAt!);
-      if (elapsed >= const Duration(seconds: 4) && !_isSeekingResume) {
-        _isSeekingResume = true;
-        _player.seek(target).catchError((_) {});
-        Future.delayed(const Duration(milliseconds: 1500), () {
-          if (mounted && _isResumePending) _isSeekingResume = false;
-        });
-      }
-      if (elapsed >= const Duration(seconds: 8)) {
+      if (PlayerEofAndProgressGuard.shouldGiveUpShortDurationResume(elapsed: elapsed)) {
         _clearResumeGuard();
       }
       return;
@@ -65,9 +61,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _subscriptions.add(
       _player.stream.position.listen((pos) {
         if (!mounted || _handedOffToPip || _resolvingSource) return;
-        if (_recoveringPlayback &&
-            pos <= const Duration(seconds: 1) &&
-            _progressGuard.lastValidPosition > const Duration(seconds: 3)) {
+        if (_recoveringPlayback && pos <= const Duration(seconds: 1) && _progressGuard.lastValidPosition > const Duration(seconds: 3)) {
           return;
         }
         _checkFirstFrameRendered(pos);
@@ -94,10 +88,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
             return;
           }
 
-          if (_resumeSeekSentAt != null &&
-              DateTime.now().difference(_resumeSeekSentAt!) >= const Duration(milliseconds: 1200) &&
-              !_isSeekingResume &&
-              _resumeRetryCount < 3) {
+          if (_resumeSeekSentAt != null && DateTime.now().difference(_resumeSeekSentAt!) >= const Duration(milliseconds: 1200) && !_isSeekingResume && _resumeRetryCount < 3) {
             _resumeRetryCount++;
             _checkAndApplyResumeIfReady(pos);
           }
@@ -129,7 +120,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         _position = pos;
         _progressGuard.recordPosition(pos, isRecovering: _recoveringPlayback, isResolving: _resolvingSource, isResumePending: _isResumePending);
         _clock.updatePosition(
-          pos, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls,
+          pos,
+          totalDuration: _duration,
+          danmakuActive: _isDanmakuRenderReady,
+          controlsVisible: _showControls,
           canAutoNext: !_isEffectiveLivePlayback && _isInitialized && !_isLocked && !_dismissAutoNext && !SleepTimerService.instance.stopAfterCurrent && _episodes != null && _currentEpIndex < _episodes!.length - 1,
         );
         _checkAndApplyResumeIfReady(pos);
@@ -140,13 +134,20 @@ extension _PlayerPlaybackPart on _PlayerPageState {
             EpisodePreloaderService.instance.preloadEpisodeAt(episodes: _episodes, episodeIndex: _currentEpIndex + 1, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, pageParams: widget.detailExtra);
           }
           EpisodePreloaderService.instance.maybePreloadNextEpisode(
-            episodes: _episodes, currentEpIndex: _currentEpIndex,
-            position: pos, duration: _duration,
-            ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-            pageParams: widget.detailExtra, rememberedOutroSeconds: _skipController.rule?.outroSeconds,
+            episodes: _episodes,
+            currentEpIndex: _currentEpIndex,
+            position: pos,
+            duration: _duration,
+            ruleTitle: widget.ruleTitle,
+            detailUrl: widget.detailUrl,
+            pageParams: widget.detailExtra,
+            rememberedOutroSeconds: _skipController.rule?.outroSeconds,
           );
         }
-        if (!_isEffectiveLivePlayback && !_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) { lastSavedSec = pos.inSeconds; _recordHistoryQuietly(); }
+        if (!_isEffectiveLivePlayback && !_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
+          lastSavedSec = pos.inSeconds;
+          _recordHistoryQuietly();
+        }
       }),
     );
 
@@ -200,7 +201,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _subscriptions.add(_player.stream.completed.listen((completed) {
       if (!completed || !mounted || _handedOffToPip || _resolvingSource || _dismissAutoNext) return;
       final isLive = _isEffectiveLivePlayback;
-      if (isLive) { unawaited(_handleLiveStreamEof()); return; }
+      if (isLive) {
+        unawaited(_handleLiveStreamEof());
+        return;
+      }
       final activeUrl = _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl;
       final isStream = activeUrl.startsWith('http://') || activeUrl.startsWith('https://');
       if (PlayerEofAndProgressGuard.shouldInterceptPrematureEof(isStream: isStream, position: _position, duration: _duration, isLiveStream: isLive, lastValidPosition: _progressGuard.lastValidPosition)) {
@@ -226,12 +230,17 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       final errText = err.toString();
       if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
       if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
-        errorText: errText, hasRenderedFirstFrame: _hasRenderedFirstFrame, isPlaying: _isPlaying || _player.state.playing,
-        isBuffering: _isBuffering && _player.state.buffering, duration: _duration, lastPositionAdvanceAt: _lastPositionAdvanceAt,
-        isLiveStream: _isEffectiveLivePlayback, videoWidth: _player.state.width, videoHeight: _player.state.height,
+        errorText: errText,
+        hasRenderedFirstFrame: _hasRenderedFirstFrame,
+        isPlaying: _isPlaying || _player.state.playing,
+        isBuffering: _isBuffering && _player.state.buffering,
+        duration: _duration,
+        lastPositionAdvanceAt: _lastPositionAdvanceAt,
+        isLiveStream: _isEffectiveLivePlayback,
+        videoWidth: _player.state.width,
+        videoHeight: _player.state.height,
       )) return;
-      if (_isPlaying && (_duration > Duration.zero || _isEffectiveLivePlayback) && (_position.inSeconds > 0 || _hasRenderedFirstFrame) &&
-          !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
+      if (_isPlaying && (_duration > Duration.zero || _isEffectiveLivePlayback) && (_position.inSeconds > 0 || _hasRenderedFirstFrame) && !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
       _recoveringPlayback = true;
       debugPrint('[PlayerPage] 播放器错误: $errText | track=${_currentTrack?.label} | url=$_resolvedPlayUrl');
       unawaited(_runStreamErrorRecovery(errText, request).whenComplete(() {
@@ -247,66 +256,33 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         if (playing) _playbackError = null;
       });
       NativeAgentBridge.instance.updateMediaSession(
-        title: _displayFullTitle, subtitle: widget.ruleTitle ?? '',
-        isPlaying: playing, positionMs: _position.inMilliseconds, durationMs: _duration.inMilliseconds,
+        title: _displayFullTitle,
+        subtitle: widget.ruleTitle ?? '',
+        isPlaying: playing,
+        positionMs: _position.inMilliseconds,
+        durationMs: _duration.inMilliseconds,
       );
       _checkFirstFrameRendered();
       _syncAutoPipPolicy();
-      if (!playing) { _hideControlsTimer?.cancel(); } else if (_showControls) { _startHideTimer(); }
+      if (!playing) {
+        _hideControlsTimer?.cancel();
+      } else if (_showControls) {
+        _startHideTimer();
+      }
     }));
   }
 
   bool _isCurrentEpisode(Completer<void> request) =>
-      mounted && !_handedOffToPip && identical(_episodeRequest, request) && !request.isCompleted;
-
-  void _switchEpisode(int index, {Duration? initialPosition}) {
-    _qualitySwitchEpoch++; if (!(_qualityPrepareRequest?.isCompleted ?? true)) _qualityPrepareRequest?.complete();
-    unawaited(_player.pause().catchError((_) {}));
-    _pipRestoreGuard.disarm();
-    _progressGuard.resetForNewEpisode();
-    _currentBackupIndex = 0;
-    _resetEpisodeRecoveryState();
-    _manualQualityLocked = false; _stallDowngradedThisEpisode = false;
-    final eps = _episodes;
-    if (eps == null || index < 0 || index >= eps.length) return;
-    final ep = eps[index];
-    final newUrl = ep['url'] ?? '';
-    if (newUrl.isEmpty) return;
-
-    final nextKey = _danmakuEpisodeKeyFor(index);
-    final isNewEpisode = index != _currentEpIndex || !_danmakuCoordinator.isSameEpisodeKey(nextKey);
-    if (isNewEpisode) _danmakuCoordinator.resetForNewEpisode(nextKey);
-
-    _mutateState(() {
-      _currentEpIndex = index;
-      _videoUrlOverride = newUrl;
-      if (_effectiveSourceUrl == null || !_effectiveSourceUrl!.trimLeft().startsWith('{') || !_effectiveSourceUrl!.contains('deep-dsl-v1')) _sourceUrlOverride = newUrl;
-      _showEpisodeDrawer = false;
-      _dismissAutoNext = false;
-      _playbackError = null;
-      _position = Duration.zero;
-      _duration = Duration.zero;
-      _bufferPosition = Duration.zero;
-      if (isNewEpisode) {
-        _danmakuList = [];
-        _danmakuSourceLabel = null;
-      }
-      _pendingResumePosition = null; _initialResumeTarget = null;
-      _isResumePending = false; _hasAppliedResume = false;
-      _firstShortDurationAt = null; _hasRenderedFirstFrame = false;
-    });
-    _syncAutoPipPolicy(); _clock.reset(); _skipController.resetForNewEpisode(); _avTrackController.resetForNewEpisode();
-    _pendingRuleSubtitles = const [];
-    _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');
-    widget.onEpisodeChanged?.call(index);
-    AgentContextRegistry.instance.updateMetadata('player_active', episodeIndex: index);
-    NativeAgentBridge.instance.updateMediaSession(
-      title: _displayFullTitle, subtitle: widget.ruleTitle ?? '', isPlaying: true, positionMs: 0, durationMs: 0,
-    );
-    _initPlayer(newUrl, inheritPosition: initialPosition);
-  }
+      mounted &&
+      !_handedOffToPip &&
+      identical(_episodeRequest, request) &&
+      !request.isCompleted &&
+      ActiveMediaCoordinator.instance.isSlotActive(_mediaSlotToken);
 
   void _handleAutoPlayNext() {
+    if (widget.detailExtra?['__isLiveChannelQueue'] == true) {
+      return;
+    }
     if (SleepTimerService.instance.consumeStopAfterCurrent()) {
       unawaited(_player.pause());
       _showOsd(text: '睡眠定时生效：播完本集已自动暂停', icon: Icons.bedtime_rounded);
@@ -342,9 +318,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   (String, String) _extractSeriesAndEpisodeAt(int epIndex) {
     final eps = _episodes;
     final curEpTitle = (eps != null && epIndex >= 0 && epIndex < eps.length) ? eps[epIndex]['title'] : null;
-    final initEpTitle = (eps != null && widget.initialEpisodeIndex >= 0 && widget.initialEpisodeIndex < eps.length)
-        ? eps[widget.initialEpisodeIndex]['title']
-        : null;
+    final initEpTitle = (eps != null && widget.initialEpisodeIndex >= 0 && widget.initialEpisodeIndex < eps.length) ? eps[widget.initialEpisodeIndex]['title'] : null;
     final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
       rawTitle: _effectiveTitle,
       explicitSeriesTitle: widget.seriesTitle,
@@ -388,16 +362,16 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       extraJson: _buildHistoryExtraJson(),
       progress: _position.inSeconds,
       duration: _duration.inSeconds,
+      allowResetProgress: _progressGuard.consumeManualSeekProgressResetPermission(),
     );
   }
 
   void _recordHistoryQuietly() {
     if (_isEffectiveLivePlayback || _isResumePending) return;
+    if (_progressGuard.shouldBlockBackwardHistoryOverwrite(_position)) return;
     final target = _pendingResumePosition ?? _initialResumeTarget;
     if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) return;
-    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
-        _resolveHistorySourceUrl().isNotEmpty ||
-        _effectiveVideoUrl.isNotEmpty;
+    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) || _resolveHistorySourceUrl().isNotEmpty || _effectiveVideoUrl.isNotEmpty;
     if (_position.inSeconds > 3 && hasIdentity) {
       final (seriesTitle, epTitle) = _extractEffectiveSeriesAndEpisode();
       _persistVideoHistory(seriesTitle, epTitle);
@@ -406,13 +380,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
   void _saveDisposeProgressAndHandoff() {
     final resumeTarget = _pendingResumePosition ?? _initialResumeTarget;
-    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
-        _resolveHistorySourceUrl().isNotEmpty ||
-        _effectiveVideoUrl.isNotEmpty;
-    final canSave = !_isEffectiveLivePlayback && !_isResumePending &&
-        _position.inSeconds > 5 &&
-        (resumeTarget == null || _position.inSeconds >= (resumeTarget.inSeconds - 5)) &&
-        hasIdentity;
+    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) || _resolveHistorySourceUrl().isNotEmpty || _effectiveVideoUrl.isNotEmpty;
+    final canSave = !_isEffectiveLivePlayback && !_isResumePending && !_progressGuard.shouldBlockBackwardHistoryOverwrite(_position) && _position.inSeconds > 5 && (resumeTarget == null || _position.inSeconds >= (resumeTarget.inSeconds - 5)) && hasIdentity;
     if (!canSave) return;
     final (effectiveSeries, epTitle) = _extractEffectiveSeriesAndEpisode();
     _persistVideoHistory(effectiveSeries, epTitle);

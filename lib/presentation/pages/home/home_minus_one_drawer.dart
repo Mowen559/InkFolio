@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../domain/models/rule.dart';
@@ -13,12 +14,12 @@ import '../../components/tv_focus_reveal.dart';
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
 class HomeMinusOneDrawer extends StatefulWidget {
   static double panelWidthFor(double screenWidth) => screenWidth < 760
-      ? (screenWidth * 0.88).clamp(290.0, 460.0)
+      ? (screenWidth * 0.88).clamp(math.min(290.0, screenWidth * 0.92), 460.0)
       : (screenWidth / 3).clamp(380.0, 640.0);
 
   static double widePanelWidthFor(double screenWidth) => screenWidth < 760
       ? panelWidthFor(screenWidth)
-      : (screenWidth * 0.48).clamp(520.0, 680.0);
+      : (screenWidth * 0.48).clamp(math.min(520.0, screenWidth * 0.72), 680.0);
 
   /// 统一处理首页与负一屏抽屉的返回键层级收起、路由出栈及双击退出提示。
   static DateTime? handleBackNavigation(
@@ -230,9 +231,12 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
                 : const BorderRadius.horizontal(right: Radius.circular(18)),
             clipBehavior: Clip.antiAlias,
             child: SafeArea(
+              right: false,
               child: HikerAccordionSidebar(
                 rules: widget.rules,
                 currentRule: widget.currentRule,
+                basePanelWidth: widget.panelWidth,
+                widePanelWidth: HomeMinusOneDrawer.widePanelWidthFor(screenW),
                 onSelectRule: _selectRule,
                 onRefreshRules: widget.onRefreshRules,
                 onOpenImport: widget.onOpenImport,

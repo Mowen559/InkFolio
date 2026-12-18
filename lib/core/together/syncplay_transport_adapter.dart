@@ -5,14 +5,16 @@ import 'together_models.dart';
 import 'together_party_codec.dart';
 import 'together_transport.dart';
 
-typedef SyncplayTransportFactory = SyncplayTransport Function(String host, int port);
+typedef SyncplayTransportFactory = SyncplayTransport Function(
+    String host, int port);
 
 /// 基于 Syncplay 协议的无服务器持久房传输适配器（默认公共池/自定义节点 + 防伪造房主 + 分片传媒）
 class SyncplayTransportAdapter implements TogetherTransportAdapter {
   static const int maxRoomMembers = 4;
 
   SyncplayTransportAdapter({SyncplayTransportFactory? transportFactory})
-      : _transportFactory = transportFactory ?? ((host, port) => SyncplayClient(host: host, port: port));
+      : _transportFactory = transportFactory ??
+            ((host, port) => SyncplayClient(host: host, port: port));
 
   final SyncplayTransportFactory _transportFactory;
   final _events = StreamController<TogetherTransportEvent>.broadcast();
@@ -32,6 +34,7 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
   String _lastMediaHash = '';
   int _lastPositionMs = 0;
   bool _lastPlaying = false;
+  TogetherMediaItem? _lastMedia;
   DateTime _lastPublishAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -51,10 +54,17 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     _params = params;
     _assembler.reset();
     _members.clear();
+    _lastMedia = null;
+    _lastMediaHash = '';
+    _lastPositionMs = 0;
+    _lastPlaying = false;
     _verifiedHostName = params.isHost ? params.nickname : '';
 
-    final rawEndpoint = params.endpoint.trim().isNotEmpty ? params.endpoint.trim() : defaultSyncPlayEndpoint;
-    final parsed = parseSyncPlayEndpoint(rawEndpoint) ?? parseSyncPlayEndpoint(defaultSyncPlayEndpoint)!;
+    final rawEndpoint = params.endpoint.trim().isNotEmpty
+        ? params.endpoint.trim()
+        : defaultSyncPlayEndpoint;
+    final parsed = parseSyncPlayEndpoint(rawEndpoint) ??
+        parseSyncPlayEndpoint(defaultSyncPlayEndpoint)!;
     final client = _transportFactory(parsed.host, parsed.port);
     _client = client;
 
@@ -87,11 +97,14 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
           return;
         }
       }
+      final hasNewPeer =
+          roster.any((name) => name != _myName && !_members.contains(name));
       _members
         ..clear()
         ..addAll(roster);
       if (_myName.isNotEmpty) _members.add(_myName);
       _emitMembers();
+      if (hasNewPeer && (_params?.isHost ?? false)) _resendCurrentState();
     }));
     _subs.add(client.roomEvents.listen(_onRoomEvent));
     _subs.add(client.stateEvents.listen(_onRemoteState));
@@ -102,12 +115,17 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
   }
 
   void _onRoomEvent(SyncplayRoomEvent evt) {
-    if (evt.kind == SyncplayRoomEventKind.userJoined && evt.username.isNotEmpty) {
-      _members.add(evt.username);
-      _emitMembers();
+    if (evt.kind == SyncplayRoomEventKind.userJoined &&
+        evt.username.isNotEmpty) {
+      final wasAdded = _members.add(evt.username);
+      if (wasAdded) _emitMembers();
       if ((_params?.isHost ?? false) && _params!.hostSecret.isNotEmpty) {
-        final proof = createHostClaimProof(_params!.hostSecret, _params!.room.roomId);
+        final proof =
+            createHostClaimProof(_params!.hostSecret, _params!.room.roomId);
         unawaited(_client?.sendChat('${dcControlPrefix}host:$proof'));
+      }
+      if (wasAdded && evt.username != _myName && (_params?.isHost ?? false)) {
+        _resendCurrentState();
       }
       return;
     }
@@ -119,7 +137,9 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
       }
       _members.remove(evt.username);
       _emitMembers();
-      if (_verifiedHostName.isNotEmpty && evt.username == _verifiedHostName && !(_params?.isHost ?? false)) {
+      if (_verifiedHostName.isNotEmpty &&
+          evt.username == _verifiedHostName &&
+          !(_params?.isHost ?? false)) {
         _emit(const TogetherChatReceivedEvent(TogetherChatMessage(
           id: '',
           userId: '',
@@ -135,11 +155,14 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     final p = _params;
     if (p == null) return;
     if (state.setBy == _myName) return;
-    final fromVerifiedHost = _verifiedHostName.isNotEmpty && state.setBy == _verifiedHostName;
+    final fromVerifiedHost =
+        _verifiedHostName.isNotEmpty && state.setBy == _verifiedHostName;
     if (p.isHost) {
-      if (p.controlMode != TogetherControlMode.coControl || !state.doSeek) return;
+      if (p.controlMode != TogetherControlMode.coControl || !state.doSeek)
+        return;
     } else if (!fromVerifiedHost) {
-      if (p.controlMode != TogetherControlMode.coControl || !state.doSeek) return;
+      if (p.controlMode != TogetherControlMode.coControl || !state.doSeek)
+        return;
     }
     _lastPositionMs = (state.positionSeconds * 1000).round();
     _lastPlaying = !state.paused;
@@ -158,6 +181,7 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
       _handleControlChat(chat.username, msg.substring(dcControlPrefix.length));
       return;
     }
+    if (_myName.isNotEmpty && chat.username == _myName) return;
     _emit(TogetherChatReceivedEvent(TogetherChatMessage(
       id: '${chat.username}_${DateTime.now().microsecondsSinceEpoch}',
       userId: chat.username,
@@ -208,7 +232,8 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     // Syncplay 官方服约 12.5s 无 State 上报会踢人；每 4s 保活一次（近期发过则跳过）
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_connected || _closing || _client == null) return;
-      if (DateTime.now().difference(_lastPublishAt).inMilliseconds < 3500) return;
+      if (DateTime.now().difference(_lastPublishAt).inMilliseconds < 3500)
+        return;
       _lastPublishAt = DateTime.now();
       unawaited(_client!.publish(
         positionSeconds: _lastPositionMs / 1000.0,
@@ -226,7 +251,8 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     final list = _members.toList()..sort();
     _emit(TogetherMembersUpdatedEvent(
       list
-          .map((name) => TogetherMember(userId: name, nickname: name, isOwner: name == _verifiedHostName))
+          .map((name) => TogetherMember(
+              userId: name, nickname: name, isOwner: name == _verifiedHostName))
           .toList(),
       ownerName: _verifiedHostName,
     ));
@@ -243,51 +269,89 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     if (!_connected || client == null) return false;
     final p = _params;
     final isHost = p?.isHost ?? false;
-    final allowSeek = isHost ? (force || action == 'SEEK' || action == 'PLAY' || action == 'PAUSE') : force;
-    if (!isHost && p?.controlMode != TogetherControlMode.coControl && action != 'HEARTBEAT') {
+    final allowSeek = isHost
+        ? (force || action == 'SEEK' || action == 'PLAY' || action == 'PAUSE')
+        : force;
+    if (!isHost &&
+        p?.controlMode != TogetherControlMode.coControl &&
+        action != 'HEARTBEAT') {
       return false;
     }
     _lastPositionMs = positionMs;
     _lastPlaying = playing;
     _lastPublishAt = DateTime.now();
-    await client.publish(positionSeconds: positionMs / 1000.0, paused: !playing, force: allowSeek);
+    await client.publish(
+        positionSeconds: positionMs / 1000.0,
+        paused: !playing,
+        force: allowSeek);
     return true;
   }
 
   @override
-  Future<bool> switchMedia(TogetherMediaItem media, {int positionMs = 0, bool playing = false}) async {
+  Future<bool> switchMedia(TogetherMediaItem media,
+      {int positionMs = 0, bool playing = false}) async {
     final client = _client;
-    if (!_connected || client == null || !(_params?.isHost ?? false)) return false;
+    if (!_connected || client == null || !(_params?.isHost ?? false))
+      return false;
     final encoded = encodeTogetherMediaPayload(media);
-    final label = media.episodeTitle?.isNotEmpty == true ? '${media.title} · ${media.episodeTitle}' : media.title;
-    await client.setFile(name: label.length > 240 ? label.substring(0, 240) : label, duration: media.duration.toDouble());
+    final label = media.episodeTitle?.isNotEmpty == true
+        ? '${media.title} · ${media.episodeTitle}'
+        : media.title;
+    await client.setFile(
+        name: label.length > 240 ? label.substring(0, 240) : label,
+        duration: media.duration.toDouble());
+    _lastMedia = media;
     if (encoded != _lastMediaHash) {
       _lastMediaHash = encoded;
-      final cmds = buildDcMediaCommands(media);
-      if (cmds.isEmpty) {
-        _emit(const TogetherTransportNoticeEvent('当前播放直链过长，已仅携带规则定位同步', isError: false));
-        final locatorOnly = TogetherMediaItem(
-          trackId: media.trackId,
-          title: media.title,
-          artist: media.artist,
-          mediaKind: media.mediaKind,
-          episodeTitle: media.episodeTitle,
-          episodeIndex: media.episodeIndex,
-          ruleTitle: media.ruleTitle,
-          seriesTitle: media.seriesTitle,
-          ruleLocator: media.ruleLocator,
-        );
-        for (final cmd in buildDcMediaCommands(locatorOnly)) {
-          await client.sendChat('$dcControlPrefix$cmd');
-        }
-      } else {
-        for (final cmd in cmds) {
-          await client.sendChat('$dcControlPrefix$cmd');
-        }
-      }
+      await _sendMediaDescription(media, notifyFallback: true);
     }
-    await publishPlayback(action: playing ? 'PLAY' : 'PAUSE', positionMs: positionMs, playing: playing, force: true);
+    await publishPlayback(
+        action: playing ? 'PLAY' : 'PAUSE',
+        positionMs: positionMs,
+        playing: playing,
+        force: true);
     return true;
+  }
+
+  Future<void> _sendMediaDescription(TogetherMediaItem media,
+      {bool notifyFallback = false}) async {
+    final client = _client;
+    if (!_connected || client == null) return;
+    var commands = buildDcMediaCommands(media);
+    if (commands.isEmpty) {
+      if (notifyFallback) {
+        _emit(const TogetherTransportNoticeEvent('当前播放直链过长，已仅携带规则定位同步',
+            isError: false));
+      }
+      commands = buildDcMediaCommands(TogetherMediaItem(
+        trackId: media.trackId,
+        title: media.title,
+        artist: media.artist,
+        mediaKind: media.mediaKind,
+        episodeTitle: media.episodeTitle,
+        episodeIndex: media.episodeIndex,
+        ruleTitle: media.ruleTitle,
+        seriesTitle: media.seriesTitle,
+        ruleLocator: media.ruleLocator,
+      ));
+    }
+    for (final command in commands) {
+      await client.sendChat('$dcControlPrefix$command');
+    }
+  }
+
+  void _resendCurrentState() {
+    final media = _lastMedia;
+    if (!(_params?.isHost ?? false) || media == null) return;
+    unawaited(() async {
+      await _sendMediaDescription(media);
+      await publishPlayback(
+        action: _lastPlaying ? 'PLAY' : 'PAUSE',
+        positionMs: _lastPositionMs,
+        playing: _lastPlaying,
+        force: true,
+      );
+    }());
   }
 
   @override
@@ -302,7 +366,10 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
   Future<bool> kickMember(String targetName) async {
     final client = _client;
     final clean = targetName.trim();
-    if (!_connected || client == null || !(_params?.isHost ?? false) || clean.isEmpty) return false;
+    if (!_connected ||
+        client == null ||
+        !(_params?.isHost ?? false) ||
+        clean.isEmpty) return false;
     await client.sendChat('${dcControlPrefix}kick:$clean');
     _members.remove(clean);
     _emitMembers();
@@ -335,6 +402,7 @@ class SyncplayTransportAdapter implements TogetherTransportAdapter {
     _assembler.reset();
     _members.clear();
     _lastMediaHash = '';
+    _lastMedia = null;
     if (client != null) {
       await client.disconnect();
     }

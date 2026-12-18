@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../core/together/together_models.dart';
 import '../../../core/together/together_room_service.dart';
+import 'together_live_chat_input_bar.dart';
 
-/// 音视频舞台全透明滚动房间消息流与底栏极简内联输入框
+/// 音视频舞台全透明滚动房间消息流与轻量房间操作栏
 class TogetherLiveChatWindow extends StatefulWidget {
   final bool overDarkVideo;
   final bool controlsVisible;
@@ -34,8 +35,9 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
     super.didChangeDependencies();
     if (!_didInitPlacement) {
       _didInitPlacement = true;
-      // 仅在超矮横屏音频窗默认收起，避免竖屏音频或视频端隐藏掉透明消息流与输入框
-      if (!widget.overDarkVideo && MediaQuery.sizeOf(context).height < 460) {
+      // 仅超矮横屏音频窗默认收起；视频输入框独立放在播放器底栏。
+      final size = MediaQuery.sizeOf(context);
+      if (!widget.overDarkVideo && size.width < 720 && size.height < 460) {
         _collapsed = true;
       }
     }
@@ -89,7 +91,7 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
     final isAudioPortrait = !widget.overDarkVideo && !isAudioWide;
 
     final bottomOffset = widget.overDarkVideo
-        ? (widget.controlsVisible ? 78.0 : 16.0)
+        ? (widget.controlsVisible ? 148.0 : 16.0)
         : (isAudioWide ? 14.0 : (screenH * 0.31).clamp(184.0, 242.0));
     final dockRight = !widget.overDarkVideo;
     final rightOffset = isAudioWide ? 16.0 : (dockRight ? 12.0 : null);
@@ -97,7 +99,8 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
 
     final theme = Theme.of(context);
     final isDarkAudio = theme.brightness == Brightness.dark;
-    final fg = widget.overDarkVideo ? Colors.white : theme.colorScheme.onSurface;
+    final fg =
+        widget.overDarkVideo ? Colors.white : theme.colorScheme.onSurface;
     final muted = widget.overDarkVideo
         ? Colors.white70
         : theme.colorScheme.onSurface.withOpacity(0.58);
@@ -107,7 +110,8 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
     final ownerBadgeBg = widget.overDarkVideo
         ? Colors.amberAccent
         : (isDarkAudio ? Colors.amberAccent : const Color(0xFFD97706));
-    final ownerBadgeFg = widget.overDarkVideo || isDarkAudio ? Colors.black : Colors.white;
+    final ownerBadgeFg =
+        widget.overDarkVideo || isDarkAudio ? Colors.black : Colors.white;
     final guestNickColor = widget.overDarkVideo
         ? const Color(0xFF7DD3FC)
         : (isDarkAudio ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1));
@@ -152,7 +156,8 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
                   const SizedBox(width: 5),
                   Text(
                     '互动 (${messages.length})',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
+                    style: TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w600, color: fg),
                   ),
                 ],
               ),
@@ -188,12 +193,14 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
             children: [
               // 上部分：100% 全透明滚动消息流（无遮挡底框与边框）
               SizedBox(
+                key: const ValueKey('together_live_chat_message_stream'),
                 height: chatHeight,
                 child: messages.isEmpty
                     ? Align(
                         alignment: Alignment.bottomLeft,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 2, vertical: 4),
                           child: Text(
                             widget.overDarkVideo
                                 ? '透明互动消息流 · 发条弹幕或点 + 邀看'
@@ -213,7 +220,11 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
                         shaderCallback: (rect) => const LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Colors.white, Colors.white],
+                          colors: [
+                            Colors.transparent,
+                            Colors.white,
+                            Colors.white
+                          ],
                           stops: [0.0, 0.20, 1.0],
                         ).createShader(rect),
                         blendMode: BlendMode.dstIn,
@@ -235,13 +246,20 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
                       ),
               ),
               const SizedBox(height: 5),
-              // 下部分：极简内联邀请 + 发送消息输入框 + 收起开关
-              _buildInputBar(
+              // 视频输入框放到底栏；消息流旁只保留房间操作，避免被底栏手势层盖住。
+              TogetherLiveChatInputBar(
                 service: service,
-                boxWidth: boxWidth,
-                fg: fg,
-                muted: muted,
-                accent: accent,
+                controller: _inputCtrl,
+                width: boxWidth,
+                isSending: _sending,
+                showGuestControls: widget.showGuestControlsInChat,
+                showMessageComposer: !widget.overDarkVideo,
+                onOpenInvite: widget.onOpenInvite,
+                onSubmit: _submitText,
+                onCollapse: () => setState(() => _collapsed = true),
+                foregroundColor: fg,
+                mutedColor: muted,
+                accentColor: accent,
                 pillFill: pillFill,
                 pillBorder: pillBorder,
               ),
@@ -249,146 +267,6 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildInputBar({
-    required TogetherRoomService service,
-    required double boxWidth,
-    required Color fg,
-    required Color muted,
-    required Color accent,
-    required Color pillFill,
-    required Color pillBorder,
-  }) {
-    final showQuickReaction = boxWidth >= 238;
-    return Row(
-      children: [
-        if (widget.onOpenInvite != null && (service.isHost || widget.overDarkVideo)) ...[
-          InkWell(
-            key: const ValueKey('together_live_invite_plus_btn'),
-            onTap: widget.onOpenInvite,
-            borderRadius: BorderRadius.circular(999),
-            child: Tooltip(
-              message: '邀请好友 · ${service.currentRoom?.memberCount ?? 1}/${service.currentRoom?.maxMembers ?? 4}人',
-              child: Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: pillFill,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: pillBorder),
-                ),
-                child: Icon(Icons.add_rounded, size: 16, color: accent),
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ] else if (!service.isHost && widget.showGuestControlsInChat) ...[
-          InkWell(
-            key: const ValueKey('together_live_follow_toggle_btn'),
-            onTap: () => service.setFollowHost(!service.followHost),
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: pillFill,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: pillBorder),
-              ),
-              child: Text(
-                service.followHost ? '跟播' : '暂停',
-                style: TextStyle(fontSize: 10, color: accent, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-        if (showQuickReaction) ...[
-          InkWell(
-            onTap: () => _submitText('666'),
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: pillFill,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: pillBorder),
-              ),
-              child: Text('666', style: TextStyle(fontSize: 10, color: fg, fontWeight: FontWeight.w600)),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-        Expanded(
-          child: SizedBox(
-            height: 28,
-            child: TextField(
-              key: const ValueKey('together_live_chat_input'),
-              controller: _inputCtrl,
-              style: TextStyle(fontSize: 11.5, color: fg),
-              textInputAction: TextInputAction.send,
-              maxLength: 80,
-              decoration: InputDecoration(
-                counterText: '',
-                isDense: true,
-                hintText: '说点什么...',
-                hintStyle: TextStyle(fontSize: 11, color: muted),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                filled: true,
-                fillColor: pillFill,
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  borderSide: BorderSide(color: pillBorder, width: 0.8),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  borderSide: BorderSide(color: accent.withOpacity(0.75), width: 1),
-                ),
-              ),
-              onSubmitted: _submitText,
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        InkWell(
-          key: const ValueKey('together_live_chat_send_btn'),
-          onTap: () => _submitText(_inputCtrl.text),
-          borderRadius: BorderRadius.circular(999),
-          child: Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: Colors.amber.withOpacity(0.88),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.send_rounded, size: 13.5, color: Colors.black87),
-          ),
-        ),
-        const SizedBox(width: 3),
-        InkWell(
-          key: const ValueKey('together_live_chat_collapse_btn'),
-          onTap: () => setState(() => _collapsed = true),
-          borderRadius: BorderRadius.circular(999),
-          child: Tooltip(
-            message: '收起互动',
-            child: Container(
-              width: 24,
-              height: 26,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: pillFill,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: muted),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -422,7 +300,8 @@ class _LiveChatRow extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 4),
         child: Text(
           '• ${message.content}',
-          style: TextStyle(fontSize: 11, color: mutedColor, height: 1.25, shadows: shadows),
+          style: TextStyle(
+              fontSize: 11, color: mutedColor, height: 1.25, shadows: shadows),
         ),
       );
     }
@@ -436,12 +315,17 @@ class _LiveChatRow extends StatelessWidget {
                 alignment: PlaceholderAlignment.middle,
                 child: Container(
                   margin: const EdgeInsets.only(right: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: ownerBadgeBg,
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: Text('主播', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: ownerBadgeFg)),
+                  child: Text('主播',
+                      style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: ownerBadgeFg)),
                 ),
               ),
             TextSpan(
@@ -455,7 +339,11 @@ class _LiveChatRow extends StatelessWidget {
             ),
             TextSpan(
               text: message.content,
-              style: TextStyle(fontSize: 11.5, color: fgColor, height: 1.25, shadows: shadows),
+              style: TextStyle(
+                  fontSize: 11.5,
+                  color: fgColor,
+                  height: 1.25,
+                  shadows: shadows),
             ),
           ],
         ),

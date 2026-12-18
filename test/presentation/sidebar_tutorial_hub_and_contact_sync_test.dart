@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/config/community_support_links.dart';
 import 'package:deepcloud_mobile/core/guide/feature_guide_anchor_registry.dart';
+import 'package:deepcloud_mobile/core/guide/feature_guide_models.dart';
 import 'package:deepcloud_mobile/presentation/components/guide/tutorial_guide_sidebar_pane.dart';
 import 'package:deepcloud_mobile/presentation/components/guide/tutorial_share_dialog.dart';
 import 'package:deepcloud_mobile/presentation/components/guide/tutorial_video_preview_dialog.dart';
@@ -21,10 +22,15 @@ void main() {
   });
 
   String buildJwt(String userId, String username) {
-    final header = base64Url.encode(utf8.encode('{"alg":"none","typ":"JWT"}')).replaceAll('=', '');
-    final exp = DateTime.now().add(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+    final header = base64Url
+        .encode(utf8.encode('{"alg":"none","typ":"JWT"}'))
+        .replaceAll('=', '');
+    final exp =
+        DateTime.now().add(const Duration(hours: 2)).millisecondsSinceEpoch ~/
+            1000;
     final payload = base64Url
-        .encode(utf8.encode(jsonEncode({'sub': userId, 'userName': username, 'exp': exp})))
+        .encode(utf8.encode(
+            jsonEncode({'sub': userId, 'userName': username, 'exp': exp})))
         .replaceAll('=', '');
     return '$header.$payload.sig';
   }
@@ -47,7 +53,12 @@ void main() {
             data: {
               'code': '200',
               'data': {
-                'policy': {'allowUserShare': true, 'requireAdminAudit': false, 'showBuiltinGuide': true, 'showVideoGuides': true},
+                'policy': {
+                  'allowUserShare': true,
+                  'requireAdminAudit': false,
+                  'showBuiltinGuide': true,
+                  'showVideoGuides': true
+                },
                 'records': [],
                 'total': 0,
               },
@@ -55,7 +66,10 @@ void main() {
           ));
           return;
         }
-        handler.resolve(Response(requestOptions: options, statusCode: 200, data: {'code': '200', 'data': {}}));
+        handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {'code': '200', 'data': {}}));
       },
     ));
 
@@ -83,6 +97,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TutorialGuideSidebarPane), findsOneWidget);
     expect(find.text('软件内交互引导'), findsOneWidget);
+    final mcpGuideChip =
+        find.byKey(const ValueKey('tutorial_chapter_mcpSetup'));
+    expect(mcpGuideChip, findsOneWidget);
+    await tester.tap(mcpGuideChip);
+    expect(
+        FeatureGuideAnchorRegistry.instance.pendingGuideRequest.value?.chapter,
+        GuideChapter.mcpSetup);
 
     // 切换为离线模式后依然保留「教程引导」入口，且隐藏分享按钮
     CloudAuthService.instance.setSessionForTesting(
@@ -110,14 +131,20 @@ void main() {
     CloudAuthService.instance.dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
         final path = options.uri.path;
-        if (options.method == 'GET' && path == '/api/v1/market/tutorials/public') {
+        if (options.method == 'GET' &&
+            path == '/api/v1/market/tutorials/public') {
           handler.resolve(Response(
             requestOptions: options,
             statusCode: 200,
             data: {
               'code': '200',
               'data': {
-                'policy': {'allowUserShare': true, 'requireAdminAudit': false, 'showBuiltinGuide': true, 'showVideoGuides': true},
+                'policy': {
+                  'allowUserShare': true,
+                  'requireAdminAudit': false,
+                  'showBuiltinGuide': true,
+                  'showVideoGuides': true
+                },
                 'records': [
                   {
                     'id': 1,
@@ -143,7 +170,8 @@ void main() {
           ));
           return;
         }
-        if (options.method == 'POST' && path == '/api/v1/market/tutorials/share') {
+        if (options.method == 'POST' &&
+            path == '/api/v1/market/tutorials/share') {
           sharedBodies.add(Map<String, dynamic>.from(options.data as Map));
           handler.resolve(Response(
             requestOptions: options,
@@ -171,7 +199,10 @@ void main() {
           ));
           return;
         }
-        handler.resolve(Response(requestOptions: options, statusCode: 200, data: {'code': '200', 'data': {}}));
+        handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {'code': '200', 'data': {}}));
       },
     ));
 
@@ -203,25 +234,29 @@ void main() {
     expect(find.byType(TutorialVideoPreviewDialog), findsOneWidget);
     await tester.tap(find.text('用 B 站 / 浏览器打开'));
     await tester.pumpAndSettle();
-    expect(launchedUrls.last, equals('https://www.bilibili.com/video/BV1xx411c7mD'));
+    expect(launchedUrls.last,
+        equals('https://www.bilibili.com/video/BV1xx411c7mD'));
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
 
     // 用户通过 BV 号投稿分享，自动标准化为完整 B 站链接
     await tester.tap(find.byKey(const ValueKey('tutorial_share_btn')));
     await tester.pumpAndSettle();
-    final fields = find.descendant(of: find.byType(TutorialShareDialog), matching: find.byType(TextField));
+    final fields = find.descendant(
+        of: find.byType(TutorialShareDialog), matching: find.byType(TextField));
     await tester.enterText(fields.at(0), '用户分享BV技巧');
     await tester.enterText(fields.at(1), 'BV1ab4y1c7XY');
     await tester.tap(find.text('发布分享'));
     await tester.pumpAndSettle();
-    expect(sharedBodies.last['videoUrl'], equals('https://www.bilibili.com/video/BV1ab4y1c7XY'));
+    expect(sharedBodies.last['videoUrl'],
+        equals('https://www.bilibili.com/video/BV1ab4y1c7XY'));
 
     // 点击软件内交互引导触发全程漫游并收起侧栏
     await tester.tap(find.byKey(const ValueKey('tutorial_builtin_full_btn')));
     await tester.pump();
     expect(closeCount, equals(1));
-    expect(FeatureGuideAnchorRegistry.instance.pendingGuideRequest.value, isNotNull);
+    expect(FeatureGuideAnchorRegistry.instance.pendingGuideRequest.value,
+        isNotNull);
   });
 
   test('联系我们初始化含默认3条地址，同步云端管理员配置后实时更新列表', () async {
@@ -249,13 +284,17 @@ void main() {
           ));
           return;
         }
-        handler.resolve(Response(requestOptions: options, statusCode: 200, data: {'code': '200', 'data': []}));
+        handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {'code': '200', 'data': []}));
       },
     ));
 
     await CommunitySupportLinks.syncFromCloud(persistCache: false);
     expect(CommunitySupportLinks.contactLinks.length, equals(1));
-    expect(CommunitySupportLinks.contactLinks.first.url, equals('https://pd.qq.com/s/cloudnew'));
+    expect(CommunitySupportLinks.contactLinks.first.url,
+        equals('https://pd.qq.com/s/cloudnew'));
   });
 
   testWidgets('ContactUsDialog 响应云端联系渠道更新实时渲染', (tester) async {
@@ -270,7 +309,8 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: ContactUsDialog())));
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: ContactUsDialog())));
     await tester.pumpAndSettle();
     expect(find.text('云端新频道'), findsOneWidget);
     expect(find.text('云端动态更新的联系地址'), findsOneWidget);

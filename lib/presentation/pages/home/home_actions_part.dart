@@ -256,12 +256,19 @@ extension _HomeActionsPart on _HomePageState {
       return;
     }
 
-    final currentTargetUrl = _pageStack.isNotEmpty ? _pageStack.last.targetUrl : _currentRule?.url;
+    final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+    final dispatchItem = ComicContextHelper.prepareFrameClickItem(
+      item: item,
+      topFrame: topFrame,
+      resolvedSeriesTitle: topFrame != null ? HomeInlinePlayerHost.resolveSeriesTitle(topFrame) : null,
+      isFrameContext: _pageStack.length > 1,
+    );
+    final currentTargetUrl = topFrame?.targetUrl ?? _currentRule?.url;
     unawaited(PlayerLaunchGuard.runGuardedAction(
       () async {
         final tapGen = PlayerLaunchGuard.currentGeneration;
         await HikerActionDispatcher.dispatchClick(
-          context: context, item: item, rule: _pageStack.isNotEmpty ? _pageStack.last.rule : _currentRule!,
+          context: context, item: dispatchItem, rule: topFrame?.rule ?? _currentRule!,
           onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v), onRefresh: _refreshCurrentFrame,
           onBack: (refresh) {
             if (!mounted) return;
@@ -282,8 +289,8 @@ extension _HomeActionsPart on _HomePageState {
             final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
             if (target != null && mounted) { _switchRule(target); if (category != null && category.isNotEmpty) _executeCurrentRule(filter: category); }
           },
-          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _dispatchPlayVideoForItem(item, url, title); },
-          currentUrl: currentTargetUrl, currentHtml: _jsEngine?.preloadedHtml, currentItems: _pageStack.isNotEmpty ? _pageStack.last.items : null,
+          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _dispatchPlayVideoForItem(dispatchItem, url, title); },
+          currentUrl: currentTargetUrl, currentHtml: _jsEngine?.preloadedHtml, currentItems: topFrame?.items,
         );
       },
       dedupeKey: 'home:${item.title}:$rawUrl',

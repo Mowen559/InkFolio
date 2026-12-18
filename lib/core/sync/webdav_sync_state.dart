@@ -21,6 +21,10 @@ class WebDavSyncState {
   final int compactedUntilTs;
   final String lastSnapshotEtag;
   final List<String> appliedDeltaIds;
+  final Map<String, String> syncV2Hashes;
+  final Map<String, String> syncV2RuleHashes;
+  final int lastV2SyncedAt;
+  final Map<String, int> lastV2Stats;
 
   const WebDavSyncState({
     this.hasSyncedBefore = false,
@@ -35,6 +39,10 @@ class WebDavSyncState {
     this.compactedUntilTs = 0,
     this.lastSnapshotEtag = '',
     this.appliedDeltaIds = const [],
+    this.syncV2Hashes = const {},
+    this.syncV2RuleHashes = const {},
+    this.lastV2SyncedAt = 0,
+    this.lastV2Stats = const {},
   });
 
   bool get isCloudDeleted => cloudDeletedDetectedAt > 0;
@@ -62,7 +70,25 @@ class WebDavSyncState {
         'compactedUntilTs': compactedUntilTs,
         'lastSnapshotEtag': lastSnapshotEtag,
         'appliedDeltaIds': appliedDeltaIds,
+        'syncV2Hashes': syncV2Hashes,
+        'syncV2RuleHashes': syncV2RuleHashes,
+        'lastV2SyncedAt': lastV2SyncedAt,
+        'lastV2Stats': lastV2Stats,
       };
+
+  static Map<String, String> _toStringMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    return {for (final e in raw.entries) '${e.key}': '${e.value}'};
+  }
+
+  static Map<String, int> _toIntMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <String, int>{};
+    raw.forEach((k, v) {
+      if (v is num) out['$k'] = v.toInt();
+    });
+    return out;
+  }
 
   factory WebDavSyncState.fromMap(Map<String, dynamic> map) {
     final rawIds = map['appliedDeltaIds'];
@@ -82,6 +108,10 @@ class WebDavSyncState {
       compactedUntilTs: (map['compactedUntilTs'] as num?)?.toInt() ?? 0,
       lastSnapshotEtag: map['lastSnapshotEtag']?.toString() ?? '',
       appliedDeltaIds: ids,
+      syncV2Hashes: _toStringMap(map['syncV2Hashes']),
+      syncV2RuleHashes: _toStringMap(map['syncV2RuleHashes']),
+      lastV2SyncedAt: (map['lastV2SyncedAt'] as num?)?.toInt() ?? 0,
+      lastV2Stats: _toIntMap(map['lastV2Stats']),
     );
   }
 
@@ -98,6 +128,10 @@ class WebDavSyncState {
     int? compactedUntilTs,
     String? lastSnapshotEtag,
     List<String>? appliedDeltaIds,
+    Map<String, String>? syncV2Hashes,
+    Map<String, String>? syncV2RuleHashes,
+    int? lastV2SyncedAt,
+    Map<String, int>? lastV2Stats,
   }) =>
       WebDavSyncState(
         hasSyncedBefore: hasSyncedBefore ?? this.hasSyncedBefore,
@@ -112,6 +146,10 @@ class WebDavSyncState {
         compactedUntilTs: compactedUntilTs ?? this.compactedUntilTs,
         lastSnapshotEtag: lastSnapshotEtag ?? this.lastSnapshotEtag,
         appliedDeltaIds: appliedDeltaIds ?? this.appliedDeltaIds,
+        syncV2Hashes: syncV2Hashes ?? this.syncV2Hashes,
+        syncV2RuleHashes: syncV2RuleHashes ?? this.syncV2RuleHashes,
+        lastV2SyncedAt: lastV2SyncedAt ?? this.lastV2SyncedAt,
+        lastV2Stats: lastV2Stats ?? this.lastV2Stats,
       );
 
   static Future<WebDavSyncState> load() async {

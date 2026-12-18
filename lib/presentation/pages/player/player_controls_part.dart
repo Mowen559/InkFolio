@@ -3,12 +3,8 @@ part of '../player_page.dart';
 /// 播放器触控手势、TV 遥控器空间寻焦导航、键盘快捷键与 OSD 提示切片
 extension _PlayerControlsPart on _PlayerPageState {
   bool get _isFocusOnTopBar =>
-      _topBackFocusNode.hasFocus ||
-      _qualityFocusNode.hasFocus ||
-      _topPipFocusNode.hasFocus ||
-      _topCastFocusNode.hasFocus ||
-      _danmakuFocusNode.hasFocus ||
-      _fitFocusNode.hasFocus ||
+      _topBackFocusNode.hasFocus || _qualityFocusNode.hasFocus || _topPipFocusNode.hasFocus ||
+      _topCastFocusNode.hasFocus || _danmakuFocusNode.hasFocus || _fitFocusNode.hasFocus ||
       _moreSettingsFocusNode.hasFocus;
 
   Duration _clampSeekTarget(Duration target) =>
@@ -17,10 +13,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   void _seekRelative(int seconds, {String? osdText, required IconData icon}) {
     final clamped = _clampSeekTarget(_position + Duration(seconds: seconds));
     _userSeek(clamped);
-    _showOsd(
-      text: osdText ?? '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
-      icon: icon,
-    );
+    _showOsd(text: osdText ?? '${_formatDuration(clamped)} / ${_formatDuration(_duration)}', icon: icon);
   }
 
   void _togglePlayPauseWithOsd({bool keepControlsAwake = false}) =>
@@ -30,7 +23,11 @@ extension _PlayerControlsPart on _PlayerPageState {
     _hideControlsTimer?.cancel();
     if (!_isPlaying || _showEpisodeDrawer || _settingsOverlayDepth > 0) return;
     _hideControlsTimer = Timer(duration, () {
-      if (mounted && _isPlaying && !_showEpisodeDrawer && _settingsOverlayDepth == 0 && ModalRoute.of(context)?.isCurrent != false) {
+      if (mounted &&
+          _isPlaying &&
+          !_showEpisodeDrawer &&
+          _settingsOverlayDepth == 0 &&
+          ModalRoute.of(context)?.isCurrent != false) {
         _mutateState(() {
           _showControls = false;
           _focusOnControls = false;
@@ -42,7 +39,8 @@ extension _PlayerControlsPart on _PlayerPageState {
 
   void _focusControls({FocusNode? defaultNode}) {
     if (!_showControls) {
-      _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+      _clock.syncVisibleControls(
+          currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
       _mutateState(() => _showControls = true);
     }
     _mutateState(() => _focusOnControls = true);
@@ -162,9 +160,18 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _handleRootKeyEvent(KeyEvent event) {
-    if (_settingsOverlayDepth > 0 || ModalRoute.of(context)?.isCurrent == false) return;
-    if (event is! KeyDownEvent) return;
+    if (_settingsOverlayDepth > 0 || ModalRoute.of(context)?.isCurrent == false || event is! KeyDownEvent) return;
     final key = event.logicalKey;
+    final isSlacker = !widget.embeddedMode && WindowService.isWindows && CompactWindowController.instance.isSlackerMini;
+    if (PlayerLockAndSwitchHelper.shouldBlockKeyWhenLocked(
+      isLocked: _isLocked,
+      key: key,
+      isSlackerMiniActive: isSlacker,
+      isBackKey: TvRemoteKeyMapper.isBackKey(key),
+    )) {
+      _showOsd(text: '屏幕已锁定，请先解锁', icon: Icons.lock_outline_rounded);
+      return;
+    }
 
     if (_showEpisodeDrawer) {
       if (TvRemoteKeyMapper.isBackKey(key)) {
@@ -182,13 +189,15 @@ extension _PlayerControlsPart on _PlayerPageState {
     } else if (key == LogicalKeyboardKey.mediaPlay) {
       if (_blockIfTogetherMemberLocked()) return;
       _player.play();
-      TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'PLAY', positionMs: _position.inMilliseconds, playing: true);
+      TogetherPlaybackCoordinator.instance
+          .onHostLocalVideoEvent(action: 'PLAY', positionMs: _position.inMilliseconds, playing: true);
       _showOsd(text: '播放', icon: Icons.play_arrow);
       _startHideTimer();
     } else if (key == LogicalKeyboardKey.mediaPause) {
       if (_blockIfTogetherMemberLocked()) return;
       _player.pause();
-      TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'PAUSE', positionMs: _position.inMilliseconds, playing: false);
+      TogetherPlaybackCoordinator.instance
+          .onHostLocalVideoEvent(action: 'PAUSE', positionMs: _position.inMilliseconds, playing: false);
       _showOsd(text: '暂停', icon: Icons.pause);
       _hideControlsTimer?.cancel();
     } else if (TvRemoteKeyMapper.isMenuKey(key)) {
@@ -201,13 +210,20 @@ extension _PlayerControlsPart on _PlayerPageState {
       if (_showControls && _focusOnControls) return;
       _seekRelative(10, osdText: '快进 10 秒', icon: Icons.fast_forward);
       _startHideTimer();
-    } else if (TvRemoteKeyMapper.isPreviousEpisodeKey(key) &&
-        _currentEpIndex > 0) {
-      _switchEpisode(_currentEpIndex - 1);
-    } else if (TvRemoteKeyMapper.isNextEpisodeKey(key) &&
-        _episodes != null &&
-        _currentEpIndex + 1 < _episodes!.length) {
-      _switchEpisode(_currentEpIndex + 1);
+    } else if (TvRemoteKeyMapper.isPreviousEpisodeKey(key)) {
+      final index = widget.detailExtra?['__isLiveChannelQueue'] == true
+          ? PlayerLiveChannelQueueHelper.adjacentIndex(_episodes, _currentEpIndex, -1)
+          : (_currentEpIndex > 0 ? _currentEpIndex - 1 : -1);
+      if (index >= 0) {
+        _switchEpisode(index);
+      }
+    } else if (TvRemoteKeyMapper.isNextEpisodeKey(key)) {
+      final index = widget.detailExtra?['__isLiveChannelQueue'] == true
+          ? PlayerLiveChannelQueueHelper.adjacentIndex(_episodes, _currentEpIndex, 1)
+          : (_episodes != null && _currentEpIndex + 1 < _episodes!.length ? _currentEpIndex + 1 : -1);
+      if (index >= 0) {
+        _switchEpisode(index);
+      }
     } else if (key == LogicalKeyboardKey.arrowUp) {
       _handleRootArrowUp();
     } else if (key == LogicalKeyboardKey.arrowDown) {
@@ -216,13 +232,12 @@ extension _PlayerControlsPart on _PlayerPageState {
       _toggleMute();
     } else if (key == LogicalKeyboardKey.keyD) {
       _setDanmakuEnabled(!_danmakuEnabled);
-      _showOsd(text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭', icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled);
+      _showOsd(
+          text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭', icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled);
     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
       _setFullscreen(!_isFullscreen);
     } else if (TvRemoteKeyMapper.isBackKey(key)) {
-      if (!widget.embeddedMode &&
-          WindowService.isWindows &&
-          CompactWindowController.instance.isSlackerMini) {
+      if (!widget.embeddedMode && WindowService.isWindows && CompactWindowController.instance.isSlackerMini) {
         unawaited(CompactWindowController.instance.exitSlackerMini());
         return;
       }
@@ -233,7 +248,7 @@ extension _PlayerControlsPart on _PlayerPageState {
           widget.onEmbeddedBack?.call();
         }
       } else if (_handleBackAction() && mounted) {
-        Navigator.of(context).pop();
+        if (widget.returnSessionOnPop) { unawaited(_popReturningFullscreenSession()); } else { Navigator.of(context).pop(); }
       }
     }
   }
@@ -324,7 +339,8 @@ extension _PlayerControlsPart on _PlayerPageState {
       return;
     }
     if (!_showControls) {
-      _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+      _clock.syncVisibleControls(
+          currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
     }
     _mutateState(() => _showControls = !_showControls);
     if (_showControls) {
@@ -389,9 +405,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   bool _handleBackAction() {
-    if (!widget.embeddedMode &&
-        WindowService.isWindows &&
-        CompactWindowController.instance.isSlackerMini) {
+    if (!widget.embeddedMode && WindowService.isWindows && CompactWindowController.instance.isSlackerMini) {
       unawaited(CompactWindowController.instance.exitSlackerMini());
       return false;
     }
@@ -420,5 +434,62 @@ extension _PlayerControlsPart on _PlayerPageState {
       return false;
     }
     return true;
+  }
+
+  void _switchEpisode(int index, {Duration? initialPosition}) {
+    _prepareSourceSwitch(isNewEpisode: true);
+    _currentBackupIndex = 0;
+    _resetEpisodeRecoveryState();
+    _manualQualityLocked = false;
+    _stallDowngradedThisEpisode = false;
+    final eps = _episodes;
+    if (eps == null || index < 0 || index >= eps.length) return;
+    final ep = eps[index];
+    final newUrl = ep['url'] ?? '';
+    if (newUrl.isEmpty) return;
+
+    final nextKey = _danmakuEpisodeKeyFor(index);
+    final isNewEpisode = index != _currentEpIndex || !_danmakuCoordinator.isSameEpisodeKey(nextKey);
+    if (isNewEpisode) _danmakuCoordinator.resetForNewEpisode(nextKey);
+
+    _mutateState(() {
+      _currentEpIndex = index;
+      _videoUrlOverride = newUrl;
+      if (_effectiveSourceUrl == null ||
+          !_effectiveSourceUrl!.trimLeft().startsWith('{') ||
+          !_effectiveSourceUrl!.contains('deep-dsl-v1')) _sourceUrlOverride = newUrl;
+      if (widget.detailExtra?['__isLiveChannelQueue'] != true) _showEpisodeDrawer = false;
+      _dismissAutoNext = false;
+      _playbackError = null;
+      _position = Duration.zero;
+      _duration = Duration.zero;
+      _bufferPosition = Duration.zero;
+      if (isNewEpisode) {
+        _danmakuList = [];
+        _danmakuSourceLabel = null;
+      }
+      _pendingResumePosition = null;
+      _initialResumeTarget = null;
+      _isResumePending = false;
+      _hasAppliedResume = false;
+      _firstShortDurationAt = null;
+      _hasRenderedFirstFrame = false;
+    });
+    _syncAutoPipPolicy();
+    _clock.reset();
+    _skipController.resetForNewEpisode();
+    _avTrackController.resetForNewEpisode();
+    _pendingRuleSubtitles = const [];
+    _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');
+    widget.onEpisodeChanged?.call(index);
+    AgentContextRegistry.instance.updateMetadata('player_active', episodeIndex: index);
+    NativeAgentBridge.instance.updateMediaSession(
+      title: _displayFullTitle,
+      subtitle: widget.ruleTitle ?? '',
+      isPlaying: true,
+      positionMs: 0,
+      durationMs: 0,
+    );
+    _initPlayer(newUrl, inheritPosition: initialPosition);
   }
 }

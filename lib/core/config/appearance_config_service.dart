@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../database/app_database.dart';
 
-/// 深浅色外观模式
+/// 全局背景模式
 enum AppThemeModePref {
   auto('auto', '跟随系统', ThemeMode.system),
-  light('light', '浅色', ThemeMode.light),
-  dark('dark', '深色', ThemeMode.dark);
+  light('light', '日间', ThemeMode.light),
+  dark('dark', '黑夜', ThemeMode.dark);
 
   final String key;
   final String label;
@@ -60,7 +60,7 @@ const List<AppearanceAccentPreset> kAppearanceAccentPresets = [
   AppearanceAccentPreset('violet', '紫罗兰', 0xFF8B5CF6),
 ];
 
-/// 原生四维外观配置服务（深浅色 / 强调色 / 液态玻璃 / 状态栏）
+/// 原生四维外观配置服务（背景模式 / 强调色 / 液态玻璃 / 状态栏）
 class AppearanceConfigService extends ChangeNotifier {
   AppearanceConfigService._();
   static final AppearanceConfigService instance = AppearanceConfigService._();

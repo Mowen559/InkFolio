@@ -1,3 +1,5 @@
+import 'netdisk_episode_cleaner.dart';
+
 /// 海阔视界影视剧集与大标题自然语言分析器 (SeriesAnalyzer)
 /// 100% 同构移植自 PC 端 series-analyzer.ts
 class SeriesAnalyzer {
@@ -94,6 +96,20 @@ class SeriesAnalyzer {
     return false;
   }
 
+  static final RegExp _netdiskFileNoiseHintRegex = RegExp(
+    r'\.(?:mkv|mp4|avi|ts|rmvb|webm|m3u8)$|(?:2160p|1080p|720p|x264|x265|h\.?265|hevc|web-?dl|10bit|ddp\d)|^\[(?:夸克|阿里|迅雷|115|4K)\]',
+    caseSensitive: false,
+  );
+
+  /// 若标题携带网盘/封装/码率噪音则优先剥离为纯净剧名
+  static String _sanitizeTitleIfNetdisk(String text) {
+    if (_netdiskFileNoiseHintRegex.hasMatch(text)) {
+      final cleaned = NetdiskEpisodeCleaner.cleanSeriesTitle(text);
+      if (cleaned.isNotEmpty) return cleaned;
+    }
+    return text;
+  }
+
   /// 从当前项目与父级线索中逆向提纯出真正的影视大标题
   static String resolveTrueSeriesTitle({
     required String pageTitle,
@@ -101,13 +117,13 @@ class SeriesAnalyzer {
     String? ruleTitle,
   }) {
     // 优先检查 parentItemTitle (主页被点击的卡片通常是真正的影视剧名)
-    final cleanParent = stripHtmlAndDecorations(parentItemTitle);
+    final cleanParent = _sanitizeTitleIfNetdisk(stripHtmlAndDecorations(parentItemTitle));
     if (!isInvalidSeriesName(cleanParent, ruleTitle)) {
       return cleanParent;
     }
 
     // 其次检查页面标题
-    final cleanPage = stripHtmlAndDecorations(pageTitle);
+    final cleanPage = _sanitizeTitleIfNetdisk(stripHtmlAndDecorations(pageTitle));
     if (!isInvalidSeriesName(cleanPage, ruleTitle)) {
       return cleanPage;
     }

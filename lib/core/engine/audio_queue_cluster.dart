@@ -138,6 +138,19 @@ class AudioQueueCluster {
     return cleanDetail.isNotEmpty && cleanDetail != 'hiker://empty';
   }
 
+  static AudioMode inferAudioMode({HikerRule? rule, String? albumTitle, bool isLive = false, String? explicitMode}) {
+    final hint = '${rule?.group ?? ''} ${rule?.title ?? ''} ${rule?.type ?? ''} ${albumTitle ?? ''}';
+    if (isLive || RegExp(r'fm|电台|广播', caseSensitive: false).hasMatch(hint)) {
+      if (explicitMode == null && RegExp(r'fm|电台|广播', caseSensitive: false).hasMatch(hint)) return AudioMode.radio;
+    }
+    final parsed = AudioMode.parse(explicitMode, isLive: isLive);
+    if (parsed != AudioMode.music) return parsed;
+    if (RegExp(r'评书|相声', caseSensitive: false).hasMatch(hint)) return AudioMode.pingshu;
+    if (RegExp(r'播客|podcast', caseSensitive: false).hasMatch(hint)) return AudioMode.podcast;
+    if (_audiobookContextRe.hasMatch(hint)) return AudioMode.audiobook;
+    return AudioMode.music;
+  }
+
   /// 从同页列表项聚类生成有序音频播放列表，并返回对齐到当前点击曲目的队列结果
   static ({AudioTrack current, List<AudioTrack> playlist}) buildPlaylist({
     required List<RuleItem>? frameItems,
@@ -148,7 +161,14 @@ class AudioQueueCluster {
     Map<String, dynamic>? pageParams,
   }) {
     final effectiveDetailUrl = (detailUrl ?? activeTrack.detailUrl ?? '').trim();
-    final isAudiobook = activeTrack.isAudiobook ||
+    final inferredMode = inferAudioMode(
+      rule: rule,
+      albumTitle: activeTrack.album,
+      isLive: activeTrack.isLive || anchorItem?.extra['isLive'] == true,
+      explicitMode: anchorItem?.extra['audioMode']?.toString() ?? (activeTrack.audioMode != AudioMode.music ? activeTrack.audioMode.name : null),
+    );
+    final isAudiobook = activeTrack.effectiveIsAudiobook ||
+        inferredMode.isSpokenContent ||
         isAudiobookContext(
           rule: rule,
           albumTitle: activeTrack.album,
@@ -221,6 +241,8 @@ class AudioQueueCluster {
             : activeTrack.coverUrl,
         lyric: candidate.extra['lyric']?.toString() ?? candidate.extra['lrc']?.toString(),
         isAudiobook: isAudiobook,
+        audioMode: inferredMode != AudioMode.music ? inferredMode : (isAudiobook ? AudioMode.audiobook : AudioMode.music),
+        isLive: inferredMode.isLiveRadio || candidate.extra['isLive'] == true,
         bookId: effectiveBookId,
         chapterIndex: playlist.length,
         ruleTitle: rule?.title ?? activeTrack.ruleTitle,
@@ -265,6 +287,8 @@ class AudioQueueCluster {
       lyric: base.lyric,
       lyricSource: base.lyricSource,
       isAudiobook: base.isAudiobook || isAudiobook,
+      audioMode: base.audioMode != AudioMode.music ? base.audioMode : (isAudiobook ? AudioMode.audiobook : AudioMode.music),
+      isLive: base.isLive,
       bookId: base.bookId ?? bookId,
       chapterIndex: base.chapterIndex ?? chapterIndex,
       ruleTitle: ruleTitle ?? base.ruleTitle,

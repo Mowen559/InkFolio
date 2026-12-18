@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import '../../toolkits/runtime_env_models.dart';
+import '../../toolkits/runtime_env_uninstaller.dart';
 import '../../workbench/code_environment_config.dart';
 
 typedef AndroidNodeProbeFn = Future<Map<String, dynamic>> Function(String customPath);
@@ -89,6 +90,8 @@ class CatVodAndroidNodeBridge {
         final sourceLabel = probe['source'] == 'apk_jniLibs' ? 'APK 原生库' : '沙箱动态库';
         if (loadable && path.isNotEmpty) {
           final sym = '${probe['symbol'] ?? ''}'.trim();
+          final isApkBuiltin = probe['source'] == 'apk_jniLibs';
+          final sandboxUninstall = !isApkBuiltin && RuntimeEnvUninstaller.hasSandboxArtifact('node', binaryPath: path);
           return RuntimeEnvItem(
             id: 'node',
             name: 'Node.js (CatVod)',
@@ -102,6 +105,9 @@ class CatVodAndroidNodeBridge {
             capabilitySummary: 'Android 端：已就绪 ${p.basename(path)}（$sourceLabel${abi.isNotEmpty ? ' · $abi' : ''}），可原生拉起 CatVod Worker。',
             note: sym.isNotEmpty ? 'Android libnode.so ($sym) 原生符号探测通过' : 'Android libnode.so (node::Start) 原生符号探测通过',
             canConfigurePath: true,
+            isBuiltin: isApkBuiltin,
+            canUninstall: sandboxUninstall,
+            canDownloadLocal: !isApkBuiltin,
           );
         }
         if (probe['isSelinuxWxDenied'] == true) {
@@ -153,6 +159,7 @@ class CatVodAndroidNodeBridge {
         capabilitySummary: 'Android 端：已在沙箱就绪 ${p.basename(customNode)}，可直接加载猫源与 drpy-node 规则。',
         note: '已从外部安装包或本地文件载入沙箱运行时',
         canConfigurePath: true,
+        canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('node', binaryPath: customNode),
       );
     }
 

@@ -314,7 +314,12 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
   Widget _buildShell(BuildContext context) {
     _stageFocusCtrl.focusSidebar = _focusSelectedNav;
     final theme = Theme.of(context);
-    final isWide = MediaQuery.sizeOf(context).width >= 720 || DeviceProfile.isTv(context);
+    final mediaSize = MediaQuery.sizeOf(context);
+    final isPhoneLandscape = !DeviceProfile.isTv(context) &&
+        !DeviceProfile.isDesktop(context) &&
+        mediaSize.shortestSide < 600 &&
+        mediaSize.width > mediaSize.height;
+    final isWide = !isPhoneLandscape && (mediaSize.width >= 720 || DeviceProfile.isTv(context));
     final topPad = isWide
         ? ((DeviceProfile.isDesktop(context) && WindowService.isWindows && !DeviceProfile.isTv(context)) ? 38.0 : 22.0)
         : 12.0;

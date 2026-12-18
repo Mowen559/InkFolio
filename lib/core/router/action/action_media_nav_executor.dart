@@ -11,6 +11,7 @@ import '../../browser/hiker_browser_service.dart';
 import '../hiker_action_parser.dart';
 import '../hiker_media_router.dart';
 import 'action_rule_nav_helper.dart';
+import 'comic_context_helper.dart';
 
 /// 轻量交互、媒体播放与阅读器导航执行器 (toast/copy/share/pics/video/audio/novel/txt/comic/magnet)
 class ActionMediaNavExecutor {
@@ -69,21 +70,16 @@ class ActionMediaNavExecutor {
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList()
             : const <Map<String, dynamic>>[];
-        final comicSeriesTitle = item.extra['__comicSeriesTitle']?.toString();
-        final comicEpisodeTitle = item.extra['__comicEpisodeTitle']?.toString();
         final comicEpisodeIdx = item.extra['__comicEpisodeIndex'] is num
             ? (item.extra['__comicEpisodeIndex'] as num).toInt()
             : 0;
         final comicDetailUrl = item.extra['__comicDetailUrl']?.toString();
+        final resolvedTitles = ComicContextHelper.resolveReaderTitles(item, rule);
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ComicReaderPage(
-              comicTitle: (comicSeriesTitle != null && comicSeriesTitle.isNotEmpty)
-                  ? comicSeriesTitle
-                  : (item.title.isNotEmpty ? item.title : '图集阅览'),
-              episodeTitle: (comicEpisodeTitle != null && comicEpisodeTitle.isNotEmpty)
-                  ? comicEpisodeTitle
-                  : '多图浏览',
+              comicTitle: resolvedTitles.comicTitle,
+              episodeTitle: resolvedTitles.episodeTitle,
               images: picList,
               episodes: comicChapters,
               initialEpisodeIndex: comicEpisodeIdx,

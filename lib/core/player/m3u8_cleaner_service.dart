@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'local_media_proxy_service.dart';
@@ -21,13 +22,40 @@ class M3u8ClearAdRule {
 class _PlaylistBlock {
   final bool discBefore;
   bool discAfter = false;
+  bool explicitAdCue = false;
+  bool isExplicitAdPath = false;
   final List<String> lines = [];
   int segmentCount = 0;
   double totalDuration = 0;
   final Set<String> encMethods = {};
   final Set<String> keyDomains = {};
+  final Set<String> hosts = {};
   final Set<String> rootDomains = {};
-  _PlaylistBlock({required this.discBefore});
+  final Set<String> dirPrefixes = {};
+  _PlaylistBlock({required this.discBefore, this.explicitAdCue = false});
+}
+
+class _PlaylistMainContext {
+  final double maxDur;
+  final double totalDuration;
+  final String mainHost;
+  final String mainDomain;
+  final String mainKeyDomain;
+  final String mainDirPrefix;
+  final bool mainEncrypted;
+  final bool hasLongMain;
+  final bool highDiscDensity;
+  const _PlaylistMainContext({
+    required this.maxDur,
+    required this.totalDuration,
+    required this.mainHost,
+    required this.mainDomain,
+    required this.mainKeyDomain,
+    required this.mainDirPrefix,
+    required this.mainEncrypted,
+    required this.hasLongMain,
+    required this.highDiscDensity,
+  });
 }
 
 /// 海阔视界 M3U8 清洗、相对路径修复、中插广告剔除与断层自愈引擎
@@ -35,7 +63,7 @@ class M3u8CleanerService {
   M3u8CleanerService._();
   static final M3u8CleanerService instance = M3u8CleanerService._();
 
-  static const int _maxEntries = 128;
+  static const int _maxEntries = 32;
   final LinkedHashMap<String, String> _cachedPlaylists = LinkedHashMap();
   final List<M3u8ClearAdRule> _userAdRules = [];
 
@@ -71,10 +99,11 @@ class M3u8CleanerService {
 
     final ctx = _analyzeMainContext(parsed.blocks);
     final kept = <_PlaylistBlock>[];
-    for (final blk in parsed.blocks) {
+    for (var i = 0; i < parsed.blocks.length; i++) {
+      final blk = parsed.blocks[i];
       if ((stripDiscontinuityAds || compiled.durationPrefixes.isNotEmpty) &&
           parsed.blocks.length >= 2 &&
-          _isAdBlock(blk, ctx, compiled.durationPrefixes)) {
+          _isAdBlock(i, parsed.blocks, ctx, compiled.durationPrefixes)) {
         continue;
       }
       if (compiled.segRegexes.isNotEmpty) {
@@ -141,6 +170,11 @@ class M3u8CleanerService {
     return (text: updated, segRegexes: segRegexes, durationPrefixes: durationPrefixes);
   }
 
+  static final RegExp _explicitAdPathReg = RegExp(
+    r'(?:^|/)(?:ad|ads|adv|advert|promo|guanggao)(?:/|$|[_\-\.])',
+    caseSensitive: false,
+  );
+
   ({List<String> headers, List<_PlaylistBlock> blocks, bool hasEndlist}) _splitIntoBlocks(
     String content,
     Uri? baseUri,
@@ -150,10 +184,31 @@ class M3u8CleanerService {
     var hasEndlist = false;
     _PlaylistBlock? current;
     var sawBody = false;
+    var inCueAd = false;
     double pendingDur = 0;
+    String curBlockHost = '';
+    String curBlockDir = '';
 
-    _PlaylistBlock ensureBlock(bool discBefore) =>
-        current ??= (blocks..add(_PlaylistBlock(discBefore: discBefore))).last;
+    _PlaylistBlock ensureBlock(bool discBefore, {bool explicitAdCue = false}) =>
+        current ??= (blocks..add(_PlaylistBlock(discBefore: discBefore, explicitAdCue: explicitAdCue))).last;
+
+    void splitImplicitIfChanged(String segHost, String segDir) {
+      final prev = current;
+      if (prev == null || prev.segmentCount == 0) return;
+      final hostDiff = curBlockHost.isNotEmpty && segHost.isNotEmpty && curBlockHost != segHost;
+      final dirDiff = curBlockDir.isNotEmpty && segDir.isNotEmpty && curBlockDir != segDir;
+      if (!hostDiff && !dirDiff) return;
+      final carried = <String>[];
+      while (prev.lines.isNotEmpty &&
+          (prev.lines.last.startsWith('#EXTINF:') || prev.lines.last.startsWith('#EXT-X-BYTERANGE:'))) {
+        carried.insert(0, prev.lines.removeLast());
+      }
+      current = null;
+      final next = ensureBlock(false, explicitAdCue: inCueAd);
+      next.lines.addAll(carried);
+      curBlockHost = '';
+      curBlockDir = '';
+    }
 
     for (final raw in const LineSplitter().convert(content)) {
       final line = raw.trim();
@@ -163,7 +218,27 @@ class M3u8CleanerService {
         sawBody = true;
         current?.discAfter = true;
         current = null;
-        ensureBlock(true);
+        curBlockHost = '';
+        curBlockDir = '';
+        ensureBlock(true, explicitAdCue: inCueAd);
+        continue;
+      }
+      if (line.startsWith('#EXT-X-CUE-OUT')) {
+        sawBody = true;
+        inCueAd = true;
+        current = null;
+        curBlockHost = '';
+        curBlockDir = '';
+        ensureBlock(false, explicitAdCue: true);
+        continue;
+      }
+      if (line.startsWith('#EXT-X-CUE-IN')) {
+        sawBody = true;
+        inCueAd = false;
+        current = null;
+        curBlockHost = '';
+        curBlockDir = '';
+        ensureBlock(false);
         continue;
       }
       if (!sawBody && !line.startsWith('#EXTINF:') && !line.startsWith('#EXT-X-KEY:') && line.startsWith('#')) {
@@ -171,7 +246,7 @@ class M3u8CleanerService {
         continue;
       }
       sawBody = true;
-      final blk = ensureBlock(false);
+      var blk = ensureBlock(false, explicitAdCue: inCueAd);
       if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
         final abs = _absolutizeTagUri(line, baseUri);
         final m = RegExp(r'METHOD=([A-Z0-9-]+)', caseSensitive: false).firstMatch(abs);
@@ -189,53 +264,69 @@ class M3u8CleanerService {
         blk.lines.add(line);
       } else {
         final absUri = _resolveSegmentUri(line, baseUri);
+        final segUri = Uri.tryParse(absUri);
+        final segHost = segUri?.host.toLowerCase() ?? '';
+        final segDir = _dirPrefix(segUri);
+        splitImplicitIfChanged(segHost, segDir);
+        blk = current!;
         blk.lines.add(absUri);
         blk.segmentCount++;
         blk.totalDuration += pendingDur;
         pendingDur = 0;
-        final rd = _rootDomain(Uri.tryParse(absUri)?.host.toLowerCase() ?? '');
-        if (rd.isNotEmpty) blk.rootDomains.add(rd);
+        if (segHost.isNotEmpty) {
+          blk.hosts.add(segHost);
+          curBlockHost = segHost;
+          final rd = _rootDomain(segHost);
+          if (rd.isNotEmpty) blk.rootDomains.add(rd);
+        }
+        if (segDir.isNotEmpty) {
+          blk.dirPrefixes.add(segDir);
+          curBlockDir = segDir;
+        }
+        if (_explicitAdPathReg.hasMatch(segUri?.path ?? absUri)) blk.isExplicitAdPath = true;
       }
     }
     return (headers: headers, blocks: blocks, hasEndlist: hasEndlist);
   }
 
-  ({double maxDur, String mainDomain, String mainKeyDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) _analyzeMainContext(
-    List<_PlaylistBlock> blocks,
-  ) {
-    double maxDur = 0;
+  String _pickDominantKey(Map<String, double> totals) {
+    var winner = '';
+    double best = 0;
+    totals.forEach((k, dur) {
+      if (dur > best) { best = dur; winner = k; }
+    });
+    return winner;
+  }
+
+  _PlaylistMainContext _analyzeMainContext(List<_PlaylistBlock> blocks) {
+    double maxDur = 0, totalDuration = 0, shortDiscDuration = 0;
     var mainEncrypted = false;
     var shortDiscBlocks = 0;
-    final domainDur = <String, double>{};
-    final keyDomainDur = <String, double>{};
+    final hostDur = <String, double>{}, domainDur = <String, double>{}, keyDomainDur = <String, double>{}, dirDur = <String, double>{};
     for (final b in blocks) {
+      totalDuration += b.totalDuration;
       if (b.totalDuration > maxDur) maxDur = b.totalDuration;
       if (b.encMethods.contains('AES-128') || b.encMethods.contains('SAMPLE-AES')) mainEncrypted = true;
-      if (b.discBefore && b.discAfter && b.segmentCount <= 8 && b.totalDuration <= 45) shortDiscBlocks++;
-      for (final rd in b.rootDomains) {
-        domainDur[rd] = (domainDur[rd] ?? 0) + b.totalDuration;
+      if (b.discBefore && b.discAfter && b.segmentCount <= 8 && b.totalDuration <= 45) {
+        shortDiscBlocks++;
+        shortDiscDuration += b.totalDuration;
       }
-      for (final krd in b.keyDomains) {
-        keyDomainDur[krd] = (keyDomainDur[krd] ?? 0) + b.totalDuration;
-      }
+      for (final h in b.hosts) { hostDur[h] = (hostDur[h] ?? 0) + b.totalDuration; }
+      for (final rd in b.rootDomains) { domainDur[rd] = (domainDur[rd] ?? 0) + b.totalDuration; }
+      for (final krd in b.keyDomains) { keyDomainDur[krd] = (keyDomainDur[krd] ?? 0) + b.totalDuration; }
+      for (final dp in b.dirPrefixes) { dirDur[dp] = (dirDur[dp] ?? 0) + b.totalDuration; }
     }
-    var mainDomain = '';
-    double best = 0;
-    domainDur.forEach((rd, dur) {
-      if (dur > best) { best = dur; mainDomain = rd; }
-    });
-    var mainKeyDomain = '';
-    double bestKey = 0;
-    keyDomainDur.forEach((krd, dur) {
-      if (dur > bestKey) { bestKey = dur; mainKeyDomain = krd; }
-    });
     final hasLongMain = blocks.any((b) => b.segmentCount >= 8 || b.totalDuration >= 45);
+    final shortRatio = totalDuration > 0 ? shortDiscDuration / totalDuration : 0.0;
     final highDiscDensity = blocks.length >= 10 &&
-        (shortDiscBlocks >= 6 || shortDiscBlocks / blocks.length >= 0.35);
-    return (
+        (shortRatio >= 0.25 || (maxDur < 120 && (shortDiscBlocks >= 6 || shortDiscBlocks / blocks.length >= 0.35)));
+    return _PlaylistMainContext(
       maxDur: maxDur,
-      mainDomain: mainDomain,
-      mainKeyDomain: mainKeyDomain,
+      totalDuration: totalDuration,
+      mainHost: _pickDominantKey(hostDur),
+      mainDomain: _pickDominantKey(domainDur),
+      mainKeyDomain: _pickDominantKey(keyDomainDur),
+      mainDirPrefix: _pickDominantKey(dirDur),
       mainEncrypted: mainEncrypted,
       hasLongMain: hasLongMain,
       highDiscDensity: highDiscDensity,
@@ -243,29 +334,49 @@ class M3u8CleanerService {
   }
 
   bool _isAdBlock(
-    _PlaylistBlock blk,
-    ({double maxDur, String mainDomain, String mainKeyDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) ctx,
+    int idx,
+    List<_PlaylistBlock> blocks,
+    _PlaylistMainContext ctx,
     List<String> durationPrefixes,
   ) {
+    final blk = blocks[idx];
     if (blk.segmentCount == 0) return false;
     if (durationPrefixes.isNotEmpty) {
       final durStr = blk.totalDuration.toStringAsFixed(6).replaceFirst(RegExp(r'\.?0+$'), '');
       if (durationPrefixes.any((p) => durStr.startsWith(p))) return true;
     }
-    if (!ctx.hasLongMain || blk.totalDuration >= ctx.maxDur * 0.6 || blk.segmentCount >= 12) return false;
-    if (ctx.mainEncrypted && blk.encMethods.contains('NONE') && blk.segmentCount <= 20) return true;
-    final isForeignKey = ctx.mainKeyDomain.isNotEmpty &&
-        blk.keyDomains.isNotEmpty &&
-        !blk.keyDomains.contains(ctx.mainKeyDomain);
-    if (isForeignKey && blk.totalDuration <= 60) return true;
-    final isForeign = ctx.mainDomain.isNotEmpty &&
-        blk.rootDomains.isNotEmpty &&
-        !blk.rootDomains.contains(ctx.mainDomain);
-    if (isForeign && blk.segmentCount <= 8 && blk.totalDuration <= 45) return true;
-    if (!ctx.highDiscDensity && blk.discBefore && blk.discAfter && blk.segmentCount <= 8 && blk.totalDuration <= 45) {
+    if (!ctx.hasLongMain || blk.totalDuration >= ctx.maxDur * 0.6) return false;
+    if (blk.explicitAdCue) return true;
+    final maxAdSegs = ctx.maxDur >= 180 ? 30 : 11;
+    final maxAdDur = ctx.maxDur >= 180 ? math.min(75.0, ctx.maxDur * 0.25) : 45.0;
+    if (ctx.mainEncrypted && blk.encMethods.contains('NONE') && blk.segmentCount <= 25 && blk.totalDuration <= 90) return true;
+    final isForeignKey = ctx.mainKeyDomain.isNotEmpty && blk.keyDomains.isNotEmpty && !blk.keyDomains.contains(ctx.mainKeyDomain);
+    if (isForeignKey && blk.totalDuration <= 75 && blk.segmentCount <= maxAdSegs) return true;
+    final isForeignHost = ctx.mainHost.isNotEmpty && blk.hosts.isNotEmpty && !blk.hosts.contains(ctx.mainHost);
+    final isForeignDomain = ctx.mainDomain.isNotEmpty && blk.rootDomains.isNotEmpty && !blk.rootDomains.contains(ctx.mainDomain);
+    if ((isForeignHost || isForeignDomain) && blk.segmentCount <= maxAdSegs && blk.totalDuration <= maxAdDur) return true;
+    final isSandwichedForeignDir = idx > 0 && idx + 1 < blocks.length &&
+        ctx.mainDirPrefix.isNotEmpty &&
+        blk.dirPrefixes.isNotEmpty &&
+        !blk.dirPrefixes.contains(ctx.mainDirPrefix) &&
+        blocks[idx - 1].dirPrefixes.contains(ctx.mainDirPrefix) &&
+        blocks[idx + 1].dirPrefixes.contains(ctx.mainDirPrefix);
+    if (isSandwichedForeignDir && blk.segmentCount <= maxAdSegs && blk.totalDuration <= maxAdDur) return true;
+    if (!ctx.highDiscDensity && blk.discBefore && blk.discAfter && blk.segmentCount <= maxAdSegs && blk.totalDuration <= maxAdDur) {
+      return true;
+    }
+    if ((blk.discBefore || blk.discAfter) && blk.isExplicitAdPath && blk.segmentCount <= maxAdSegs && blk.totalDuration <= maxAdDur) {
       return true;
     }
     return false;
+  }
+
+  String _dirPrefix(Uri? uri) {
+    if (uri == null) return '';
+    final path = uri.path;
+    final idx = path.lastIndexOf('/');
+    if (idx <= 0) return '/';
+    return path.substring(0, idx).toLowerCase();
   }
 
   String _rebuildAndRepair(List<String> headers, List<_PlaylistBlock> kept, bool hasEndlist) {

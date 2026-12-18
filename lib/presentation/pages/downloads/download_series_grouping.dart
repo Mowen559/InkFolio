@@ -1,5 +1,6 @@
 import 'dart:io';
 import '../../../core/download/download_media_classifier.dart';
+import '../../../core/engine/netdisk_episode_cleaner.dart';
 
 /// 按作品聚合后的离线缓存分组模型（对齐桌面端 DownloadSeriesGroupCard）
 class DownloadSeriesGroup {
@@ -48,14 +49,19 @@ class DownloadSeriesGrouping {
     final rawSeries = (task['series_title']?.toString() ?? '').trim();
     final rawEp = (task['episode_title']?.toString() ?? '').trim();
     if (rawEp.isNotEmpty) {
+      final cleanedSeries = rawSeries.isNotEmpty ? NetdiskEpisodeCleaner.cleanSeriesTitle(rawSeries) : '';
       return (
-        seriesName: rawSeries.isNotEmpty ? rawSeries : '未知作品',
+        seriesName: cleanedSeries.isNotEmpty ? cleanedSeries : (rawSeries.isNotEmpty ? rawSeries : '未知作品'),
         episodeLabel: rawEp,
       );
     }
     final clean = rawSeries.replaceAll(RegExp(r'\.(mp4|m3u8|mkv|avi|flv|ts|mov)$', caseSensitive: false), '').trim();
     if (clean.isEmpty) {
       return (seriesName: '未知作品', episodeLabel: '');
+    }
+    final netdisk = NetdiskEpisodeCleaner.parse(rawSeries);
+    if (netdisk.episode != null && netdisk.seriesTitle.isNotEmpty) {
+      return (seriesName: netdisk.seriesTitle, episodeLabel: netdisk.formattedEpisodeLabel);
     }
     final match = _splitSeriesEpRegex.firstMatch(clean);
     if (match != null && match.start >= 2) {
@@ -65,13 +71,17 @@ class DownloadSeriesGrouping {
         return (seriesName: left, episodeLabel: right);
       }
     }
-    return (seriesName: clean, episodeLabel: '');
+    return (seriesName: netdisk.seriesTitle.isNotEmpty ? netdisk.seriesTitle : clean, episodeLabel: '');
   }
 
-  /// 从单集标题提取主排序集数（支持 `第3集` / `EP05` / `S1E12` / 纯数字 `1, 3, 5`）
+  /// 从单集标题提取主排序集数（支持 `S02E05`、`第2季·第05集`、`第3集` / `EP05` / `S1E12` / 纯数字 `1, 3, 5`）
   static int? extractEpisodeSortNumber(String label) {
     final trimmed = label.trim();
     if (trimmed.isEmpty) return null;
+    final parsed = NetdiskEpisodeCleaner.parse(trimmed);
+    if (parsed.episode != null) {
+      return parsed.season != null ? parsed.season! * 100000 + parsed.episode! : parsed.episode!;
+    }
     final explicit = _explicitEpRegex.firstMatch(trimmed);
     if (explicit != null) return int.tryParse(explicit.group(1)!);
     final epCode = _epCodeRegex.firstMatch(trimmed);

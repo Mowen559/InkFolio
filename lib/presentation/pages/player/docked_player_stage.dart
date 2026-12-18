@@ -35,15 +35,21 @@ class DockedPlayerStage extends StatelessWidget {
               final availWidth = constraints.maxWidth.isFinite
                   ? constraints.maxWidth
                   : mediaSize.width;
+              final availHeight = (constraints.maxHeight.isFinite &&
+                      constraints.maxHeight < mediaSize.height)
+                  ? constraints.maxHeight
+                  : mediaSize.height;
               final isWideStage =
                   availWidth >= 700 && mediaSize.width >= mediaSize.height;
-              if (!isWideStage) {
+              final isShortHeight = availHeight < 540;
+              if (!isWideStage && !isShortHeight) {
                 return AspectRatio(
                   aspectRatio: 16 / 9,
                   child: child,
                 );
               }
-              final stageHeight = (mediaSize.height * 0.46).clamp(240.0, 400.0);
+              final minStageH = isShortHeight ? 150.0 : 240.0;
+              final stageHeight = (availHeight * 0.46).clamp(minStageH, 400.0);
               return SizedBox(
                 width: double.infinity,
                 height: stageHeight,
@@ -189,9 +195,9 @@ class DockedDetailSplitHost extends StatelessWidget {
     this.isLoading = false,
   });
 
-  /// 判断给定容器与屏幕尺寸是否应启用「左播右详」宽屏双栏
+  /// 判断给定容器与屏幕尺寸是否应启用「左播右详」宽屏双栏（含手机横屏 560dp+）
   static bool isWideSplitLayout(double availableWidth, Size viewportSize) =>
-      availableWidth >= 900 && viewportSize.width >= viewportSize.height;
+      availableWidth >= 560 && viewportSize.width > viewportSize.height;
 
   /// 为剧场态切换构建统一的柔和淡入微缩放动效
   static Widget buildSmoothStageTransition(Widget child, Animation<double> animation) {
@@ -254,7 +260,9 @@ class DockedDetailSplitHost extends StatelessWidget {
           );
         }
 
-        final sidebarWidth = (availW * 0.34).clamp(330.0, 420.0);
+        final sidebarWidth = availW < 900
+            ? (availW * 0.42).clamp(240.0, 350.0)
+            : (availW * 0.34).clamp(330.0, 420.0);
         return ColoredBox(
           color: theme.scaffoldBackgroundColor,
           child: Row(

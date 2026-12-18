@@ -206,10 +206,21 @@ class VideoPipManager extends ChangeNotifier {
     }
     _session = session;
     _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      onPause: () => closePip(),
+      onPause: () => pausePip(),
       isHandoff: true,
     );
     notifyListeners();
+  }
+
+  /// 暂停应用内小窗播放并保留会话与进度，供音频抢占焦点后无损恢复
+  Future<void> pausePip() async {
+    final s = _session;
+    if (s == null) return;
+    try {
+      if (s.player.state.playing) {
+        await s.player.pause();
+      }
+    } catch (_) {}
   }
 
   /// 取回会话并退出应用内小窗，用于无损还原到全屏 PlayerPage
@@ -271,11 +282,23 @@ class VideoPipManager extends ChangeNotifier {
     }
   }
 
-  /// 小窗内快速播放/暂停
+  /// 小窗内快速播放/暂停（恢复播放时自动夺回媒体焦点并暂停冲突音频）
   Future<void> togglePlayPause() async {
     final s = _session;
     if (s == null) return;
     try {
+      final wasPlaying = s.player.state.playing;
+      if (!wasPlaying) {
+        if (ActiveMediaCoordinator.instance.isSlotActive(_pipVideoSlotToken)) {
+          ActiveMediaCoordinator.instance.notifyVideoResumed(_pipVideoSlotToken);
+        } else {
+          _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+            onPause: () => pausePip(),
+            isHandoff: false,
+            pauseAudio: true,
+          );
+        }
+      }
       await s.player.playOrPause();
     } catch (_) {}
   }

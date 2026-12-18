@@ -34,8 +34,10 @@ class HikerHttpFileService extends FileService {
   }
 
   @override
-  Future<FileServiceResponse> get(String url, {Map<String, String>? headers}) async {
-    final candidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(url, headers);
+  Future<FileServiceResponse> get(String url,
+      {Map<String, String>? headers}) async {
+    final candidates =
+        HikerImageUrl.buildAntiHotlinkHeaderCandidates(url, headers);
     http.StreamedResponse? lastResp;
 
     for (final candidateHeaders in candidates) {
@@ -80,7 +82,8 @@ class HikerImageCacheManager extends CacheManager with ImageCacheManager {
 
 /// 带真实 LRU 内存双阈值缓存、失败冷却熔断、并发池与魔数校验的兜底网络图片拉取器
 class HikerImageFallbackFetcher {
-  static final HikerImageFallbackFetcher instance = HikerImageFallbackFetcher._();
+  static final HikerImageFallbackFetcher instance =
+      HikerImageFallbackFetcher._();
   HikerImageFallbackFetcher._();
 
   static const int maxCacheCount = 240;
@@ -88,7 +91,8 @@ class HikerImageFallbackFetcher {
   static const int _maxConcurrent = 16;
   static const Duration failureCooldown = Duration(seconds: 30);
 
-  final LinkedHashMap<String, Uint8List> _memCache = LinkedHashMap<String, Uint8List>();
+  final LinkedHashMap<String, Uint8List> _memCache =
+      LinkedHashMap<String, Uint8List>();
   final Map<String, DateTime> _failedCooldownMap = {};
   final Map<String, Future<Uint8List?>> _inFlight = {};
   final Queue<Completer<void>> _waitQueue = Queue<Completer<void>>();
@@ -148,11 +152,12 @@ class HikerImageFallbackFetcher {
     bool explicitReferer = false,
     bool explicitNoReferer = false,
     String? fallbackReferer,
+    bool bypassFailureCooldown = false,
   }) {
     final hit = getCached(url, headers);
     if (hit != null) return Future.value(hit);
 
-    if (isInFailureCooldown(url, headers)) {
+    if (!bypassFailureCooldown && isInFailureCooldown(url, headers)) {
       return Future.value(null);
     }
 
@@ -173,7 +178,8 @@ class HikerImageFallbackFetcher {
           unawaited(
             Future(() async {
               try {
-                await HikerImageCacheManager.instance.putFile(url, bytes, key: key);
+                await HikerImageCacheManager.instance
+                    .putFile(url, bytes, key: key);
               } catch (_) {}
             }),
           );
@@ -243,9 +249,11 @@ class HikerImageFallbackFetcher {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       final executable = Platform.isWindows ? 'curl.exe' : 'curl';
       for (final effectiveHeaders in candidates) {
-        final directBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: true);
+        final directBytes =
+            await _runCurl(executable, url, effectiveHeaders, noProxy: true);
         if (directBytes != null) return directBytes;
-        final proxiedBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: false);
+        final proxiedBytes =
+            await _runCurl(executable, url, effectiveHeaders, noProxy: false);
         if (proxiedBytes != null) return proxiedBytes;
       }
     }
@@ -290,7 +298,8 @@ class HikerImageFallbackFetcher {
     args.add(url);
 
     try {
-      final res = await Process.run(executable, args, runInShell: false, stdoutEncoding: null);
+      final res = await Process.run(executable, args,
+          runInShell: false, stdoutEncoding: null);
       if (res.exitCode == 0 && res.stdout is List<int>) {
         final b = Uint8List.fromList(res.stdout as List<int>);
         if (isValidImageBytes(b)) return b;
@@ -305,11 +314,20 @@ class HikerImageFallbackFetcher {
     // JPEG: FF D8
     if (bytes[0] == 0xFF && bytes[1] == 0xD8) return true;
     // PNG: 89 50 4E 47
-    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return true;
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) return true;
     // GIF: GIF8
-    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) return true;
+    if (bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) return true;
     // ICO: 00 00 01 00
-    if (bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0x01 && bytes[3] == 0x00) return true;
+    if (bytes[0] == 0x00 &&
+        bytes[1] == 0x00 &&
+        bytes[2] == 0x01 &&
+        bytes[3] == 0x00) return true;
     // BMP: BM
     if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true;
     if (bytes.length >= 12) {
@@ -325,15 +343,22 @@ class HikerImageFallbackFetcher {
         return true;
       }
       // AVIF / HEIF: ....ftyp
-      if (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) {
+      if (bytes[4] == 0x66 &&
+          bytes[5] == 0x74 &&
+          bytes[6] == 0x79 &&
+          bytes[7] == 0x70) {
         return true;
       }
     }
     // SVG 文本头校验（排除普通 HTML 盾页）
     try {
       final headLen = bytes.length > 256 ? 256 : bytes.length;
-      final prefix = utf8.decode(bytes.sublist(0, headLen), allowMalformed: true).trimLeft().toLowerCase();
-      if (prefix.startsWith('<svg') || (prefix.startsWith('<?xml') && prefix.contains('<svg'))) {
+      final prefix = utf8
+          .decode(bytes.sublist(0, headLen), allowMalformed: true)
+          .trimLeft()
+          .toLowerCase();
+      if (prefix.startsWith('<svg') ||
+          (prefix.startsWith('<?xml') && prefix.contains('<svg'))) {
         return true;
       }
     } catch (_) {}

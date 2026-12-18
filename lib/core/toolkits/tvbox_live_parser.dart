@@ -80,9 +80,12 @@ class TvBoxLiveParser {
           decoded['urls'] is List);
 
   /// 解析 TVBox 多仓订阅列表 (`urls: [{name, url}]`)
-  static List<Map<String, String>> parseMultiRepoEntries(String rawText, {List<int>? rawBytes}) {
-    final decrypted = TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
-    final cleaned = stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
+  static List<Map<String, String>> parseMultiRepoEntries(String rawText,
+      {List<int>? rawBytes}) {
+    final decrypted =
+        TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
+    final cleaned =
+        stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map || decoded['urls'] is! List) return const [];
     final out = <Map<String, String>>[];
@@ -98,12 +101,15 @@ class TvBoxLiveParser {
   }
 
   /// 解析 `clan://` / `assets://` / `pkg://` / `./` 等本地与相对协议地址（保留 `;md5;` 校验尾标）
-  static String resolveTvBoxResourcePath(String rawPath, {String? baseDir, String? sourceUrl}) {
+  static String resolveTvBoxResourcePath(String rawPath,
+      {String? baseDir, String? sourceUrl}) {
     final trimmed = rawPath.trim();
     if (trimmed.isEmpty) return trimmed;
     final md5Match = RegExp(r'(;md5;[a-fA-F0-9]+)$').firstMatch(trimmed);
     final md5Suffix = md5Match?.group(1) ?? '';
-    final mainPart = md5Suffix.isNotEmpty ? trimmed.substring(0, trimmed.length - md5Suffix.length).trim() : trimmed;
+    final mainPart = md5Suffix.isNotEmpty
+        ? trimmed.substring(0, trimmed.length - md5Suffix.length).trim()
+        : trimmed;
     if (mainPart.startsWith('http://') || mainPart.startsWith('https://')) {
       return trimmed;
     }
@@ -127,7 +133,8 @@ class TvBoxLiveParser {
     if (baseDir != null && baseDir.trim().isNotEmpty) {
       return '${p.normalize(p.join(baseDir, cleanRel))}$md5Suffix';
     }
-    if (sourceUrl != null && (sourceUrl.startsWith('http://') || sourceUrl.startsWith('https://'))) {
+    if (sourceUrl != null &&
+        (sourceUrl.startsWith('http://') || sourceUrl.startsWith('https://'))) {
       final baseUri = Uri.tryParse(sourceUrl);
       if (baseUri != null) {
         return '${baseUri.resolve(cleanRel)}$md5Suffix';
@@ -145,8 +152,10 @@ class TvBoxLiveParser {
     String? sourceUrl,
     List<int>? rawBytes,
   }) {
-    final decrypted = TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
-    final cleaned = stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
+    final decrypted =
+        TvBoxConfigDecryptor.decryptToJsonText(rawText, rawBytes: rawBytes);
+    final cleaned =
+        stripJsonComments(decrypted.replaceFirst('\uFEFF', '').trim());
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map) return const [];
     final out = <ToolkitResourceEntry>[];
@@ -163,18 +172,26 @@ class TvBoxLiveParser {
         final key = '${rawSite['key'] ?? ''}'.trim();
         final name = '${rawSite['name'] ?? key}'.trim();
         final rawApi = '${rawSite['api'] ?? ''}'.trim();
-        final api = resolveTvBoxResourcePath(rawApi, baseDir: baseDir, sourceUrl: sourceUrl);
+        final api = resolveTvBoxResourcePath(rawApi,
+            baseDir: baseDir, sourceUrl: sourceUrl);
         final typeInt = int.tryParse('${rawSite['type'] ?? 0}') ?? 0;
         if (name.isEmpty || api.isEmpty) continue;
 
         final extRaw = rawSite['ext'];
-        var extStr = extRaw is String ? extRaw : (extRaw != null ? jsonEncode(extRaw) : '');
-        if (extStr.startsWith('clan://') || extStr.startsWith('assets://') || extStr.startsWith('pkg://') || extStr.startsWith('./')) {
-          extStr = resolveTvBoxResourcePath(extStr, baseDir: baseDir, sourceUrl: sourceUrl);
+        var extStr = extRaw is String
+            ? extRaw
+            : (extRaw != null ? jsonEncode(extRaw) : '');
+        if (extStr.startsWith('clan://') ||
+            extStr.startsWith('assets://') ||
+            extStr.startsWith('pkg://') ||
+            extStr.startsWith('./')) {
+          extStr = resolveTvBoxResourcePath(extStr,
+              baseDir: baseDir, sourceUrl: sourceUrl);
         }
         final rawSiteJar = '${rawSite['jar'] ?? ''}'.trim();
         final siteJar = rawSiteJar.isNotEmpty
-            ? resolveTvBoxResourcePath(rawSiteJar, baseDir: baseDir, sourceUrl: sourceUrl)
+            ? resolveTvBoxResourcePath(rawSiteJar,
+                baseDir: baseDir, sourceUrl: sourceUrl)
             : globalSpider;
 
         if (api.toLowerCase().endsWith('.py') ||
@@ -191,7 +208,11 @@ class TvBoxLiveParser {
             group: sourceLabel,
           ));
         } else if (api.toLowerCase().contains('.js') &&
-            (typeInt == 3 || api.startsWith('http://') || api.startsWith('https://') || api.startsWith('.') || p.isAbsolute(api))) {
+            (typeInt == 3 ||
+                api.startsWith('http://') ||
+                api.startsWith('https://') ||
+                api.startsWith('.') ||
+                p.isAbsolute(api))) {
           out.add(ToolkitResourceEntry(
             id: stableId('tvbox_js', '$sourceLabel|$key|$name|$api'),
             kind: 'tvbox_js',
@@ -262,7 +283,10 @@ class TvBoxLiveParser {
     }
 
     final globalFlags = decoded['flags'] is List
-        ? (decoded['flags'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        ? (decoded['flags'] as List)
+            .map((e) => '$e'.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
     final rawParses = decoded['parses'];
     if (rawParses is List && rawParses.isNotEmpty) {
@@ -271,12 +295,16 @@ class TvBoxLiveParser {
         final pUrl = '${pItem['url'] ?? ''}'.trim();
         final pName = '${pItem['name'] ?? ''}'.trim();
         final pType = int.tryParse('${pItem['type'] ?? 0}') ?? 0;
-        if (pUrl.isEmpty || (!pUrl.startsWith('http://') && !pUrl.startsWith('https://'))) continue;
+        if (pUrl.isEmpty ||
+            (!pUrl.startsWith('http://') && !pUrl.startsWith('https://'))) {
+          continue;
+        }
         parseRows.add({
           'name': pName.isNotEmpty ? pName : '解析${parseRows.length + 1}',
           'type': pType,
           'url': pUrl,
-          if (pItem['ext'] is Map) 'ext': Map<String, dynamic>.from(pItem['ext'] as Map),
+          if (pItem['ext'] is Map)
+            'ext': Map<String, dynamic>.from(pItem['ext'] as Map),
         });
       }
       if (parseRows.isNotEmpty) {
@@ -298,7 +326,11 @@ class TvBoxLiveParser {
   static List<Map<String, dynamic>> parseLivePlaylistText(String rawText) {
     final text = rawText.replaceFirst('\uFEFF', '').trim();
     if (text.isEmpty) return const [];
-    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final lines = text
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
     if (lines.any((l) => l.toUpperCase().startsWith('#EXTINF'))) {
       return _parseM3uLines(lines);
     }
@@ -310,15 +342,21 @@ class TvBoxLiveParser {
     String pendingTitle = '';
     String pendingGroup = '全部频道';
     String pendingLogo = '';
+    String pendingTvgId = '';
     final pendingHeaders = <String, String>{};
 
     for (final line in lines) {
       if (line.startsWith('#EXTINF')) {
         pendingHeaders.clear();
-        final logoMatch = RegExp(r'tvg-logo="([^"]*)"', caseSensitive: false).firstMatch(line);
-        final grpMatch = RegExp(r'group-title="([^"]*)"', caseSensitive: false).firstMatch(line);
+        final logoMatch = RegExp(r'tvg-logo="([^"]*)"', caseSensitive: false)
+            .firstMatch(line);
+        final grpMatch = RegExp(r'group-title="([^"]*)"', caseSensitive: false)
+            .firstMatch(line);
+        final idMatch =
+            RegExp(r'tvg-id="([^"]*)"', caseSensitive: false).firstMatch(line);
         pendingLogo = logoMatch?.group(1)?.trim() ?? '';
         pendingGroup = grpMatch?.group(1)?.trim() ?? '全部频道';
+        pendingTvgId = idMatch?.group(1)?.trim() ?? '';
         if (pendingGroup.isEmpty) pendingGroup = '全部频道';
         final commaIdx = line.lastIndexOf(',');
         pendingTitle = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : '';
@@ -348,17 +386,25 @@ class TvBoxLiveParser {
       }
       if (line.startsWith('#')) continue;
       if (line.contains('://')) {
-        final alternatives = line.split('#').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        final alternatives = line
+            .split('#')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
         out.add({
-          'title': pendingTitle.isNotEmpty ? pendingTitle : line.split('/').last,
+          'title':
+              pendingTitle.isNotEmpty ? pendingTitle : line.split('/').last,
           'group': pendingGroup,
           'cover': pendingLogo,
+          if (pendingTvgId.isNotEmpty) 'tvgId': pendingTvgId,
           'url': alternatives.first,
           'altUrls': alternatives,
-          if (pendingHeaders.isNotEmpty) 'headers': Map<String, String>.from(pendingHeaders),
+          if (pendingHeaders.isNotEmpty)
+            'headers': Map<String, String>.from(pendingHeaders),
         });
         pendingTitle = '';
         pendingLogo = '';
+        pendingTvgId = '';
         pendingHeaders.clear();
       }
     }
@@ -386,7 +432,11 @@ class TvBoxLiveParser {
         'group': currentGroup,
         'cover': '',
         'url': firstUrl,
-        'altUrls': rawUrl.split('#').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+        'altUrls': rawUrl
+            .split('#')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList(),
       });
     }
     return out;

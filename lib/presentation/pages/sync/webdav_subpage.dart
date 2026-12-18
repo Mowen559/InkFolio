@@ -3,6 +3,7 @@ import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/sync/sync_manager.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/webdav_sync_service.dart';
+import 'sync_domain_status_card.dart';
 import 'webdav_sync_policy_card.dart';
 
 /// WebDAV 私有云时光机设置子页面（单列舒展表单 + 保存即校验有效性）
@@ -109,8 +110,14 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       _statusMessage = null;
     });
 
-    final cfg = await _persistConfig();
+    final prevUrl = SyncManager.instance.webDavConfig.url.trim();
+    var cfg = await _persistConfig();
     final res = await WebDavSyncService.instance.testConnectionDetailed(cfg);
+    if (res.success && prevUrl.isEmpty && !cfg.autoSyncOnStartup) {
+      cfg = cfg.copyWith(autoSyncOnStartup: true);
+      _autoSync = true;
+      await SyncManager.instance.saveWebDavConfig(cfg);
+    }
 
     if (!mounted) return;
     final msg = res.success
@@ -191,28 +198,28 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       _statusMessage = null;
     });
     await _persistConfig();
-    final pullRes = await SyncManager.instance.pullFromWebDav(forceFull: false);
+    final res = await SyncManager.instance.syncDomainWebDav();
     if (!mounted) return;
-    if (pullRes.cloudDeleted) {
+    if (res.cloudDeleted) {
       setState(() {
         _isSyncing = false;
         _statusSuccess = false;
-        _statusMessage = pullRes.message;
+        _statusMessage = res.message;
       });
-      await _showCloudDeletedDialog(pullRes.message);
+      await _showCloudDeletedDialog(res.message);
       return;
     }
-    final pushRes = await SyncManager.instance.pushToWebDav(forceFull: false);
-    if (!mounted) return;
-    final ok = pullRes.success && pushRes.success;
-    final msg = !pullRes.success ? pullRes.message : (pushRes.skipped ? pullRes.message : pushRes.message);
     setState(() {
       _isSyncing = false;
-      _statusSuccess = ok;
-      _statusMessage = msg;
+      _statusSuccess = res.success;
+      _statusMessage = res.message;
     });
     messenger.showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: ok ? Colors.green : Colors.red, duration: const Duration(seconds: 4)),
+      SnackBar(
+        content: Text(res.message),
+        backgroundColor: res.success ? Colors.green : Colors.red,
+        duration: const Duration(seconds: 4),
+      ),
     );
   }
 
@@ -401,6 +408,12 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       onResetSyncState: _handleResetSyncState,
                     ),
                     const SizedBox(height: 12),
+                    SyncDomainStatusCard(
+                      showCloudRow: false,
+                      isBusy: busy,
+                      onSyncNow: _handleIncrementalSync,
+                    ),
+                    const SizedBox(height: 12),
                     if (_statusMessage != null) ...[
                       const SizedBox(height: 8),
                       Container(
@@ -422,28 +435,21 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 18),
-                    // 主操作：保存并校验连接有效性
+                    const SizedBox(height: 16),
                     FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46),
-                      ),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                       icon: _isSavingAndTesting
                           ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
+                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                           : const Icon(Icons.save_outlined, size: 20),
                       label: Text(_isSavingAndTesting ? '正在保存并校验连接...' : '保存配置（自动验证连接）'),
                       onPressed: busy ? null : _saveAndVerifyWebDav,
                     ),
-                    const SizedBox(height: 12),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                       icon: const Icon(Icons.sync_rounded, size: 18),
-                      label: const Text('立即双向增量同步（省流推荐）'),
+                      label: const Text('立即双向增量同步（分域树推荐）'),
                       onPressed: busy ? null : _handleIncrementalSync,
                     ),
                     const SizedBox(height: 10),
@@ -451,15 +457,9 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       children: [
                         Expanded(
                           child: FilledButton.tonalIcon(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size.fromHeight(44),
-                            ),
+                            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                             icon: _isSyncing
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
+                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                                 : const Icon(Icons.upload_rounded, size: 18),
                             label: const Text('推送快照'),
                             onPressed: busy ? null : _handlePushBackup,
@@ -468,9 +468,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(44),
-                            ),
+                            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                             icon: const Icon(Icons.download_rounded, size: 18),
                             label: const Text('拉取恢复'),
                             onPressed: busy ? null : () => _handlePullBackup(forceFull: true),

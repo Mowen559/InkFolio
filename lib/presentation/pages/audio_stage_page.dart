@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/navigation/safe_navigator.dart';
+import '../../core/player/desktop_lyric_controller.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../../core/together/together_playback_coordinator.dart';
 import '../components/audio/audio_stage_controls_panel.dart';
 import '../components/audio/audio_stage_more_sheet.dart';
+import '../components/audio/desktop_lyric_settings_sheet.dart';
 import '../components/audio/lyric_match_sheet.dart';
 import '../components/audio/lyric_stream_view.dart';
 import '../components/audio/playlist_drawer.dart';
@@ -237,6 +239,29 @@ class _AudioStagePageState extends State<AudioStagePage> {
                       child: Icon(activeMode == AudioStageMode.record ? Icons.lyrics_rounded : Icons.album_rounded),
                     ),
                   ),
+                ),
+              if (DesktopLyricController.isDesktopSupported)
+                ListenableBuilder(
+                  listenable: DesktopLyricController.instance,
+                  builder: (_, __) {
+                    final lyricCtrl = DesktopLyricController.instance;
+                    return InkWell(
+                      key: const Key('audio_stage_desktop_lyric_btn'),
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: lyricCtrl.toggleEnabled,
+                      onLongPress: () => DesktopLyricSettingsSheet.show(context),
+                      child: Tooltip(
+                        message: lyricCtrl.isEnabled ? '桌面歌词已开启（点击切换 / 长按设置）' : '开启桌面悬浮歌词',
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.subtitles_rounded,
+                            color: lyricCtrl.isEnabled ? theme.colorScheme.primary : null,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),

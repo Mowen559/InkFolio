@@ -18,7 +18,11 @@ class MagnetUriNormalizer {
       if (decoded.startsWith('AA') && decoded.endsWith('ZZ') && decoded.length > 4) {
         return decoded.substring(2, decoded.length - 2).trim();
       }
-      if (decoded.startsWith('magnet:?') || decoded.startsWith('http://') || decoded.startsWith('https://')) {
+      if (decoded.startsWith('magnet:?') ||
+          decoded.startsWith('http://') ||
+          decoded.startsWith('https://') ||
+          decoded.startsWith('ed2k://') ||
+          decoded.startsWith('ftp://')) {
         return decoded;
       }
     } catch (_) {}
@@ -96,9 +100,7 @@ class MagnetUriNormalizer {
       final hit = _embeddedMagnetReg.firstMatch(effective)?.group(0)?.trim();
       if (hit != null && hit.isNotEmpty) effective = hit;
     }
-    if (driverId != 'thunder') {
-      effective = unwrapThunderUrl(effective);
-    }
+    effective = unwrapThunderUrl(effective);
     if (effective.toLowerCase().startsWith('magnet:?')) {
       List<String> trackers = trackersOverride ?? const [];
       if (trackersOverride == null) {
@@ -108,7 +110,13 @@ class MagnetUriNormalizer {
           if (lines is List) trackers = lines.map((e) => '$e').toList();
         } catch (_) {}
       }
-      effective = enrichMagnetWithTrackers(effective, trackers);
+      final isThunder = driverId == 'thunder';
+      effective = enrichMagnetWithTrackers(
+        effective,
+        trackers,
+        maxAppend: isThunder ? 8 : 40,
+        maxUriLength: isThunder ? 1200 : 3200,
+      );
     }
     return effective;
   }

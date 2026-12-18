@@ -4,6 +4,10 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
+import '../../domain/models/rule.dart';
+import '../../presentation/pages/reader/comic_image_decryptor.dart';
+import '../../presentation/pages/reader/comic_image_view.dart';
+import '../database/app_database.dart';
 import 'download_curl_fallback.dart';
 import 'download_live_stream_state.dart';
 import 'download_media_classifier.dart';
@@ -232,10 +236,11 @@ class DownloadContentExecutor {
         _ => 'video/mp4',
       };
 
-  /// 下载多图集/漫画章节图片打包（写入有序图片文件 + `manifest.json`）
+  /// 下载多图集/漫画章节图片打包（写入有序图片文件 + `manifest.json`，自动执行 `@js=`/`@image=` 解密）
   static Future<({String localPath, int totalBytes})> executeImageAlbum({
     required List<String> imageUrls,
     required Map<String, String> headers,
+    String? ruleTitle,
     required Directory taskDir,
     required Dio dio,
     required CancelToken cancelToken,
@@ -244,10 +249,19 @@ class DownloadContentExecutor {
     if (imageUrls.isEmpty) throw Exception('图集链接列表为空');
     final List<String> savedNames = [];
     int totalBytes = 0;
+    HikerRule? rule;
+    if (ruleTitle != null && ruleTitle.trim().isNotEmpty && AppDatabase.isInitialized) {
+      try {
+        rule = await AppDatabase.instance.getRuleByTitle(ruleTitle.trim());
+      } catch (_) {}
+    }
 
     for (int i = 0; i < imageUrls.length; i++) {
       if (cancelToken.isCancelled) break;
-      final unpacked = DownloadMediaClassifier.unpackUrlAndHeaders(imageUrls[i], extraHeaders: headers);
+      final rawUrl = imageUrls[i].trim();
+      final jsSpec = ComicImageDecryptor.splitImageAndJs(rawUrl);
+      final urlForExt = jsSpec?.sourceUrl ?? rawUrl;
+      final unpacked = DownloadMediaClassifier.unpackUrlAndHeaders(urlForExt, extraHeaders: headers);
       final ext = DownloadMediaClassifier.pickExtension(
         url: unpacked.url,
         mediaType: DownloadMediaType.image,
@@ -255,14 +269,25 @@ class DownloadContentExecutor {
       final name = 'img_${i.toString().padLeft(4, '0')}$ext';
       final file = File(p.join(taskDir.path, name));
       if (!await file.exists() || await file.length() == 0) {
-        final resp = await dio.get<List<int>>(
-          unpacked.url,
-          cancelToken: cancelToken,
-          options: Options(headers: unpacked.headers, responseType: ResponseType.bytes),
-        );
-        final bytes = resp.data;
-        if (bytes != null && bytes.isNotEmpty) {
-          await file.writeAsBytes(Uint8List.fromList(bytes), flush: true);
+        if (jsSpec != null) {
+          final plainBytes = await ComicImageView.fetchAndDecryptBytes(
+            rawImageUrl: rawUrl,
+            rule: rule,
+            extraHeaders: headers,
+          );
+          if (plainBytes != null && plainBytes.isNotEmpty) {
+            await file.writeAsBytes(plainBytes, flush: true);
+          }
+        } else {
+          final resp = await dio.get<List<int>>(
+            unpacked.url,
+            cancelToken: cancelToken,
+            options: Options(headers: unpacked.headers, responseType: ResponseType.bytes),
+          );
+          final bytes = resp.data;
+          if (bytes != null && bytes.isNotEmpty) {
+            await file.writeAsBytes(Uint8List.fromList(bytes), flush: true);
+          }
         }
       }
       if (await file.exists() && await file.length() > 0) {

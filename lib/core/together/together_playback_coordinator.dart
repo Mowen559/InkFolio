@@ -4,6 +4,8 @@ import '../player/audio_service.dart';
 import 'together_models.dart';
 import 'together_room_service.dart';
 
+part 'together_playback_audio_part.dart';
+
 enum DriftCalibrationAction {
   none,
   rateCatchUp,
@@ -32,7 +34,8 @@ class TogetherVideoStageHandle {
   final Future<void> Function() play;
   final Future<void> Function() pause;
   final Future<void> Function(double rate) setRate;
-  final Future<void> Function(TogetherMediaItem media, Duration initialPosition) replaceInPlace;
+  final Future<void> Function(TogetherMediaItem media, Duration initialPosition)
+      replaceInPlace;
 
   const TogetherVideoStageHandle({
     required this.token,
@@ -48,7 +51,8 @@ class TogetherVideoStageHandle {
 
 /// 端侧一起听/看中立播控同步协调器：维护防回跳窗口、分级漂移校准、音视频舞台联动与非房主只读拦截
 class TogetherPlaybackCoordinator extends ChangeNotifier {
-  static final TogetherPlaybackCoordinator instance = TogetherPlaybackCoordinator._internal();
+  static final TogetherPlaybackCoordinator instance =
+      TogetherPlaybackCoordinator._internal();
 
   static const int seekHoldWindowMs = 2500;
   static const int ignoreDriftMs = 1500;
@@ -66,11 +70,12 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
   int _lastHostSyncSentAtMs = 0;
   bool _isSyncingRemote = false;
 
-  String _lastAudioTrackUrl = '';
   bool _lastAudioPlaying = false;
   int _lastAudioPosMs = 0;
+  bool _mediaSyncInFlight = false;
 
-  void Function(TogetherMediaItem media, Duration initialPosition)? onOpenVideoStage;
+  void Function(TogetherMediaItem media, Duration initialPosition)?
+      onOpenVideoStage;
   void Function()? onOpenAudioStage;
 
   TogetherPlaybackCoordinator._internal() : _customService = null;
@@ -82,10 +87,17 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     this.onOpenAudioStage,
   }) : _customService = roomService;
 
-  TogetherRoomService get _room => _customService ?? TogetherRoomService.instance;
+  TogetherRoomService get _room =>
+      _customService ?? TogetherRoomService.instance;
 
   bool get isMemberControlLocked => _room.isMemberReadOnly && _room.followHost;
   String? get lastRoomNotice => _room.lastError;
+  String get _currentMediaKind =>
+      _room.currentMedia?.mediaKind.toUpperCase() ??
+      _room.currentRoom?.roomType.apiValue ??
+      '';
+  bool get _isCurrentVideoMedia => _currentMediaKind == 'VIDEO';
+  bool get _isCurrentAudioMedia => _currentMediaKind == 'AUDIO';
 
   @visibleForTesting
   static DriftCalibrationPlan computeCalibration({
@@ -145,7 +157,7 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     _room.addListener(_onRoomChanged);
     if (!_audioAttached && _customService == null) {
       _audioAttached = true;
-      AudioService.instance.addListener(_onAudioServiceChanged);
+      this._attachAudioListener();
     }
     if (_room.isInRoom) {
       _syncTimer ??= Timer.periodic(const Duration(milliseconds: 1000), (_) {
@@ -155,26 +167,8 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
   }
 
   /// 同步当前音频快照到 TogetherRoomService，供就地一键建房自动携带，无需启动常驻定时器
-  void syncAudioSnapshot([AudioService? audioService]) {
-    final audio = audioService ?? AudioService.instance;
-    final track = audio.currentTrack;
-    if (track == null) return;
-    _room.updateActiveRuleMedia(
-      TogetherActiveRuleMedia(
-        title: track.title,
-        artist: track.artist,
-        coverUrl: track.coverUrl,
-        playUrl: track.url,
-        mediaKind: 'AUDIO',
-        headers: const {},
-        ruleTitle: track.ruleTitle,
-        seriesTitle: track.album,
-        positionMs: audio.position.inMilliseconds,
-        durationMs: audio.duration.inMilliseconds,
-        isPlaying: audio.isPlaying,
-      ),
-    );
-  }
+  void syncAudioSnapshot([AudioService? audioService]) =>
+      this._syncAudioSnapshot(audioService, requestRoomSync: true);
 
   int registerVideoStage({
     required bool Function() isPlaying,
@@ -183,7 +177,9 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     required Future<void> Function() play,
     required Future<void> Function() pause,
     required Future<void> Function(double rate) setRate,
-    required Future<void> Function(TogetherMediaItem media, Duration initialPosition) replaceInPlace,
+    required Future<void> Function(
+            TogetherMediaItem media, Duration initialPosition)
+        replaceInPlace,
   }) {
     ensureStarted();
     final token = _nextVideoToken++;
@@ -225,8 +221,12 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     bool isPlaying = false,
   }) {
     if (playUrl.trim().isEmpty) return;
-    final cleanSeries = (seriesTitle?.trim().isNotEmpty == true) ? seriesTitle!.trim() : artist.trim();
-    final locator = ((ruleId?.trim().isNotEmpty == true || ruleTitle?.trim().isNotEmpty == true) && cleanSeries.isNotEmpty)
+    final cleanSeries = (seriesTitle?.trim().isNotEmpty == true)
+        ? seriesTitle!.trim()
+        : artist.trim();
+    final locator = ((ruleId?.trim().isNotEmpty == true ||
+                ruleTitle?.trim().isNotEmpty == true) &&
+            cleanSeries.isNotEmpty)
         ? RuleLocator(
             ruleId: ruleId?.trim() ?? '',
             ruleTitle: ruleTitle?.trim() ?? '',
@@ -255,6 +255,8 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
         ruleLocator: locator,
       ),
     );
+    if (_room.isHost && this._needsActiveMediaSwitch('VIDEO'))
+      this._requestActiveMediaSwitch();
   }
 
   void onHostLocalVideoEvent({
@@ -264,44 +266,19 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
   }) {
     if (!_room.isHost || _isSyncingRemote) return;
     final room = _room.currentRoom;
-    if (room == null || room.roomType != TogetherRoomType.video) return;
-    if (action == 'SEEK') {
-      _seekHoldUntilMs = DateTime.now().millisecondsSinceEpoch + seekHoldWindowMs;
-    }
-    _lastHostSyncSentAtMs = DateTime.now().millisecondsSinceEpoch;
-    unawaited(_room.hostPlayback(action: action, positionMs: positionMs, playing: playing));
-  }
-
-  void _onAudioServiceChanged() {
-    final audio = AudioService.instance;
-    final track = audio.currentTrack;
-    syncAudioSnapshot(audio);
-
-    if (!_room.isHost || _isSyncingRemote || _room.currentRoom?.roomType != TogetherRoomType.audio) {
-      _lastAudioTrackUrl = track?.url ?? '';
-      _lastAudioPlaying = audio.isPlaying;
-      _lastAudioPosMs = audio.position.inMilliseconds;
+    if (room == null) return;
+    if (this._needsActiveMediaSwitch('VIDEO')) {
+      this._requestActiveMediaSwitch();
       return;
     }
-
-    final url = track?.url ?? '';
-    final posMs = audio.position.inMilliseconds;
-    final playing = audio.isPlaying;
-    if (url.isNotEmpty && url != _lastAudioTrackUrl && !isLocalRelayUrl(url)) {
-      _lastAudioTrackUrl = url;
-      unawaited(_room.syncActiveMediaToRoom());
-    } else if (playing != _lastAudioPlaying) {
-      _lastAudioPlaying = playing;
-      unawaited(_room.hostPlayback(
-        action: playing ? 'PLAY' : 'PAUSE',
-        positionMs: posMs,
-        playing: playing,
-      ));
-    } else if ((posMs - _lastAudioPosMs).abs() >= 2500) {
-      _seekHoldUntilMs = DateTime.now().millisecondsSinceEpoch + seekHoldWindowMs;
-      unawaited(_room.hostPlayback(action: 'SEEK', positionMs: posMs, playing: playing));
+    if (!_isCurrentVideoMedia) return;
+    if (action == 'SEEK') {
+      _seekHoldUntilMs =
+          DateTime.now().millisecondsSinceEpoch + seekHoldWindowMs;
     }
-    _lastAudioPosMs = posMs;
+    _lastHostSyncSentAtMs = DateTime.now().millisecondsSinceEpoch;
+    unawaited(_room.hostPlayback(
+        action: action, positionMs: positionMs, playing: playing));
   }
 
   void _onRoomChanged() {
@@ -316,7 +293,9 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     _syncTimer ??= Timer.periodic(const Duration(milliseconds: 1000), (_) {
       unawaited(_onTick());
     });
-    if (_room.followHost && (_room.isMemberReadOnly || _room.currentMedia?.sourceMode == 'LOCATOR_RESOLVED')) {
+    if (_room.followHost &&
+        (_room.isMemberReadOnly ||
+            _room.currentMedia?.sourceMode == 'LOCATOR_RESOLVED')) {
       unawaited(_applyMemberMediaSwitchIfNeeded());
     }
     notifyListeners();
@@ -325,7 +304,8 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
   /// 成员端直链失效（401/403/过期等）时自动触发本机同名规则二阶段解析并同步对齐房主进度
   Future<bool> handleMemberPlaybackError(String errorText) async {
     if (!_room.isMemberReadOnly || !_room.followHost) return false;
-    final ok = await _room.tryResolveCurrentMediaViaRuleLocator(errorText: errorText);
+    final ok =
+        await _room.tryResolveCurrentMediaViaRuleLocator(errorText: errorText);
     if (ok) {
       await _applyMemberMediaSwitchIfNeeded();
     }
@@ -335,7 +315,8 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
   Future<bool> openCurrentRoomMedia() async {
     final media = _room.currentMedia;
     if (media == null || (media.playUrl?.trim().isEmpty ?? true)) return false;
-    await _launchOrReplaceMedia(media, Duration(milliseconds: _room.syncedPositionMs));
+    await _launchOrReplaceMedia(
+        media, Duration(milliseconds: _room.syncedPositionMs));
     return true;
   }
 
@@ -345,15 +326,17 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     if (_room.mediaSeq <= _appliedMediaSeq) return;
     _appliedMediaSeq = _room.mediaSeq;
     _seekHoldUntilMs = DateTime.now().millisecondsSinceEpoch + seekHoldWindowMs;
-    await _launchOrReplaceMedia(media, Duration(milliseconds: _room.syncedPositionMs));
+    await _launchOrReplaceMedia(
+        media, Duration(milliseconds: _room.syncedPositionMs));
   }
 
-  Future<void> _launchOrReplaceMedia(TogetherMediaItem media, Duration initialPos) async {
+  Future<void> _launchOrReplaceMedia(
+      TogetherMediaItem media, Duration initialPos) async {
     final url = media.playUrl?.trim() ?? '';
     if (url.isEmpty) return;
     _isSyncingRemote = true;
     try {
-      if (media.mediaKind == 'VIDEO' || _room.currentRoom?.roomType == TogetherRoomType.video) {
+      if (media.mediaKind.toUpperCase() == 'VIDEO') {
         if (_videoHandle != null) {
           await _videoHandle!.replaceInPlace(media, initialPos);
         } else {
@@ -364,7 +347,8 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
       final track = AudioTrack(
         id: media.trackId.isNotEmpty ? media.trackId : url,
         title: media.title,
-        artist: media.artist.isNotEmpty ? media.artist : (media.ruleTitle ?? '一起听'),
+        artist:
+            media.artist.isNotEmpty ? media.artist : (media.ruleTitle ?? '一起听'),
         album: media.seriesTitle,
         url: url,
         coverUrl: media.coverUrl,
@@ -372,13 +356,16 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
         ruleTitle: media.ruleTitle,
       );
       if (_customService == null) {
-        await AudioService.instance.playTrack(track, initialPosition: initialPos);
+        await AudioService.instance
+            .playTrack(track, initialPosition: initialPos);
         if (!_room.isPlaying) {
           await AudioService.instance.pause();
         }
         if (!AudioService.instance.isStageOpen) {
           onOpenAudioStage?.call();
         }
+      } else {
+        onOpenAudioStage?.call();
       }
     } finally {
       _isSyncingRemote = false;
@@ -389,8 +376,9 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
     if (!_room.isInRoom) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (_room.isHost) {
-      if (_room.currentRoom?.roomType == TogetherRoomType.video && _videoHandle != null) {
-        if (_videoHandle!.isPlaying() && nowMs - _lastHostSyncSentAtMs >= hostHeartbeatMs) {
+      if (_isCurrentVideoMedia && _videoHandle != null) {
+        if (_videoHandle!.isPlaying() &&
+            nowMs - _lastHostSyncSentAtMs >= hostHeartbeatMs) {
           _lastHostSyncSentAtMs = nowMs;
           await _room.hostPlayback(
             action: 'SYNC',
@@ -398,9 +386,10 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
             playing: true,
           );
         }
-      } else if (_room.currentRoom?.roomType == TogetherRoomType.audio && _customService == null) {
+      } else if (_isCurrentAudioMedia && _customService == null) {
         final audio = AudioService.instance;
-        if (audio.isPlaying && nowMs - _lastHostSyncSentAtMs >= hostHeartbeatMs) {
+        if (audio.isPlaying &&
+            nowMs - _lastHostSyncSentAtMs >= hostHeartbeatMs) {
           _lastHostSyncSentAtMs = nowMs;
           await _room.hostPlayback(
             action: 'SYNC',
@@ -424,7 +413,7 @@ class TogetherPlaybackCoordinator extends ChangeNotifier {
         : 0;
     final targetPosMs = _room.syncedPositionMs + elapsedSinceSync;
 
-    if (_room.currentRoom?.roomType == TogetherRoomType.video) {
+    if (_isCurrentVideoMedia) {
       final handle = _videoHandle;
       if (handle == null) return;
       final plan = computeCalibration(

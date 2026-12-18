@@ -40,7 +40,8 @@ void main() {
     });
 
     test('4. 海阔官方标准口令 ￥home_rule_v2￥ 识别与标题提取', () {
-      const text = '海阔视界规则分享，当前分享的是：小程序【毒舌电影】￥home_rule_v2￥base64://@毒舌电影@eyJ0aXRsZSI6InhpYW8ifQ==';
+      const text =
+          '海阔视界规则分享，当前分享的是：小程序【毒舌电影】￥home_rule_v2￥base64://@毒舌电影@eyJ0aXRsZSI6InhpYW8ifQ==';
       expect(importService.isRuleCommand(text), isTrue);
       expect(importService.extractRuleTitlePreview(text), '毒舌电影');
       expect(importService.getRuleKindBadge(text), '标准小程序 V2');
@@ -53,7 +54,8 @@ void main() {
     });
 
     test('6. 原生 JSON 规则识别', () {
-      const jsonText = '{"title": "全看网", "author": "AI", "find_rule": "js: setResult([])"}';
+      const jsonText =
+          '{"title": "全看网", "author": "AI", "find_rule": "js: setResult([])"}';
       expect(importService.isRuleCommand(jsonText), isTrue);
       expect(importService.extractRuleTitlePreview(jsonText), '全看网');
       expect(importService.getRuleKindBadge(jsonText), 'JSON 规则');
@@ -68,20 +70,42 @@ void main() {
 
     test('8. 货币价格清单、开发日志堆栈、普通代码/JSON、普通CDN/文档URL 与 apidb 路径绝不误判', () {
       // 跨行价格清单 / 货币符号
-      expect(importService.isRuleCommand('¥100\n¥200\n¥300\n¥400\n¥500'), isFalse);
+      expect(
+          importService.isRuleCommand('¥100\n¥200\n¥300\n¥400\n¥500'), isFalse);
       expect(importService.isRuleCommand('￥50 ￥100 ￥150 ￥200 ￥250'), isFalse);
       expect(importService.isRuleCommand('合计：¥99，优惠：¥20'), isFalse);
 
       // 开发日志与异常堆栈
-      expect(importService.isRuleCommand('[HK Trace] url=hiker://empty @import=js:test()'), isFalse);
-      expect(importService.isRuleCommand('#0      RuleClipboardDetector.detect (package:deepcloud_mobile/core/market/rule_clipboard_detector.dart:71:12)'), isFalse);
-      expect(importService.isRuleCommand('TypeError: Cannot read properties of undefined\n    at Object.<anonymous> (index.js:12:5)'), isFalse);
-      expect(importService.isRuleCommand('flutter test test/features/clipboard_detection_test.dart'), isFalse);
+      expect(
+          importService
+              .isRuleCommand('[HK Trace] url=hiker://empty @import=js:test()'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              '#0      RuleClipboardDetector.detect (package:deepcloud_mobile/core/market/rule_clipboard_detector.dart:71:12)'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              'TypeError: Cannot read properties of undefined\n    at Object.<anonymous> (index.js:12:5)'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              'flutter test test/features/clipboard_detection_test.dart'),
+          isFalse);
 
       // 代码/文档中的 @import= 与普通 JSON / 多对象代码块
-      expect(importService.isRuleCommand('window.open("@import=js:doSomething();");'), isFalse);
-      expect(importService.isRuleCommand('// 注释说明 @import=js:foo()\n/* @import=js:bar() */'), isFalse);
-      expect(importService.isRuleCommand('{"title": "项目说明", "name": "deepcloud", "url": "https://example.com"}'), isFalse);
+      expect(
+          importService
+              .isRuleCommand('window.open("@import=js:doSomething();");'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              '// 注释说明 @import=js:foo()\n/* @import=js:bar() */'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              '{"title": "项目说明", "name": "deepcloud", "url": "https://example.com"}'),
+          isFalse);
       expect(
         importService.isRuleCommand(
           '{\n'
@@ -98,11 +122,24 @@ void main() {
       );
 
       // 普通 GitHub/CDN/JSON/规则文档 URL 与本地路径
-      expect(importService.isRuleCommand('https://raw.githubusercontent.com/org/repo/main/README.md'), isFalse);
-      expect(importService.isRuleCommand('https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js'), isFalse);
-      expect(importService.isRuleCommand('https://example.com/package.json'), isFalse);
-      expect(importService.isRuleCommand('https://eslint.org/docs/latest/rules/no-unused-vars'), isFalse);
-      expect(importService.isRuleCommand('src/apidb/schema.sql\ndocs/apidb/v1\nlib/apidb/a\ntest/apidb/b'), isFalse);
+      expect(
+          importService.isRuleCommand(
+              'https://raw.githubusercontent.com/org/repo/main/README.md'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              'https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js'),
+          isFalse);
+      expect(importService.isRuleCommand('https://example.com/package.json'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              'https://eslint.org/docs/latest/rules/no-unused-vars'),
+          isFalse);
+      expect(
+          importService.isRuleCommand(
+              'src/apidb/schema.sql\ndocs/apidb/v1\nlib/apidb/a\ntest/apidb/b'),
+          isFalse);
       expect(importService.isRuleCommand('https://cmd.im/ 说明文档'), isFalse);
     });
 
@@ -115,7 +152,8 @@ void main() {
       ]) {
         RuleClipboardDetector.instance.resetHistory();
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+            .setMockMethodCallHandler(SystemChannels.platform,
+                (MethodCall call) async {
           if (call.method == 'Clipboard.getData') {
             return {'text': badClip};
           }
@@ -135,10 +173,11 @@ void main() {
 
     test('导出防自激守卫：自己复制的口令被 markAsExported 后，自动检测必须静默跳过', () async {
       const exportedCmd = '云6oooole/xxxxxx/fewbvr2d6gbuocxg\n小程序：毒舌电影';
-      
+
       // 模拟剪贴板写入该口令
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
         if (call.method == 'Clipboard.getData') {
           return {'text': exportedCmd};
         }
@@ -161,7 +200,8 @@ void main() {
     test('开关控制：当用户在设置中关闭 autoDetectClipboard 时，必须直接跳过', () async {
       const cmd = '云6oooole/xxxxxx/fewbvr2d6gbuocxg\n小程序：毒舌电影';
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
         if (call.method == 'Clipboard.getData') {
           return {'text': cmd};
         }
@@ -179,6 +219,60 @@ void main() {
       expect(resOpen, isNotNull);
       expect(resOpen!.title, '毒舌电影');
     });
+
+    test('全局剪贴板检测识别房间口令并尊重 autoDetectClipboard 开关', () async {
+      const inviteText = '一起听看房间口令：AB12CD';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
+        if (call.method == 'Clipboard.getData') return {'text': inviteText};
+        return null;
+      });
+
+      await AppSettings.instance.setAutoDetectClipboard(false);
+      expect(await RuleClipboardDetector.instance.detect(), isNull);
+
+      await AppSettings.instance.setAutoDetectClipboard(true);
+      final detected = await RuleClipboardDetector.instance.detect();
+      expect(detected?.togetherInvite?.inviteCode, 'AB12CD');
+      expect(detected?.kindBadge, '一起听看口令');
+    });
+
+    testWidgets('剪贴板房间口令必须等用户确认后才加入', (tester) async {
+      const inviteText = '一起听看房间口令：AB12CD';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
+        if (call.method == 'Clipboard.getData') return {'text': inviteText};
+        return null;
+      });
+      await AppSettings.instance.setAutoDetectClipboard(true);
+      final detector = RuleClipboardDetector.instance;
+      detector.resetHistory();
+      String? joinedCode;
+      detector.debugJoinTogetherInviteOverride = (code) async {
+        joinedCode = code;
+        return true;
+      };
+      addTearDown(() => detector.debugJoinTogetherInviteOverride = null);
+
+      late BuildContext context;
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (value) {
+          context = value;
+          return const Scaffold(body: SizedBox.shrink());
+        }),
+      ));
+      final prompt = detector.checkAndPrompt(context);
+      await tester.pumpAndSettle();
+
+      expect(find.text('加入一起听看房间'), findsOneWidget);
+      expect(joinedCode, isNull);
+      await tester.tap(find.text('加入房间'));
+      await tester.pumpAndSettle();
+      await prompt;
+      expect(joinedCode, 'AB12CD');
+    });
   });
 
   group('规则仓库识别与自动入源测试', () {
@@ -187,16 +281,24 @@ void main() {
       RuleRepoAutoRegistrar.testTextFetcher = null;
     });
 
-    test('RuleCommandClassifier 与 RuleRepoAutoRegistrar 准确识别 rules-index.json 与仓库 JSON 载荷', () {
-      const repoUrl = 'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
+    test(
+        'RuleCommandClassifier 与 RuleRepoAutoRegistrar 准确识别 rules-index.json 与仓库 JSON 载荷',
+        () {
+      const repoUrl =
+          'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
       expect(RuleImportService.instance.isRuleCommand(repoUrl), isTrue);
       expect(RuleImportService.instance.getRuleKindBadge(repoUrl), '规则仓库');
-      expect(RuleImportService.instance.extractRuleTitlePreview(repoUrl), 'example/my-rules');
+      expect(RuleImportService.instance.extractRuleTitlePreview(repoUrl),
+          'example/my-rules');
 
       final indexJson = jsonEncode({
         'name': '社区自建规则库',
         'rules': [
-          {'id': 'app1', 'title': '生活需要音乐', 'ruleUrl': 'https://example.com/app1.json'},
+          {
+            'id': 'app1',
+            'title': '生活需要音乐',
+            'ruleUrl': 'https://example.com/app1.json'
+          },
         ],
       });
       final detected = RuleRepoAutoRegistrar.detectRepoMetadataFromJson(
@@ -245,9 +347,11 @@ void main() {
         });
       });
 
-      const repoUrl = 'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
+      const repoUrl =
+          'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
         if (call.method == 'Clipboard.getData') {
           return {'text': repoUrl};
         }
@@ -257,8 +361,16 @@ void main() {
       RuleRepoAutoRegistrar.testTextFetcher = (_) async => jsonEncode({
             'name': '示例测试仓库',
             'rules': [
-              {'id': 'demo1', 'title': '音乐应用', 'ruleUrl': 'https://example.com/demo1.json'},
-              {'id': 'demo2', 'title': '资讯应用', 'ruleUrl': 'https://example.com/demo2.json'},
+              {
+                'id': 'demo1',
+                'title': '音乐应用',
+                'ruleUrl': 'https://example.com/demo1.json'
+              },
+              {
+                'id': 'demo2',
+                'title': '资讯应用',
+                'ruleUrl': 'https://example.com/demo2.json'
+              },
             ],
           });
 
@@ -286,26 +398,34 @@ void main() {
       // 绝不弹出普通小程序分组导入对话框
       expect(find.text('检测到规则口令'), findsNothing);
       // 底部弹出自动入源提示
-      expect(find.textContaining('已识别规则仓库「示例测试仓库」（含 2 条规则）并自动添加到规则仓库源'), findsOneWidget);
+      expect(find.textContaining('已识别规则仓库「示例测试仓库」（含 2 条规则）并自动添加到规则仓库源'),
+          findsOneWidget);
 
-      final sources = await tester.runAsync(() => AppDatabase.instance.getRuleSources());
+      final sources =
+          await tester.runAsync(() => AppDatabase.instance.getRuleSources());
       expect(sources!.length, 1);
       expect(sources.first.name, '示例测试仓库');
       expect(sources.first.url, repoUrl);
       expect(sources.first.isActive, isTrue);
 
-      final localRules = await tester.runAsync(() => AppDatabase.instance.getAllRules());
+      final localRules =
+          await tester.runAsync(() => AppDatabase.instance.getAllRules());
       expect(localRules, isEmpty);
 
       // 测试 parseAndImport 对任意返回索引载荷的 URL 也自动入源
-      final res = await tester.runAsync(() => RuleImportService.instance.parseAndImport(
-            'https://custom-host.example/catalog.json',
-          ));
+      final res =
+          await tester.runAsync(() => RuleImportService.instance.parseAndImport(
+                'https://custom-host.example/catalog.json',
+              ));
       expect(res!.success, isTrue);
       expect(res.rules, isEmpty);
-      final sourcesAfter = await tester.runAsync(() => AppDatabase.instance.getRuleSources());
+      final sourcesAfter =
+          await tester.runAsync(() => AppDatabase.instance.getRuleSources());
       expect(sourcesAfter!.length, 2);
-      expect(sourcesAfter.any((s) => s.url == 'https://custom-host.example/catalog.json'), isTrue);
+      expect(
+          sourcesAfter
+              .any((s) => s.url == 'https://custom-host.example/catalog.json'),
+          isTrue);
     });
   });
 }

@@ -64,7 +64,10 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       },
       hasEpisodes: _episodes != null && _episodes!.length > 1,
       onOpenEpisodeDrawer: () => _mutateState(() => _showEpisodeDrawer = true),
-      hasNextEpisode: !_isEffectiveLivePlayback && _episodes != null && _currentEpIndex + 1 < _episodes!.length,
+      hasNextEpisode: !_isEffectiveLivePlayback &&
+          widget.detailExtra?['__isLiveChannelQueue'] != true &&
+          _episodes != null &&
+          _currentEpIndex + 1 < _episodes!.length,
       onNextEpisode: () => _switchEpisode(_currentEpIndex + 1),
       isLiveStream: _isEffectiveLivePlayback,
       onBack: _handleTopBackAction,
@@ -159,10 +162,17 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                         const SizedBox(width: 8),
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxActionsWidth),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            reverse: true,
-                            child: _buildTopBarActions(isSmallScreen, screenWidth),
+                          child: ShaderMask(
+                            shaderCallback: (bounds) => const LinearGradient(
+                              colors: [Colors.transparent, Colors.white, Colors.white],
+                              stops: [0.0, 0.06, 1.0],
+                            ).createShader(bounds),
+                            blendMode: BlendMode.dstIn,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              reverse: true,
+                              child: _buildTopBarActions(isSmallScreen, screenWidth),
+                            ),
                           ),
                         ),
                       ],
@@ -303,7 +313,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
             title: _displayFullTitle,
             handoffPayload: _buildCastHandoffPayload(),
-            onCastStarted: () { if (mounted) _player.pause(); },
+            onCastStarted: _pauseForExternalCast,
           ),
           child: Padding(
             padding: const EdgeInsets.all(6),
@@ -349,29 +359,24 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           icon: const Icon(Icons.manage_search_rounded, color: Colors.white, size: 20),
           onPressed: _showDanmakuSettingsSheet,
         ),
-        if (!isCompactTopBar) ...[
+        if (!isCompactTopBar || screenWidth >= 340) ...[
           const SizedBox(width: 4),
-          TvFocusable(
-            focusNode: _fitFocusNode,
-            onCustomKeyEvent: _handleTopBarKeyEvent,
-            borderRadius: BorderRadius.circular(8),
-            onTap: _cycleFitMode,
-            child: const Padding(
-              padding: EdgeInsets.all(6),
-              child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+          if (!isCompactTopBar) ...[
+            TvFocusable(
+              focusNode: _fitFocusNode,
+              onCustomKeyEvent: _handleTopBarKeyEvent,
+              borderRadius: BorderRadius.circular(8),
+              onTap: _cycleFitMode,
+              child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20)),
             ),
-          ),
-          const SizedBox(width: 4),
+            const SizedBox(width: 4),
+          ],
           IconButton(
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             padding: EdgeInsets.zero,
             tooltip: '多音轨与字幕',
-            icon: Icon(
-              Icons.subtitles_outlined,
-              color: _avTrackController.selectableSubtitleCount > 0 ? Colors.amberAccent : Colors.white,
-              size: 20,
-            ),
+            icon: Icon(Icons.subtitles_outlined, color: _avTrackController.selectableSubtitleCount > 0 ? Colors.amberAccent : Colors.white, size: 20),
             onPressed: () => _showAvTracksSheet(context),
           ),
         ],
@@ -439,7 +444,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         ),
       if (_playbackError != null) _buildPlaybackErrorCard(compact),
       if (_osdPrompt != null) PlayerStateViews.buildOsdPrompt(text: _osdPrompt!, icon: _osdIcon, isTv: isTv),
-      if (!widget.embeddedMode && _showControls && !_inSystemPip)
+      if (_showControls && !_inSystemPip && (!widget.embeddedMode || _isFullscreen || screenHeight >= 180))
         PlayerStateViews.buildLockControl(
           screenHeight: screenHeight,
           isLocked: _isLocked,
@@ -474,5 +479,13 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           builder: (_, remainingSecs, __) => remainingSecs <= 0 ? const SizedBox.shrink() : _buildAutoNextEpisodeOverlay(remainingSecs, compact),
         ),
     ];
+  }
+
+  void _handleTogetherComposerFocusChanged(bool focused) {
+    if (focused) {
+      _hideControlsTimer?.cancel();
+      return;
+    }
+    _startHideTimer();
   }
 }

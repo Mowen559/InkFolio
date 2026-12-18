@@ -3,6 +3,7 @@ import '../market/import/rule_click_import_handler.dart';
 import 'action/action_params_and_prompt.dart';
 import 'action_media_parser.dart';
 import 'action_models.dart';
+import 'parser/navigation_action_parser.dart';
 
 /// 动作路由非脚本导航协议解析器 (ActionNavigationParser)
 /// 负责 toast://, copy://, share://, pics://, back://, hiker://search,
@@ -74,15 +75,10 @@ class ActionNavigationParser {
     // 1.3 漫画/图集直开协议 pics:// (支持 && 切割多图)
     if (url.startsWith('pics://')) {
       final raw = url.substring('pics://'.length).trim();
-      final list = raw
-          .split(RegExp(r'&&(?=[^{}]*(?:\{|$))'))
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
       return HikerNavigation(
         kind: HikerNavKind.pics,
         url: url,
-        picUrls: list,
+        picUrls: NavigationActionParser.splitPicsUrls(raw),
       );
     }
 

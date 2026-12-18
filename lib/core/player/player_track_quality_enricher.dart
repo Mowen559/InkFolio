@@ -334,7 +334,7 @@ class PlayerTrackQualityEnricher {
     return (tracks: updatedList, currentTrack: updatedCurrent, changed: true);
   }
 
-  /// 在不影响主播放起播的前提下，并发探测其余候选线路的真实画质与可达性（失效源会被剔除）
+  /// 在不影响主播放起播的前提下，节流探测其余候选线路的真实画质与可达性（失效源会被剔除）
   static Future<({Map<String, List<M3u8Track>> replacements, Set<String> failedUrls})> discoverRemainingTracks({
     required List<M3u8Track> candidateTracks,
     required M3u8Track? activeTrack,
@@ -343,9 +343,11 @@ class PlayerTrackQualityEnricher {
     Future<bool> Function(String url, Map<String, String> headers)? probePlayableStream,
     required bool Function(String url) isSensitiveAuthUrl,
     required bool Function() isCancelled,
+    int maxConcurrentWorkers = 1,
+    int maxTargetProbes = 4,
   }) async {
     final activeKey = activeTrack != null ? _normUrl(activeTrack.url) : '';
-    final targets = candidateTracks.where((t) {
+    final filtered = candidateTracks.where((t) {
       final key = _normUrl(t.url);
       if (key.isEmpty || key == activeKey) return false;
       if (t.audioUrl != null && t.audioUrl!.isNotEmpty) return false;
@@ -354,6 +356,9 @@ class PlayerTrackQualityEnricher {
       if (t.resolution != null && t.bandwidth > 0) return false;
       return true;
     }).toList();
+    final targets = (maxTargetProbes > 0 && filtered.length > maxTargetProbes)
+        ? filtered.sublist(0, maxTargetProbes)
+        : filtered;
 
     if (targets.isEmpty) return (replacements: const <String, List<M3u8Track>>{}, failedUrls: const <String>{});
 
@@ -366,7 +371,8 @@ class PlayerTrackQualityEnricher {
       }
     }
     var cursor = 0;
-    final workerCount = targets.length < 2 ? targets.length : 2;
+    final cap = maxConcurrentWorkers < 1 ? 1 : maxConcurrentWorkers;
+    final workerCount = targets.length < cap ? targets.length : cap;
     await Future.wait(
       List.generate(workerCount, (_) async {
         while (cursor < targets.length && !isCancelled()) {

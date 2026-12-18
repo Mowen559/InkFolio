@@ -19,6 +19,7 @@ import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
 import 'dsl_isolate_compute_and_cache.dart';
 import 'dsl_role_dispatcher.dart';
+import '../toolkits/app_source_manifest_prober.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 
@@ -255,6 +256,11 @@ class DslIsolateExecutor {
 
       if (op == 'http') {
         await flushComputeBatch();
+        final sid = '${step['sourceId'] ?? ''}'.trim();
+        if (sid.isNotEmpty && !(await AppSourceManifestProber.isSubSourceEnabled(pkg.id, sid))) {
+          currentData = const <String, dynamic>{};
+          continue;
+        }
         final cands = DslHttpFailover.collectCandidateUrls(step);
         final hasHttpScheme = cands
             .any((u) => u.startsWith('http://') || u.startsWith('https://'));
@@ -487,9 +493,6 @@ class DslIsolateExecutor {
     } else if (isEmptyOut && stepDiagnostic != null && callDepth == 0) {
       lastFailureDiagnostic = stepDiagnostic;
     }
-    return DslPipelineOutcome(
-      data: currentData,
-      failureDiagnostic: isEmptyOut ? stepDiagnostic : null,
-    );
+    return DslPipelineOutcome(data: currentData, failureDiagnostic: isEmptyOut ? stepDiagnostic : null);
   }
 }

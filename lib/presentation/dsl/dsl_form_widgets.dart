@@ -1,10 +1,52 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
+export 'dsl_form_extra_widgets.dart';
 
 typedef DslFormTrigger = void Function(List<Map<String, dynamic>> acts);
 
-/// 通用 DSL `type: "Form"` 容器组件（含提交按钮与子输入项列表）
+InputDecoration buildDslFieldDecoration(ThemeData theme, {String? placeholder}) {
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+  );
+  return InputDecoration(
+    hintText: (placeholder == null || placeholder.isEmpty) ? null : placeholder,
+    isDense: true,
+    filled: true,
+    fillColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+    border: border,
+    enabledBorder: border,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  );
+}
+
+List<({String value, String label})> parseDslSelectOptions(dynamic rawOptions) {
+  if (rawOptions is! List) return const [];
+  final out = <({String value, String label})>[];
+  for (final item in rawOptions) {
+    if (item is Map) {
+      final value = '${item['value'] ?? item['id'] ?? item['label'] ?? ''}'.trim();
+      final label = '${item['label'] ?? item['title'] ?? item['name'] ?? value}'.trim();
+      if (value.isNotEmpty || label.isNotEmpty) {
+        out.add((value: value.isEmpty ? label : value, label: label.isEmpty ? value : label));
+      }
+    } else if (item != null) {
+      final text = item.toString().trim();
+      if (text.isNotEmpty) out.add((value: text, label: text));
+    }
+  }
+  return out;
+}
+
+bool parseDslBoolValue(dynamic raw) {
+  if (raw is bool) return raw;
+  if (raw is num) return raw != 0;
+  final s = raw?.toString().trim().toLowerCase() ?? '';
+  return s == 'true' || s == '1' || s == 'yes' || s == 'on';
+}
+
+/// 通用 DSL `type: "Form"` 容器组件（含头部说明、子表单控件与高对比提交按钮）
 class DslFormCard extends StatefulWidget {
   final DeepNodeDefinition node;
   final Map<String, dynamic> props;
@@ -48,34 +90,83 @@ class _DslFormCardState extends State<DslFormCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final title = '${widget.props['title'] ?? ''}'.trim();
+    final subtitle = '${widget.props['subtitle'] ?? widget.props['description'] ?? ''}'.trim();
     final submitLabel = '${widget.props['submitLabel'] ?? '提交'}'.trim();
+    final visibleChildren = widget.children.where((w) => w is! SizedBox).toList();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: theme.cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.dividerColor.withOpacity(0.5)),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cs.primary.withOpacity(0.16)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.18 : 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (title.isNotEmpty) ...[
-            Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface)),
+          if (title.isNotEmpty || subtitle.isNotEmpty) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: cs.primary.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(Icons.tune_rounded, size: 17, color: cs.primary),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (title.isNotEmpty)
+                        Text(
+                          title,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: cs.onSurface),
+                        ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Divider(height: 1, color: theme.dividerColor.withOpacity(0.25)),
             const SizedBox(height: 12),
           ],
-          for (var i = 0; i < widget.children.length; i++) ...[
+          for (var i = 0; i < visibleChildren.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),
-            widget.children[i],
+            visibleChildren[i],
           ],
           if (widget.node.onSubmit.isNotEmpty || widget.node.onClick.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 40,
+              child: FilledButton.icon(
                 onPressed: _submitting ? null : _submit,
-                child: Text(submitLabel.isEmpty ? '提交' : submitLabel),
+                icon: const Icon(Icons.check_circle_outline_rounded, size: 17),
+                label: Text(
+                  submitLabel.isEmpty ? '提交' : submitLabel,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ],
@@ -192,21 +283,7 @@ class _DslFormInputState extends State<DslFormInput> {
           textInputAction: widget.maxLines > 1 ? TextInputAction.newline : TextInputAction.go,
           onChanged: widget.field.isEmpty ? null : (v) => widget.onFormChanged?.call(widget.field, v),
           onSubmitted: widget.onSubmitted,
-          decoration: InputDecoration(
-            hintText: widget.placeholder.isEmpty ? null : widget.placeholder,
-            isDense: true,
-            filled: true,
-            fillColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: theme.dividerColor.withOpacity(0.4)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: theme.dividerColor.withOpacity(0.4)),
-            ),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          ),
+          decoration: buildDslFieldDecoration(theme, placeholder: widget.placeholder),
         ),
       ],
     );

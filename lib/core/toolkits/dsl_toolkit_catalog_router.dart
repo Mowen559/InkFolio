@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
+import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import 'dsl_extended_toolkit_router.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
@@ -27,6 +28,7 @@ class DslToolkitCatalogRouter {
   static Future<dynamic> queryToolkit(
     Map<String, dynamic> step,
     Dio dio, {
+    String appId = '',
     CancelToken? cancelToken,
   }) async {
     final toolkit = '${step['toolkit'] ?? ''}'.trim();
@@ -74,6 +76,7 @@ class DslToolkitCatalogRouter {
           stage: action,
           step: step,
           dio: dio,
+          appId: appId,
           cancelToken: cancelToken,
         );
       }
@@ -84,6 +87,7 @@ class DslToolkitCatalogRouter {
           stage: action,
           step: step,
           dio: dio,
+          appId: appId,
           cancelToken: cancelToken,
         );
       }
@@ -91,7 +95,9 @@ class DslToolkitCatalogRouter {
 
     final kindFilter = toolkit == 'mediaServer'
         ? 'emby,jellyfin,fnos'
-        : (toolkit == 'netdisk' ? 'webdav,alist,alipan,quark' : null);
+        : (toolkit == 'netdisk'
+            ? 'webdav,alist,alipan,quark'
+            : (toolkit == 'live' ? 'live_playlist' : null));
     if (toolkit == 'mediaServer' && action == 'upsertServer') {
       return EmbyJellyfinClient.upsertFromToolkitStep(step);
     }
@@ -115,6 +121,7 @@ class DslToolkitCatalogRouter {
       stage: action,
       step: step,
       dio: dio,
+      appId: appId,
       cancelToken: cancelToken,
     );
   }
@@ -124,6 +131,7 @@ class DslToolkitCatalogRouter {
     required String stage,
     required Map<String, dynamic> step,
     required Dio dio,
+    String appId = '',
     CancelToken? cancelToken,
   }) async {
     final category = '${step['category'] ?? ''}'.trim();
@@ -149,7 +157,7 @@ class DslToolkitCatalogRouter {
             flag: '${step['flag'] ?? ''}');
       }
       final isRestrictedBin = LanTvboxRelayHelper.isIosOrRestricted &&
-          (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_cat');
+          entry.kind == 'tvbox_jar';
       if (isRestrictedBin && !relay.handled) {
         return LanTvboxRelayHelper.buildDesktopGuidance(
           stage: stage,
@@ -202,7 +210,8 @@ class DslToolkitCatalogRouter {
           );
         }
       }
-      if ((entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid) ||
+      if ((entry.kind == 'tvbox_jar' &&
+              LanTvboxRelayHelper.isDesktopNonAndroid) ||
           (LanTvboxRelayHelper.isIosOrRestricted && entry.kind == 'tvbox_py')) {
         if (LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
           final fallbackRelay = await LanTvboxRelayHelper.tryRelayOnDesktop(
@@ -214,8 +223,12 @@ class DslToolkitCatalogRouter {
             forceRelay: true,
           );
           if (fallbackRelay.handled) {
-            return TvBoxParseResolver.finalizeIfPlayStage(stage, fallbackRelay.data,
-                entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
+            return TvBoxParseResolver.finalizeIfPlayStage(
+                stage, fallbackRelay.data,
+                entry: entry,
+                dio: dio,
+                cancelToken: cancelToken,
+                flag: '${step['flag'] ?? ''}');
           }
           if (entry.kind == 'tvbox_jar' || fallbackRelay.hasPeer) {
             return LanTvboxRelayHelper.buildDesktopGuidance(
@@ -236,8 +249,20 @@ class DslToolkitCatalogRouter {
           flag: '${step['flag'] ?? ''}');
     }
     if (entry.kind == 'tvbox_cat') {
-      final catRes = await DslExtendedToolkitRouter.handleCatVodStage(entry,
-          stage: stage, step: step, dio: dio, cancelToken: cancelToken);
+      final catRes = await CatVodRestrictedFallbackHelper.executeCatalogStageWithRelay(
+        entry,
+        stage: stage,
+        step: step,
+        dio: dio,
+        cancelToken: cancelToken,
+        localRunner: () => DslExtendedToolkitRouter.handleCatVodStage(
+          entry,
+          stage: stage,
+          step: step,
+          dio: dio,
+          cancelToken: cancelToken,
+        ),
+      );
       return TvBoxParseResolver.finalizeIfPlayStage(stage, catRes,
           entry: entry,
           dio: dio,
@@ -304,6 +329,7 @@ class DslToolkitCatalogRouter {
         itemId: itemId,
         title: title,
         dio: dio,
+        appId: appId,
         cancelToken: cancelToken,
       );
     }

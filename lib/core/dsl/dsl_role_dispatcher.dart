@@ -63,6 +63,10 @@ class DslRoleDispatcher {
     'danmaku-provider': '弹幕服务',
     'lyrics-provider': '歌词服务',
     'subtitle-provider': '字幕服务',
+    'audio-discover': '音乐歌单与榜单发现源',
+    'audio-search': '音乐搜索源',
+    'audio-resolver': '音质与直链解析源',
+    'audiobook-source': '有声听书源',
     'system-utility': '系统环境与画面工具',
   };
 
@@ -240,7 +244,10 @@ class DslRoleDispatcher {
       if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, desc.providerId)) {
         continue;
       }
-      final allowProjectedPipe = desc.role == 'icon-provider' || targetPipe.isEmpty || desc.pipeline == targetPipe;
+      final allowProjectedPipe = desc.role == 'icon-provider' ||
+          desc.providerId.startsWith('hostsrc:') ||
+          targetPipe.isEmpty ||
+          desc.pipeline == targetPipe;
       if (protocol.isEmpty && desc.customInvoker != null && allowProjectedPipe) {
         if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
           out.add(_RoleCandidate(customInvoker: desc.customInvoker));

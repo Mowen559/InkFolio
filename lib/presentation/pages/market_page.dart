@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import '../../core/market/market_service.dart';
+import '../../core/toolkits/capability_base_onboarding_service.dart';
 import '../../domain/models/rule.dart';
-import '../components/tv_focusable_card.dart';
+import '../toolkits/capability_base_onboarding_dialog.dart';
+import '../toolkits/pre_import_compatibility_guard.dart';
 import 'market_top_filter_bar.dart';
-import 'market/market_capability_tags.dart';
 import 'market/market_plaza_tab_view.dart';
+import 'market/market_rule_card.dart';
 import 'market_update_banner.dart';
 import 'market_version_history_sheet.dart';
 import 'rules/rule_import_group_selector.dart';
@@ -240,7 +242,18 @@ class _MarketPageState extends State<MarketPage> {
                         padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 10 : 16, vertical: 10),
                         itemCount: _filteredRules.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (_, idx) => _buildMarketCard(_filteredRules[idx]),
+                        itemBuilder: (_, idx) {
+                          final item = _filteredRules[idx];
+                          return MarketRuleCard(
+                            item: item,
+                            isInstalled: _isItemInstalled(item),
+                            hasUpdate: _hasItemUpdate(item),
+                            isInstalling: _installingId == item.id,
+                            busy: _installingId != null,
+                            onInstall: () => _handleInstall(item),
+                            onPickHistory: () => _pickAndInstallHistoryVersion(item),
+                          );
+                        },
                       ),
           ),
         ],
@@ -271,135 +284,6 @@ class _MarketPageState extends State<MarketPage> {
     return Scaffold(appBar: AppBar(title: const Text('规则仓库'), actions: _marketActions(context)), body: body);
   }
 
-  Widget _buildMarketCard(MarketRuleItem item) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isInstalled = _isItemInstalled(item);
-    final hasUpdate = _hasItemUpdate(item);
-    final canTriggerAction = (!isInstalled || hasUpdate) && _installingId == null;
-
-    return TvFocusableCard(
-      onTap: canTriggerAction ? () => _handleInstall(item) : null,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 290;
-          final actionButton = _buildActionButton(item: item, isInstalled: isInstalled, hasUpdate: hasUpdate);
-          final iconBox = Container(
-            width: isNarrow ? 34 : 42,
-            height: isNarrow ? 34 : 42,
-            decoration: BoxDecoration(color: cs.primary.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
-            child: Center(
-              child: Text(
-                item.category.trim().isNotEmpty ? item.category.trim().characters.first : '规',
-                style: TextStyle(fontSize: isNarrow ? 15 : 18, fontWeight: FontWeight.bold, color: cs.primary),
-              ),
-            ),
-          );
-          final metaCol = Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Flexible(child: Text(item.title, style: TextStyle(fontSize: isNarrow ? 13.5 : 15, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(6)),
-                    child: Text('v${item.version}', style: TextStyle(fontSize: 10.5, color: cs.onSecondaryContainer)),
-                  ),
-                ]),
-                const SizedBox(height: 3),
-                Text('作者: ${item.author} · 分类: ${item.category}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: theme.hintColor)),
-              ],
-            ),
-          );
-
-          return Container(
-            padding: EdgeInsets.all(isNarrow ? 10 : 14),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest.withOpacity(0.35),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.dividerColor.withOpacity(0.12)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  iconBox,
-                  SizedBox(width: isNarrow ? 8 : 12),
-                  metaCol,
-                  if (!isNarrow) ...[const SizedBox(width: 8), actionButton],
-                ]),
-                const SizedBox(height: 6),
-                Text(item.description, style: TextStyle(fontSize: 12, color: theme.textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35), maxLines: 2, overflow: TextOverflow.ellipsis),
-                if (item.roles.isNotEmpty || item.isCapabilityBase) ...[
-                  const SizedBox(height: 6),
-                  MarketCapabilityTags(roles: item.roles, isCapabilityBase: item.isCapabilityBase),
-                ],
-                if (item.versions.length > 1 || isNarrow) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (item.versions.length > 1)
-                        TextButton.icon(
-                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), minimumSize: const Size(0, 28)),
-                          icon: const Icon(Icons.history_rounded, size: 15),
-                          label: Text('历史版本 (${item.versions.length})', style: const TextStyle(fontSize: 11.5)),
-                          onPressed: _installingId != null ? null : () => _pickAndInstallHistoryVersion(item),
-                        ),
-                      if (isNarrow) actionButton,
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildActionButton({required MarketRuleItem item, required bool isInstalled, required bool hasUpdate}) {
-    if (_installingId == item.id) {
-      return const SizedBox(width: 84, height: 34, child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))));
-    }
-    if (hasUpdate) {
-      return FilledButton.tonalIcon(
-        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
-        icon: const Icon(Icons.system_update_alt_rounded, size: 16),
-        onPressed: _installingId != null ? null : () => _handleInstall(item),
-        label: const Text('更新'),
-      );
-    }
-
-    if (isInstalled) {
-      return OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          disabledForegroundColor: Colors.green.withOpacity(0.75),
-          side: BorderSide(color: Colors.green.withOpacity(0.35)),
-        ),
-        icon: Icon(Icons.check_circle_outline, size: 16, color: Colors.green.withOpacity(0.75)),
-        label: const Text('已导入'),
-        onPressed: null,
-      );
-    }
-
-    return FilledButton.icon(
-      style: FilledButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      ),
-      icon: const Icon(Icons.download_rounded, size: 16),
-      onPressed: _installingId != null ? null : () => _handleInstall(item),
-      label: const Text('一键导入'),
-    );
-  }
-
   Future<void> _pickAndInstallHistoryVersion(MarketRuleItem item) async {
     final installedVer = _installedMap[item.title]?.version ?? _installedInterfaces[item.id];
     final chosen = await MarketVersionHistorySheet.show(context, item: item, installedVersion: installedVer);
@@ -411,6 +295,8 @@ class _MarketPageState extends State<MarketPage> {
     final alreadyInstalled = _isItemInstalled(item);
     final hasUpdate = _hasItemUpdate(item);
     if (alreadyInstalled && !hasUpdate && !forceVersionInstall) return;
+    final compatOk = await PreImportCompatibilityGuard.confirmMarketInstall(context, item);
+    if (!compatOk || !mounted) return;
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled && !item.isCapabilityBase) {
       final previewRule = item.toHikerRule();
@@ -442,9 +328,31 @@ class _MarketPageState extends State<MarketPage> {
           _installingId = null;
         });
         if (item.isCapabilityBase) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
-          );
+          final shouldGuide = !alreadyInstalled &&
+              await CapabilityBaseOnboardingService.instance.shouldPromptAfterInstall(importedRule.id);
+          if (shouldGuide && mounted) {
+            await CapabilityBaseOnboardingDialog.show(
+              context,
+              capabilityKey: importedRule.id,
+              title: importedRule.title,
+              roles: item.roles,
+              rule: importedRule,
+              onOpenWorkbench: () {
+                if (!mounted) return;
+                if (widget.embedded) {
+                  widget.onOpenRule?.call(importedRule);
+                } else {
+                  Navigator.of(context).pop(importedRule);
+                }
+              },
+            );
+            return;
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
+            );
+          }
           return;
         }
         final isSubRuleInjection = importedRule.title != item.title;

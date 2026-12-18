@@ -26,7 +26,6 @@ class JsEngineWarmReset {
     required Map<String, String> deltaVars,
     required List<String> removedVarKeys,
   }) {
-    jsRuntime.evaluate('if(globalThis.__hikerJavaEnhanced && typeof HikerCoreShim !== "undefined") { if(globalThis.__nativeNsResolver) globalThis.__nativeNsResolver.invalidate(); HikerCoreShim.attachJavaCapabilityBridge(globalThis); }');
     final varsJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(deltaVars));
     final removedJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(removedVarKeys));
     final urlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(currentUrl));
@@ -74,6 +73,14 @@ class JsEngineWarmReset {
           if (typeof g.getResCode === 'function') getResCode = g.getResCode;
           if (typeof g.getCode === 'function') getCode = g.getCode;
         }
+        try {
+          if (g.__hikerJavaEnhanced && typeof HikerCoreShim !== 'undefined') {
+            if (g.__nativeNsResolver && typeof g.__nativeNsResolver.invalidate === 'function') {
+              g.__nativeNsResolver.invalidate();
+            }
+            HikerCoreShim.attachJavaCapabilityBridge(g);
+          }
+        } catch (_) {}
         g.__varCache = g.__varCache || {};
         var delta = $varsJson;
         for (var k in delta) {
@@ -119,6 +126,7 @@ class JsEngineWarmReset {
         MY_PARAMS = g.MY_PARAMS;
         html = g.html;
       })(typeof globalThis !== 'undefined' ? globalThis : this);
+      null;
     ''');
     if (res.isError) {
       debugPrint('[HikerJsEngine] warmReset ERROR: ${res.stringResult}');
@@ -142,6 +150,7 @@ class JsEngineWarmReset {
             global.d = __injectedItems.slice();
           }
         } catch (_) {}
+        null;
       ''');
     } catch (e) {
       debugPrint('[HikerJsEngine] 注入初始条目上下文失败: $e');

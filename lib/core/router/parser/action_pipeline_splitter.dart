@@ -7,6 +7,8 @@ class ActionPipelineSplitter {
     '@lazy=',
     '@rule=',
     '@webLazyRule=',
+    '@js=',
+    '@image=',
     'lazyRule=',
     'lazy=',
     'rule=',

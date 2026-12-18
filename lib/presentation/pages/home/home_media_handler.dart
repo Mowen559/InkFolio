@@ -4,6 +4,7 @@ import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/player/player_launch_guard.dart';
+import '../../../core/router/action/comic_context_helper.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
 import '../../../domain/models/col_type.dart';
@@ -12,6 +13,7 @@ import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/col_types/interactive_input_tile.dart';
 import '../../components/hiker_rich_text.dart';
+import 'home_inline_player_host.dart';
 import 'home_item_context_menu.dart';
 
 /// 首页条目交互、富媒体播放与长按菜单分发处理器
@@ -98,12 +100,19 @@ class HomeMediaHandler {
     }
 
     // 3. 正常点击分发（单飞门禁 + 代次防穿透）
-    final currentTargetUrl = pageStack.isNotEmpty ? pageStack.last.targetUrl : rule.url;
+    final topFrame = pageStack.lastOrNull;
+    final dispatchItem = ComicContextHelper.prepareFrameClickItem(
+      item: item,
+      topFrame: topFrame,
+      resolvedSeriesTitle: topFrame != null ? HomeInlinePlayerHost.resolveSeriesTitle(topFrame) : null,
+      isFrameContext: pageStack.length > 1,
+    );
+    final currentTargetUrl = topFrame?.targetUrl ?? rule.url;
     PlayerLaunchGuard.runGuardedAction(
       () async {
         final tapGen = PlayerLaunchGuard.currentGeneration;
         await HikerActionDispatcher.dispatchClick(
-          context: context, item: item, rule: rule,
+          context: context, item: dispatchItem, rule: rule,
           onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, rule.title),
           onRefresh: onRefreshCurrentFrame,
           onBack: (refresh) {
@@ -136,8 +145,8 @@ class HomeMediaHandler {
               if (category != null && category.isNotEmpty) onExecuteCurrentRule(category);
             }
           },
-          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _navigateToPlayer(item, url, title, rule); },
-          currentUrl: currentTargetUrl, currentHtml: preloadedHtmlProvider(),
+          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _navigateToPlayer(dispatchItem, url, title, rule); },
+          currentUrl: currentTargetUrl, currentHtml: preloadedHtmlProvider(), currentItems: topFrame?.items,
         );
       },
       dedupeKey: 'media:${item.title}:$rawUrl',

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
+import '../../presentation/pages/reader/comic_image_decryptor.dart';
 import '../database/app_database.dart';
 import 'download_content_executor.dart';
 import 'download_hls_executor.dart';
@@ -52,6 +53,7 @@ class DownloadTaskRunner {
             final res = await DownloadContentExecutor.executeImageAlbum(
               imageUrls: urls,
               headers: storedHeaders,
+              ruleTitle: ruleTitle,
               taskDir: taskDir,
               dio: dio,
               cancelToken: cancelToken,
@@ -61,6 +63,20 @@ class DownloadTaskRunner {
             return;
           }
         } catch (_) {}
+      }
+
+      if (ComicImageDecryptor.splitImageAndJs(rawUrl) != null) {
+        final res = await DownloadContentExecutor.executeImageAlbum(
+          imageUrls: [rawUrl],
+          headers: storedHeaders,
+          ruleTitle: ruleTitle,
+          taskDir: taskDir,
+          dio: dio,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+        if (!cancelToken.isCancelled) await onCompleted(res.localPath, res.totalBytes);
+        return;
       }
 
       final resolved = await DownloadMediaClassifier.resolveDynamicUrl(

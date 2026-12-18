@@ -105,9 +105,9 @@ class AppSettings extends ChangeNotifier {
     return List.generate(16, (_) => chars[rand.nextInt(chars.length)]).join();
   }
 
-  /// 初始化偏好设置（应用启动时加载）
-  Future<void> init() async {
-    if (_isInitialized) return;
+  /// 初始化偏好设置（应用启动时加载；远程配置同步合并后可传入 force=true 热重载）
+  Future<void> init({bool force = false}) async {
+    if (_isInitialized && !force) return;
     try {
       final valSearch = await AppDatabase.instance.getVar(keyHideRuleSearchInput);
       _hideRuleSearchInput = valSearch == null ? true : (valSearch == '1' || valSearch == 'true');

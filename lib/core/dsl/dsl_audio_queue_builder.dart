@@ -34,6 +34,15 @@ class DslAudioQueueBuilder {
     return false;
   }
 
+  static const Set<String> _audioMediaModes = {'audio', 'music', 'audiobook', 'pingshu', 'radio', 'podcast'};
+
+  static int _clampInt(dynamic raw) {
+    final n = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}'.trim()) ?? 0;
+    return n.clamp(0, 600);
+  }
+
+  static bool _isTruthy(dynamic raw) => raw == true || raw == 1 || '${raw ?? ''}'.trim().toLowerCase() == 'true';
+
   /// 综合动作声明、媒体直链扩展名及网盘令牌内文件名判断是否为音频/音乐播放
   static bool isAudioPlayback({
     required Map<String, dynamic> act,
@@ -42,7 +51,7 @@ class DslAudioQueueBuilder {
     dynamic candidateUrls,
   }) {
     final mediaType = _str(act['mediaType']).toLowerCase();
-    if (const {'audio', 'music', 'audiobook'}.contains(mediaType)) return true;
+    if (_audioMediaModes.contains(mediaType)) return true;
     if (_isAudioUrlOrName(streamUrl)) return true;
     if (candidateUrls is Iterable) {
       for (final c in candidateUrls) {
@@ -111,13 +120,39 @@ class DslAudioQueueBuilder {
       '__dslTrackItem': Map<String, dynamic>.from(row),
     };
 
+    final live = _isTruthy(evaluatedAct['isLive'] ?? row['isLive']);
+    final audioMode = AudioMode.parse(
+      _str(evaluatedAct['mediaType']).isNotEmpty ? _str(evaluatedAct['mediaType']) : _str(row['audioMode']),
+      isAudiobook: _isTruthy(evaluatedAct['isAudiobook'] ?? row['isAudiobook']),
+      isLive: live,
+    );
+    final rawBookId = _str(evaluatedAct['bookId'] ?? row['bookId']);
+    final effectiveBookId = rawBookId.isNotEmpty
+        ? rawBookId
+        : (audioMode.isSpokenContent ? (itemCtx.detailUri.isNotEmpty ? itemCtx.detailUri : pkg.id) : null);
+    final chIdx = (evaluatedAct['chapterIndex'] is num)
+        ? (evaluatedAct['chapterIndex'] as num).toInt()
+        : (int.tryParse(_str(evaluatedAct['chapterIndex'])) ?? index);
+    final albumName = _str(evaluatedAct['album']).isNotEmpty ? _str(evaluatedAct['album']) : _str(evaluatedAct['title']);
+
     return AudioTrack(
       id: trackId,
       title: cleanTitle,
       artist: cleanArtist,
+      album: albumName.isNotEmpty ? albumName : null,
       url: trackUrl,
       coverUrl: itemCtx.coverUrl.isNotEmpty ? itemCtx.coverUrl : null,
       lyric: _str(row['lyric'] ?? row['lrc']).isNotEmpty ? _str(row['lyric'] ?? row['lrc']) : null,
+      isAudiobook: audioMode.isSpokenContent,
+      audioMode: audioMode,
+      isLive: live || audioMode.isLiveRadio,
+      skipIntroSec: _clampInt(evaluatedAct['skipIntroSec'] ?? row['skipIntroSec']),
+      skipOutroSec: _clampInt(evaluatedAct['skipOutroSec'] ?? row['skipOutroSec']),
+      textPipeline: _str(evaluatedAct['textPipeline']).isNotEmpty ? _str(evaluatedAct['textPipeline']) : null,
+      epgPipeline: _str(evaluatedAct['epgPipeline']).isNotEmpty ? _str(evaluatedAct['epgPipeline']) : null,
+      extractAudioOnly: _isTruthy(evaluatedAct['extractAudioOnly'] ?? row['extractAudioOnly']),
+      bookId: effectiveBookId,
+      chapterIndex: chIdx,
       ruleTitle: pkg.name,
       detailUrl: itemCtx.detailUri.isNotEmpty ? itemCtx.detailUri : null,
       sourceUrl: itemCtx.sourceRef,

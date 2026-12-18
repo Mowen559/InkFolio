@@ -298,6 +298,28 @@ class DslResourcePackSyncService {
     return removed.length;
   }
 
+  /// 只删除选中的资源条目；所属资源包仍有成员时保留资源包。
+  static Future<bool> deleteEntry(String sourceId, {String appId = ''}) async {
+    final id = sourceId.trim();
+    if (id.isEmpty) return false;
+    final entry = await DslResourceSourceStore.findById(id);
+    if (entry == null) return false;
+    await DslResourceSourceStore.remove(id);
+    if (entry.packId.isNotEmpty) {
+      final members = await DslResourceSourceStore.loadAll();
+      if (!members.any((item) => item.packId == entry.packId)) {
+        await DslResourcePackStore.remove(entry.packId);
+      }
+    }
+    if (appId.isNotEmpty) {
+      final prefs = await DslHostBridge.loadAppPrefs(appId);
+      if ('${prefs['activeSourceId'] ?? ''}' == id) {
+        await DslHostBridge.saveAppPref(appId, 'activeSourceId', '');
+      }
+    }
+    return true;
+  }
+
   static String buildSharePayload(DslResourcePack pack, List<ToolkitResourceEntry> members) {
     return const JsonEncoder.withIndent('  ').convert({
       'type': 'deepcloud-resource-pack',

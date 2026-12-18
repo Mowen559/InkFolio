@@ -38,6 +38,7 @@ class RuntimeEnvPlatformProbes {
         capabilitySummary: 'Android 端：已内置持久化脚本环境可直接跑常规 .py 规则；受移动系统限制不支持本机 pip 编译二进制轮子，如需重型桌面三方库可配置局域网桌面 Python 远端执行。',
         note: '已内置基础脚本运行时；未安装扩展三方库时仅支持标准库或自定义远端执行器。',
         canDownloadLocal: false,
+        isBuiltin: true,
       );
     }
     if (plat == 'ios') {
@@ -59,6 +60,7 @@ class RuntimeEnvPlatformProbes {
             ? '已内置基础脚本运行时；未安装扩展三方库时仅支持标准库或自定义远端执行器。'
             : 'python.bundle 未就绪，建议使用远端 Python 执行器。',
         canDownloadLocal: false,
+        isBuiltin: iosBundleReady,
       );
     }
     if (plat == 'ohos') {
@@ -89,8 +91,29 @@ class RuntimeEnvPlatformProbes {
 
   static RuntimeEnvItem buildRestrictedNodeItem(String plat) {
     final label = RuntimeEnvItem.formatPlatformLabel(plat);
+    if (plat == 'ios') {
+      return RuntimeEnvItem(
+        id: 'node',
+        name: 'Node.js / JSC (CatVod)',
+        category: '系统内置兼容层',
+        available: true,
+        platform: plat,
+        binaryPath: 'javascriptcore-inprocess',
+        version: 'JavaScriptCore (CatVod Compat)',
+        requiredFor: 'CatVod 猫源（纯 JS 本地兼容 + 桌面协同兜底）',
+        installedItems: const [
+          'iOS JavaScriptCore 沙箱引擎',
+          'CatVod 纯 JS 路由 /proxy 环回转发',
+          'wexfnwconfig 本机凭据隔离同步',
+        ],
+        missingItems: const ['Node 原生扩展 (.node / worker_threads 走局域网协同)'],
+        capabilitySummary:
+            '$label：已内置 JavaScriptCore 纯 JS 兼容运行时，支持纯 JS CatVod 猫源本地直跑与 /proxy 转发；依赖 Node 原生扩展的猫源将自动切换局域网协同。',
+        note: '已启用 iOS 纯 JS 猫源兼容引擎，复杂 Node 原生扩展可配合局域网协同节点运行。',
+        canDownloadLocal: false,
+      );
+    }
     final summary = switch (plat) {
-      'ios' => '$label：受 iOS 沙箱与签名策略限制，禁止下载运行未签名动态库 (.so/.dylib) 与 JIT，暂不支持本地 Node Worker，请改用局域网桌面端远端执行。',
       'ohos' => '$label：鸿蒙 NEXT 应用沙箱禁止直接加载未签名三方二进制且无原生长驻 JS 宿主机，暂不支持本地 Node Worker，请改用局域网桌面端远端执行。',
       _ => '$label：浏览器/受限沙箱环境不支持启动本地 Node 子进程，请改用桌面端或配置远端执行器。',
     };
@@ -140,6 +163,7 @@ class RuntimeEnvPlatformProbes {
     required bool hasDex2Jar,
     required bool hasDepsJar,
     bool hasUnidbgPack = false,
+    bool canUninstall = false,
   }) {
     final tvboxReady = hasJava && (hasJavac || hasManagedShims) && hasDex2Jar && hasDepsJar;
     final verNum = RegExp(r'(\d+(?:\.\d+)+)').firstMatch(javaRawVer)?.group(1) ?? '';
@@ -191,6 +215,7 @@ class RuntimeEnvPlatformProbes {
               ? '全套 JRE + 垫片 + dex2jar + 依赖库 + unidbg 原生桥全就绪，支持加固壳与普通源'
               : '缺少 ${missing.join("、")}，点击下方默认清单即可一键补齐 TVBox 全套环境',
       canConfigurePath: true,
+      canUninstall: canUninstall,
     );
   }
 

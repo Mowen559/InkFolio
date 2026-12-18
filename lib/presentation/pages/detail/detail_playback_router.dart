@@ -11,6 +11,7 @@ import '../../../core/player/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/player/player_launch_guard.dart';
 import '../../../core/player/video_pip_manager.dart';
+import '../../../core/router/action/comic_context_helper.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_media_router.dart';
@@ -114,7 +115,7 @@ class DetailPlaybackRouter {
     final cleanSeries = HikerRichText.getPlainText(rootItem.title).replaceFirst(RegExp(r'^剧名[:：]\s*'), '').trim();
     final dispatchItem = item.copyWith(
       img: (item.img != null && item.img!.trim().isNotEmpty) ? item.img : rootItem.img,
-      extra: {...item.extra, if (cleanSeries.isNotEmpty) '__seriesTitle': cleanSeries},
+      extra: ComicContextHelper.buildClickExtra(item: item, seriesTitle: cleanSeries, detailUrl: cleanTargetUrl, frameItems: _detailItems),
     );
     PlayerLaunchGuard.runGuardedAction(
       () async {

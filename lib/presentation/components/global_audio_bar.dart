@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/player/desktop_lyric_controller.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../pages/audio_stage_page.dart';
+import 'audio/desktop_lyric_settings_sheet.dart';
 import 'tv_focusable_card.dart';
 
 /// 全局常驻微型拟物化音频悬浮条 (GlobalAudioBar)
@@ -276,6 +278,32 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                     ),
                   ),
                   const SizedBox(width: 2),
+                  if (DesktopLyricController.isDesktopSupported)
+                    ListenableBuilder(
+                      listenable: DesktopLyricController.instance,
+                      builder: (ctx, _) {
+                        final dlc = DesktopLyricController.instance;
+                        return InkWell(
+                          key: const Key('mini_audio_desktop_lyric'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => dlc.isLocked ? dlc.setLocked(false) : dlc.toggleEnabled(),
+                          onLongPress: () => DesktopLyricSettingsSheet.show(ctx),
+                          child: Tooltip(
+                            message: dlc.isLocked
+                                ? '点击解锁桌面歌词'
+                                : (dlc.isEnabled ? '关闭桌面歌词（长按设置）' : '开启桌面歌词（长按设置）'),
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                dlc.isLocked ? Icons.lock_open_rounded : Icons.subtitles_rounded,
+                                size: 17,
+                                color: dlc.isEnabled ? theme.colorScheme.primary : theme.hintColor,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   Semantics(
                     label: '关闭音频',
                     button: true,

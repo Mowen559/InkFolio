@@ -30,10 +30,13 @@ Map<String, dynamic> buildTogetherDslSnapshot({
   final canSync = isHost &&
       activeMedia != null &&
       activeMedia.playUrl.isNotEmpty &&
-      (!isLocalRelayUrl(activeMedia.playUrl) || (activeMedia.ruleLocator?.isValid ?? false));
+      (!isLocalRelayUrl(activeMedia.playUrl) ||
+          (activeMedia.ruleLocator?.isValid ?? false));
 
   final effectiveCount = isInRoom
-      ? (state.members.isNotEmpty ? state.members.length : ((room?.memberCount ?? 0) > 0 ? room!.memberCount : 1))
+      ? (state.members.isNotEmpty
+          ? state.members.length
+          : ((room?.memberCount ?? 0) > 0 ? room!.memberCount : 1))
       : 0;
   final rawMax = room?.maxMembers ?? 4;
   final effectiveMax = rawMax > 0 ? (rawMax > 4 ? 4 : rawMax) : 4;
@@ -56,6 +59,8 @@ Map<String, dynamic> buildTogetherDslSnapshot({
     'transportLabel': transportMode.label,
     'controlPolicy': controlMode.apiValue,
     'controlModeLabel': controlMode.label,
+    'defaultControlMode': relaySettings.defaultControlMode.apiValue,
+    'defaultControlModeLabel': relaySettings.defaultControlMode.label,
     'isPersistent': transportMode == TogetherTransportMode.syncplay,
     'activeEndpoint': activeEndpoint,
     'customEndpoint': relaySettings.customEndpoint,

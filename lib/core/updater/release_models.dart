@@ -22,6 +22,7 @@ class ReleaseAsset {
   final int sizeBytes;
   final ReleasePlatform platform;
   final String? archHint;
+  final String? sha256;
 
   const ReleaseAsset({
     required this.name,
@@ -29,7 +30,24 @@ class ReleaseAsset {
     required this.sizeBytes,
     required this.platform,
     this.archHint,
+    this.sha256,
   });
+
+  bool get isTvAsset {
+    final lower = name.trim().toLowerCase();
+    return lower.contains('-tv-') ||
+        lower.contains('android-tv') ||
+        RegExp(r'(^|[-_])tv([-_.]|$)').hasMatch(lower);
+  }
+
+  ReleaseAsset copyWith({String? sha256}) => ReleaseAsset(
+        name: name,
+        downloadUrl: downloadUrl,
+        sizeBytes: sizeBytes,
+        platform: platform,
+        archHint: archHint,
+        sha256: sha256 ?? this.sha256,
+      );
 
   String get formattedSize => formatBytes(sizeBytes);
 
@@ -72,14 +90,18 @@ class ReleaseAsset {
     return ReleasePlatform.other;
   }
 
-  /// 从文件名提取架构提示（arm64 / x64 / universal 等）
+  /// 从文件名或设备 ABI 规范化提取架构标识（arm64 / armv7 / x64 / universal）
   static String? extractArchHint(String fileName) {
     final lower = fileName.toLowerCase();
     if (lower.contains('arm64-v8a') || lower.contains('arm64') || lower.contains('aarch64')) {
       return 'arm64';
     }
-    if (lower.contains('armeabi-v7a') || lower.contains('armv7')) return 'armv7';
-    if (lower.contains('x86_64') || lower.contains('x64') || lower.contains('amd64')) return 'x64';
+    if (lower.contains('armeabi-v7a') || lower.contains('armv7') || lower.contains('armeabi')) {
+      return 'armv7';
+    }
+    if (lower.contains('x86_64') || lower.contains('x64') || lower.contains('amd64')) {
+      return 'x64';
+    }
     if (lower.contains('universal')) return 'universal';
     return null;
   }
@@ -105,6 +127,8 @@ class AppReleaseInfo {
   final String publishedAt;
   final String htmlUrl;
   final List<ReleaseAsset> assets;
+  final int? buildNumber;
+  final ReleaseAsset? checksumsAsset;
 
   const AppReleaseInfo({
     required this.tagName,
@@ -114,34 +138,74 @@ class AppReleaseInfo {
     required this.publishedAt,
     required this.htmlUrl,
     required this.assets,
+    this.buildNumber,
+    this.checksumsAsset,
   });
 
+  AppReleaseInfo copyWith({
+    List<ReleaseAsset>? assets,
+    int? buildNumber,
+    ReleaseAsset? checksumsAsset,
+  }) =>
+      AppReleaseInfo(
+        tagName: tagName,
+        version: version,
+        title: title,
+        releaseNotes: releaseNotes,
+        publishedAt: publishedAt,
+        htmlUrl: htmlUrl,
+        assets: assets ?? this.assets,
+        buildNumber: buildNumber ?? this.buildNumber,
+        checksumsAsset: checksumsAsset ?? this.checksumsAsset,
+      );
+
   /// 选择当前设备最匹配的安装包资产
-  ReleaseAsset? selectBestAsset(ReleasePlatform target, {String? preferredArch}) {
+  ReleaseAsset? selectBestAsset(
+    ReleasePlatform target, {
+    String? preferredArch,
+    bool isTv = false,
+  }) {
     final candidates = assets.where((a) => a.platform == target).toList();
     if (candidates.isEmpty) return null;
+
+    if (target == ReleasePlatform.android && isTv) {
+      final tvAsset = candidates.where((a) => a.isTvAsset).firstOrNull;
+      if (tvAsset != null) return tvAsset;
+      final univ = candidates.where((a) => a.archHint == 'universal').firstOrNull;
+      if (univ != null) return univ;
+    }
+
+    final pool = (target == ReleasePlatform.android && !isTv)
+        ? (candidates.where((a) => !a.isTvAsset).toList()..ifEmptyAddAll(candidates))
+        : candidates;
+
     if (preferredArch != null && preferredArch.isNotEmpty) {
-      final normArch = preferredArch.toLowerCase();
-      for (final item in candidates) {
+      final normArch = ReleaseAsset.extractArchHint(preferredArch) ?? preferredArch.toLowerCase();
+      for (final item in pool) {
         final hint = item.archHint?.toLowerCase();
-        if (hint != null && (normArch.contains(hint) || hint.contains(normArch))) {
+        if (hint != null && (normArch == hint || normArch.contains(hint) || hint.contains(normArch))) {
           return item;
         }
       }
     }
-    // Windows 优先安装包 (.exe / .msix) 再选绿色包 (.zip)；macOS 优先 .dmg
-    if (target == ReleasePlatform.windows) {
-      for (final ext in ['.exe', '.msix', '.zip']) {
-        final found = candidates.where((a) => a.name.toLowerCase().endsWith(ext));
-        if (found.isNotEmpty) return found.first;
-      }
+
+    if (target == ReleasePlatform.android) {
+      final univ = pool.where((a) => a.archHint == 'universal').firstOrNull;
+      if (univ != null) return univ;
+    } else if (target == ReleasePlatform.windows) {
+      return _firstByExtensions(pool, const ['.exe', '.msix', '.zip']) ?? pool.first;
     } else if (target == ReleasePlatform.macos) {
-      for (final ext in ['.dmg', '.pkg', '.zip']) {
-        final found = candidates.where((a) => a.name.toLowerCase().endsWith(ext));
-        if (found.isNotEmpty) return found.first;
-      }
+      return _firstByExtensions(pool, const ['.dmg', '.pkg', '.zip']) ?? pool.first;
     }
-    return candidates.first;
+    return pool.first;
+  }
+
+  static ReleaseAsset? _firstByExtensions(List<ReleaseAsset> pool, List<String> exts) {
+    for (final ext in exts) {
+      final found = pool.where((a) => a.name.toLowerCase().endsWith(ext)).firstOrNull;
+      if (found != null) return found;
+    }
+    return null;
   }
 
   @visibleForTesting
@@ -159,7 +223,13 @@ class AppReleaseInfo {
   }
 }
 
-/// 语义化版本解析与比对工具（兼容 v1.0.6+12 构建号）
+extension _ListFallback<T> on List<T> {
+  void ifEmptyAddAll(List<T> fallback) {
+    if (isEmpty) addAll(fallback);
+  }
+}
+
+/// 语义化版本解析与比对工具（兼容 v1.0.6+12、无构建号 Tag 与 +YYYYMMDD 日期构建标签）
 class SemverComparator {
   SemverComparator._();
 
@@ -176,8 +246,10 @@ class SemverComparator {
     );
   }
 
+  static bool _looksLikeDateBuild(int build) => build >= 20000101 && build <= 29991231;
+
   /// 返回 1 表示 remote > local，0 表示相等，-1 表示 remote < local
-  static int compare(String remote, String local) {
+  static int compare(String remote, String local, {int? remoteBuildNumber}) {
     final r = parse(remote);
     final l = parse(local);
     if (r == null || l == null) return remote.compareTo(local).sign;
@@ -190,8 +262,13 @@ class SemverComparator {
     }
     if (r.pre.isEmpty && l.pre.isNotEmpty) return 1;
     if (r.pre.isNotEmpty && l.pre.isEmpty) return -1;
-    if (r.build > 0 && l.build > 0 && r.build != l.build) {
-      return r.build > l.build ? 1 : -1;
+
+    final effectiveRemoteBuild = (remoteBuildNumber != null && remoteBuildNumber > 0)
+        ? remoteBuildNumber
+        : (_looksLikeDateBuild(r.build) && !_looksLikeDateBuild(l.build) ? 0 : r.build);
+
+    if (effectiveRemoteBuild > 0 && l.build > 0 && effectiveRemoteBuild != l.build) {
+      return effectiveRemoteBuild > l.build ? 1 : -1;
     }
     return 0;
   }

@@ -10,6 +10,7 @@ import '../../workbench/code_environment_config.dart';
 import 'catvod_android_node_bridge.dart';
 import 'catvod_credential_sync_helper.dart';
 import 'catvod_host_source.dart';
+import 'catvod_ios_jsc_runner.dart';
 
 class CatVodHostEvent {
   final String sourceId;
@@ -45,6 +46,8 @@ class CatVodNodeHostClient {
   String? debugWorkingDirOverride;
   @visibleForTesting
   bool? debugIsAndroidOverride;
+  @visibleForTesting
+  bool? debugIsIosOverride;
 
   static Future<void> Function(CatVodHostEvent event)? hostEventDispatcher;
 
@@ -54,6 +57,7 @@ class CatVodNodeHostClient {
   String? workerBaseUrl(String dirPath) {
     final clean = dirPath.trim();
     if (clean.isEmpty) return null;
+    if (useIosJscHost) return CatVodIosJscRunner.instance.workerBaseUrl(clean);
     final port = _loadedPorts[p.normalize(clean)];
     return (port != null && port > 0) ? 'http://127.0.0.1:$port' : null;
   }
@@ -74,10 +78,15 @@ class CatVodNodeHostClient {
           Platform.isMacOS ||
           Platform.isLinux ||
           Platform.isAndroid ||
-          debugIsAndroidOverride == true);
+          Platform.isIOS ||
+          debugIsAndroidOverride == true ||
+          debugIsIosOverride == true);
+
+  bool get useIosJscHost =>
+      !kIsWeb && (Platform.isIOS || debugIsIosOverride == true);
 
   bool get _useAndroidNativeHost =>
-      !kIsWeb && (Platform.isAndroid || debugIsAndroidOverride == true);
+      !useIosJscHost && !kIsWeb && (Platform.isAndroid || debugIsAndroidOverride == true);
 
   @visibleForTesting
   Future<void> debugResetForTest() async {
@@ -86,25 +95,20 @@ class CatVodNodeHostClient {
     await dispose();
   }
 
+  void _emitHostEvent(CatVodHostEvent evt) {
+    _hostEventsCtrl.add(evt);
+    final dispatcher = hostEventDispatcher;
+    if (dispatcher != null) unawaited(dispatcher(evt));
+  }
+
   Future<String?> _findNodeBinary() async {
     String customNode = '';
-    try {
-      customNode = (await CodeEnvironmentConfig.load()).nodePath.trim();
-    } catch (_) {}
+    try { customNode = (await CodeEnvironmentConfig.load()).nodePath.trim(); } catch (_) {}
     final exeDir = p.dirname(Platform.resolvedExecutable);
-    final bundled = Platform.isWindows ? p.join(exeDir, 'node', 'node.exe') : p.join(exeDir, 'node', 'node');
-    final candidates = <String>[
-      if (customNode.isNotEmpty) customNode,
-      if (File(bundled).existsSync()) bundled,
-      'node',
-      'node.exe',
-    ];
-    for (final bin in candidates) {
+    final bundled = p.join(exeDir, 'node', Platform.isWindows ? 'node.exe' : 'node');
+    for (final bin in [if (customNode.isNotEmpty) customNode, if (File(bundled).existsSync()) bundled, 'node', 'node.exe']) {
       if (p.isAbsolute(bin) && File(bin).existsSync()) return bin;
-      try {
-        final res = await Process.run(bin, ['--version'], runInShell: Platform.isWindows);
-        if (res.exitCode == 0) return bin;
-      } catch (_) {}
+      try { if ((await Process.run(bin, ['--version'], runInShell: Platform.isWindows)).exitCode == 0) return bin; } catch (_) {}
     }
     return null;
   }
@@ -124,9 +128,7 @@ class CatVodNodeHostClient {
         await Future.delayed(const Duration(milliseconds: 80));
       }
       return false;
-    } finally {
-      client.close(force: true);
-    }
+    } finally { client.close(force: true); }
   }
 
   Future<int?> _ensureStarted({String? workingDirOverride}) async {
@@ -171,11 +173,7 @@ class CatVodNodeHostClient {
       } else if (debugWorkingDirOverride?.trim().isNotEmpty == true) {
         baseDir = debugWorkingDirOverride!.trim();
       } else {
-        try {
-          baseDir = (await AppDirectoryResolver.resolveSupportDirectory()).path;
-        } catch (_) {
-          baseDir = Directory.systemTemp.path;
-        }
+        try { baseDir = (await AppDirectoryResolver.resolveSupportDirectory()).path; } catch (_) { baseDir = Directory.systemTemp.path; }
       }
       final rtDir = Directory(p.join(baseDir, 'catvod_runtime'));
       if (!await rtDir.exists()) await rtDir.create(recursive: true);
@@ -208,14 +206,7 @@ class CatVodNodeHostClient {
           final decoded = jsonDecode(utf8.decode(bodyBytes));
           if (decoded is Map) {
             final map = Map<String, dynamic>.from(decoded);
-            final evt = CatVodHostEvent(
-              sourceId: '${map['id'] ?? ''}',
-              action: '${map['action'] ?? ''}',
-              payload: map,
-            );
-            _hostEventsCtrl.add(evt);
-            final dispatcher = hostEventDispatcher;
-            if (dispatcher != null) unawaited(dispatcher(evt));
+            _emitHostEvent(CatVodHostEvent(sourceId: '${map['id'] ?? ''}', action: '${map['action'] ?? ''}', payload: map));
           }
           req.response.statusCode = HttpStatus.ok;
           req.response.headers.contentType = ContentType.json;
@@ -305,6 +296,10 @@ class CatVodNodeHostClient {
     if (!await dir.exists() || !await File(p.join(dir.path, 'index.js')).exists()) {
       return (port: null, error: '猫源目录缺少 index.js: $dirPath');
     }
+    if (useIosJscHost) {
+      final iosRes = await CatVodIosJscRunner.instance.loadSource(sourceId, dir.path, onHostEvent: _emitHostEvent);
+      return (port: iosRes.port, error: iosRes.error);
+    }
     var credDigest = '';
     try {
       credDigest = await CatVodCredentialSyncHelper.syncCredentialsToDir(dir.path);
@@ -353,7 +348,10 @@ class CatVodNodeHostClient {
   }) async {
     final loaded = await loadSource(sourceId, dirPath, dio);
     if (loaded.port == null) {
-      return {'__err': loaded.error ?? 'Node Worker 加载失败'};
+      return {
+        '__err': loaded.error ?? 'Node Worker 加载失败',
+        if (useIosJscHost && CatVodIosJscRunner.instance.lastLoadRequiresLanRelay(dirPath)) '__requiresLanRelay': true,
+      };
     }
     final cleanPath = path.startsWith('/') ? path : '/$path';
     final url = 'http://127.0.0.1:${loaded.port}$cleanPath';
@@ -390,7 +388,10 @@ class CatVodNodeHostClient {
   }) async {
     final loaded = await loadSource(sourceId, dirPath, dio);
     if (loaded.port == null) {
-      return {'__err': loaded.error ?? 'CatVod 加载失败'};
+      return {
+        '__err': loaded.error ?? 'CatVod 加载失败',
+        if (useIosJscHost && CatVodIosJscRunner.instance.lastLoadRequiresLanRelay(dirPath)) '__requiresLanRelay': true,
+      };
     }
     final base = 'http://127.0.0.1:${loaded.port}';
     Future<dynamic> req(String path, Map<String, dynamic> body) async {
@@ -426,12 +427,18 @@ class CatVodNodeHostClient {
     final res = await callStage(sourceId, dirPath, stage: 'home', dio: dio);
     sw.stop();
     if (res is Map && res['__err'] != null) {
-      return {'ok': false, 'note': '${res['__err']}', 'ms': sw.elapsedMilliseconds};
+      return {
+        'ok': false,
+        'note': '${res['__err']}',
+        if (res['__requiresLanRelay'] == true) 'requiresLanRelay': true,
+        'ms': sw.elapsedMilliseconds,
+      };
     }
     if (res is Map) {
       final cls = (res['class'] is List) ? (res['class'] as List).length : 0;
       final list = (res['list'] is List) ? (res['list'] as List).length : 0;
-      return {'ok': cls > 0 || list > 0, 'note': '$cls 分类 · $list 条目', 'ms': sw.elapsedMilliseconds};
+      final suffix = useIosJscHost ? ' · iOS JSC 兼容' : '';
+      return {'ok': cls > 0 || list > 0, 'note': '$cls 分类 · $list 条目$suffix', 'ms': sw.elapsedMilliseconds};
     }
     return {'ok': false, 'note': '无响应数据', 'ms': sw.elapsedMilliseconds};
   }
@@ -463,14 +470,13 @@ class CatVodNodeHostClient {
   }
 
   Future<void> dispose() async {
+    await CatVodIosJscRunner.instance.dispose();
     if (_isAndroidNativeHost) {
       // nodejs-mobile 单进程内仅允许初始化一次 node_start，回收时仅卸载各猫源 worker 并保留控制端口复用
       final dirs = _loadedPorts.keys.toList();
       if (dirs.isNotEmpty) {
         final dio = Dio();
-        for (final dirKey in dirs) {
-          await _unloadWorker(dirKey, dio);
-        }
+        for (final dirKey in dirs) { await _unloadWorker(dirKey, dio); }
         dio.close(force: true);
       }
       _loadedPorts.clear();
@@ -480,12 +486,7 @@ class CatVodNodeHostClient {
     final p = _proc;
     _teardown();
     if (p == null) return;
-    try {
-      await p.stdin.close();
-    } catch (_) {}
-    try {
-      p.kill();
-      await p.exitCode.timeout(const Duration(seconds: 2), onTimeout: () => -1);
-    } catch (_) {}
+    try { await p.stdin.close(); } catch (_) {}
+    try { p.kill(); await p.exitCode.timeout(const Duration(seconds: 2), onTimeout: () => -1); } catch (_) {}
   }
 }

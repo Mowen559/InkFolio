@@ -216,6 +216,7 @@ class JavaNetNioShimScript {
           this._buf = new Int8Array(Math.max(0, end - start));
           for (var i = 0; i < this._buf.length; i++) this._buf[i] = arr[start + i];
           this._pos = 0;
+          this._mark = 0;
         }
         ByteArrayInputStream.prototype.read = function(buf, off, len) {
           if (buf === undefined) {
@@ -230,9 +231,78 @@ class JavaNetNioShimScript {
           }
           return count;
         };
+        ByteArrayInputStream.prototype.readAllBytes = function() {
+          var rest = this._buf.subarray(this._pos);
+          this._pos = this._buf.length;
+          return rest;
+        };
+        ByteArrayInputStream.prototype.skip = function(n) {
+          var k = Math.max(0, Math.min(Number(n) || 0, this._buf.length - this._pos));
+          this._pos += k;
+          return k;
+        };
+        ByteArrayInputStream.prototype.mark = function() { this._mark = this._pos; };
+        ByteArrayInputStream.prototype.reset = function() { this._pos = this._mark || 0; };
         ByteArrayInputStream.prototype.available = function() { return Math.max(0, this._buf.length - this._pos); };
         ByteArrayInputStream.prototype.close = function() {};
         global.java.io.ByteArrayInputStream = ByteArrayInputStream;
+
+        if (!global.java.lang) global.java.lang = {};
+        if (!global.java.lang.Byte) {
+          global.java.lang.Byte = { TYPE: 'byte', MAX_VALUE: 127, MIN_VALUE: -128 };
+        } else if (!global.java.lang.Byte.TYPE) {
+          global.java.lang.Byte.TYPE = 'byte';
+        }
+        if (!global.java.util) global.java.util = {};
+        if (!global.java.util.Arrays) global.java.util.Arrays = {};
+        if (!global.java.util.Arrays.copyOf) {
+          global.java.util.Arrays.copyOf = function(original, newLength) {
+            var src = original || [];
+            var len = Math.max(0, Number(newLength) || 0);
+            var out = (src instanceof Int8Array) ? new Int8Array(len) : new Uint8Array(len);
+            for (var i = 0; i < len && i < src.length; i++) out[i] = src[i];
+            return out;
+          };
+        }
+        if (!global.java.util.Arrays.copyOfRange) {
+          global.java.util.Arrays.copyOfRange = function(original, from, to) {
+            var src = original || [];
+            var f = Math.max(0, Number(from) || 0);
+            var t = Math.max(f, Number(to) || 0);
+            var out = (src instanceof Int8Array) ? new Int8Array(t - f) : new Uint8Array(t - f);
+            for (var i = f; i < t && i < src.length; i++) out[i - f] = src[i];
+            return out;
+          };
+        }
+        if (!global.org) global.org = {};
+        if (!global.org.apache) global.org.apache = {};
+        if (!global.org.apache.commons) global.org.apache.commons = {};
+        if (!global.org.apache.commons.io) global.org.apache.commons.io = {};
+        if (!global.org.apache.commons.io.IOUtils) {
+          global.org.apache.commons.io.IOUtils = {
+            toByteArray: function(stream) {
+              if (!stream) return new Int8Array(0);
+              if (stream._buf) return stream._buf.subarray(stream._pos || 0);
+              if (typeof stream.readAllBytes === 'function') return stream.readAllBytes();
+              if (typeof stream.toByteArray === 'function') return stream.toByteArray();
+              if (Array.isArray(stream) || ArrayBuffer.isView(stream)) return stream;
+              return new Int8Array(0);
+            },
+            toInputStream: function(data, encoding) {
+              if (typeof data === 'string') {
+                var arr = [];
+                for (var i = 0; i < data.length; i++) arr.push(data.charCodeAt(i) & 0xff);
+                return new ByteArrayInputStream(arr);
+              }
+              return new ByteArrayInputStream(data);
+            }
+          };
+        }
+        if (!global.Packages) global.Packages = {};
+        global.Packages.org = global.Packages.org || global.org;
+        if (global.Packages.org && !global.Packages.org.apache) {
+          global.Packages.org.apache = global.org.apache;
+        }
 
         // 4. java.net.URL & HttpURLConnection
         function HttpURLConnection(urlStr) {

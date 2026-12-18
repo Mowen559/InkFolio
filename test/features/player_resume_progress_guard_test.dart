@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/player/m3u8_quality_service.dart';
+import 'package:deepcloud_mobile/core/player/player_eof_and_progress_guard.dart';
+import 'package:deepcloud_mobile/core/player/player_recovery_coordinator.dart';
+import 'package:deepcloud_mobile/presentation/pages/player/player_track_controller.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -139,7 +144,8 @@ void main() {
         },
       );
       expect(seekCalled, isTrue, reason: '视频元数据就绪后必须安全触发补偿 seek');
-      expect(seekTarget, equals(const Duration(seconds: 1200)), reason: '跳转目标必须为预期的历史断点');
+      expect(seekTarget, equals(const Duration(seconds: 1200)),
+          reason: '跳转目标必须为预期的历史断点');
       expect(isResumePending, isFalse, reason: '补偿触发后解除保护锁');
     });
 
@@ -196,7 +202,8 @@ void main() {
         detailUrl: 'https://example.com/detail/santi',
         episodeTitle: '第05集',
       );
-      expect(currentDbProgress, equals(1800), reason: '历史数据库中的 1800 秒断点绝不可被未就绪状态冲刷覆写');
+      expect(currentDbProgress, equals(1800),
+          reason: '历史数据库中的 1800 秒断点绝不可被未就绪状态冲刷覆写');
     });
 
     test('4. 验证 AppDatabase.recordHistory 数据库级同集防 0 秒冲刷保护', () async {
@@ -245,6 +252,23 @@ void main() {
       );
       expect(preserved5s, equals(920), reason: '同集意外 5 秒微小伪帧上报不可冲刷原有 920 秒长断点');
 
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '繁花',
+        episodeTitle: '第03集',
+        detailUrl: 'https://example.com/detail/fanhua',
+        videoUrl: 'https://example.com/fanhua_ep03_user_seek.m3u8',
+        progress: 5,
+        duration: 2800,
+        allowResetProgress: true,
+      );
+      final manualSeekProgress = await appDb.getPlaybackProgress(
+        'https://example.com/fanhua_ep03_user_seek.m3u8',
+        detailUrl: 'https://example.com/detail/fanhua',
+        episodeTitle: '第03集',
+      );
+      expect(manualSeekProgress, equals(5), reason: '显式用户 seek 可将断点重设到较早位置');
+
       // 切换到新剧集第04集时允许以 0 秒写入
       await appDb.recordHistory(
         ruleTitle: '测试规则',
@@ -272,19 +296,245 @@ void main() {
     });
 
     test('5. 验证移动端播放器倍速音画同步与断点守护源码契约', () {
-      final configSource = File('lib/core/player/player_config.dart').readAsStringSync();
+      final configSource =
+          File('lib/core/player/player_config.dart').readAsStringSync();
+      final tvSyncSource =
+          File('lib/core/player/player_tv_sync_helper.dart').readAsStringSync();
       expect(configSource, contains('configurePlayerAvSync'));
       expect(configSource, contains('applyPlaybackRateWithAvSync'));
       expect(configSource, contains("'video-sync', 'audio'"));
-      expect(configSource, contains("'autosync', '30'"));
       expect(configSource, contains("'decoder+vo'"));
       expect(configSource, contains("'audio-pitch-correction', 'yes'"));
+      expect(tvSyncSource, contains("'autosync': isTv ? '10' : '30'"));
 
-      final pageSource = File('lib/presentation/pages/player_page.dart').readAsStringSync();
+      final pageSource =
+          File('lib/presentation/pages/player_page.dart').readAsStringSync();
       expect(pageSource, contains('_clearResumeGuard'));
       expect(pageSource, contains('_initialResumeTarget'));
       expect(pageSource, contains('applyPlaybackRateWithAvSync(_player,'));
       expect(pageSource, contains('_firstShortDurationAt'));
+    });
+
+    test('6. 广告重载位置回退时沿用最高可信断点，显式后退 seek 可重设锚点', () {
+      final guard = PlayerEofAndProgressGuard();
+      guard.recordPosition(
+        const Duration(seconds: 742),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+      guard.recordPosition(
+        const Duration(seconds: 500),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+
+      expect(
+        guard.effectiveResumePosition(
+          currentPosition: const Duration(seconds: 4),
+          pendingResumePosition: const Duration(seconds: 600),
+        ),
+        const Duration(seconds: 742),
+      );
+
+      guard.recordManualSeek(const Duration(seconds: 320));
+      expect(
+        guard.effectiveResumePosition(
+          currentPosition: const Duration(seconds: 4),
+          pendingResumePosition: null,
+        ),
+        const Duration(seconds: 320),
+      );
+      expect(guard.consumeManualSeekProgressResetPermission(), isTrue);
+      expect(guard.consumeManualSeekProgressResetPermission(), isFalse);
+    });
+
+    test('7. 目标超出暂时报出的时长时等待而不重复 seek，时间轴可达后允许对齐', () {
+      expect(
+        PlayerEofAndProgressGuard.canSeekToResumeTarget(
+          target: const Duration(seconds: 742),
+          duration: const Duration(seconds: 8),
+        ),
+        isFalse,
+      );
+      expect(
+        PlayerEofAndProgressGuard.shouldGiveUpShortDurationResume(
+          elapsed: const Duration(seconds: 4),
+        ),
+        isFalse,
+      );
+      expect(
+        PlayerEofAndProgressGuard.shouldGiveUpShortDurationResume(
+          elapsed: const Duration(seconds: 8),
+        ),
+        isTrue,
+      );
+      expect(
+        PlayerEofAndProgressGuard.canSeekToResumeTarget(
+          target: const Duration(seconds: 742),
+          duration: const Duration(seconds: 900),
+        ),
+        isTrue,
+      );
+
+      final playbackSource =
+          File('lib/presentation/pages/player/player_playback_part.dart')
+              .readAsStringSync();
+      expect(playbackSource, contains('canSeekToResumeTarget'));
+      expect(playbackSource, contains('shouldGiveUpShortDurationResume'));
+      final shortDurationStart = playbackSource.indexOf(
+        'if (!PlayerEofAndProgressGuard.canSeekToResumeTarget',
+      );
+      final shortDurationEnd = playbackSource.indexOf(
+        '_firstShortDurationAt = null;',
+        shortDurationStart,
+      );
+      expect(shortDurationStart, isNonNegative);
+      expect(shortDurationEnd, greaterThan(shortDurationStart));
+      expect(
+        playbackSource.substring(shortDurationStart, shortDurationEnd),
+        isNot(contains('_player.seek(target)')),
+      );
+      expect(
+        playbackSource,
+        contains(
+            'allowResetProgress: _progressGuard.consumeManualSeekProgressResetPermission()'),
+      );
+
+      final sourceHealSource =
+          File('lib/presentation/pages/player/player_source_heal_part.dart')
+              .readAsStringSync();
+      final alternateTrackStart =
+          sourceHealSource.indexOf('Future<bool> _openAlternateTrack');
+      final alternateTrackEnd = sourceHealSource.indexOf(
+        'Future<void> _initPlayerPreservingTracks',
+        alternateTrackStart,
+      );
+      expect(alternateTrackStart, isNonNegative);
+      expect(alternateTrackEnd, greaterThan(alternateTrackStart));
+      expect(
+        sourceHealSource.substring(alternateTrackStart, alternateTrackEnd),
+        contains('effectiveResumePosition'),
+      );
+    });
+
+    test('8. Android thrashFailover 优先单次软解且无备线时停止 14s 空转，backupSources 去重', () async {
+      final watchdog = PlayerStallWatchdog();
+      final tracker = EpisodeRecoveryTracker();
+      final req = Completer<void>();
+      var swCalls = 0;
+
+      // 1) 单次 hardStallFailover 不降级软解
+      await PlayerTrackController.tryStallRecovery(
+        watchdog: watchdog,
+        action: StallRecoveryAction.hardStallFailover,
+        episodeRequest: req,
+        currentTrack: const M3u8Track(label: '主线', url: 'https://a.com/v.m3u8', bandwidth: 1000),
+        m3u8Tracks: const [M3u8Track(label: '主线', url: 'https://a.com/v.m3u8', bandwidth: 1000)],
+        failedTrackUrls: <String>{},
+        episodes: null,
+        currentEpIndex: 0,
+        currentBackupIndex: 0,
+        resolvedPlayUrl: 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fa.com%2Fv.m3u8',
+        position: const Duration(seconds: 600),
+        pendingResumePosition: null,
+        isCurrentEpisode: (r) => !r.isCompleted,
+        openAlternateTrack: (_, __) async => false,
+        initPlayer: (_, {inheritPosition}) async {},
+        onBackupIndexChanged: (_) {},
+        showOsd: (_, __) {},
+        hasRenderedFirstFrame: true,
+        recoveryTracker: tracker,
+        trySoftwareDecodeReopen: () async {
+          swCalls++;
+          return true;
+        },
+        isAndroidOverride: true,
+      );
+      expect(swCalls, 0);
+
+      // 2) 重置后首帧后 thrashFailover 优先执行一次软解，且无备线后看门狗不再重复 thrashFailover
+      watchdog.resetForNewEpisode();
+      final ok = await PlayerTrackController.tryStallRecovery(
+        watchdog: watchdog,
+        action: StallRecoveryAction.thrashFailover,
+        episodeRequest: req,
+        currentTrack: const M3u8Track(label: '主线', url: 'https://a.com/v.m3u8', bandwidth: 1000),
+        m3u8Tracks: const [M3u8Track(label: '主线', url: 'https://a.com/v.m3u8', bandwidth: 1000)],
+        failedTrackUrls: <String>{},
+        episodes: null,
+        currentEpIndex: 0,
+        currentBackupIndex: 0,
+        resolvedPlayUrl: 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fa.com%2Fv.m3u8',
+        position: const Duration(seconds: 600),
+        pendingResumePosition: null,
+        isCurrentEpisode: (r) => !r.isCompleted,
+        openAlternateTrack: (_, __) async => false,
+        initPlayer: (_, {inheritPosition}) async {},
+        onBackupIndexChanged: (_) {},
+        showOsd: (_, __) {},
+        hasRenderedFirstFrame: true,
+        recoveryTracker: tracker,
+        trySoftwareDecodeReopen: () async {
+          swCalls++;
+          return false; // 软解失败后继续走备线，且无备线时标记耗尽
+        },
+        isAndroidOverride: true,
+      );
+      expect(ok, isFalse);
+      expect(swCalls, 1);
+      expect(tracker.hasTriedSwDecode, isTrue);
+
+      // 验证看门狗耗尽退避后，后续连续缓冲不再触发 thrashFailover
+      final tBase = DateTime(2026, 12, 17, 10, 20, 0);
+      for (var i = 0; i < 6; i++) {
+        final act = watchdog.evaluate(
+          isBuffering: i.isEven,
+          isPlaying: true,
+          isInitialized: true,
+          hasRenderedFirstFrame: true,
+          isResolving: false,
+          isRecovering: false,
+          isSeeking: false,
+          position: const Duration(seconds: 600),
+          now: tBase.add(Duration(seconds: 10 + i * 2)),
+        );
+        expect(act, StallRecoveryAction.none);
+      }
+
+      // 3) backupSources 归一化去重且不重复切回已试备线
+      final failed = <String>{};
+      final openedBackups = <String>[];
+      final episodes = [
+        {
+          'url': 'https://a.com/v.m3u8',
+          'backupSources': jsonEncode([
+            {'url': 'https://a.com/v.m3u8'},
+            {'url': 'https://b.com/v.m3u8'},
+          ]),
+        }
+      ];
+      final switched = await PlayerTrackController.tryFailoverToBackup(
+        episodeRequest: req,
+        currentTrack: const M3u8Track(label: '主线', url: 'https://a.com/v.m3u8', bandwidth: 1000),
+        m3u8Tracks: const [],
+        failedTrackUrls: failed,
+        episodes: episodes,
+        currentEpIndex: 0,
+        currentBackupIndex: 0,
+        resolvedPlayUrl: 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fa.com%2Fv.m3u8',
+        position: const Duration(seconds: 600),
+        pendingResumePosition: null,
+        isCurrentEpisode: (r) => !r.isCompleted,
+        openAlternateTrack: (_, __) async => false,
+        initPlayer: (u, {inheritPosition}) async => openedBackups.add(u),
+        onBackupIndexChanged: (_) {},
+        showOsd: (_, __) {},
+      );
+      expect(switched, isTrue);
+      expect(openedBackups, ['https://b.com/v.m3u8']);
+      expect(failed.contains('https://b.com/v.m3u8'), isTrue);
     });
   });
 }

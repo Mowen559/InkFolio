@@ -29,6 +29,11 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  desktop_lyric_window_ = std::make_unique<DesktopLyricWindow>();
+  desktop_lyric_window_->Attach(flutter_controller_->engine()->messenger());
+  smtc_bridge_ = std::make_unique<WindowsSmtcBridge>();
+  smtc_bridge_->Attach(GetHandle(), flutter_controller_->engine()->messenger());
+
   window_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "deepcloud/window",
@@ -373,6 +378,14 @@ void FlutterWindow::UnregisterBossHotKey(HWND hwnd) {
 
 void FlutterWindow::OnDestroy() {
   UnregisterBossHotKey(GetHandle());
+  if (smtc_bridge_) {
+    smtc_bridge_->Detach();
+    smtc_bridge_.reset();
+  }
+  if (desktop_lyric_window_) {
+    desktop_lyric_window_->Detach();
+    desktop_lyric_window_.reset();
+  }
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -438,6 +451,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (wparam == kBossHotKeyId && window_channel_) {
         window_channel_->InvokeMethod(
             "onBossKey", std::make_unique<flutter::EncodableValue>());
+        return 0;
+      }
+      break;
+    }
+    default: {
+      if (smtc_bridge_ && smtc_bridge_->HandleWindowMessage(message, wparam, lparam)) {
         return 0;
       }
       break;

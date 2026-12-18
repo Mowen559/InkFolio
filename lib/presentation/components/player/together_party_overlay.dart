@@ -5,6 +5,8 @@ import '../../../core/together/together_models.dart';
 import '../../../core/together/together_room_service.dart';
 import 'together_live_chat_window.dart';
 
+export 'together_live_chat_bottom_composer.dart';
+
 class _DanmakuFlight {
   final TogetherChatMessage message;
   final int lane;
@@ -79,7 +81,10 @@ class _TogetherPartyOverlayState extends State<TogetherPartyOverlay> {
     for (final msg in service.chatMessages) {
       if (msg.id.isEmpty || _seenMessageIds.contains(msg.id)) continue;
       _seenMessageIds.add(msg.id);
-      if (msg.type.toUpperCase() == 'SYSTEM') continue;
+      if (msg.type.toUpperCase() == 'SYSTEM' ||
+          service.isSelfChatMessage(msg)) {
+        continue;
+      }
       incoming.add(_DanmakuFlight(
         message: msg,
         lane: _nextLane % 3,

@@ -5,6 +5,7 @@ import '../dsl/dsl_host_bridge.dart';
 import 'dsl_resource_source_store.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
+import 'unified_source_domain.dart';
 import 'yingke_live_state_store.dart';
 import 'widget_models.dart';
 import 'widget_repository_store.dart';
@@ -297,6 +298,14 @@ class DslSourceProjectionService {
         ? Map<String, dynamic>.from(liveState['sources'] as Map)
         : const <String, dynamic>{};
     for (final tk in toolkitSources) {
+      if (!tk.enabled ||
+          tk.isAppContributed ||
+          tk.effectiveDomain == UnifiedSourceDomain.audio ||
+          tk.effectiveDomain == UnifiedSourceDomain.audiobook ||
+          tk.effectiveDomain == UnifiedSourceDomain.novel ||
+          tk.effectiveDomain == UnifiedSourceDomain.comic) {
+        continue;
+      }
       final card = tk.toSourceCardMap(isActive: tk.id == activeSourceId);
       final liveStatus = liveStatuses[tk.id];
       if (tk.kind == 'live_playlist' && liveStatus is Map) {

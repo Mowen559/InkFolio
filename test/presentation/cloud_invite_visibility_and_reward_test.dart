@@ -217,11 +217,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('我的邀请码（剩余 4/5）'), findsOneWidget);
-    expect(find.textContaining('好友获 1.00 MB（30 天） · 您获返奖 1.00 MB（60 天）'), findsOneWidget);
-    expect(find.textContaining('累计返奖 1.00 MB · 返奖上限 3 次 · 被邀人可再发 3 码'), findsOneWidget);
-    expect(find.textContaining('L1CODE01 (1/1)'), findsOneWidget);
-    expect(find.textContaining('bob 使用 L1CODE01 · 返奖 1.00 MB'), findsOneWidget);
+    expect(find.text('我的邀请码'), findsOneWidget);
+    expect(find.text('4/5'), findsOneWidget);
+    expect(find.textContaining('好友获 1.00 MB（30 天） · 您返奖 1.00 MB（60 天）'), findsOneWidget);
+    expect(find.text('返奖上限 3 次'), findsOneWidget);
+    expect(find.text('被邀人可再发 3 码'), findsOneWidget);
+    expect(find.text('L1CODE01'), findsOneWidget);
+    expect(find.text('1/1'), findsOneWidget);
+    expect(find.text('bob'), findsOneWidget);
+    expect(find.text('用码 L1CODE01'), findsOneWidget);
+    expect(find.text('+1.00 MB'), findsOneWidget);
     expect(find.text('输入邀请码激活云空间'), findsNothing);
     expect(tester.takeException(), isNull);
   });

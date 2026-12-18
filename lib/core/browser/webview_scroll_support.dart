@@ -46,7 +46,7 @@ class WebviewScrollSupport {
   if (window.__dcTouchDragInstalled) return;
   window.__dcTouchDragInstalled = true;
 
-  var EXCLUDE_SEL = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, option, video, audio, canvas, button, [role="slider"], [class*="player"], [id*="player"], .dplayer, .art-video-player, [contenteditable="true"], [contenteditable=""], [data-no-drag-scroll], [draggable="true"]';
+  var EXCLUDE_SEL = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, option, video, audio, canvas, button, a[href], label, [onclick], [role="button"], [role="slider"], .btn, .tab, [class*="player"], [id*="player"], .dplayer, .art-video-player, [contenteditable="true"], [contenteditable=""], [data-no-drag-scroll], [draggable="true"]';
   var DRAG_CLASS = '__dc_dragging_scroll';
   var SLOP_PX = 6;
   var state = {
@@ -84,6 +84,15 @@ class WebviewScrollSupport {
     return delta > 0 ? pos < maxScroll - 0.5 : pos > 0.5;
   }
 
+  function canScrollRoot(el, vertical) {
+    if (!el) return false;
+    var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    var ov = st ? (vertical ? st.overflowY : st.overflowX) : 'visible';
+    if (ov === 'hidden') return false;
+    var maxScroll = vertical ? (el.scrollHeight - el.clientHeight) : (el.scrollWidth - el.clientWidth);
+    return maxScroll > 1;
+  }
+
   function resolveScrollTarget(startEl, dx, dy) {
     var vertical = Math.abs(dy) >= Math.abs(dx);
     var desired = vertical ? -dy : -dx;
@@ -92,7 +101,8 @@ class WebviewScrollSupport {
       if (canScrollAxis(node, vertical, desired)) return node;
       node = node.parentElement;
     }
-    return document.scrollingElement || document.documentElement || document.body;
+    var root = document.scrollingElement || document.documentElement || document.body;
+    return canScrollRoot(root, vertical) ? root : null;
   }
 
   function scrollInstant(el, dx, dy) {
@@ -138,8 +148,13 @@ class WebviewScrollSupport {
     var totalDx = e.clientX - state.startX, totalDy = e.clientY - state.startY;
     if (!state.dragging) {
       if (Math.hypot(totalDx, totalDy) < SLOP_PX) return;
+      var targetScrollEl = resolveScrollTarget(state.target, totalDx, totalDy);
+      if (!targetScrollEl) {
+        state.active = false;
+        return;
+      }
       state.dragging = true;
-      state.scrollEl = resolveScrollTarget(state.target, totalDx, totalDy);
+      state.scrollEl = targetScrollEl;
       setDraggingClass(true);
       try { var sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch (_) {}
     }

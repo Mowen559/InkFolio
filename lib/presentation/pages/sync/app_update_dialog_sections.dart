@@ -126,9 +126,11 @@ class UpdateDownloadProgressCard extends StatelessWidget {
   final DownloadProgress? progress;
   final String? downloadedPath;
   final String? downloadError;
+  final String? externalInstallNotice;
   final VoidCallback onCancel;
   final VoidCallback onOpenFile;
   final VoidCallback onRevealFolder;
+  final VoidCallback? onCopyLink;
 
   const UpdateDownloadProgressCard({
     super.key,
@@ -136,9 +138,11 @@ class UpdateDownloadProgressCard extends StatelessWidget {
     required this.progress,
     required this.downloadedPath,
     required this.downloadError,
+    this.externalInstallNotice,
     required this.onCancel,
     required this.onOpenFile,
     required this.onRevealFolder,
+    this.onCopyLink,
   });
 
   @override
@@ -183,10 +187,20 @@ class UpdateDownloadProgressCard extends StatelessWidget {
             ),
           ],
           if (done) ...[
+            if (externalInstallNotice != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                externalInstallNotice!,
+                style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.colorScheme.secondary),
+              ),
+            ],
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: FilledButton(onPressed: onOpenFile, child: const Text('安装 / 打开'))),
+                if (externalInstallNotice == null)
+                  Expanded(child: FilledButton(onPressed: onOpenFile, child: const Text('安装 / 打开')))
+                else if (onCopyLink != null)
+                  Expanded(child: FilledButton.tonal(onPressed: onCopyLink, child: const Text('复制加速链接'))),
                 const SizedBox(width: 8),
                 OutlinedButton(onPressed: onRevealFolder, child: const Text('打开目录')),
               ],

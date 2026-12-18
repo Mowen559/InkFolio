@@ -13,6 +13,8 @@ import 'core/agent/agent_server_lifecycle.dart';
 import 'core/agent/app_command_bus.dart';
 import 'core/agent/native_agent_bridge.dart';
 import 'core/cache/rule_page_cache_lifecycle.dart';
+import 'core/bootstrap/app_startup_coordinator.dart';
+import 'core/bootstrap/startup_performance_trace.dart';
 import 'core/database/app_database.dart';
 import 'core/dsl/dsl_isolate_executor.dart';
 import 'core/config/app_settings.dart';
@@ -68,6 +70,7 @@ import 'presentation/components/tv_remote_input_host.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
 import 'presentation/components/cloud_login_gate.dart';
+import 'presentation/components/app_startup_gate.dart';
 import 'presentation/components/user_agreement_gate.dart';
 import 'presentation/components/post_update_changelog_gate.dart';
 import 'presentation/dsl/together_stage_launcher.dart';
@@ -76,6 +79,8 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startupTrace = StartupPerformanceTrace.instance..start();
+  startupTrace.mark(StartupMetricStage.mainEntry);
   NativeAgentBridge.enqueueStartupArgs(args);
   LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
@@ -94,7 +99,8 @@ void main([List<String> args = const []]) async {
         details.library == 'image resource service') {
       return; // 优雅静默网络图片防盗链或失效异常，由图片组件的 fallback/errorWidget 自动兜底渲染占位图
     }
-    ErrorLogService.instance.logError('[FlutterError] $expStr', details.exception, details.stack);
+    ErrorLogService.instance
+        .logError('[FlutterError] $expStr', details.exception, details.stack);
     FlutterError.presentError(details);
   };
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
@@ -111,41 +117,11 @@ void main([List<String> args = const []]) async {
   AppDatabase.claimPrimaryIsolate();
   AppDatabase.ensureFfiInitialized();
 
-  // 0.6 装配持久化沙箱文件与 Cookie 目录（Android / iOS 存入受保护的应用数据目录，绝不被厂商清缓存误删）
-  try {
-    final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
-    final filesDir = Directory(p.join(supportDir.path, 'deepcloud_hiker_files'));
-    final cookieDir = Directory(p.join(supportDir.path, 'deepcloud_cookies'));
-    filesDir.createSync(recursive: true);
-    cookieDir.createSync(recursive: true);
-    EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
-    HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
-    CloudAuthVaultStore.instance.setPersistentDirectory(supportDir.path);
-    await ErrorLogService.instance.init(baseDirOverride: supportDir);
-    ErrorLogService.instance.installDebugPrintHook();
-    PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir.path);
-  } catch (e) {
-    debugPrint('Persistent sandbox directory init failed: $e');
-  }
-
   // 1. 初始化跨平台多媒体播放器底层内核 (libmpv)
   try {
     MediaKit.ensureInitialized();
   } catch (e, stack) {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
-  }
-
-  // 1.5 确保核心 SQLite 数据库、设置与本地云端登录态预热完成，首帧即可精准识别已登录状态；同时清理上次会话残留的小程序页面缓存
-  try {
-    await AppDatabase.instance.database;
-    await AppSettings.instance.init();
-    await CapabilityBaseRegistry.instance.ensureLoaded();
-    await ImageEnhancementService.loadConfig();
-    LocalMediaProxyService.instance.start();
-    await CloudAuthService.instance.hydrateLocalSession();
-    await RulePageCacheLifecycle.purgeOnAppStart();
-  } catch (e) {
-    debugPrint('AppDatabase early init error: $e');
   }
 
   // 挂载退出清理：关闭软件窗口或进程分离时自动清理所有小程序页面快照缓存
@@ -154,32 +130,89 @@ void main([List<String> args = const []]) async {
   // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   NativeAgentBridge.instance.init();
-  registerDefaultAgentActions(bus: AppCommandBus.instance, navigatorKey: rootNavigatorKey);
+  registerDefaultAgentActions(
+      bus: AppCommandBus.instance, navigatorKey: rootNavigatorKey);
   AgentMediaBridge.attachToAudioService();
   AudioService.instance.addListener(AgentMediaBridge.syncAudioNowPlaying);
-  AgentContextRegistry.instance.isMediaPlayingProvider = () => AudioService.instance.isPlaying;
+  AgentContextRegistry.instance.isMediaPlayingProvider =
+      () => AudioService.instance.isPlaying;
   registerTogetherStageLaunchers(rootNavigatorKey);
-  unawaited(CommunitySupportLinks.hydrateLocalCache().then((_) => CommunitySupportLinks.syncFromCloud()));
-  unawaited(SponsorConfigService.instance.hydrateLocalCache().then((_) => SponsorConfigService.instance.syncFromCloud()));
+  unawaited(CommunitySupportLinks.hydrateLocalCache()
+      .then((_) => CommunitySupportLinks.syncFromCloud()));
+  unawaited(SponsorConfigService.instance
+      .hydrateLocalCache()
+      .then((_) => SponsorConfigService.instance.syncFromCloud()));
   runApp(const DeepCloudMobileApp());
-  if (AppDatabase.lastInitError != null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = rootNavigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) {
-        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(content: Text('本地数据库初始化异常，请尝试重启应用: ${AppDatabase.lastInitError}'), duration: const Duration(seconds: 6)));
-      }
-    });
-  }
+  startupTrace.mark(StartupMetricStage.appRun);
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    startupTrace.mark(StartupMetricStage.firstFrame);
+  });
+  unawaited(_bootstrapApplication());
+}
 
-  // 后台并发预热核心服务，绝不阻塞 UI 渲染视窗
+bool _backgroundServicesStarted = false;
+
+Future<void> _bootstrapApplication() async {
+  final coordinator = AppStartupCoordinator.instance;
+  await coordinator.initialize(_initializeStartupCriticalServices);
+  if (!coordinator.isReady || _backgroundServicesStarted) return;
+  _backgroundServicesStarted = true;
   _initServicesAsync();
 }
 
+Future<void> _initializeStartupCriticalServices() async {
+  try {
+    final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
+    final filesDir =
+        Directory(p.join(supportDir.path, 'deepcloud_hiker_files'));
+    final cookieDir = Directory(p.join(supportDir.path, 'deepcloud_cookies'));
+    filesDir.createSync(recursive: true);
+    cookieDir.createSync(recursive: true);
+    EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
+    HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
+    CloudAuthVaultStore.instance.setPersistentDirectory(supportDir.path);
+    try {
+      await ErrorLogService.instance.init(baseDirOverride: supportDir);
+      ErrorLogService.instance.installDebugPrintHook();
+    } catch (e) {
+      debugPrint('Error log initialization ignored: $e');
+    }
+    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(
+      baseFilesDir: filesDir.path,
+    );
+  } catch (e) {
+    debugPrint('Persistent sandbox directory init ignored: $e');
+  }
+
+  final trace = StartupPerformanceTrace.instance;
+  await AppDatabase.instance.database;
+  trace.mark(StartupMetricStage.databaseReady);
+  await AppSettings.instance.init();
+  trace.mark(StartupMetricStage.settingsReady);
+  await CloudAuthService.instance.hydrateLocalSession();
+  trace.mark(StartupMetricStage.sessionReady);
+}
+
 void _initServicesAsync() async {
-  // 外观配置监听器装配（AppDatabase 与 AppSettings 已于 runApp 前预热）
+  // 非首屏服务在本地数据库和会话就绪后预热，不阻塞首帧。
+  try {
+    await CapabilityBaseRegistry.instance.ensureLoaded();
+  } catch (e, stack) {
+    debugPrint('CapabilityBaseRegistry initialization failed: $e\n$stack');
+  }
+  try {
+    await ImageEnhancementService.loadConfig();
+    LocalMediaProxyService.instance.start();
+    await RulePageCacheLifecycle.purgeOnAppStart();
+  } catch (e, stack) {
+    debugPrint('Optional local service initialization failed: $e\n$stack');
+  }
+
+  // 外观配置监听器装配
   try {
     await AppearanceConfigService.instance.init();
-    AppearanceConfigService.instance.addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
+    AppearanceConfigService.instance
+        .addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
   } catch (e, stack) {
     debugPrint('AppearanceConfigService.init failed: $e\n$stack');
   }
@@ -190,10 +223,13 @@ void _initServicesAsync() async {
   }
   try {
     await AgentServerLifecycle.instance.attach(
-      isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null,
+      isMediaPlaying: () =>
+          AudioService.instance.isPlaying ||
+          AgentMediaBridge.activeVideoMediaHandler != null,
     );
     await AppCommandBus.instance.markSystemReady();
-    await NativeAgentBridge.instance.notifyDartReady(navigatorKey: rootNavigatorKey);
+    await NativeAgentBridge.instance
+        .notifyDartReady(navigatorKey: rootNavigatorKey);
     NativeAgentBridge.instance.syncDynamicShortcuts();
   } catch (e) {
     debugPrint('AgentServerLifecycle init ignored: $e');
@@ -207,11 +243,21 @@ void _initServicesAsync() async {
   }
 
   // 3. 初始化全端同步管理器与局域网播放接力监听
-  LanSyncService.instance.lanRpcPortProvider = () => NeutralLanRpcBridge.isServerRunning ? NeutralLanRpcBridge.serverPort : null;
-  NeutralLanRpcBridge.capabilityPromptHandler = (app, cap, res) => (rootNavigatorKey.currentContext?.mounted ?? false) ? showDslCapabilityDialog(rootNavigatorKey.currentContext!, app, cap, res) : Future.value(false);
-  LanRpcHostHelper.pairingPromptHandler = (client, ip) => showLanPairingConfirmDialog(rootNavigatorKey.currentContext, clientName: client, clientIp: ip);
+  LanSyncService.instance.lanRpcPortProvider = () =>
+      NeutralLanRpcBridge.isServerRunning
+          ? NeutralLanRpcBridge.serverPort
+          : null;
+  NeutralLanRpcBridge.capabilityPromptHandler = (app, cap, res) =>
+      (rootNavigatorKey.currentContext?.mounted ?? false)
+          ? showDslCapabilityDialog(
+              rootNavigatorKey.currentContext!, app, cap, res)
+          : Future.value(false);
+  LanRpcHostHelper.pairingPromptHandler = (client, ip) =>
+      showLanPairingConfirmDialog(rootNavigatorKey.currentContext,
+          clientName: client, clientIp: ip);
   LanSyncService.instance.onHandoffReceived = (payload) {
-    final target = payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
+    final target =
+        payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
     if (target.isEmpty) return;
     rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
       'videoUrl': target,
@@ -222,7 +268,8 @@ void _initServicesAsync() async {
       if (payload.detailUrl.isNotEmpty) 'detailUrl': payload.detailUrl,
       if (payload.episodes.isNotEmpty) 'episodes': payload.episodes,
       'initialEpisodeIndex': payload.episodeIndex,
-      if (payload.positionSeconds > 3) 'initialPosition': Duration(seconds: payload.positionSeconds),
+      if (payload.positionSeconds > 3)
+        'initialPosition': Duration(seconds: payload.positionSeconds),
     });
   };
   try {
@@ -230,8 +277,12 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
   }
-  if (Platform.isAndroid) { unawaited(NeutralLanRpcBridge.loadConfig().then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token))); }
-  else if (!LanSyncService.instance.isRunning) { unawaited(LanSyncService.instance.startServer()); }
+  if (Platform.isAndroid) {
+    unawaited(NeutralLanRpcBridge.loadConfig()
+        .then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token)));
+  } else if (!LanSyncService.instance.isRunning) {
+    unawaited(LanSyncService.instance.startServer());
+  }
 
   // 4. 初始化设备物理形态与响应式断点检测
   try {
@@ -245,7 +296,8 @@ void _initServicesAsync() async {
     final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
     final filesDir = p.join(supportDir.path, 'deepcloud_hiker_files');
     await PythonRuntimeLoader.getRuntimePath();
-    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir);
+    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(
+        baseFilesDir: filesDir);
   } catch (e) {
     debugPrint('PythonRuntimeLoader prewarm error: $e');
   }
@@ -269,7 +321,8 @@ void _initServicesAsync() async {
       debugPrint('DlnaDmrService.start failed: $e\n$stack');
     }
   }
-  WarmPlayerSlot.instance.scheduleWarmUp(delay: const Duration(milliseconds: 800));
+  WarmPlayerSlot.instance
+      .scheduleWarmUp(delay: const Duration(milliseconds: 800));
 }
 
 /// 全局滚动行为：桌面端 (Windows/macOS/Linux) 与 Web 端全面激活鼠标左键平滑拖拽滚动 (Drag-to-Scroll)
@@ -313,13 +366,22 @@ class DeepCloudMobileApp extends StatelessWidget {
               value: overlay,
               child: TvRemoteInputHost(
                 child: DeviceSimulatorWrapper(
-                  child: UserAgreementGate(
-                    child: CloudLoginGate(
-                      child: PostUpdateChangelogGate(
-                        navigatorKey: rootNavigatorKey,
-                        child: FloatingOverlayFocusHost(
-                          navigatorChild: child ?? const SizedBox.shrink(),
-                          overlays: [GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey), GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)],
+                  child: AppStartupGate(
+                    coordinator: AppStartupCoordinator.instance,
+                    onRetry: AppStartupCoordinator.instance.retry,
+                    child: UserAgreementGate(
+                      child: CloudLoginGate(
+                        child: PostUpdateChangelogGate(
+                          navigatorKey: rootNavigatorKey,
+                          child: FloatingOverlayFocusHost(
+                            navigatorChild: child ?? const SizedBox.shrink(),
+                            overlays: [
+                              GlobalVideoPipOverlay(
+                                  navigatorKey: rootNavigatorKey),
+                              GlobalFloatingAudioOverlay(
+                                  navigatorKey: rootNavigatorKey)
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -328,171 +390,202 @@ class DeepCloudMobileApp extends StatelessWidget {
               ),
             );
           },
-      onGenerateRoute: (settings) {
-        if (settings.name == '/') return MaterialPageRoute(builder: (_) => const HomePage());
-        if (settings.name == '/detail') {
-          final args = settings.arguments as Map<String, dynamic>;
-          final rawProgress = args['initialProgress'];
-          final initialProgress = rawProgress is num ? rawProgress.toInt() : null;
-          final fallbackEps = (args['fallbackEpisodes'] as List?)?.map((e) {
-            if (e is Map) {
-              return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
-            }
-            return <String, String>{};
-          }).toList();
-          return MaterialPageRoute(
-            builder: (_) => DetailPage(
-              rule: args['rule'] as HikerRule,
-              item: args['item'] as RuleItem,
-              targetUrl: args['targetUrl'] as String,
-              inlineRule: args['inlineRule']?.toString(),
-              autoPlayEpisodeTitle: args['autoPlayEpisodeTitle'] as String?,
-              initialProgress: initialProgress,
-              fallbackEpisodes: fallbackEps,
-              fallbackEpisodeIndex: (args['fallbackEpisodeIndex'] as int?) ?? 0,
-              fallbackVideoUrl: args['fallbackVideoUrl']?.toString(),
-            ),
-          );
-        }
-
-        if (settings.name == '/player') {
-          final args = (settings.arguments as Map<String, dynamic>?) ?? {};
-          Duration? initPos;
-          if (args['initialPosition'] is Duration) {
-            initPos = args['initialPosition'] as Duration;
-          } else if (args['initialPosition'] is int) {
-            initPos = Duration(seconds: args['initialPosition'] as int);
-          }
-          final restoredSession = args['restoredSession'] as VideoPipSession?;
-          final rawDetailExtra = args['detailExtra'];
-          Widget buildPlayerPage(BuildContext _) => PlayerPage(
-                videoUrl: (args['videoUrl'] as String?) ?? '',
-                sourceUrl: args['sourceUrl']?.toString(),
-                title: (args['title'] as String?) ?? '播放',
-                seriesTitle: args['seriesTitle']?.toString(),
-                ruleTitle: args['ruleTitle']?.toString(),
-                detailUrl: args['detailUrl']?.toString(),
-                detailInlineRule: args['detailInlineRule']?.toString(),
-                detailExtra: rawDetailExtra is Map ? Map<String, dynamic>.from(rawDetailExtra) : null,
-                episodes: (args['episodes'] as List?)?.map((e) {
-                  if (e is Map) {
-                    return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
-                  }
-                  return <String, String>{};
-                }).toList(),
-                initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
-                initialPosition: initPos,
-                restoredSession: restoredSession,
-                initialFullscreen: args['initialFullscreen'] == true,
-                returnSessionOnPop: args['returnSessionOnPop'] == true,
+          onGenerateRoute: (settings) {
+            if (settings.name == '/') {
+              return MaterialPageRoute(
+                builder: (_) => AppStartupHomeRoute(
+                  coordinator: AppStartupCoordinator.instance,
+                  homeBuilder: () => const HomePage(),
+                ),
               );
-          if (restoredSession != null) {
-            return PageRouteBuilder(
-              settings: settings,
-              transitionDuration: const Duration(milliseconds: 160),
-              reverseTransitionDuration: const Duration(milliseconds: 160),
-              pageBuilder: (ctx, _, __) => buildPlayerPage(ctx),
-              transitionsBuilder: (_, animation, __, child) =>
-                  FadeTransition(opacity: animation, child: child),
-            );
-          }
-          return MaterialPageRoute(builder: buildPlayerPage);
-        }
+            }
+            if (settings.name == '/detail') {
+              final args = settings.arguments as Map<String, dynamic>;
+              final rawProgress = args['initialProgress'];
+              final initialProgress =
+                  rawProgress is num ? rawProgress.toInt() : null;
+              final fallbackEps = (args['fallbackEpisodes'] as List?)?.map((e) {
+                if (e is Map) {
+                  return e.map(
+                      (k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+                }
+                return <String, String>{};
+              }).toList();
+              return MaterialPageRoute(
+                builder: (_) => DetailPage(
+                  rule: args['rule'] as HikerRule,
+                  item: args['item'] as RuleItem,
+                  targetUrl: args['targetUrl'] as String,
+                  inlineRule: args['inlineRule']?.toString(),
+                  autoPlayEpisodeTitle: args['autoPlayEpisodeTitle'] as String?,
+                  initialProgress: initialProgress,
+                  fallbackEpisodes: fallbackEps,
+                  fallbackEpisodeIndex:
+                      (args['fallbackEpisodeIndex'] as int?) ?? 0,
+                  fallbackVideoUrl: args['fallbackVideoUrl']?.toString(),
+                ),
+              );
+            }
 
-        if (settings.name == '/search') {
-          final args = settings.arguments as Map<String, dynamic>?;
-          return MaterialPageRoute(
-            builder: (_) => SearchPage(
-              rule: args?['rule'] as HikerRule?,
-              initialKeyword: args?['initialKeyword'] as String?,
-            ),
-          );
-        }
+            if (settings.name == '/player') {
+              final args = (settings.arguments as Map<String, dynamic>?) ?? {};
+              Duration? initPos;
+              if (args['initialPosition'] is Duration) {
+                initPos = args['initialPosition'] as Duration;
+              } else if (args['initialPosition'] is int) {
+                initPos = Duration(seconds: args['initialPosition'] as int);
+              }
+              final restoredSession =
+                  args['restoredSession'] as VideoPipSession?;
+              final rawDetailExtra = args['detailExtra'];
+              Widget buildPlayerPage(BuildContext _) => PlayerPage(
+                    videoUrl: (args['videoUrl'] as String?) ?? '',
+                    sourceUrl: args['sourceUrl']?.toString(),
+                    title: (args['title'] as String?) ?? '播放',
+                    seriesTitle: args['seriesTitle']?.toString(),
+                    ruleTitle: args['ruleTitle']?.toString(),
+                    detailUrl: args['detailUrl']?.toString(),
+                    detailInlineRule: args['detailInlineRule']?.toString(),
+                    detailExtra: rawDetailExtra is Map
+                        ? Map<String, dynamic>.from(rawDetailExtra)
+                        : null,
+                    episodes: (args['episodes'] as List?)?.map((e) {
+                      if (e is Map) {
+                        return e.map((k, v) =>
+                            MapEntry(k.toString(), v?.toString() ?? ''));
+                      }
+                      return <String, String>{};
+                    }).toList(),
+                    initialEpisodeIndex:
+                        (args['initialEpisodeIndex'] as int?) ?? 0,
+                    initialPosition: initPos,
+                    restoredSession: restoredSession,
+                    initialFullscreen: args['initialFullscreen'] == true,
+                    returnSessionOnPop: args['returnSessionOnPop'] == true,
+                  );
+              if (restoredSession != null) {
+                return PageRouteBuilder(
+                  settings: settings,
+                  transitionDuration: const Duration(milliseconds: 160),
+                  reverseTransitionDuration: const Duration(milliseconds: 160),
+                  pageBuilder: (ctx, _, __) => buildPlayerPage(ctx),
+                  transitionsBuilder: (_, animation, __, child) =>
+                      FadeTransition(opacity: animation, child: child),
+                );
+              }
+              return MaterialPageRoute(builder: buildPlayerPage);
+            }
 
-        if (settings.name == '/rules_manager') {
-          return MaterialPageRoute(builder: (_) => const RulesManagerPage());
-        }
+            if (settings.name == '/search') {
+              final args = settings.arguments as Map<String, dynamic>?;
+              return MaterialPageRoute(
+                builder: (_) => SearchPage(
+                  rule: args?['rule'] as HikerRule?,
+                  initialKeyword: args?['initialKeyword'] as String?,
+                ),
+              );
+            }
 
-        if (settings.name == '/widget_hub') {
-          return MaterialPageRoute(builder: (_) => const WidgetRepoHubPage());
-        }
+            if (settings.name == '/rules_manager') {
+              return MaterialPageRoute(
+                  builder: (_) => const RulesManagerPage());
+            }
 
-        if (settings.name == '/rule_editor') {
-          final args = settings.arguments as Map<String, dynamic>?;
-          final targetRule = args?['createNew'] == true ? null : (args?['rule'] as HikerRule?);
-          if (targetRule != null && targetRule.isDeepApp) {
-            return MaterialPageRoute(
-              builder: (_) => DeepAppStudioRedirectPage(rule: targetRule),
-            );
-          }
-          return MaterialPageRoute(
-            builder: (_) => HikerRuleEditorPage(initialRule: targetRule),
-          );
-        }
+            if (settings.name == '/widget_hub') {
+              return MaterialPageRoute(
+                  builder: (_) => const WidgetRepoHubPage());
+            }
 
-        if (settings.name == '/dsl_preview') {
-          return MaterialPageRoute(builder: (_) => const DslSandboxPreviewPage());
-        }
+            if (settings.name == '/rule_editor') {
+              final args = settings.arguments as Map<String, dynamic>?;
+              final targetRule = args?['createNew'] == true
+                  ? null
+                  : (args?['rule'] as HikerRule?);
+              if (targetRule != null && targetRule.isDeepApp) {
+                return MaterialPageRoute(
+                  builder: (_) => DeepAppStudioRedirectPage(rule: targetRule),
+                );
+              }
+              return MaterialPageRoute(
+                builder: (_) => HikerRuleEditorPage(initialRule: targetRule),
+              );
+            }
 
-        if (settings.name == '/hiker_draft_preview') {
-          return MaterialPageRoute(builder: (_) => const HikerDraftPreviewPage());
-        }
+            if (settings.name == '/dsl_preview') {
+              return MaterialPageRoute(
+                  builder: (_) => const DslSandboxPreviewPage());
+            }
 
-        if (settings.name == '/sync') {
-          return MaterialPageRoute(builder: (_) => const SyncPage());
-        }
+            if (settings.name == '/hiker_draft_preview') {
+              return MaterialPageRoute(
+                  builder: (_) => const HikerDraftPreviewPage());
+            }
 
-        if (settings.name == '/favorites_history') {
-          return MaterialPageRoute(builder: (_) => const FavoritesHistoryPage());
-        }
+            if (settings.name == '/sync') {
+              return MaterialPageRoute(builder: (_) => const SyncPage());
+            }
 
-        if (settings.name == '/downloads') {
-          return MaterialPageRoute(builder: (_) => const DownloadsPage());
-        }
+            if (settings.name == '/favorites_history') {
+              return MaterialPageRoute(
+                  builder: (_) => const FavoritesHistoryPage());
+            }
 
-        if (settings.name == '/market') {
-          return MaterialPageRoute(builder: (_) => const MarketPage());
-        }
+            if (settings.name == '/downloads') {
+              return MaterialPageRoute(builder: (_) => const DownloadsPage());
+            }
 
-        if (settings.name == '/novel_reader') {
-          final args = settings.arguments as Map<String, dynamic>;
-          return MaterialPageRoute(
-            builder: (_) => NovelReaderPage(
-              bookTitle: args['bookTitle'] as String? ?? '小说阅读',
-              chapterTitle: args['chapterTitle'] as String? ?? '',
-              initialContent: args['content'] as String? ?? '',
-              chapters: (args['chapters'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? const [],
-              initialChapterIndex: args['initialIndex'] as int? ?? 0,
-              rule: args['rule'] as HikerRule?,
-              detailUrl: args['detailUrl'] as String?,
-            ),
-          );
-        }
-        if (settings.name == '/comic_reader') {
-          final args = settings.arguments as Map<String, dynamic>;
-          return MaterialPageRoute(
-            builder: (_) => ComicReaderPage(
-              comicTitle: args['comicTitle'] as String? ?? '漫画阅览',
-              episodeTitle: args['episodeTitle'] as String? ?? '',
-              images: (args['images'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-              episodes: (args['episodes'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? const [],
-              initialEpisodeIndex: args['initialIndex'] as int? ?? 0,
-              rule: args['rule'] as HikerRule?,
-              detailUrl: args['detailUrl'] as String?,
-            ),
-          );
-        }
+            if (settings.name == '/market') {
+              return MaterialPageRoute(builder: (_) => const MarketPage());
+            }
 
-        if (settings.name == '/audio_stage') {
-          return MaterialPageRoute(
-            builder: (_) => const AudioStagePage(),
-            fullscreenDialog: true,
-          );
-        }
+            if (settings.name == '/novel_reader') {
+              final args = settings.arguments as Map<String, dynamic>;
+              return MaterialPageRoute(
+                builder: (_) => NovelReaderPage(
+                  bookTitle: args['bookTitle'] as String? ?? '小说阅读',
+                  chapterTitle: args['chapterTitle'] as String? ?? '',
+                  initialContent: args['content'] as String? ?? '',
+                  chapters: (args['chapters'] as List<dynamic>?)
+                          ?.map((e) => Map<String, dynamic>.from(e as Map))
+                          .toList() ??
+                      const [],
+                  initialChapterIndex: args['initialIndex'] as int? ?? 0,
+                  rule: args['rule'] as HikerRule?,
+                  detailUrl: args['detailUrl'] as String?,
+                ),
+              );
+            }
+            if (settings.name == '/comic_reader') {
+              final args = settings.arguments as Map<String, dynamic>;
+              return MaterialPageRoute(
+                builder: (_) => ComicReaderPage(
+                  comicTitle: args['comicTitle'] as String? ?? '漫画阅览',
+                  episodeTitle: args['episodeTitle'] as String? ?? '',
+                  images: (args['images'] as List<dynamic>?)
+                          ?.map((e) => e.toString())
+                          .toList() ??
+                      const [],
+                  episodes: (args['episodes'] as List<dynamic>?)
+                          ?.map((e) => Map<String, dynamic>.from(e as Map))
+                          .toList() ??
+                      const [],
+                  initialEpisodeIndex: args['initialIndex'] as int? ?? 0,
+                  rule: args['rule'] as HikerRule?,
+                  detailUrl: args['detailUrl'] as String?,
+                ),
+              );
+            }
 
-        return null;
-      },
-    );
+            if (settings.name == '/audio_stage') {
+              return MaterialPageRoute(
+                builder: (_) => const AudioStagePage(),
+                fullscreenDialog: true,
+              );
+            }
+
+            return null;
+          },
+        );
       },
     );
   }

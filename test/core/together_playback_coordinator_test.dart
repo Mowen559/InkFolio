@@ -128,4 +128,69 @@ void main() {
     service.setFollowHost(false);
     expect(coordinator.isMemberControlLocked, isFalse);
   });
+
+  test('同一房间按当前 mediaKind 在视频和音频舞台间切换，不受旧 roomType 限制', () async {
+    final service = TogetherRoomService.forTesting(
+      authProvider: () => (
+        baseUrl: 'https://cloud.example.com',
+        token: 'jwt-member',
+        userId: 'u_member',
+        nickname: '成员',
+        avatar: '',
+        isLoggedIn: true,
+      ),
+    );
+    var videoOpens = 0;
+    var audioOpens = 0;
+    final coordinator = TogetherPlaybackCoordinator.forTesting(
+      roomService: service,
+      onOpenVideoStage: (_, __) => videoOpens++,
+      onOpenAudioStage: () => audioOpens++,
+    );
+
+    service.applyRoomStatePayload({
+      'room': {
+        'roomId': 'r_cross_media',
+        'ownerId': 'u_host',
+        'roomType': 'AUDIO'
+      },
+      'currentTrack': {
+        'trackId': 'video_1',
+        'title': '视频',
+        'playUrl': 'https://cdn.example.com/video.m3u8',
+        'mediaKind': 'VIDEO',
+      },
+      'currentPosition': 12000,
+      'isPlaying': true,
+      'mediaSeq': 1,
+    });
+    coordinator.ensureStarted();
+    expect(service.currentRoom?.roomId, 'r_cross_media');
+    expect(service.currentRoom?.roomType, TogetherRoomType.video);
+    await coordinator.openCurrentRoomMedia();
+    expect(videoOpens, 1);
+
+    service.applyRoomStatePayload({
+      'room': {
+        'roomId': 'r_cross_media',
+        'ownerId': 'u_host',
+        'roomType': 'VIDEO'
+      },
+      'currentTrack': {
+        'trackId': 'audio_1',
+        'title': '音频',
+        'playUrl': 'https://cdn.example.com/audio.mp3',
+        'mediaKind': 'AUDIO',
+      },
+      'currentPosition': 34000,
+      'isPlaying': true,
+      'mediaSeq': 2,
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(service.currentRoom?.roomId, 'r_cross_media');
+    expect(service.currentRoom?.roomType, TogetherRoomType.audio);
+    expect(videoOpens, 1);
+    expect(audioOpens, 1);
+  });
 }

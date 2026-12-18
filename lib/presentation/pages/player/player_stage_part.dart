@@ -18,9 +18,37 @@ extension _PlayerStagePart on _PlayerPageState {
     widget.inlineBridge?.attach(
       onSwitchEpisode: _handleExternalSwitchEpisode,
       onHandleBack: () => !_handleBackAction(),
-      onPause: () {
-        if (mounted && _isPlaying) unawaited(_player.pause());
-      },
+      onPause: () => unawaited(_handleCoordinatorVideoPause()),
+    );
+  }
+
+  Future<void> _handleCoordinatorVideoPause() async {
+    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
+    if (mounted && !isPlayerDisposed(_player)) {
+      await _player.pause().catchError((_) {});
+    }
+  }
+
+  Widget _buildEmbeddedStage(BuildContext context) {
+    if (_handedOffToPip) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Text('全屏播放中...', style: TextStyle(color: Colors.white54, fontSize: 12)),
+        ),
+      );
+    }
+    final media = MediaQuery.of(context);
+    final isTv = DeviceProfile.isTv(context);
+    return ColoredBox(
+      color: Colors.black,
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final viewW = constraints.maxWidth.isFinite ? constraints.maxWidth : media.size.width;
+          final viewH = constraints.maxHeight.isFinite ? constraints.maxHeight : viewW * 9 / 16;
+          return _buildVideoStage(viewW, viewH, viewW < 560 || viewH < 340, isTv);
+        },
+      ),
     );
   }
 
@@ -141,17 +169,36 @@ extension _PlayerStagePart on _PlayerPageState {
     }
     _subscriptions.clear();
     _listenersAttached = false;
-    _handedOffToPip = true;
+    _mutateState(() => _handedOffToPip = true);
 
     final session = _capturePipSession();
     final returned = await PlayerSessionHandoff.pushFullscreenPlayer(context, session);
     if (!mounted) return;
 
     if (returned == null) {
-      widget.onEmbeddedClose?.call();
+      if (VideoPipManager.instance.session != null) {
+        widget.onEmbeddedClose?.call();
+        return;
+      }
+      _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+        onPause: _handleCoordinatorVideoPause,
+        isHandoff: false,
+      );
+      _mutateState(() {
+        _handedOffToPip = false;
+        _isFullscreen = false;
+        _isPlaying = false;
+      });
+      _avTrackController.attach(_player, () => _mutateState(() {}));
+      _attachPlayerListeners();
+      unawaited(_handleCoordinatorVideoPause());
       return;
     }
 
+    _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+      onPause: _handleCoordinatorVideoPause,
+      isHandoff: true,
+    );
     _handedOffToPip = false;
     _mutateState(() {
       _applyRestoredSession(returned);
@@ -234,6 +281,7 @@ extension _PlayerStagePart on _PlayerPageState {
             child: Stack(
               fit: StackFit.expand,
               children: [
+                _buildSeekThumbnailWorker(),
                 Positioned.fill(
                   child: RepaintBoundary(
                     child: Video(
@@ -350,6 +398,7 @@ extension _PlayerStagePart on _PlayerPageState {
   }
 
   Future<void> _runStreamErrorRecovery(String errText, Completer<void> request) async {
+    _pipRestoreGuard.disarm(clearSuppression: true);
     final isLive = _isEffectiveLivePlayback;
     final resumePos = isLive
         ? null

@@ -35,8 +35,10 @@ import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_download_url_resolver.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/player/player_lifecycle_guard.dart';
+import '../../core/player/player_lock_and_switch_helper.dart';
 import '../../core/player/player_eof_and_progress_guard.dart';
 import '../../core/player/player_quality_switch_coordinator.dart';
 import '../../core/player/player_recovery_coordinator.dart';
@@ -53,7 +55,7 @@ import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/sync/lan_sync_service.dart';
 import '../components/audio/sleep_timer_dialog.dart';
 import '../components/cast_control_sheet.dart';
-import '../components/danmaku_heatmap.dart';
+import 'player/player_seek_progress_bar.dart';
 import '../components/danmaku_view.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/magnet_episode_sheet.dart';
@@ -80,6 +82,7 @@ import 'player/player_track_controller.dart';
 import 'player/player_track_picker_sheet.dart';
 import 'player/player_slacker_mini_overlay.dart';
 import '../components/player/together_party_overlay.dart';
+import '../components/player/player_seek_thumbnail_worker.dart';
 import '../kernel/kernel_slot_bar.dart';
 part 'player/player_bottom_bar_part.dart';
 part 'player/player_controls_part.dart';
@@ -87,11 +90,13 @@ part 'player/player_drawer_and_sheets_part.dart';
 part 'player/player_gestures_part.dart';
 part 'player/player_overlays_part.dart';
 part 'player/player_pip_lifecycle_part.dart';
+part 'player/player_seek_thumbnail_part.dart';
 part 'player/player_playback_part.dart';
 part 'player/player_source_heal_part.dart';
 part 'player/player_stage_part.dart';
 part 'player/player_together_bridge_part.dart';
 part 'player/player_tv_overlay_part.dart';
+
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
   final String videoUrl;
@@ -140,13 +145,19 @@ class PlayerPage extends StatefulWidget {
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
+
 class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
-  bool _isPageDisposed = false, _isInitialized = false, _hasRenderedFirstFrame = false;
+  bool _isPageDisposed = false,
+      _isInitialized = false,
+      _hasRenderedFirstFrame = false;
   // 断点续播与进度同步守护锁 (规范 6.3)
   Duration? _pendingResumePosition, _initialResumeTarget;
-  bool _isResumePending = false, _hasAppliedResume = false, _isSeekingResume = false, _isUserSeeking = false;
+  bool _isResumePending = false,
+      _hasAppliedResume = false,
+      _isSeekingResume = false,
+      _isUserSeeking = false;
   DateTime? _firstShortDurationAt, _resumePendingStartedAt, _resumeSeekSentAt;
   int _resumeRetryCount = 0;
   final PipRestoreGuard _pipRestoreGuard = PipRestoreGuard();
@@ -163,7 +174,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   final PlayerPlaybackClock _clock = PlayerPlaybackClock();
-  final PlayerSkipEpisodeController _skipController = PlayerSkipEpisodeController();
+  final VideoThumbnailCatalog _seekThumbnailCatalog = VideoThumbnailCatalog();
+  final PlayerSkipEpisodeController _skipController =
+      PlayerSkipEpisodeController();
   final PlayerAvTrackController _avTrackController = PlayerAvTrackController();
   List<HikerSubtitleItem> _pendingRuleSubtitles = const [];
   bool _isPlaying = true;
@@ -173,7 +186,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   double _volume = 80.0;
   double _volumeBeforeMute = 80.0;
   bool _isMuted = false;
-
   String _dragMode = 'none';
   double _dragStartY = 0;
   double _dragStartX = 0;
@@ -187,7 +199,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Duration? _scrubPreviewPosition;
   double? _hoverProgressFraction;
   Duration? _hoverProgressPosition;
-
   late int _currentEpIndex;
   int _currentBackupIndex = 0;
   bool _showEpisodeDrawer = false;
@@ -199,8 +210,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _isBatchDownloadMode = false;
   final Set<int> _selectedDownloadIndices = {};
   Map<String, String> _downloadStatusMap = {};
-  bool _isEnqueueingBatch = false;
 
+  bool _isEnqueueingBatch = false;
   List<M3u8Track> _m3u8Tracks = [];
   M3u8Track? _currentTrack;
   Map<String, String> _currentHeaders = {};
@@ -216,19 +227,30 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Completer<void>? _episodeRequest;
   Completer<void>? _qualityPrepareRequest;
   int _qualitySwitchEpoch = 0;
-  bool _resolvingSource = false, _recoveringPlayback = false, _manualQualityLocked = false, _stallDowngradedThisEpisode = false, _preloadedNextForCurrent = false;
+  bool _resolvingSource = false,
+      _recoveringPlayback = false,
+      _manualQualityLocked = false,
+      _stallDowngradedThisEpisode = false,
+      _preloadedNextForCurrent = false;
   final EpisodeRecoveryTracker _recoveryTracker = EpisodeRecoveryTracker();
   final PlayerEofAndProgressGuard _progressGuard = PlayerEofAndProgressGuard();
-  final PlayerStallWatchdog _stallWatchdog = PlayerStallWatchdog();
+  final PlayerStallWatchdog _stallWatchdog = PlayerStallWatchdog(
+    hardStallThreshold: const Duration(seconds: 12),
+    thrashWindow: const Duration(seconds: 30),
+    thrashCountThreshold: 5,
+    switchCooldown: const Duration(seconds: 20),
+  );
   Timer? _stallCheckTimer;
-
   List<DanmakuItem> _danmakuList = [];
   String? _danmakuSourceLabel;
   bool _danmakuEnabled = AppSettings.instance.danmakuEnabled;
-  double _danmakuOpacity = 0.85, _danmakuFontSize = 15.0, _danmakuArea = AppSettings.instance.danmakuDisplayArea;
-  final DanmakuSessionCoordinator _danmakuCoordinator = DanmakuSessionCoordinator();
-
-  bool get _isDanmakuRenderReady => DanmakuSessionCoordinator.isVideoReadyForDanmaku(
+  double _danmakuOpacity = 0.85,
+      _danmakuFontSize = 15.0,
+      _danmakuArea = AppSettings.instance.danmakuDisplayArea;
+  final DanmakuSessionCoordinator _danmakuCoordinator =
+      DanmakuSessionCoordinator();
+  bool get _isDanmakuRenderReady =>
+      DanmakuSessionCoordinator.isVideoReadyForDanmaku(
         danmakuEnabled: _danmakuEnabled,
         hasDanmakuItems: _danmakuList.isNotEmpty,
         isInitialized: _isInitialized,
@@ -240,23 +262,43 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       );
 
   void _syncClockForDanmaku() => _clock.updatePosition(
-        _position, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls, canAutoNext: false, force: true,
+        _position,
+        totalDuration: _duration,
+        danmakuActive: _isDanmakuRenderReady,
+        controlsVisible: _showControls,
+        canAutoNext: false,
+        force: true,
       );
 
-  final FocusNode _keyboardFocusNode = FocusNode(skipTraversal: true, debugLabel: 'playerKeyboard');
+  final FocusNode _keyboardFocusNode =
+      FocusNode(skipTraversal: true, debugLabel: 'playerKeyboard');
   bool _focusOnControls = false;
-  final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode(),
-      _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode(), _qualityFocusNode = FocusNode(),
-      _fitFocusNode = FocusNode(), _danmakuFocusNode = FocusNode(), _moreSettingsFocusNode = FocusNode(),
-      _prevEpFocusNode = FocusNode(), _nextEpFocusNode = FocusNode(), _rewindFocusNode = FocusNode(),
-      _fastForwardFocusNode = FocusNode(), _topBackFocusNode = FocusNode(debugLabel: 'topBack'),
-      _topPipFocusNode = FocusNode(debugLabel: 'topPip'), _topCastFocusNode = FocusNode(debugLabel: 'topCast');
+  final FocusNode _progressBarFocusNode = FocusNode(),
+      _playPauseFocusNode = FocusNode(),
+      _episodesFocusNode = FocusNode(),
+      _speedFocusNode = FocusNode(),
+      _qualityFocusNode = FocusNode(),
+      _fitFocusNode = FocusNode(),
+      _danmakuFocusNode = FocusNode(),
+      _moreSettingsFocusNode = FocusNode(),
+      _prevEpFocusNode = FocusNode(),
+      _nextEpFocusNode = FocusNode(),
+      _rewindFocusNode = FocusNode(),
+      _fastForwardFocusNode = FocusNode(),
+      _topBackFocusNode = FocusNode(debugLabel: 'topBack'),
+      _topPipFocusNode = FocusNode(debugLabel: 'topPip'),
+      _topCastFocusNode = FocusNode(debugLabel: 'topCast');
   final GlobalKey _qualityButtonKey = GlobalKey();
 
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
-  bool _isFullscreen = false, _handedOffToPip = false, _inSystemPip = false, _systemPipSupported = false;
+  bool _isFullscreen = false,
+      _handedOffToPip = false,
+      _inSystemPip = false,
+      _systemPipSupported = false;
   final _slackerBinder = PlayerSlackerMiniBinder();
-  bool _wasBackgroundedBeforeFirstFrame = false, _desiredPlayingBeforeBackground = false, _retriedAfterBackgroundStall = false;
+  bool _wasBackgroundedBeforeFirstFrame = false,
+      _desiredPlayingBeforeBackground = false,
+      _retriedAfterBackgroundStall = false;
   bool _lastMobileLandscapeImmersive = false;
   bool _isPhoneOnExit = true;
   int? _mediaSlotToken;
@@ -264,7 +306,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   List<Map<String, String>>? _episodesOverride;
   String? _titleOverride, _sourceUrlOverride, _videoUrlOverride;
 
-  List<Map<String, String>>? get _episodes => _episodesOverride ?? widget.episodes;
+  List<Map<String, String>>? get _episodes =>
+      _episodesOverride ?? widget.episodes;
   String get _effectiveTitle => _titleOverride ?? widget.title;
   String? get _effectiveSourceUrl => _sourceUrlOverride ?? widget.sourceUrl;
   String get _effectiveVideoUrl => _videoUrlOverride ?? widget.videoUrl;
@@ -296,9 +339,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _clearResumeGuard(userInitiated: true);
     _isUserSeeking = true;
     _position = target;
-    _clock.updatePosition(target, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls, canAutoNext: false, force: true);
+    _progressGuard.recordManualSeek(target);
+    _clock.updatePosition(target,
+        totalDuration: _duration,
+        danmakuActive: _isDanmakuRenderReady,
+        controlsVisible: _showControls,
+        canAutoNext: false,
+        force: true);
     _player.seek(target);
-    TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(action: 'SEEK', positionMs: target.inMilliseconds, playing: _isPlaying);
+    TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(
+        action: 'SEEK', positionMs: target.inMilliseconds, playing: _isPlaying);
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (mounted) _isUserSeeking = false;
     });
@@ -308,13 +358,23 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (_hasRenderedFirstFrame || !mounted) return;
     final pos = currentEnginePos ?? _position;
     if (!PlayerVideoHealthHelper.shouldMarkFirstFrameRendered(
-      isInitialized: _isInitialized, isResolvingSource: _resolvingSource, hasPlaybackError: _playbackError != null,
-      isBuffering: _isBuffering, duration: _duration, width: _player.state.width, height: _player.state.height,
-      position: pos, noVideoPlaybackElapsed: _recoveryTracker.swDecodeNoFrameElapsed(), hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode, isLiveStream: _stallWatchdog.isLiveStream,
+      isInitialized: _isInitialized,
+      isResolvingSource: _resolvingSource,
+      hasPlaybackError: _playbackError != null,
+      isBuffering: _isBuffering,
+      duration: _duration,
+      width: _player.state.width,
+      height: _player.state.height,
+      position: pos,
+      noVideoPlaybackElapsed: _recoveryTracker.swDecodeNoFrameElapsed(),
+      hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode,
+      isLiveStream: _stallWatchdog.isLiveStream,
     )) return;
     setState(() => _hasRenderedFirstFrame = true);
-    _publishActiveVideoToTogether();
-    if (_playbackError == null) { _syncClockForDanmaku(); _checkAndApplyResumeIfReady(pos); }
+    _publishActiveVideoToTogether(); unawaited(PlayerLiveChannelQueueHelper.recordSuccessfulStart(widget.detailExtra, _episodes, _currentEpIndex));
+    if (_playbackError == null) {
+      _syncClockForDanmaku(); _checkAndApplyResumeIfReady(pos);
+    }
     _syncAutoPipPolicy();
   }
 
@@ -324,8 +384,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _currentEpIndex = widget.initialEpisodeIndex;
 
     if (!widget.embeddedMode) {
-      SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp]);
-      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+        DeviceOrientation.portraitUp
+      ]);
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+        SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       VideoPipManager.instance.ensureChannelInitialized();
       _inSystemPip = VideoPipManager.instance.isInSystemPip.value;
       VideoPipManager.instance.setAutoPipOnLeave(false, force: true);
@@ -343,42 +408,58 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         _attachPlayerListeners();
         _schedulePipContinuityCheck(wasPlaying: restored.wasPlaying);
       } else {
-        _initPlayer(_effectiveVideoUrl, inheritPosition: restored.lastPosition > Duration.zero ? restored.lastPosition : null);
+        _initPlayer(_effectiveVideoUrl,
+            inheritPosition: restored.lastPosition > Duration.zero
+                ? restored.lastPosition
+                : null);
       }
       _syncAutoPipPolicy();
       _startHideTimer();
     } else {
       unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
-      final warm = widget.embeddedMode ? null : WarmPlayerSlot.instance.takeWarm();
-      _player = warm?.player ?? Player(configuration: buildDeepCloudPlayerConfiguration(title: _effectiveTitle.isNotEmpty ? _effectiveTitle : 'DeepCloud Player'));
+      final warm =
+          widget.embeddedMode ? null : WarmPlayerSlot.instance.takeWarm();
+      _player = warm?.player ??
+          Player(
+              configuration: buildDeepCloudPlayerConfiguration(
+                  title: _effectiveTitle.isNotEmpty
+                      ? _effectiveTitle
+                      : 'DeepCloud Player'));
       _controller = warm?.controller ?? VideoController(_player);
       _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);
     }
     _attachNonEmbeddedObserversAndMini();
     _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      onPause: () async { if (mounted && _isPlaying) await _player.pause(); }, isHandoff: restored != null,
+      onPause: _handleCoordinatorVideoPause,
+      isHandoff: restored != null,
     );
     _attachInlineBridge();
     _initTogetherBridge();
     _registerPlayerAgentHandle();
-    SleepTimerService.instance.registerVideoPauseHandler(_handleSleepTimerExpired);
+    SleepTimerService.instance
+        .registerVideoPauseHandler(_handleSleepTimerExpired);
     unawaited(_loadSeriesSkipRule());
     if (widget.initialFullscreen && !widget.embeddedMode) {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(_setFullscreen(true, showOsd: false)); });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_setFullscreen(true, showOsd: false));
+      });
     }
   }
 
   @override
   void didUpdateWidget(covariant PlayerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.episodes != null && widget.episodes!.isNotEmpty && !identical(widget.episodes, oldWidget.episodes)) {
+    if (widget.episodes != null &&
+        widget.episodes!.isNotEmpty &&
+        !identical(widget.episodes, oldWidget.episodes)) {
       setState(() => _episodesOverride = widget.episodes);
     }
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _handleAppLifecycleStateChanged(state);
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _handleAppLifecycleStateChanged(state);
 
   void _handleSleepTimerExpired() {
     if (!mounted) return;
@@ -396,7 +477,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   void dispose() {
     _isPageDisposed = true;
     _qualitySwitchEpoch++;
-    if (!(_qualityPrepareRequest?.isCompleted ?? true)) _qualityPrepareRequest?.complete();
+    if (!(_qualityPrepareRequest?.isCompleted ?? true))
+      _qualityPrepareRequest?.complete();
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
@@ -405,32 +487,64 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!widget.embeddedMode) {
       _slackerBinder.dispose();
       WidgetsBinding.instance.removeObserver(this);
-      VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
-      VideoPipManager.instance.systemPipDismissedTick.removeListener(_onSystemPipDismissed);
+      VideoPipManager.instance.isInSystemPip
+          .removeListener(_onSystemPipChanged);
+      VideoPipManager.instance.systemPipDismissedTick
+          .removeListener(_onSystemPipDismissed);
       VideoPipManager.instance.setAutoPipOnLeave(false, force: true);
       DeviceProfile.playerFullscreenNotifier.value = false;
       if (_isFullscreen || _lastMobileLandscapeImmersive) {
         if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
           SystemUiStyleHelper.restoreFromPlatformBrightness();
         } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
-          _windowChannel.invokeMethod('setFullscreen', {'fullscreen': false}).catchError((_) {});
+          _windowChannel.invokeMethod(
+              'setFullscreen', {'fullscreen': false}).catchError((_) {});
         }
       }
     }
-    _hideControlsTimer?.cancel(); _osdTimer?.cancel(); _pipRestoreVerifyTimer?.cancel(); _stallCheckTimer?.cancel();
+    _hideControlsTimer?.cancel();
+    _osdTimer?.cancel();
+    _pipRestoreVerifyTimer?.cancel();
+    _stallCheckTimer?.cancel();
     _avTrackController.disposeSubscriptions();
-    for (final sub in _subscriptions) { sub.cancel(); }
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
     _subscriptions.clear();
     _clock.dispose();
+    _seekThumbnailCatalog.dispose();
     for (final node in [
-      _keyboardFocusNode, _progressBarFocusNode, _playPauseFocusNode, _episodesFocusNode, _speedFocusNode, _qualityFocusNode,
-      _fitFocusNode, _danmakuFocusNode, _moreSettingsFocusNode, _prevEpFocusNode, _nextEpFocusNode, _rewindFocusNode,
-      _fastForwardFocusNode, _topBackFocusNode, _topPipFocusNode, _topCastFocusNode,
-    ]) { node.dispose(); }
-    if (!widget.embeddedMode && !kIsWeb && Platform.isAndroid) _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
+      _keyboardFocusNode,
+      _progressBarFocusNode,
+      _playPauseFocusNode,
+      _episodesFocusNode,
+      _speedFocusNode,
+      _qualityFocusNode,
+      _fitFocusNode,
+      _danmakuFocusNode,
+      _moreSettingsFocusNode,
+      _prevEpFocusNode,
+      _nextEpFocusNode,
+      _rewindFocusNode,
+      _fastForwardFocusNode,
+      _topBackFocusNode,
+      _topPipFocusNode,
+      _topCastFocusNode,
+    ]) {
+      node.dispose();
+    }
+    if (!widget.embeddedMode && !kIsWeb && Platform.isAndroid) {
+      _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
+    }
     _saveDisposeProgressAndHandoff();
-    if (!widget.embeddedMode && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      SystemChrome.setPreferredOrientations(DeviceProfile.preferredOrientationsFor(_isPhoneOnExit ? DeviceFormFactor.phone : DeviceFormFactor.tablet));
+    if (!widget.embeddedMode &&
+        !kIsWeb &&
+        (Platform.isAndroid || Platform.isIOS)) {
+      SystemChrome.setPreferredOrientations(
+        DeviceProfile.preferredOrientationsFor(
+          _isPhoneOnExit ? DeviceFormFactor.phone : DeviceFormFactor.tablet,
+        ),
+      );
     }
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
@@ -439,27 +553,18 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         CencRangeProxyService.clearCache();
         WarmPlayerSlot.instance.scheduleWarmUp();
       }
-      unawaited(MagnetStreamingManager.instance.stopStreamForUrl(widget.videoUrl).catchError((_) => false));
+      unawaited(MagnetStreamingManager.instance
+          .stopStreamForUrl(widget.videoUrl)
+          .catchError((_) => false));
     }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embeddedMode) return _buildEmbeddedStage(context);
     final media = MediaQuery.of(context);
     final isTv = DeviceProfile.isTv(context);
-    if (widget.embeddedMode) {
-      return ColoredBox(
-        color: Colors.black,
-        child: LayoutBuilder(
-          builder: (_, constraints) {
-            final viewW = constraints.maxWidth.isFinite ? constraints.maxWidth : media.size.width;
-            final viewH = constraints.maxHeight.isFinite ? constraints.maxHeight : viewW * 9 / 16;
-            return _buildVideoStage(viewW, viewH, viewW < 560 || viewH < 340, isTv);
-          },
-        ),
-      );
-    }
     final screenWidth = media.size.width;
     final screenHeight = media.size.height;
     final isSmallScreen = screenWidth < 600;
@@ -467,20 +572,29 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       final shouldImmerse = _isFullscreen || screenWidth > screenHeight;
       if (shouldImmerse != _lastMobileLandscapeImmersive) {
         _lastMobileLandscapeImmersive = shouldImmerse;
-        shouldImmerse ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky) : SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
+        shouldImmerse
+            ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky)
+            : SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       }
     }
 
     final canDirectExit = SystemPipReadiness.shouldAllowDirectExit(
-      hasRenderedFirstFrame: _hasRenderedFirstFrame, hasPlaybackError: _playbackError != null, showEpisodeDrawer: _showEpisodeDrawer,
+      hasRenderedFirstFrame: _hasRenderedFirstFrame,
+      hasPlaybackError: _playbackError != null,
+      showEpisodeDrawer: _showEpisodeDrawer,
     );
     return PopScope(
-      canPop: !widget.returnSessionOnPop && !_showEpisodeDrawer && (canDirectExit || (!_showControls && !_isFullscreen)),
+      canPop: !widget.returnSessionOnPop &&
+          !_showEpisodeDrawer &&
+          (canDirectExit || (!_showControls && !_isFullscreen)),
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         if (widget.returnSessionOnPop) {
           if (_showEpisodeDrawer) {
-            _mutateState(() { _showEpisodeDrawer = false; _isBatchDownloadMode = false; });
+            _mutateState(() {
+              _showEpisodeDrawer = false;
+              _isBatchDownloadMode = false;
+            });
           } else {
             unawaited(_popReturningFullscreenSession());
           }
@@ -489,7 +603,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (_handleBackAction() && mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
-        backgroundColor: Colors.black, extendBody: true, extendBodyBehindAppBar: true, resizeToAvoidBottomInset: false,
+        backgroundColor: Colors.black,
+        extendBody: true,
+        extendBodyBehindAppBar: true,
+        resizeToAvoidBottomInset: false,
         body: _buildVideoStage(screenWidth, screenHeight, isSmallScreen, isTv),
       ),
     );

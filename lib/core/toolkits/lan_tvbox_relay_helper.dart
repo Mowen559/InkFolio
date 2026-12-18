@@ -121,7 +121,9 @@ class LanTvboxRelayHelper {
     final msg = hasConfiguredPeer
         ? (errHint.isNotEmpty ? '局域网协同返回异常: $errHint' : '局域网协同节点暂不可达，请确认手机/电脑端已开启协同服务')
         : (isIos
-            ? 'iOS 沙箱禁止运行未签名二进制（JAR/Node/部分原生 Python），请配对局域网节点协同执行'
+            ? (localHint.isNotEmpty
+                ? '$localHint（请配对局域网协同节点）'
+                : 'iOS 沙箱禁止运行未签名二进制（JAR/Node/部分原生 Python），请配对局域网节点协同执行')
             : (localHint.isNotEmpty ? localHint : '此 JAR 源需要受管外置 JRE 环境或局域网 Android 协同节点'));
     final sub = hasConfiguredPeer
         ? '请前往「同步 → 局域网互传与协同」重新扫描或检查节点在线状态'

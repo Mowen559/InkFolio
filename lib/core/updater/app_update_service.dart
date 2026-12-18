@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -9,6 +10,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_directory_resolver.dart';
 import '../config/app_settings.dart';
 import '../device/app_device_info_service.dart';
+import '../device/device_profile.dart';
+import 'release_checksums.dart';
+import 'release_html_parser.dart';
 import 'release_mirror.dart';
 import 'release_models.dart';
 
@@ -32,7 +36,14 @@ class UpdateCheckResult {
 }
 
 /// 安装或打开文件结果状态
-enum InstallActionStatus { started, permissionRequired, revealedInFolder, unsupported, error }
+enum InstallActionStatus {
+  started,
+  permissionRequired,
+  externalInstallRequired,
+  revealedInFolder,
+  unsupported,
+  error,
+}
 
 class InstallActionResult {
   final InstallActionStatus status;
@@ -52,7 +63,6 @@ class AppUpdateService {
   static const MethodChannel _updaterChannel = MethodChannel('deepcloud/updater');
 
   late final Dio _dio = _createDio();
-
   Dio get dio => _dio;
 
   static Dio _createDio() {
@@ -78,22 +88,49 @@ class AppUpdateService {
   Future<UpdateCheckResult> checkLatestRelease({
     String? preferredMirror,
     Dio? customDio,
+    bool? isTvOverride,
   }) async {
     final client = customDio ?? _dio;
     final devInfo = await AppDeviceInfoService.instance.getDeviceInfo();
     final localVer = devInfo.clientVersion;
     final platform = AppReleaseInfo.detectCurrentPlatform();
     final mirror = preferredMirror ?? AppSettings.instance.updateMirrorPrefix;
+    final isTv = isTvOverride ??
+        (DeviceProfile.overrideMode == FormFactorOverride.tv ||
+            (DeviceProfile.overrideMode == FormFactorOverride.auto &&
+                (DeviceProfile.nativeCapabilities?.isTvHardware ?? false)));
 
+    final fetched = await _resolveRelease(client, mirror);
+    final release = await _enrichWithChecksums(client, fetched.$1, mirror);
+    final hasUpdate = SemverComparator.compare(
+          release.version,
+          localVer,
+          remoteBuildNumber: release.buildNumber,
+        ) >
+        0;
+    final recommended = release.selectBestAsset(
+      platform,
+      preferredArch: devInfo.architecture,
+      isTv: isTv,
+    );
+    return UpdateCheckResult(
+      release: release,
+      currentVersion: localVer,
+      hasUpdate: hasUpdate,
+      currentPlatform: platform,
+      recommendedAsset: recommended,
+      sourceChannel: fetched.$2,
+    );
+  }
+
+  Future<(AppReleaseInfo, String)> _resolveRelease(Dio client, String mirror) async {
     AppReleaseInfo? release;
     String channel = 'GitHub API';
-
     try {
       release = await _fetchFromGitHubApi(client);
     } catch (_) {
       release = null;
     }
-
     if (release == null || release.assets.isEmpty) {
       for (final prefix in ReleaseMirror.candidatePrefixes(mirror)) {
         try {
@@ -106,21 +143,40 @@ class AppUpdateService {
         } catch (_) {}
       }
     }
-
     if (release == null) {
       throw Exception('无法获取 $repoOwner/$repoName 最新发版信息，请检查网络或切换镜像节点');
     }
+    return (release, channel);
+  }
 
-    final hasUpdate = SemverComparator.compare(release.version, localVer) > 0;
-    final recommended = release.selectBestAsset(platform, preferredArch: devInfo.architecture);
-    return UpdateCheckResult(
-      release: release,
-      currentVersion: localVer,
-      hasUpdate: hasUpdate,
-      currentPlatform: platform,
-      recommendedAsset: recommended,
-      sourceChannel: channel,
-    );
+  Future<AppReleaseInfo> _enrichWithChecksums(
+    Dio client,
+    AppReleaseInfo release,
+    String mirror,
+  ) async {
+    final checksumAsset = release.checksumsAsset;
+    if (checksumAsset == null) return release;
+    try {
+      final url = ReleaseMirror.applyMirror(checksumAsset.downloadUrl, mirror);
+      final res = await client.get<String>(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 8),
+        ),
+      );
+      final manifest = ReleaseChecksumsManifest.parse(res.data ?? '');
+      final updatedAssets = release.assets
+          .map((a) => a.copyWith(sha256: manifest.sha256ByFile[a.name]))
+          .toList(growable: false);
+      return release.copyWith(
+        assets: updatedAssets,
+        buildNumber: manifest.buildNumber,
+      );
+    } catch (_) {
+      return release;
+    }
   }
 
   Future<AppReleaseInfo?> _fetchFromGitHubApi(Dio client) async {
@@ -136,11 +192,12 @@ class AppUpdateService {
     final data = res.data;
     if (data == null || data['tag_name'] == null) return null;
     final rawAssets = (data['assets'] as List?) ?? const [];
-    final assets = rawAssets
+    final allAssets = rawAssets
         .whereType<Map>()
         .map((m) => ReleaseAsset.fromGitHubJson(Map<String, dynamic>.from(m)))
         .where((a) => a.downloadUrl.isNotEmpty)
         .toList();
+    final partitioned = _partitionChecksumsAsset(allAssets);
     final tag = data['tag_name'].toString();
     return AppReleaseInfo(
       tagName: tag,
@@ -149,7 +206,8 @@ class AppUpdateService {
       releaseNotes: (data['body'] ?? '').toString().trim(),
       publishedAt: (data['published_at'] ?? '').toString(),
       htmlUrl: (data['html_url'] ?? 'https://github.com/$repoOwner/$repoName/releases/tag/$tag').toString(),
-      assets: assets,
+      assets: partitioned.$1,
+      checksumsAsset: partitioned.$2,
     );
   }
 
@@ -182,7 +240,7 @@ class AppUpdateService {
         receiveTimeout: const Duration(seconds: 10),
       ),
     );
-    final assets = parseExpandedAssetsHtml(assetsRes.data ?? '', tag);
+    final partitioned = _partitionChecksumsAsset(parseExpandedAssetsHtml(assetsRes.data ?? '', tag));
     return AppReleaseInfo(
       tagName: tag,
       version: tag.replaceFirst(RegExp(r'^v', caseSensitive: false), ''),
@@ -190,83 +248,69 @@ class AppUpdateService {
       releaseNotes: '',
       publishedAt: '',
       htmlUrl: 'https://github.com/$repoOwner/$repoName/releases/tag/$tag',
-      assets: assets,
+      assets: partitioned.$1,
+      checksumsAsset: partitioned.$2,
     );
   }
 
-  /// 从 releases/latest 跳转 URL 或 HTML 中提取 tag_name
-  @visibleForTesting
-  static String? extractTagFromReleaseResponse(String finalUri, String html) {
-    final uriMatch = RegExp(r'/releases/tag/([^/?#]+)').firstMatch(finalUri);
-    if (uriMatch != null) return Uri.decodeComponent(uriMatch.group(1)!);
-    final htmlMatch = RegExp('/$repoOwner/$repoName/releases/tag/([^"\'<>/?#]+)').firstMatch(html);
-    if (htmlMatch != null) return Uri.decodeComponent(htmlMatch.group(1)!);
-    return null;
-  }
-
-  /// 解析 GitHub `expanded_assets` HTML 片段提取多平台安装资产
-  @visibleForTesting
-  static List<ReleaseAsset> parseExpandedAssetsHtml(String html, String tag) {
-    final linkPattern = RegExp(
-      'href="(/$repoOwner/$repoName/releases/download/[^"]+)"',
-      caseSensitive: false,
-    );
-    final seen = <String>{};
-    final out = <ReleaseAsset>[];
-    for (final m in linkPattern.allMatches(html)) {
-      final path = m.group(1)!;
-      final fileName = Uri.decodeComponent(path.split('/').last);
-      if (fileName.isEmpty || !seen.add(fileName)) continue;
-      final fullUrl = 'https://github.com$path';
-      out.add(ReleaseAsset(
-        name: fileName,
-        downloadUrl: fullUrl,
-        sizeBytes: _extractNearbySize(html, m.end),
-        platform: ReleaseAsset.classifyPlatform(fileName),
-        archHint: ReleaseAsset.extractArchHint(fileName),
-      ));
+  static (List<ReleaseAsset>, ReleaseAsset?) _partitionChecksumsAsset(List<ReleaseAsset> all) {
+    ReleaseAsset? checksums;
+    final installables = <ReleaseAsset>[];
+    for (final item in all) {
+      if (item.name.toLowerCase() == 'checksums.txt') {
+        checksums = item;
+      } else {
+        installables.add(item);
+      }
     }
-    return out;
+    return (installables, checksums);
   }
 
-  static int _extractNearbySize(String html, int fromIndex) {
-    final end = (fromIndex + 500).clamp(0, html.length);
-    final slice = html.substring(fromIndex, end);
-    final m = RegExp(r'(\d+(?:\.\d+)?)\s*(GB|MB|KB|B)\b', caseSensitive: false).firstMatch(slice);
-    if (m == null) return 0;
-    final val = double.tryParse(m.group(1)!) ?? 0;
-    return switch (m.group(2)!.toUpperCase()) {
-      'GB' => (val * 1024 * 1024 * 1024).round(),
-      'MB' => (val * 1024 * 1024).round(),
-      'KB' => (val * 1024).round(),
-      _ => val.round(),
-    };
-  }
+  @visibleForTesting
+  static String? extractTagFromReleaseResponse(String finalUri, String html) =>
+      ReleaseHtmlParser.extractTagFromReleaseResponse(finalUri, html, repoOwner: repoOwner, repoName: repoName);
 
-  /// 解析本次更新包本地保存路径
-  Future<String> resolveTargetFilePath(String fileName, {String? saveDirOverride}) async {
+  @visibleForTesting
+  static List<ReleaseAsset> parseExpandedAssetsHtml(String html, String tag) =>
+      ReleaseHtmlParser.parseExpandedAssetsHtml(html, tag, repoOwner: repoOwner, repoName: repoName);
+
+  /// 解析默认更新缓存目录
+  Future<Directory> resolveUpdateDirectory({String? saveDirOverride}) async {
     if (saveDirOverride != null && saveDirOverride.isNotEmpty) {
-      await Directory(saveDirOverride).create(recursive: true);
-      return p.join(saveDirOverride, fileName);
+      final dir = Directory(saveDirOverride);
+      if (!await dir.exists()) await dir.create(recursive: true);
+      return dir;
     }
     Directory baseDir;
     try {
-      if (AppDirectoryResolver.isPortableWindowsDataActive()) {
-        baseDir = await AppDirectoryResolver.resolveSupportDirectory();
-      } else {
-        baseDir = (await getDownloadsDirectory()) ?? await AppDirectoryResolver.resolveSupportDirectory();
-      }
+      baseDir = AppDirectoryResolver.isPortableWindowsDataActive()
+          ? await AppDirectoryResolver.resolveSupportDirectory()
+          : ((await getDownloadsDirectory()) ?? await AppDirectoryResolver.resolveSupportDirectory());
     } catch (_) {
       baseDir = await AppDirectoryResolver.resolveCacheDirectory();
     }
     final updateDir = Directory(p.join(baseDir.path, 'SeaCloudUpdates'));
-    if (!await updateDir.exists()) {
-      await updateDir.create(recursive: true);
-    }
-    return p.join(updateDir.path, fileName);
+    if (!await updateDir.exists()) await updateDir.create(recursive: true);
+    return updateDir;
   }
 
-  /// 借助当前加速镜像流式下载指定平台安装包
+  /// 解析本次更新包本地保存路径
+  Future<String> resolveTargetFilePath(String fileName, {String? saveDirOverride}) async {
+    final dir = await resolveUpdateDirectory(saveDirOverride: saveDirOverride);
+    return p.join(dir.path, fileName);
+  }
+
+  /// 应用更新后启动时清理更新目录残留安装包
+  Future<int> cleanupStaleCache({String? saveDirOverride, String? keepFileName}) async {
+    try {
+      final dir = await resolveUpdateDirectory(saveDirOverride: saveDirOverride);
+      return ReleaseChecksums.cleanupStaleUpdates(dir, keepFileName: keepFileName);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 借助当前加速镜像流式下载指定平台安装包并校验 SHA-256
   Future<String> downloadAsset({
     required ReleaseAsset asset,
     String? mirrorPrefix,
@@ -281,6 +325,7 @@ class AppUpdateService {
     final targetPath = await resolveTargetFilePath(asset.name, saveDirOverride: saveDirOverride);
     final partPath = '$targetPath.part';
 
+    await ReleaseChecksums.cleanupStaleUpdates(Directory(p.dirname(targetPath)), keepFileName: asset.name);
     final partFile = File(partPath);
     if (await partFile.exists()) await partFile.delete();
 
@@ -293,27 +338,24 @@ class AppUpdateService {
         partPath,
         cancelToken: cancelToken,
         deleteOnError: true,
-        options: Options(
-          receiveTimeout: const Duration(minutes: 10),
-          followRedirects: true,
-        ),
+        options: Options(receiveTimeout: const Duration(minutes: 10), followRedirects: true),
         onReceiveProgress: (received, total) {
           final nowMs = sw.elapsedMilliseconds;
           if (nowMs - lastReportMs >= 120 || (total > 0 && received >= total)) {
             lastReportMs = nowMs;
             final sec = nowMs / 1000.0;
-            final speed = sec > 0 ? received / sec : 0.0;
             onProgress(DownloadProgress(
               receivedBytes: received,
               totalBytes: total > 0 ? total : asset.sizeBytes,
-              bytesPerSecond: speed,
+              bytesPerSecond: sec > 0 ? received / sec : 0.0,
             ));
           }
         },
       );
+      await _verifyDownloadedPart(partFile, asset.sha256);
       final targetFile = File(targetPath);
       if (await targetFile.exists()) await targetFile.delete();
-      await File(partPath).rename(targetPath);
+      await partFile.rename(targetPath);
       return targetPath;
     } catch (e) {
       if (await partFile.exists()) {
@@ -325,16 +367,30 @@ class AppUpdateService {
     }
   }
 
+  Future<void> _verifyDownloadedPart(File partFile, String? expectedSha256) async {
+    final expected = expectedSha256?.trim() ?? '';
+    if (expected.isEmpty) return;
+    final valid = await ReleaseChecksums.verifyFileSha256(partFile, expected);
+    if (!valid) {
+      throw Exception('安装包 SHA-256 校验失败，请切换镜像节点或重新下载');
+    }
+  }
+
   /// 下载完成后按运行平台执行安装或定位文件
-  Future<InstallActionResult> installOrOpenFile(String filePath) async {
+  Future<InstallActionResult> installOrOpenFile(
+    String filePath, {
+    @visibleForTesting Future<void> Function()? onWindowsExit,
+  }) async {
     final lower = filePath.toLowerCase();
     if (Platform.isAndroid && lower.endsWith('.apk')) {
       return _installAndroidApk(filePath);
     }
     if (Platform.isWindows) {
       if (lower.endsWith('.exe') || lower.endsWith('.msix') || lower.endsWith('.msi')) {
-        await Process.start(filePath, const [], mode: ProcessStartMode.detached);
-        return const InstallActionResult(InstallActionStatus.started, '已启动 Windows 安装程序');
+        final args = lower.endsWith('.exe') ? const ['/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'] : const <String>[];
+        await Process.start(filePath, args, mode: ProcessStartMode.detached);
+        unawaited((onWindowsExit ?? _defaultExitWindowsApp)());
+        return const InstallActionResult(InstallActionStatus.started, '已启动 Windows 安装程序，正在退出应用以完成覆盖安装');
       }
       await revealInFolder(filePath);
       return const InstallActionResult(InstallActionStatus.revealedInFolder, '已在文件管理器中定位安装包');
@@ -349,25 +405,32 @@ class AppUpdateService {
         : const InstallActionResult(InstallActionStatus.unsupported, '当前系统暂不支持直装，请手动打开下载文件');
   }
 
+  static Future<void> _defaultExitWindowsApp() async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    exit(0);
+  }
+
   Future<InstallActionResult> _installAndroidApk(String filePath) async {
     try {
       final res = await _updaterChannel.invokeMethod<String>('installApk', {'filePath': filePath});
-      if (res == 'permission_required') {
-        return const InstallActionResult(
-          InstallActionStatus.permissionRequired,
-          '请在系统设置中允许安装未知来源应用后，再次点击安装',
-        );
-      }
-      if (res == 'started') {
-        return const InstallActionResult(InstallActionStatus.started, '正在唤起 Android 系统安装器');
-      }
-      return InstallActionResult(InstallActionStatus.error, '调起安装器失败: $res');
+      return switch (res) {
+        'no_install_permission_declared' => const InstallActionResult(
+            InstallActionStatus.externalInstallRequired,
+            'TV 专用版已禁用应用内安装权限以兼容电视系统，请点击「打开目录」或复制链接通过文件管理器/U 盘安装',
+          ),
+        'permission_required' => const InstallActionResult(
+            InstallActionStatus.permissionRequired,
+            '请在系统设置中允许安装未知来源应用后，再次点击安装',
+          ),
+        'started' => const InstallActionResult(InstallActionStatus.started, '正在唤起 Android 系统安装器'),
+        _ => InstallActionResult(InstallActionStatus.error, '调起安装器失败: $res'),
+      };
     } catch (e) {
       return InstallActionResult(InstallActionStatus.error, '调起安装器异常: $e');
     }
   }
 
-  /// 在桌面文件管理器中选中已下载文件
+  /// 在桌面或文件管理器中选中/打开已下载文件所在目录
   Future<void> revealInFolder(String filePath) async {
     if (Platform.isWindows) {
       await Process.run('explorer.exe', ['/select,$filePath']);

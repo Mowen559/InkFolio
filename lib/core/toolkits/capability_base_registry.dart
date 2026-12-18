@@ -297,6 +297,32 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 来自跨端同步的能力底座条目合并写入（按 key + registeredAtMs 保留最新状态）
+  Future<void> upsertEntryFromSync(CapabilityBaseEntry incoming) async {
+    await ensureLoaded();
+    final key = normalizeKey(incoming.key);
+    if (key.isEmpty) return;
+    final prev = _entries[key];
+    if (prev != null && prev.registeredAtMs > incoming.registeredAtMs && incoming.registeredAtMs > 0) {
+      return;
+    }
+    _unhiddenKeys.remove(key);
+    _entries[key] = CapabilityBaseEntry(
+      key: key,
+      ruleId: incoming.ruleId,
+      appId: incoming.appId,
+      title: incoming.title,
+      roles: incoming.roles,
+      customRoles: incoming.customRoles,
+      description: incoming.description,
+      source: incoming.source,
+      registeredAtMs: incoming.registeredAtMs,
+    );
+    await _persist();
+    applyCustomRolesToKernel();
+    notifyListeners();
+  }
+
   Future<void> setCapabilityEnabled(String appId, bool enabled) async {
     if (appId.trim().isEmpty) return;
     await ContributionRegistry.instance.setPackageEnabled(appId, enabled);

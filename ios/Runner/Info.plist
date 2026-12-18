@@ -63,6 +63,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -90,6 +94,9 @@
 				<string>public.plain-text</string>
 				<string>public.movie</string>
 				<string>public.audio</string>
+				<string>org.idpf.epub-container</string>
+				<string>com.deepcloud.cbz</string>
+				<string>com.deepcloud.lrc</string>
 			</array>
 		</dict>
 	</array>
@@ -163,6 +170,41 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>dcbackup</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deepcloud.cbz</string>
+			<key>UTTypeDescription</key>
+			<string>Comic Book ZIP Archive</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.pkware.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cbz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deepcloud.lrc</string>
+			<key>UTTypeDescription</key>
+			<string>Synchronized Lyrics File</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lrc</string>
 				</array>
 			</dict>
 		</dict>

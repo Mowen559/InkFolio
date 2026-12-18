@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import '../database/resilient_table_loader.dart';
 import 'history_display_formatter.dart';
 
 /// 播放与阅读历史同剧集规范化归并去重助手（纯逻辑 + SQLite 事务内复用）
@@ -154,23 +155,50 @@ class HistoryDedupeHelper {
   static Future<List<Map<String, dynamic>>> _loadRuleCandidates(DatabaseExecutor db, String ruleTitle) {
     final cleanRule = HistoryDisplayFormatter.cleanText(ruleTitle).trim();
     if (isPlaceholderRule(cleanRule)) {
-      return db.query('hk_history', orderBy: 'update_time DESC', limit: 300);
+      return ResilientTableLoader.queryHistorySafe(db, orderBy: 'update_time DESC', limit: 300);
     }
-    return db.query(
-      'hk_history',
+    return ResilientTableLoader.queryHistorySafe(
+      db,
       where: "rule_title = ? OR rule_title IN ('', '未知规则', '默认', '备份导入')",
       whereArgs: [cleanRule],
       orderBy: 'update_time DESC',
     );
   }
 
+  static const List<String> _pruneMetaColumns = [
+    'id',
+    'rule_title',
+    'series_title',
+    'episode_title',
+    'detail_url',
+    'video_url',
+    'pic_url',
+    'media_type',
+    'source_url',
+    'progress',
+    'duration',
+    'update_time',
+  ];
+
   /// 查询或导入后自愈折叠存量重复剧集历史（保留最新一条并补齐缺失的封面/详情上下文）
+  ///
+  /// 先仅拉取轻量元数据列完成分组与截断，再按字节预算补拉保留行与待合并行所需 `extra_json`，
+  /// 避免在存在大量历史记录时通过 `MethodChannel` 一次性传输全部 `extra_json` 引发 OOM。
   static Future<List<Map<String, dynamic>>> pruneDuplicateSeriesRows(
     Database db, {
     int limit = 50,
   }) async {
-    final rows = await db.query('hk_history', orderBy: 'update_time DESC');
-    if (rows.length <= 1) return rows.take(limit).toList();
+    final rawRows = await ResilientTableLoader.queryHistorySafe(
+      db,
+      columns: _pruneMetaColumns,
+      orderBy: 'update_time DESC',
+    );
+    final rows = rawRows.map((r) => Map<String, dynamic>.from(r)).toList();
+    if (rows.length <= 1) {
+      final head = rows.take(limit).toList();
+      await _hydrateExtraJson(db, head);
+      return head;
+    }
 
     final groups = <String, List<Map<String, dynamic>>>{};
     final passthrough = <Map<String, dynamic>>[];
@@ -212,19 +240,55 @@ class HistoryDedupeHelper {
       groups.putIfAbsent(targetKey, () => []).add(row);
     }
 
+    // 先按时间排序确定每组胜者及最终需要返回的截断集合，仅对待合并组与最终胜出者补拉 extra_json
+    final orderedKeptStubs = <Map<String, dynamic>>[...passthrough];
+    final dupGroups = <List<Map<String, dynamic>>>[];
+    for (final group in groups.values) {
+      group.sort((a, b) => ((b['update_time'] as num?)?.toInt() ?? 0).compareTo((a['update_time'] as num?)?.toInt() ?? 0));
+      if (group.length > 1) {
+        dupGroups.add(group);
+      }
+      orderedKeptStubs.add(group.first);
+    }
+    orderedKeptStubs.sort((a, b) {
+      final ta = (a['update_time'] as num?)?.toInt() ?? 0;
+      final tb = (b['update_time'] as num?)?.toInt() ?? 0;
+      return tb.compareTo(ta);
+    });
+    final topIds = orderedKeptStubs
+        .take(limit)
+        .map((r) => (r['id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet();
+
+    final rowsToHydrate = <Map<String, dynamic>>[];
+    final seenIds = <int>{};
+    for (final group in dupGroups) {
+      for (final row in group) {
+        final id = (row['id'] as num?)?.toInt();
+        if (id != null && seenIds.add(id)) rowsToHydrate.add(row);
+      }
+    }
+    for (final row in orderedKeptStubs.take(limit)) {
+      final id = (row['id'] as num?)?.toInt();
+      if (id != null && topIds.contains(id) && seenIds.add(id)) {
+        rowsToHydrate.add(row);
+      }
+    }
+    await _hydrateExtraJson(db, rowsToHydrate);
+
     final deleteIds = <int>[];
     final enrichedUpdates = <int, Map<String, Object?>>{};
     final kept = <Map<String, dynamic>>[...passthrough];
 
     for (final group in groups.values) {
-      group.sort((a, b) => ((b['update_time'] as num?)?.toInt() ?? 0).compareTo((a['update_time'] as num?)?.toInt() ?? 0));
       final winner = Map<String, dynamic>.from(group.first);
       if (group.length > 1) {
         for (var i = 1; i < group.length; i++) {
           final loser = group[i];
           final loserId = (loser['id'] as num?)?.toInt();
           if (loserId != null) deleteIds.add(loserId);
-          _fillMissingFromOlder(winner, loser);
+          fillMissingFromOlder(winner, loser);
         }
         final winnerId = (winner['id'] as num?)?.toInt();
         if (winnerId != null) {
@@ -234,7 +298,7 @@ class HistoryDedupeHelper {
             'detail_url': winner['detail_url'],
             'pic_url': winner['pic_url'],
             'media_type': winner['media_type'],
-            'extra_json': winner['extra_json'],
+            'extra_json': winner['extra_json'] ?? '',
           };
         }
       }
@@ -246,8 +310,11 @@ class HistoryDedupeHelper {
         for (final entry in enrichedUpdates.entries) {
           await txn.update('hk_history', entry.value, where: 'id = ?', whereArgs: [entry.key]);
         }
-        final placeholders = List.filled(deleteIds.length, '?').join(',');
-        await txn.delete('hk_history', where: 'id IN ($placeholders)', whereArgs: deleteIds);
+        for (var i = 0; i < deleteIds.length; i += 200) {
+          final chunk = deleteIds.sublist(i, i + 200 > deleteIds.length ? deleteIds.length : i + 200);
+          final placeholders = List.filled(chunk.length, '?').join(',');
+          await txn.delete('hk_history', where: 'id IN ($placeholders)', whereArgs: chunk);
+        }
       });
     }
 
@@ -259,7 +326,44 @@ class HistoryDedupeHelper {
     return kept.take(limit).toList();
   }
 
-  static void _fillMissingFromOlder(Map<String, dynamic> winner, Map<String, dynamic> older) {
+  static Future<void> _hydrateExtraJson(Database db, List<Map<String, dynamic>> targets) async {
+    if (targets.isEmpty) return;
+    final ids = targets
+        .map((r) => (r['id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return;
+
+    final extraById = <int, String>{};
+    for (var i = 0; i < ids.length; i += 200) {
+      final chunk = ids.sublist(i, i + 200 > ids.length ? ids.length : i + 200);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final extraRows = await ResilientTableLoader.queryHistorySafe(
+        db,
+        columns: const ['id', 'extra_json'],
+        where: 'id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      for (final r in extraRows) {
+        final id = (r['id'] as num?)?.toInt();
+        if (id != null) {
+          extraById[id] = r['extra_json']?.toString() ?? '';
+        }
+      }
+    }
+
+    for (final row in targets) {
+      final id = (row['id'] as num?)?.toInt();
+      if (id != null && extraById.containsKey(id)) {
+        row['extra_json'] = extraById[id]!;
+      } else {
+        row['extra_json'] = row['extra_json']?.toString() ?? '';
+      }
+    }
+  }
+
+  static void fillMissingFromOlder(Map<String, dynamic> winner, Map<String, dynamic> older) {
     if (isPlaceholderRule(winner['rule_title']?.toString()) &&
         !isPlaceholderRule(older['rule_title']?.toString())) {
       winner['rule_title'] = older['rule_title'];
@@ -331,11 +435,11 @@ class HistoryDedupeHelper {
           if (localProgress > remoteProgress && (newTs - localUpdated).abs() < 12 * 3600 * 1000) {
             row['progress'] = localProgress;
           }
-          _fillMissingFromOlder(row, ex);
+          fillMissingFromOlder(row, ex);
         }
       } else {
         for (final ex in matched) {
-          _fillMissingFromOlder(row, ex);
+          fillMissingFromOlder(row, ex);
         }
       }
       final ids = matched.map((r) => r['id']).where((id) => id != null).toList();
@@ -343,6 +447,9 @@ class HistoryDedupeHelper {
         final placeholders = List.filled(ids.length, '?').join(',');
         await txn.delete('hk_history', where: 'id IN ($placeholders)', whereArgs: ids);
       }
+    }
+    if (row.containsKey('extra_json')) {
+      row['extra_json'] = ResilientTableLoader.clampHistoryExtraJson(row['extra_json']?.toString() ?? '');
     }
     await txn.insert('hk_history', row, conflictAlgorithm: ConflictAlgorithm.replace);
     return true;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/network/hybrid_cookie_bridge.dart';
+import 'image_referer_validator.dart';
 
 /// 图片 URL 与防盗链 Header 解析模型中立别名
 typedef ImageUrlSpec = HikerImageUrl;
@@ -11,7 +12,9 @@ String buildImageCacheKey(String url, Map<String, String>? headers) {
   if (headers == null || headers.isEmpty) return url;
   final entries = headers.entries.toList()
     ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
-  final values = [for (final entry in entries) [entry.key.toLowerCase(), entry.value]];
+  final values = [
+    for (final entry in entries) [entry.key.toLowerCase(), entry.value]
+  ];
   final digest = sha256.convert(utf8.encode(jsonEncode(values)));
   return '$url#hiker-headers=$digest';
 }
@@ -139,15 +142,17 @@ class HikerImageUrl {
     String? fallbackReferer,
   }) {
     final effective = Map<String, String>.from(rawHeaders ?? {});
+    ImageRefererValidator.sanitize(effective);
     bool guessedReferer = false;
 
     if (!explicitNoReferer && !_hasHeaderKey(effective, 'referer')) {
-      final matched = _matchKnownReferer(url);
+      final matched = ImageRefererValidator.normalize(_matchKnownReferer(url));
+      final fallback = ImageRefererValidator.normalize(fallbackReferer);
       if (matched != null) {
         effective['Referer'] = matched;
         guessedReferer = true;
-      } else if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty) {
-        effective['Referer'] = fallbackReferer.trim();
+      } else if (fallback != null) {
+        effective['Referer'] = fallback;
         guessedReferer = true;
       }
     }
@@ -155,8 +160,12 @@ class HikerImageUrl {
     final uri = Uri.tryParse(url);
     final host = uri?.host.trim() ?? '';
     if (!_hasHeaderKey(effective, 'user-agent')) {
-      final boundUa = host.isNotEmpty ? HybridCookieBridge.instance.getBoundUaForHost(host) : null;
-      effective['User-Agent'] = (boundUa != null && boundUa.isNotEmpty) ? boundUa : AppHttpClient.defaultUa;
+      final boundUa = host.isNotEmpty
+          ? HybridCookieBridge.instance.getBoundUaForHost(host)
+          : null;
+      effective['User-Agent'] = (boundUa != null && boundUa.isNotEmpty)
+          ? boundUa
+          : AppHttpClient.defaultUa;
     }
     if (!_hasHeaderKey(effective, 'accept')) {
       effective['Accept'] = _defaultImageAccept;
@@ -186,35 +195,48 @@ class HikerImageUrl {
       fallbackReferer: fallbackReferer,
     );
     final primary = smart.headers;
+    final explicitRefererLocked = explicitReferer &&
+        ImageRefererValidator.normalize(
+              _getHeaderValue(rawHeaders ?? {}, 'referer'),
+            ) !=
+            null;
     final candidates = <Map<String, String>>[primary];
     final uri = Uri.tryParse(url);
-    final sameOriginReferer =
-        (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty)
-            ? '${uri.scheme}://${uri.host}/'
-            : null;
+    final sameOriginReferer = (uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.isNotEmpty)
+        ? '${uri.scheme}://${uri.host}/'
+        : null;
     final primaryReferer = _getHeaderValue(primary, 'referer')?.trim() ?? '';
 
     void addCandidate(Map<String, String> next) {
       final key = buildImageCacheKey(url, next);
-      if (candidates.any((existing) => buildImageCacheKey(url, existing) == key)) return;
+      if (candidates
+          .any((existing) => buildImageCacheKey(url, existing) == key)) return;
       candidates.add(next);
     }
 
-    if (!explicitReferer && sameOriginReferer != null && primaryReferer != sameOriginReferer) {
+    if (!explicitRefererLocked &&
+        sameOriginReferer != null &&
+        primaryReferer != sameOriginReferer) {
       addCandidate({...primary, 'Referer': sameOriginReferer});
     }
-    if (!explicitReferer && !_hasHeaderKey(primary, 'origin') && primaryReferer.isNotEmpty) {
+    if (!explicitRefererLocked &&
+        !_hasHeaderKey(primary, 'origin') &&
+        primaryReferer.isNotEmpty) {
       final refUri = Uri.tryParse(primaryReferer);
       if (refUri != null && refUri.host.isNotEmpty) {
-        addCandidate({...primary, 'Origin': '${refUri.scheme}://${refUri.host}'});
+        addCandidate(
+            {...primary, 'Origin': '${refUri.scheme}://${refUri.host}'});
       }
     }
-    if (!explicitReferer &&
-        (primaryReferer.isNotEmpty || (rawHeaders != null && _hasHeaderKey(rawHeaders, 'user-agent'))) &&
+    if (!explicitRefererLocked &&
+        (primaryReferer.isNotEmpty ||
+            (rawHeaders != null && _hasHeaderKey(rawHeaders, 'user-agent'))) &&
         (primary['User-Agent'] ?? '') != _desktopImageUa) {
       addCandidate({...primary, 'User-Agent': _desktopImageUa});
     }
-    if (!explicitReferer && primaryReferer.isNotEmpty) {
+    if (!explicitRefererLocked && primaryReferer.isNotEmpty) {
       final noRef = Map<String, String>.from(primary);
       _removeHeaderKey(noRef, 'referer');
       _removeHeaderKey(noRef, 'origin');
@@ -273,22 +295,33 @@ class HikerImageUrl {
         url.contains('x-oss-process') ||
         url.contains('x-cos-process')) {
       url = url
-          .replaceAll(RegExp(r'[?&]imageView2/[^&#]*', caseSensitive: false), '')
-          .replaceAll(RegExp(r'[?&]imageMogr2/[^&#]*', caseSensitive: false), '')
-          .replaceAll(RegExp(r'[?&]x-oss-process=[^&#]*', caseSensitive: false), '')
-          .replaceAll(RegExp(r'[?&]x-cos-process=[^&#]*', caseSensitive: false), '')
+          .replaceAll(
+              RegExp(r'[?&]imageView2/[^&#]*', caseSensitive: false), '')
+          .replaceAll(
+              RegExp(r'[?&]imageMogr2/[^&#]*', caseSensitive: false), '')
+          .replaceAll(
+              RegExp(r'[?&]x-oss-process=[^&#]*', caseSensitive: false), '')
+          .replaceAll(
+              RegExp(r'[?&]x-cos-process=[^&#]*', caseSensitive: false), '')
           .replaceAll('?&', '?')
           .replaceAll(RegExp(r'[?&]$'), '');
     }
 
     // 7. 常见影视 CMS 缩略图模式提纯
     url = url
-        .replaceAll(RegExp(r'(?:_thumb|_small)(?=\.(?:jpg|jpeg|png|webp))', caseSensitive: false), '')
-        .replaceAll(RegExp(r'(?:[-_]\d{2,4}x\d{2,4})(?=\.(?:jpg|jpeg|png|webp))', caseSensitive: false), '');
+        .replaceAll(
+            RegExp(r'(?:_thumb|_small)(?=\.(?:jpg|jpeg|png|webp))',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(r'(?:[-_]\d{2,4}x\d{2,4})(?=\.(?:jpg|jpeg|png|webp))',
+                caseSensitive: false),
+            '');
 
     // 8. 百度图片代理 (gimg*.baidu.com) 解包还原真实图床直链
     if (url.contains('baidu.com/gimg/') && url.contains('src=')) {
-      final srcMatch = RegExp(r'[?&]src=([^&#]+)', caseSensitive: false).firstMatch(url);
+      final srcMatch =
+          RegExp(r'[?&]src=([^&#]+)', caseSensitive: false).firstMatch(url);
       if (srcMatch != null) {
         var rawSrc = Uri.decodeComponent(srcMatch.group(1)!);
         if (!rawSrc.startsWith('http://') && !rawSrc.startsWith('https://')) {
@@ -328,11 +361,15 @@ class HikerImageUrl {
     final semiBraceIdx = trimmed.indexOf(';{');
     if (directiveBraceMatch != null && trimmed.endsWith('}')) {
       cleanUrl = trimmed.substring(0, directiveBraceMatch.start).trim();
-      _parseBraceHeaders(trimmed.substring(directiveBraceMatch.end, trimmed.length - 1).trim(), headers);
+      _parseBraceHeaders(
+          trimmed.substring(directiveBraceMatch.end, trimmed.length - 1).trim(),
+          headers);
       hasExplicitReferer = _hasHeaderKey(headers, 'referer');
     } else if (semiBraceIdx != -1 && trimmed.endsWith('}')) {
       cleanUrl = trimmed.substring(0, semiBraceIdx).trim();
-      _parseBraceHeaders(trimmed.substring(semiBraceIdx + 2, trimmed.length - 1).trim(), headers);
+      _parseBraceHeaders(
+          trimmed.substring(semiBraceIdx + 2, trimmed.length - 1).trim(),
+          headers);
       hasExplicitReferer = _hasHeaderKey(headers, 'referer');
     } else {
       final match = _atHeaderStartRegex.firstMatch(trimmed);
@@ -344,6 +381,18 @@ class HikerImageUrl {
       }
     }
 
+    final rawReferer = _getHeaderValue(headers, 'referer');
+    if (rawReferer != null) {
+      final referer = ImageRefererValidator.normalize(rawReferer);
+      _removeHeaderKey(headers, 'referer');
+      if (referer != null) {
+        headers['Referer'] = referer;
+        hasExplicitReferer = true;
+      } else {
+        hasExplicitReferer = false;
+      }
+    }
+
     cleanUrl = cleanUrl.replaceFirstMapped(
       RegExp(r'^(https?):/{3,}', caseSensitive: false),
       (m) => '${m[1]!.toLowerCase()}://',
@@ -352,12 +401,15 @@ class HikerImageUrl {
       cleanUrl = 'https:$cleanUrl';
     }
 
-    if (!hasExplicitReferer && !explicitNoReferer && cleanUrl.startsWith('http')) {
+    if (!hasExplicitReferer &&
+        !explicitNoReferer &&
+        cleanUrl.startsWith('http')) {
       final knownRef = _matchKnownReferer(cleanUrl);
       if (knownRef != null) {
         headers['Referer'] = knownRef;
-      } else if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty) {
-        headers['Referer'] = fallbackReferer.trim();
+      } else {
+        final fallback = ImageRefererValidator.normalize(fallbackReferer);
+        if (fallback != null) headers['Referer'] = fallback;
       }
     }
     if (cleanUrl.contains(' ')) {
@@ -375,13 +427,16 @@ class HikerImageUrl {
     );
   }
 
-  static void _parseBraceHeaders(String braceContent, Map<String, String> headers) {
+  static void _parseBraceHeaders(
+      String braceContent, Map<String, String> headers) {
     if (braceContent.startsWith('"') || braceContent.startsWith("'")) {
       try {
         final decoded = jsonDecode('{$braceContent}');
         if (decoded is Map) {
           decoded.forEach((k, v) {
-            if (v != null && v.toString().isNotEmpty) headers[k.toString()] = v.toString();
+            if (v != null && v.toString().isNotEmpty) {
+              headers[k.toString()] = v.toString();
+            }
           });
         }
       } catch (_) {}
@@ -403,7 +458,9 @@ class HikerImageUrl {
         final decoded = jsonDecode(headerStr.substring(8));
         if (decoded is Map) {
           decoded.forEach((k, v) {
-            if (v != null && v.toString().isNotEmpty) headers[k.toString()] = v.toString();
+            if (v != null && v.toString().isNotEmpty) {
+              headers[k.toString()] = v.toString();
+            }
           });
         }
       } catch (_) {}

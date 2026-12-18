@@ -101,7 +101,8 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
     final topSafe = widget.fullBleed ? MediaQuery.of(context).viewPadding.top + (isTv ? 58.0 : 46.0) : 14.0;
     final items = widget.slides.take(8).toList();
     final stageHeight = isWide ? 536.0 : 320.0;
-    const canvasColor = Color(0xFF111319);
+    final theme = Theme.of(context);
+    final canvasColor = theme.scaffoldBackgroundColor;
 
     if (items.isEmpty) {
       return Container(
@@ -109,8 +110,8 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
         color: canvasColor,
         alignment: Alignment.center,
         child: widget.loading
-            ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.2, color: Theme.of(context).colorScheme.primary))
-            : const Text('暂无片单数据', style: TextStyle(color: Colors.white54, fontSize: 13)),
+            ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.2, color: theme.colorScheme.primary))
+            : Text('暂无片单数据', style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 13)),
       );
     }
 

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../engine/sandbox/hiker_storage_bridge.dart';
 import '../sync/sync_storage_filter.dart';
+import 'resilient_table_loader.dart';
 
 /// 规则变量隔离持久化数据访问对象 (VariableDao)
 /// 负责 storage0、规则独立命名空间变量 (ruleTitle@key)、规则 config 与听书断点记忆
@@ -124,8 +125,9 @@ class VariableDao {
   /// 获取指定前缀的所有变量 (用于 JS 沙箱快速预热缓存)
   Future<Map<String, String>> getVarsByPrefix(String prefix) async {
     final db = await _getDb();
-    final maps = await db.query(
-      'hk_storage',
+    final maps = await ResilientTableLoader.queryStorageSafe(
+      db,
+      columns: const ['storage_key', 'storage_value'],
       where: 'storage_key LIKE ?',
       whereArgs: ['$prefix%'],
     );
@@ -171,10 +173,8 @@ class VariableDao {
       }
     }
     final subSql = subClauses.isEmpty ? '' : ' OR ${subClauses.join(' OR ')}';
-    final maps = await db.rawQuery(
-      '''
-      SELECT storage_key, storage_value FROM hk_storage
-      WHERE storage_key NOT LIKE 'hiker://%'
+    final scopedWhere = '''
+      storage_key NOT LIKE 'hiker://%'
         AND storage_key NOT LIKE '%@hiker://%'
         AND storage_key NOT LIKE 'file://%'
         AND storage_key NOT LIKE '%@file://%'
@@ -194,8 +194,12 @@ class VariableDao {
             )
           )$subSql
         )
-      ''',
-      [cleanTitle, escapedPrefix, ruleConfigKey, subRulesKey, maxUnscopedBytes, ...extraArgs],
+    ''';
+    final maps = await ResilientTableLoader.queryStorageSafe(
+      db,
+      columns: const ['storage_key', 'storage_value'],
+      where: scopedWhere,
+      whereArgs: [cleanTitle, escapedPrefix, ruleConfigKey, subRulesKey, maxUnscopedBytes, ...extraArgs],
     );
     return _rowsToStringMap(maps);
   }
@@ -233,7 +237,10 @@ class VariableDao {
   /// 获取所有存储变量 (用于全量导出备份等场景)
   Future<Map<String, String>> getAllVars() async {
     final db = await _getDb();
-    final maps = await db.query('hk_storage');
+    final maps = await ResilientTableLoader.queryStorageSafe(
+      db,
+      columns: const ['storage_key', 'storage_value'],
+    );
     return _rowsToStringMap(maps);
   }
 

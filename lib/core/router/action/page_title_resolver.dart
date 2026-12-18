@@ -24,6 +24,28 @@ class PageTitleResolver {
     'fulltheme',
     'immersive',
   };
+  static const Set<String> _invalidLiteralTokens = {
+    'false',
+    'true',
+    'null',
+    'undefined',
+    'nan',
+  };
+  static const Set<String> _genericContainerTitles = {
+    '页面载入',
+    '子页面',
+    '详情页',
+    '搜索',
+    '全部',
+  };
+
+  /// 是否为泛化容器名或布尔/空值字面量（如 `hijackEl` 的 `pageTitle: isIndex && el.title` 产生的 `false`）
+  static bool isGenericSeriesTitle(String? raw) {
+    final clean = HikerRichText.getPlainText(raw ?? '').trim().toLowerCase();
+    return clean.isEmpty ||
+        _invalidLiteralTokens.contains(clean) ||
+        _genericContainerTitles.contains(clean);
+  }
 
   /// 判断字符串是否为不适合直接展示给用户的内部协议、脚本或长编码串
   static bool isOpaqueProtocolOrCode(String raw) {
@@ -53,6 +75,7 @@ class PageTitleResolver {
     text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (text.isEmpty) return null;
     if (_ignoredFlags.contains(text.toLowerCase())) return null;
+    if (_invalidLiteralTokens.contains(text.toLowerCase())) return null;
     if (isOpaqueProtocolOrCode(text)) return null;
     return text;
   }

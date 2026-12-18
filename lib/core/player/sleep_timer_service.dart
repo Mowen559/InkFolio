@@ -11,15 +11,16 @@ class SleepTimerService extends ChangeNotifier {
 
   Timer? _countdownTimer;
   int _remainingSeconds = 0;
-  bool _stopAfterCurrent = false;
+  int _stopAfterChapters = 0;
   VoidCallback? _videoPauseHandler;
   VoidCallback? _audioPauseHandler;
   VoidCallback? _onExpiredExtra;
 
   int get remainingSeconds => _remainingSeconds;
   int get remainingMinutes => (_remainingSeconds + 59) ~/ 60;
-  bool get stopAfterCurrent => _stopAfterCurrent;
-  bool get isActive => _remainingSeconds > 0 || _stopAfterCurrent;
+  int get stopAfterChapters => _stopAfterChapters;
+  bool get stopAfterCurrent => _stopAfterChapters > 0;
+  bool get isActive => _remainingSeconds > 0 || _stopAfterChapters > 0;
 
   /// 格式化剩余倒计时 (`MM:SS` 或 `HH:MM:SS`)
   String get formattedRemaining => formatDurationSeconds(_remainingSeconds);
@@ -54,7 +55,7 @@ class SleepTimerService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    _stopAfterCurrent = false;
+    _stopAfterChapters = 0;
     _remainingSeconds = minutes * 60;
     _onExpiredExtra = onExpiredExtra;
     _startPeriodicTick();
@@ -72,7 +73,7 @@ class SleepTimerService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    _stopAfterCurrent = false;
+    _stopAfterChapters = 0;
     _remainingSeconds = seconds;
     _onExpiredExtra = onExpiredExtra;
     _startPeriodicTick();
@@ -86,7 +87,7 @@ class SleepTimerService extends ChangeNotifier {
       startTimer(deltaMinutes, onExpiredExtra: _onExpiredExtra);
       return;
     }
-    _stopAfterCurrent = false;
+    _stopAfterChapters = 0;
     _remainingSeconds = (_remainingSeconds + deltaMinutes * 60).clamp(1, 240 * 60);
     if (_countdownTimer == null) {
       _startPeriodicTick();
@@ -94,31 +95,35 @@ class SleepTimerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 开启或关闭「播完当前集 / 当前章节后自动停止」
-  void setStopAfterCurrent(bool enabled) {
-    if (enabled) {
+  /// 设置「播完接下来 N 集 / 章节后自动停止」（`chapters <= 0` 等价关闭）
+  void setStopAfterChapters(int chapters) {
+    final safe = chapters.clamp(0, 20);
+    if (safe > 0) {
       _countdownTimer?.cancel();
       _countdownTimer = null;
       _remainingSeconds = 0;
     }
-    _stopAfterCurrent = enabled;
+    _stopAfterChapters = safe;
     notifyListeners();
   }
 
-  /// 消费「播完本集自动停止」标记（一次性语义：命中即复位为 false 并返回 true）
+  /// 开启或关闭「播完当前集 / 当前章节后自动停止」
+  void setStopAfterCurrent(bool enabled) => setStopAfterChapters(enabled ? 1 : 0);
+
+  /// 消费一集定时计数：递减至 0 时返回 `true` 指示立刻暂停，未归零返回 `false`
   bool consumeStopAfterCurrent() {
-    if (!_stopAfterCurrent) return false;
-    _stopAfterCurrent = false;
+    if (_stopAfterChapters <= 0) return false;
+    _stopAfterChapters--;
     notifyListeners();
-    return true;
+    return _stopAfterChapters == 0;
   }
 
-  /// 彻底取消所有睡眠定时与播完即停开关
+  /// 彻底取消所有睡眠定时与按集停止开关
   void cancel() {
     _countdownTimer?.cancel();
     _countdownTimer = null;
     _remainingSeconds = 0;
-    _stopAfterCurrent = false;
+    _stopAfterChapters = 0;
     _onExpiredExtra = null;
     notifyListeners();
   }

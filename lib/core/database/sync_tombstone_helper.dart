@@ -231,6 +231,9 @@ class SyncTombstoneHelper {
     if (table == 'hk_history') {
       return txn.delete(table, where: 'detail_url = ? OR id = ?', whereArgs: [key, key]);
     }
+    if (table == 'dsl_resource_sources' || table == 'dsl_resource_packs') {
+      return Future.value(0);
+    }
     return txn.delete(table, where: 'id = ?', whereArgs: [key]);
   }
 }

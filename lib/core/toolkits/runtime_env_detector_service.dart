@@ -14,6 +14,7 @@ import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_macos_resolver.dart';
 import 'runtime_env_models.dart';
 import 'runtime_env_platform_probes.dart';
+import 'runtime_env_uninstaller.dart';
 
 export 'runtime_env_models.dart';
 
@@ -130,6 +131,8 @@ class RuntimeEnvDetectorService {
         binaryPath: '',
         version: '已内置',
         note: '已随应用内置就绪，无需额外配置',
+        canDownloadLocal: false,
+        isBuiltin: true,
       );
 
   static Future<RuntimeEnvItem> probePython({
@@ -181,6 +184,7 @@ class RuntimeEnvDetectorService {
           capabilitySummary: '桌面端 (${RuntimeEnvItem.formatPlatformLabel(plat)})：Python ${ver.isNotEmpty ? ver : "就绪"}，已具备 ${installed.length}/${_pyCapLabels.length} 项爬虫能力；${missing.isEmpty ? "全部常用依赖完整就绪。" : "点击下方「补齐缺失 Python 依赖库」可一键 pip 下载 ${missing.join(", ")}。"}',
           note: missing.isEmpty ? '本机 Python 与常用爬虫依赖库全部就绪' : 'Python 已就绪，缺少可选库: ${missing.join(", ")}',
           canConfigurePath: true,
+          canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('python', binaryPath: exe),
         );
       } catch (_) {}
     }
@@ -249,6 +253,7 @@ class RuntimeEnvDetectorService {
           capabilitySummary: '桌面端 (${RuntimeEnvItem.formatPlatformLabel(plat)})：${ok ? "Node $ver 已就绪，可运行全部猫源与独立 Node Worker。" : "检测到 $ver 低于 18，请切换桌面绿色包预设并下载更新。"}',
           note: ok ? 'Node.js 版本满足运行要求' : '当前版本 $ver 过低，需安装 Node 18+',
           canConfigurePath: true,
+          canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('node', binaryPath: bin),
         );
       } catch (_) {}
     }
@@ -297,6 +302,7 @@ class RuntimeEnvDetectorService {
             : 'Android 端：当前设备暂未开启原生 Jar 通道。',
         note: supported ? 'Android 原生 .jar 运行通道就绪' : '当前设备不支持 Jar 通道',
         canDownloadLocal: false,
+        isBuiltin: true,
       );
     }
     if (plat == 'ios' || plat == 'ohos' || plat == 'web') {
@@ -338,6 +344,7 @@ class RuntimeEnvDetectorService {
       hasDex2Jar: hasDex2Jar,
       hasDepsJar: hasDepsJar,
       hasUnidbgPack: hasUnidbgPack,
+      canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('java', binaryPath: javaVer?.bin ?? ''),
     );
   }
 
@@ -372,7 +379,9 @@ class RuntimeEnvDetectorService {
     if (plat == 'android') {
       final thunderOk = await (thunderChecker != null ? thunderChecker() : _defaultAndroidThunderCheck());
       final thunderInstalled = thunderOk || (cfg.thunderPath.trim().isNotEmpty && File(cfg.thunderPath.trim()).existsSync());
+      final thunderSandbox = !thunderOk && RuntimeEnvUninstaller.hasSandboxArtifact('thunder', binaryPath: cfg.thunderPath);
       final localBinOk = cfg.magnetPath.trim().isNotEmpty && File(cfg.magnetPath.trim()).existsSync();
+      final openBtSandbox = RuntimeEnvUninstaller.hasSandboxArtifact('magnet', binaryPath: cfg.magnetPath);
       final openBtOk = daemonHealthy || localBinOk;
       final available = thunderInstalled || openBtOk;
       final modes = <String>[if (thunderInstalled) '迅雷引擎', if (openBtOk) '开源BT'];
@@ -387,17 +396,24 @@ class RuntimeEnvDetectorService {
         version: modes.isNotEmpty ? modes.join(' + ') : '',
         installedItems: [if (thunderInstalled) '迅雷下载引擎', if (daemonHealthy) 'HTTP 守护 ($endpoint)', if (localBinOk) '本地 Torrest/rqbit'],
         missingItems: available ? const [] : const ['迅雷库或开源 BT 引擎'],
-        capabilitySummary: 'Android 端：优先建议启用迅雷引擎；备选可下载 Torrest 或配置局域网 HTTP 守护。',
+        capabilitySummary: 'Android 端：${thunderOk ? "已随安装包内置迅雷引擎（免下载）" : "可导入迅雷支持库"}；支持开启开源 Torrest / 局域网 HTTP 守护作为自动兜底。',
         note: available ? '磁力边下边播就绪（${modes.join(" / ")}）' : 'Android 原生磁力与开源守护均未就绪',
         canConfigurePath: true,
+        isBuiltin: thunderOk && !openBtOk && !thunderSandbox,
+        canUninstall: openBtSandbox || thunderSandbox,
         extras: {
           'isAndroid': true,
           'archLabel': archLabel,
           'btArchLabel': '64 位',
           'thunderAvailable': thunderInstalled,
-          'thunderStatusText': thunderInstalled ? '已就绪' : '未安装',
+          'thunderBuiltin': thunderOk,
+          'thunderShowDownload': !thunderOk && !thunderInstalled,
+          'thunderCanUninstall': thunderSandbox,
+          'thunderStatusText': thunderOk ? '已随安装包内置就绪 (libxl_thunder_sdk.so)' : (thunderInstalled ? '已安装自定义扩展库' : '未就绪'),
           'openBtAvailable': openBtOk,
-          'openBtStatusText': daemonHealthy ? 'HTTP 在线' : (localBinOk ? '已装本地包' : '未安装，开源磁力待配置'),
+          'openBtShowDownload': !openBtSandbox,
+          'openBtCanUninstall': openBtSandbox,
+          'openBtStatusText': daemonHealthy ? 'HTTP 在线' : (localBinOk ? '已装本地包' : '未安装，可选作双引擎兜底'),
           'trackerCount': trackerCnt,
           'trackerNote': trackerCnt > 0 ? '已加载 $trackerCnt 个加速节点' : '内置/未拉取外部列表',
         },
@@ -407,16 +423,12 @@ class RuntimeEnvDetectorService {
     String localBin = cfg.magnetPath.trim();
     if (localBin.isNotEmpty && !File(localBin).existsSync()) localBin = '';
     if (localBin.isEmpty && (plat == 'windows' || plat == 'macos' || plat == 'linux')) {
-      final magnetBins = [
-        if (plat == 'macos') ...RuntimeEnvMacosResolver.collectMagnetCandidates(),
-        'torrest',
-        'librqbit',
-        'rqbit',
-      ];
+      final magnetBins = [if (plat == 'macos') ...RuntimeEnvMacosResolver.collectMagnetCandidates(), 'torrest', 'librqbit', 'rqbit'];
       final probeBin = await _probeFirstLine(commandRunner ?? _defaultRunner, magnetBins, const ['--version'], plat);
       if (probeBin != null) localBin = probeBin.bin;
     }
     final openBtOk = daemonHealthy || localBin.isNotEmpty;
+    final desktopOpenBtSandbox = RuntimeEnvUninstaller.hasSandboxArtifact('magnet', binaryPath: localBin);
     return RuntimeEnvItem(
       id: 'magnet',
       name: '磁力解析引擎 (Magnet)',
@@ -431,13 +443,19 @@ class RuntimeEnvDetectorService {
       capabilitySummary: '桌面端：推荐安装 Torrest / rqbit 或连接局域网 HTTP 守护 ($endpoint)。',
       note: daemonHealthy ? 'HTTP 在线: $endpoint' : (localBin.isNotEmpty ? '已安装本地引擎: $localBin' : '未检测到 HTTP 守护 ($endpoint) 或本地二进制'),
       canConfigurePath: true,
+      canUninstall: desktopOpenBtSandbox,
       extras: {
         'isAndroid': false,
         'archLabel': archLabel,
         'btArchLabel': '64 位',
         'thunderAvailable': false,
+        'thunderBuiltin': false,
+        'thunderShowDownload': false,
+        'thunderCanUninstall': false,
         'thunderStatusText': '仅 Android 支持（桌面请使用下方开源引擎）',
         'openBtAvailable': openBtOk,
+        'openBtShowDownload': !desktopOpenBtSandbox,
+        'openBtCanUninstall': desktopOpenBtSandbox,
         'openBtStatusText': daemonHealthy ? 'HTTP 在线' : (localBin.isNotEmpty ? '已安装本地包' : '未安装，磁力服务未启动'),
         'trackerCount': trackerCnt,
         'trackerNote': trackerCnt > 0 ? '已加载 $trackerCnt 个加速节点' : '未拉取外部 Tracker 订阅',
@@ -447,12 +465,11 @@ class RuntimeEnvDetectorService {
 
   static Future<bool> _defaultAndroidThunderCheck() async {
     try {
-      const ch = MethodChannel('deepcloud/thunder');
-      final res = await ch.invokeMethod<dynamic>('isSupported');
-      if (res == true) return true;
-      if (res is Map && res['supported'] == true) return true;
-    } catch (_) {}
-    return false;
+      final res = await const MethodChannel('deepcloud/thunder').invokeMethod<dynamic>('isSupported');
+      return res == true || (res is Map && res['supported'] == true);
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<({String bin, String ver})?> _probeFirstLine(
@@ -468,8 +485,7 @@ class RuntimeEnvDetectorService {
         final res = await runner(bin, args, shell);
         if (res.exitCode != 0) continue;
         final text = '${res.stdout}\n${res.stderr}'.trim();
-        final line = text.isNotEmpty ? text.split(RegExp(r'\r?\n')).first.trim() : '已就绪';
-        return (bin: bin, ver: line);
+        return (bin: bin, ver: text.isNotEmpty ? text.split(RegExp(r'\r?\n')).first.trim() : '已就绪');
       } catch (_) {}
     }
     return null;

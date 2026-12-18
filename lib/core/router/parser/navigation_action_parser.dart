@@ -66,15 +66,10 @@ class NavigationActionParser {
     }
     if (url.startsWith('pics://')) {
       final raw = url.substring('pics://'.length).trim();
-      final list = raw
-          .split(RegExp(r'&&(?=[^{}]*(?:\{|$))'))
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
       return HikerNavigation(
         kind: HikerNavKind.pics,
         url: url,
-        picUrls: list,
+        picUrls: splitPicsUrls(raw),
       );
     }
     if (url.startsWith('back://') || url == 'back') {
@@ -284,5 +279,115 @@ class NavigationActionParser {
       ruleTitle: parts[0].trim(),
       filterValue: parts.length > 1 ? parts[1].trim() : null,
     );
+  }
+
+  static final RegExp _picsNextEntryStartRe = RegExp(
+    r'^(?:https?:\/\/|\/\/|hiker:\/\/|file:\/\/|data:image\/|[a-zA-Z]:[\/\\]|\/)',
+    caseSensitive: false,
+  );
+
+  /// 拆分 `pics://` 多图列表，避免误切 `@js=() => { ... }` 或 `{Referer@...&&...}` 内的 `&&`
+  static List<String> splitPicsUrls(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+    if (!trimmed.contains('&&')) return [trimmed];
+
+    final out = <String>[];
+    final buf = StringBuffer();
+    bool inSingle = false, inDouble = false, inBacktick = false;
+    bool inLineComment = false, inBlockComment = false, escaped = false;
+    bool inJsSuffix = false;
+    int paren = 0, brace = 0, bracket = 0;
+
+    for (var i = 0; i < trimmed.length; i++) {
+      final ch = trimmed[i];
+      if (inLineComment) {
+        buf.write(ch);
+        if (ch == '\n' || ch == '\r') inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        buf.write(ch);
+        if (ch == '*' && i + 1 < trimmed.length && trimmed[i + 1] == '/') {
+          buf.write('/');
+          i++;
+          inBlockComment = false;
+        }
+        continue;
+      }
+      if (escaped) {
+        buf.write(ch);
+        escaped = false;
+        continue;
+      }
+      if ((inSingle || inDouble || inBacktick) && ch == r'\') {
+        buf.write(ch);
+        escaped = true;
+        continue;
+      }
+      if (ch == "'" && !inDouble && !inBacktick) {
+        inSingle = !inSingle;
+        buf.write(ch);
+        continue;
+      }
+      if (ch == '"' && !inSingle && !inBacktick) {
+        inDouble = !inDouble;
+        buf.write(ch);
+        continue;
+      }
+      if (ch == '`' && !inSingle && !inDouble) {
+        inBacktick = !inBacktick;
+        buf.write(ch);
+        continue;
+      }
+      if (!inSingle && !inDouble && !inBacktick) {
+        if (inJsSuffix && ch == '/' && i + 1 < trimmed.length) {
+          final next = trimmed[i + 1];
+          if (next == '/') {
+            buf.write('//');
+            i++;
+            inLineComment = true;
+            continue;
+          }
+          if (next == '*') {
+            buf.write('/*');
+            i++;
+            inBlockComment = true;
+            continue;
+          }
+        }
+        if (ch == '(') {
+          paren++;
+        } else if (ch == ')' && paren > 0) {
+          paren--;
+        } else if (ch == '{') {
+          brace++;
+        } else if (ch == '}' && brace > 0) {
+          brace--;
+        } else if (ch == '[') {
+          bracket++;
+        } else if (ch == ']' && bracket > 0) {
+          bracket--;
+        } else if (paren == 0 && brace == 0 && bracket == 0) {
+          if (trimmed.startsWith('@js=', i) || trimmed.startsWith('@image=', i)) {
+            inJsSuffix = true;
+          } else if (ch == '&' && i + 1 < trimmed.length && trimmed[i + 1] == '&') {
+            final rest = trimmed.substring(i + 2).trimLeft();
+            if (!inJsSuffix || _picsNextEntryStartRe.hasMatch(rest)) {
+              final part = buf.toString().trim();
+              if (part.isNotEmpty) out.add(part);
+              buf.clear();
+              inJsSuffix = false;
+              i++;
+              continue;
+            }
+          }
+        }
+      }
+      buf.write(ch);
+    }
+    final tail = buf.toString().trim();
+    if (tail.isNotEmpty) out.add(tail);
+    return out;
   }
 }

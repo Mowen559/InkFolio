@@ -530,9 +530,11 @@ void main() {
       expect(tester.takeException(), isNull);
       final profileRect = tester.getRect(find.byType(HikerSidebarProfileEntry));
       final checkinRect = tester.getRect(find.byKey(const ValueKey('sidebar_checkin_btn')));
+      final historyNavRect = tester.getRect(find.byKey(const ValueKey('sidebar_nav_history')));
       final appsNavRect = tester.getRect(find.byKey(const ValueKey('sidebar_nav_apps')));
       expect(checkinRect.top, greaterThanOrEqualTo(profileRect.bottom - 1));
-      expect(checkinRect.bottom, lessThanOrEqualTo(appsNavRect.top + 1));
+      expect(checkinRect.bottom, lessThanOrEqualTo(historyNavRect.top + 1));
+      expect(historyNavRect.bottom, lessThanOrEqualTo(appsNavRect.top + 1));
       expect(find.text('签到 · 10'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('sidebar_checkin_btn')));

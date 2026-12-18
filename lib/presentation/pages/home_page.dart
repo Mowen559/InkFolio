@@ -23,6 +23,7 @@ import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_merge_strategy.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
 import '../../core/player/player_launch_guard.dart';
+import '../../core/router/action/comic_context_helper.dart';
 import '../../core/router/action/page_title_resolver.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
@@ -146,9 +147,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     _registerHomeAgentHandle();
   }
   HomeGuideActions _guideActions() => HomeGuideActions(
-        onReloadRules: _refreshRulesList, onSwitchRule: _switchRule, currentRule: () => _currentRule,
-        hasRules: () => _rules.isNotEmpty, isSidebarOpen: () => _isMinusOneOpen,
-        openSidebar: _openMinusOnePanel, closeSidebar: _closeMinusOnePanel,
+        onReloadRules: _refreshRulesList, onSwitchRule: _switchRule, currentRule: () => _currentRule, hasRules: () => _rules.isNotEmpty,
+        isSidebarVisible: () => _isMinusOneOpen, openSidebar: _openMinusOnePanel, closeSidebar: _closeMinusOnePanel,
+        isSidebarOpen: () => _minusOneController.value >= 0.999 && _minusOneController.status != AnimationStatus.reverse,
+        openSettings: () { _closeMinusOnePanel(); _mutateState(() => _currentNavIndex = 3); },
       );
   Future<void> _runStartupGuideSequence() => HomeFeatureGuideHelper.runColdStartSequence(context, _guideActions());
   void _onPendingGuideRequest() => HomeFeatureGuideHelper.handlePendingRequest(
@@ -282,13 +284,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   bool get _isMinusOneOpen => _minusOneController.value > 0 || _minusOneController.status == AnimationStatus.forward;
   void _openMinusOnePanel() { _focusMemory.capture(); _minusOneController.animateTo(1.0, curve: Curves.easeOutCubic); }
   void _closeMinusOnePanel() { unawaited(_minusOneController.animateTo(0.0, curve: Curves.easeOutCubic).then((_) { if (mounted) setState(() {}); })); }
-  void _toggleMinusOnePanel() {
-    if (_isMinusOneOpen || _minusOneController.status == AnimationStatus.forward) {
-      _closeMinusOnePanel();
-    } else {
-      _openMinusOnePanel();
-    }
-  }
+  void _toggleMinusOnePanel() => (_isMinusOneOpen || _minusOneController.status == AnimationStatus.forward) ? _closeMinusOnePanel() : _openMinusOnePanel();
 
   void _onHandoffUpdate() => _mutateState(() {});
   void _onRuleListChanged() => _refreshRulesList();
@@ -390,7 +386,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           pageTitle: _pageStack.last.pageTitle.isNotEmpty ? _pageStack.last.pageTitle : _pageStack.last.parentItem?.title,
           ruleTitle: _currentRule?.title, defaultLabel: '子页面'),
       1 => '全网搜索',
-      2 => '最近与收藏',
+      2 => '最近浏览',
       3 => '多端协同与设置',
       _ => null,
     };

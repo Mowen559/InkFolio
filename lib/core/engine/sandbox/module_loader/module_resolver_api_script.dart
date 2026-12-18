@@ -175,32 +175,24 @@ class ModuleResolverApiScript {
         var targetRuleTitle = '';
         var urlParams = {};
 
-        if (pathStr.indexOf('hiker://page/') === 0) {
-          var pagePart = pathStr.substring(13);
-          var qIdx = pagePart.indexOf('?');
-          if (qIdx !== -1) {
-            cleanPath = pagePart.substring(0, qIdx);
-            var qStr = pagePart.substring(qIdx + 1);
-            var pairs = qStr.split('&');
-            for (var pi = 0; pi < pairs.length; pi++) {
-              var pair = pairs[pi].split('=');
-              if (pair.length >= 2) {
-                try {
-                  var k = decodeURIComponent(pair[0]);
-                  var v = decodeURIComponent(pair.slice(1).join('='));
-                  urlParams[k] = v;
-                  if (k === 'rule') targetRuleTitle = v;
-                } catch(_) {}
-              }
+        var qTarget = pathStr.indexOf('hiker://page/') === 0 ? pathStr.substring(13) : pathStr;
+        var qIdx = qTarget.indexOf('?');
+        if (qIdx !== -1) {
+          cleanPath = qTarget.substring(0, qIdx);
+          var pairs = qTarget.substring(qIdx + 1).split('&');
+          for (var pi = 0; pi < pairs.length; pi++) {
+            var pair = pairs[pi].split('=');
+            if (pair.length >= 2) {
+              try {
+                var k = decodeURIComponent(pair[0]);
+                var v = decodeURIComponent(pair.slice(1).join('='));
+                urlParams[k] = v;
+                if (k === 'rule') targetRuleTitle = v;
+              } catch (_) {}
             }
-          } else {
-            cleanPath = pagePart;
           }
-        } else {
-          var normalQIdx = pathStr.indexOf('?');
-          if (normalQIdx !== -1) {
-            cleanPath = pathStr.substring(0, normalQIdx);
-          }
+        } else if (pathStr.indexOf('hiker://page/') === 0) {
+          cleanPath = qTarget;
         }
 
         var isExternalOrFile = pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||

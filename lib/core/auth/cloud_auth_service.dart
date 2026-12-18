@@ -372,6 +372,7 @@ class CloudAuthService extends ChangeNotifier {
     unawaited(refreshUserProfile());
     final pulled = await pullWebDavConfigFromCloud();
     if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
+    unawaited(SyncManager.instance.syncCloudAccount());
     notifyListeners();
   }
 

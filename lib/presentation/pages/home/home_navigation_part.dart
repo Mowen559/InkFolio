@@ -258,6 +258,7 @@ extension _HomeNavigationPart on _HomePageState {
   /// 转发至子页面 (hiker://page/{path})
   Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
+    if (_hasActiveInlinePlayer) _inlineBridge.pause();
     _recordAndResetScrollForNewFrame();
 
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
@@ -290,6 +291,7 @@ extension _HomeNavigationPart on _HomePageState {
   /// 转发至影视二级详情选集页 (Detail In-Viewport)
   Future<void> _forwardToDetail(RuleItem item, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
+    if (_hasActiveInlinePlayer) _inlineBridge.pause();
     _recordAndResetScrollForNewFrame();
 
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
@@ -345,20 +347,13 @@ extension _HomeNavigationPart on _HomePageState {
       _isLoading = true;
       _errorMessage = null;
     });
-
     final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
     final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(frame.targetUrl, frame.parentItem);
     await _executeFrameSandbox(
-      targetFrame: frame,
-      targetUrl: sandboxUrl,
-      pageParams: pageParams,
-      entry: 'detail',
+      targetFrame: frame, targetUrl: sandboxUrl, pageParams: pageParams, entry: 'detail',
       onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),
       resolveCode: (engine) => _resolveDetailCode(engine, frame.rule, frame.targetUrl, frame.inlineRule),
-      onEmptyCode: () {
-        _popFrame();
-        _handlePlayMedia(frame.targetUrl, frame.pageTitle);
-      },
+      onEmptyCode: () { _popFrame(); _handlePlayMedia(frame.targetUrl, frame.pageTitle); },
     );
   }
 
@@ -465,6 +460,7 @@ extension _HomeNavigationPart on _HomePageState {
       _asyncFrameTabTimer?.cancel();
       _isResolvingAutoPlay = false;
       if (_activeInlinePlayback?.frameSessionId == popped.sessionId) {
+        _inlineBridge.pause();
         _activeInlinePlayback = null;
       }
       _isLoading = _pageStack.last.isLoading;
@@ -486,6 +482,7 @@ extension _HomeNavigationPart on _HomePageState {
   /// 一键回到规则根首页栈帧，并在变量变更后自动失效缓存刷新
   void _popToRootFrame() {
     if (_pageStack.length <= 1) return;
+    if (_hasActiveInlinePlayer) _inlineBridge.pause();
     _mutateState(() {
       _activeInlinePlayback = null;
       while (_pageStack.length > 1) {

@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../database/database_schema_migrator.dart';
+import '../../database/rule_dao_resilient_loader.dart';
 import '../../database/sync_tombstone_helper.dart';
 import '../../engine/sandbox/hiker_storage_bridge.dart';
 import '../../history/history_dedupe_helper.dart';
@@ -46,7 +47,7 @@ class HikerArchiveBundleHelpers {
       DatabaseSchemaMigrator.cachedRuleColumns = colNames;
 
       await db.transaction((txn) async {
-        final existingRows = await txn.query('hk_rules');
+        final existingRows = await RuleDaoResilientLoader.queryRulesBatched(txn);
         final existingByTitle = <String, HikerRule>{};
         final existingList = <HikerRule>[];
         for (final row in existingRows) {

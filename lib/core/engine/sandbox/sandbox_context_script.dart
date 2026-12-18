@@ -123,6 +123,10 @@ class SandboxContextScript {
       }
       MY_RULE.pages = MY_RULE.pageList;
       global.MY_RULE = MY_RULE;
+      var MY_TITLE = (MY_RULE && MY_RULE.title) ? String(MY_RULE.title) : '';
+      var MY_NAME = MY_TITLE;
+      global.MY_TITLE = window.MY_TITLE = MY_TITLE;
+      global.MY_NAME = window.MY_NAME = MY_NAME;
 
       var MY_URL = $currentUrlJson;
       var MY_PAGE = $page;
@@ -565,21 +569,13 @@ class SandboxContextScript {
         sendMessage('__postResult', JSON.stringify(global.d));
       }
 
-      global.setResult = setResult;
-      global.setPreResult = setPreResult;
-      global.setHomeResult = setHomeResult;
-      global.getResult = getResult;
-      global.clearResult = clearResult;
-      global.setError = setError;
-      global.error = setError;
-
-      window.setResult = setResult;
-      window.setPreResult = setPreResult;
-      window.setHomeResult = setHomeResult;
-      window.getResult = getResult;
-      window.clearResult = clearResult;
-      window.setError = setError;
-      window.error = setError;
+      global.setResult = window.setResult = setResult;
+      global.setPreResult = window.setPreResult = setPreResult;
+      global.setHomeResult = window.setHomeResult = setHomeResult;
+      global.getResult = window.getResult = getResult;
+      global.clearResult = window.clearResult = clearResult;
+      global.setError = window.setError = setError;
+      global.error = window.error = setError;
     ''';
   }
 }

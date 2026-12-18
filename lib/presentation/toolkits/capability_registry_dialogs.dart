@@ -359,3 +359,24 @@ class _EditCapabilityRolesDialogState extends State<_EditCapabilityRolesDialog> 
     );
   }
 }
+
+/// 底座卡片底部单行紧凑操作按钮（从 CapabilityRegistrySidebarPane 拆出以保持单文件精简）
+Widget buildCapabilityCardActionButton(
+  String label,
+  VoidCallback onPressed, {
+  bool filled = false,
+  Color? foreground,
+}) {
+  const pad = EdgeInsets.symmetric(horizontal: 10, vertical: 6);
+  final child = Text(label, maxLines: 1, style: const TextStyle(fontSize: 11));
+  final common = ButtonStyle(
+    visualDensity: VisualDensity.compact,
+    minimumSize: const WidgetStatePropertyAll(Size.zero),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: const WidgetStatePropertyAll(pad),
+    foregroundColor: foreground != null ? WidgetStatePropertyAll(foreground) : null,
+  );
+  return filled
+      ? FilledButton.tonal(style: common, onPressed: onPressed, child: child)
+      : OutlinedButton(style: common, onPressed: onPressed, child: child);
+}

@@ -1,22 +1,20 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
-import '../../core/database/app_database.dart';
-import '../../core/engine/hiker_network_bridge.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
-import '../../core/network/hybrid_cookie_bridge.dart';
 import '../../core/router/hiker_action_parser.dart';
 import 'webview/embedded_webview_bridge.dart';
 import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
 import 'webview/embedded_webview_content_resolver.dart';
+import 'webview/embedded_webview_cookie_sync.dart';
 import 'webview/embedded_webview_scroll_support.dart';
+import 'webview/embedded_webview_sniff_hook.dart';
 import 'webview/embedded_webview_tv_focus.dart';
 import 'webview/hiker_x5_bridge_script.dart';
 import 'player/immersive_back_button.dart';
@@ -168,49 +166,28 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   Future<void> _syncNativeCookies([WebUri? uri, bool showFeedback = false]) async {
     final controller = _webViewController;
     if (controller == null || !mounted) return;
-    try {
-      final targetUri = uri ?? await controller.getUrl();
-      if (targetUri == null || !mounted) return;
-      final parsed = Uri.tryParse(targetUri.toString());
-      if (parsed == null || parsed.host.isEmpty) return;
-
-      String domCookie = '';
-      try {
-        domCookie = (await controller.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
-      } catch (_) {}
+    final synced = await EmbeddedWebviewCookieSync.syncFromController(
+      controller: controller,
+      effectiveUa: _resolveEffectiveUa(),
+      uri: uri,
+      ruleTitle: widget.ruleTitle,
+      bridge: _bridge,
+      forcePersist: showFeedback,
+    );
+    if (!mounted) return;
+    if (synced && !_hasSyncedCookie) {
+      setState(() => _hasSyncedCookie = true);
+    }
+    if (showFeedback && mounted) {
+      final host = (uri ?? await controller.getUrl())?.host ?? '当前站点';
       if (!mounted) return;
-
-      final cookieStr = await HybridCookieBridge.instance.syncFromWebview(
-        parsed,
-        ruleTitle: widget.ruleTitle,
-        userAgent: _resolveEffectiveUa(),
-        hasActiveWebView: true,
-        domCookieFallback: domCookie,
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(synced ? '已同步 $host 登录凭证' : '当前页面暂无可同步的 Cookie'),
+          duration: const Duration(seconds: 2),
+        ),
       );
-      if (!mounted) return;
-      if (cookieStr.isNotEmpty) {
-        HikerNetworkBridge.resetHostFailure(parsed.host);
-        try {
-          await controller.evaluateJavascript(
-            source: 'window.__dcNativeCookie = ${jsonEncode(cookieStr)};',
-          );
-        } catch (_) {}
-        if (!mounted) return;
-        await AppDatabase.instance.putVar('cookie', cookieStr);
-        await _bridge.persistCookieSnapshot(host: parsed.host, cookieStr: cookieStr, force: showFeedback);
-        if (mounted && !_hasSyncedCookie) {
-          setState(() => _hasSyncedCookie = true);
-        }
-      }
-      if (showFeedback && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(cookieStr.isNotEmpty ? '已同步 ${parsed.host} 登录凭证' : '当前页面暂无可同步的 Cookie'),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      }
-    } catch (_) {}
+    }
   }
 
   bool _isMediaStream(String url) => HikerActionParser.parseMediaNavigation(url) != null;
@@ -234,6 +211,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         await controller.evaluateJavascript(source: EmbeddedWebviewScrollSupport.desktopTouchDragScript);
         if (!mounted) return;
       }
+      await controller.evaluateJavascript(source: EmbeddedWebviewSniffHook.mediaSniffAndMuteHookJs);
+      if (!mounted) return;
       await EmbeddedWebviewBridge.injectInto(controller);
     } catch (_) {}
   }
@@ -265,6 +244,10 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       ruleTitle: widget.ruleTitle,
       onPlayVideos: widget.onPlayVideos,
       onBackRequested: _dispatchBack,
+    );
+    EmbeddedWebviewContentResolver.registerUnifiedMediaSniffHandler(
+      controller,
+      onDetected: (url, _, __) => _onMediaFound(url),
     );
   }
 
@@ -425,23 +408,24 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (_isMediaStream(resUrl)) _onMediaFound(resUrl);
           },
         ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: AnimatedOpacity(
-              opacity: (_loadProgress > 0 && _loadProgress < 1.0 && !_hasError) ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 220),
-              child: LinearProgressIndicator(
-                value: _loadProgress.clamp(0.05, 1.0),
-                minHeight: 2.5,
-                backgroundColor: Colors.transparent,
-                valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+        if (_config.showProgress)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: (_loadProgress > 0 && _loadProgress < 1.0 && !_hasError) ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 220),
+                child: LinearProgressIndicator(
+                  value: _loadProgress.clamp(0.05, 1.0),
+                  minHeight: 2.5,
+                  backgroundColor: Colors.transparent,
+                  valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+                ),
               ),
             ),
           ),
-        ),
         if (!_capsuleDismissed && _mediaPool.streams.isNotEmpty)
           EmbeddedWebviewMediaCapsule(
             streams: _mediaPool.streams,
@@ -489,7 +473,12 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
           : EmbeddedWebviewTvFocusFrame(
               height: effectiveHeight, flushEdge: widget.flushEdge, controller: _webViewController, child: content);
     }
-    return EmbeddedWebviewFullscreenHelper.wrapStandaloneFocus(
-        controller: _webViewController, canGoBack: _canGoBack, child: content);
+    return EmbeddedWebviewContentResolver.wrapCanBackPopScope(
+      canBackEnabled: _config.canBack,
+      webCanGoBack: _canGoBack,
+      controller: _webViewController,
+      child: EmbeddedWebviewFullscreenHelper.wrapStandaloneFocus(
+          controller: _webViewController, canGoBack: _canGoBack, child: content),
+    );
   }
 }

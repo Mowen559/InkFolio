@@ -51,8 +51,13 @@ class M3u8QualityService {
   /// 检查链接是否可能为 M3U8 索引 (兼容海阔 ; {Referer@...} 后缀)
   bool isM3u8(String url) {
     final clean = HikerActionParser.extractUrlAndHeaders(url).url;
-    final lower = clean.toLowerCase().split('?')[0];
-    return lower.endsWith('.m3u8') || clean.contains('.m3u8#') || clean.contains('/hls/');
+    final lower = clean.toLowerCase();
+    final path = lower.split('?')[0];
+    return path.endsWith('.m3u8') ||
+        lower.contains('.m3u8#') ||
+        lower.contains('.m3u8?') ||
+        lower.contains('/hls/') ||
+        lower.contains('/m3u8/');
   }
 
   /// 异步探测并解析 Master 聚合播放列表，按最高物理码率置顶排序

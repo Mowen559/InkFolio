@@ -228,4 +228,90 @@ void main() {
     expect(payload['inputUnchanged'], isTrue);
     expect(payload['innerScrollTop'], 80);
   });
+
+  test('desktopTouchDragScript 在 overflow:hidden 全屏应用页及 .btn/[onclick] 控件上不拦截点击', () async {
+    const fixedAppHarness = r'''
+const scriptSource = process.env.DC_DRAG_SCRIPT;
+const listeners = {};
+const styleNodes = {};
+
+function makeEl(tag, opts = {}) {
+  return {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    scrollTop: 0,
+    scrollLeft: 0,
+    scrollHeight: opts.scrollHeight || 720,
+    clientHeight: opts.clientHeight || 720,
+    scrollWidth: opts.scrollWidth || 1280,
+    clientWidth: opts.clientWidth || 1280,
+    overflowY: opts.overflowY || 'hidden',
+    overflowX: opts.overflowX || 'hidden',
+    parentElement: opts.parentElement || null,
+    closest(sel) {
+      if (opts.isBtn && sel.includes('.btn')) return this;
+      return this.parentElement ? this.parentElement.closest(sel) : null;
+    },
+    scrollBy() {},
+  };
+}
+
+const docEl = makeEl('HTML', { overflowY: 'hidden', scrollHeight: 720, clientHeight: 720 });
+docEl.classList = { add() {}, remove() {} };
+const bodyEl = makeEl('BODY', { parentElement: docEl, overflowY: 'hidden', scrollHeight: 720, clientHeight: 720 });
+const plainDiv = makeEl('DIV', { parentElement: bodyEl });
+const btnDiv = makeEl('DIV', { parentElement: bodyEl, isBtn: true });
+
+global.performance = { now: () => 100 };
+global.requestAnimationFrame = () => 1;
+global.cancelAnimationFrame = () => {};
+global.document = {
+  documentElement: docEl,
+  body: bodyEl,
+  head: docEl,
+  scrollingElement: docEl,
+  getElementById: (id) => styleNodes[id] || null,
+  createElement: (tag) => ({ tagName: tag, id: '', textContent: '' }),
+};
+global.window = {
+  document: global.document,
+  getComputedStyle: (el) => ({ overflowY: el.overflowY, overflowX: el.overflowX }),
+  getSelection: () => ({ removeAllRanges() {} }),
+  addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+};
+
+new Function('window', 'document', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame', scriptSource)(
+  global.window, global.document, global.performance, global.requestAnimationFrame, global.cancelAnimationFrame
+);
+
+function emit(type, ev) {
+  for (const fn of (listeners[type] || [])) fn(ev);
+}
+
+// 1. 即使在非按钮 div 上按下并移动 >= 6px，因页面 overflow:hidden 不可滚动，不得拦截 click
+emit('mousedown', { button: 0, clientX: 200, clientY: 200, target: plainDiv });
+emit('mousemove', { buttons: 1, clientX: 200, clientY: 160, preventDefault() {} });
+emit('mouseup', { button: 0 });
+let plainClickBlocked = false;
+emit('click', { preventDefault() { plainClickBlocked = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+
+// 2. 在 .btn 控件上按下并移动 >= 6px，同样不得拦截 click
+emit('mousedown', { button: 0, clientX: 300, clientY: 300, target: btnDiv });
+emit('mousemove', { buttons: 1, clientX: 320, clientY: 320, preventDefault() {} });
+emit('mouseup', { button: 0 });
+let btnClickBlocked = false;
+emit('click', { preventDefault() { btnClickBlocked = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+
+console.log(JSON.stringify({ plainClickBlocked, btnClickBlocked }));
+''';
+    final res = await Process.run(
+      'node',
+      ['-e', fixedAppHarness],
+      environment: {'DC_DRAG_SCRIPT': WebviewScrollSupport.desktopTouchDragScript},
+    );
+    expect(res.exitCode, 0, reason: 'Node harness failed: ${res.stderr}');
+    final data = jsonDecode((res.stdout as String).trim()) as Map<String, dynamic>;
+    expect(data['plainClickBlocked'], isFalse);
+    expect(data['btnClickBlocked'], isFalse);
+  });
 }

@@ -150,6 +150,26 @@ class HikerHostBridgeShim {
             }
           }
         };
+
+        global.hostSources = {
+          list: function(filter) {
+            try {
+              var raw = sendMessage('__native_hostSources_list', JSON.stringify(filter || {}));
+              var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+              return [];
+            }
+          },
+          invoke: function(req) {
+            try {
+              var raw = sendMessage('__native_hostSources_invoke', JSON.stringify(req || {}));
+              return typeof raw === 'string' ? JSON.parse(raw) : raw;
+            } catch (e) {
+              return { ok: false, error: String(e) };
+            }
+          }
+        };
       })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
     ''';
   }

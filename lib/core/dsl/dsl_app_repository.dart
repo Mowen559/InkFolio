@@ -2,8 +2,11 @@ import 'dart:convert';
 import '../../domain/dsl/deep_page_models.dart';
 import '../database/app_database.dart';
 import '../kernel/contribution_registry.dart';
+import '../toolkits/app_source_manifest_prober.dart';
 import '../toolkits/builtin_toolkit_registry.dart';
 import '../toolkits/capability_base_registry.dart';
+import '../toolkits/dsl_resource_source_store.dart';
+import '../toolkits/host_source_provider_materializer.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import 'dsl_hiker_provider_invoker.dart';
 
@@ -98,6 +101,8 @@ class DslAppRepository {
       if (list.length != before) {
         await AppDatabase.instance.putVar(_storageKey, jsonEncode(list));
       }
+      await DslResourceSourceStore.removeByOwnerApp(cleanId);
+      await HostSourceProviderMaterializer.refresh();
     } catch (_) {}
   }
 
@@ -140,6 +145,8 @@ class DslAppRepository {
       }
       DslHikerProviderInvoker.syncHikerRules(rules);
       CapabilityBaseRegistry.instance.applyCustomRolesToKernel();
+      await AppSourceManifestProber.probeAndSyncAllRules(rules);
+      await HostSourceProviderMaterializer.refresh();
     } catch (_) {}
   }
 }

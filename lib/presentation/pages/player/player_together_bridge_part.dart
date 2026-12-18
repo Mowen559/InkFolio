@@ -54,6 +54,20 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
     return true;
   }
 
+  void _pauseForExternalCast() {
+    if (!mounted || isPlayerDisposed(_player)) return;
+    unawaited(_player.pause().catchError((_) {}));
+    _pipRestoreGuard.disarm(clearSuppression: true);
+    _pipRestoreVerifyTimer?.cancel();
+    _mutateState(() => _isPlaying = false);
+    _syncAutoPipPolicy();
+    TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(
+      action: 'PAUSE',
+      positionMs: _position.inMilliseconds,
+      playing: false,
+    );
+  }
+
   void _togglePlayPauseGuarded({bool keepControlsAwake = false}) {
     if (_blockIfTogetherMemberLocked()) return;
     final nextPlaying = !_isPlaying;

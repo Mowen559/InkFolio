@@ -134,6 +134,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       }
     } else {
       _chapterLoader.dispose();
+      final localBody = chapter['content']?.toString();
+      if (localBody != null && localBody.isNotEmpty) {
+        content = localBody;
+      }
     }
 
     if (!mounted || request != _chapterRequest) return;

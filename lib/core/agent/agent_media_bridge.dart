@@ -1,4 +1,6 @@
+import 'dart:async';
 import '../player/audio_service.dart';
+import '../player/desktop_lyric_controller.dart';
 import 'native_agent_bridge.dart';
 
 /// 统合视频播放页与全局 AudioService 的系统 MediaSession 桥梁
@@ -7,6 +9,7 @@ class AgentMediaBridge {
 
   static void attachToAudioService() {
     final audio = AudioService.instance;
+    unawaited(DesktopLyricController.instance.initAndAttach(audio));
     NativeAgentBridge.instance.onMediaCommand = (command, args) async {
       final videoHandler = activeVideoMediaHandler;
       if (videoHandler != null && await videoHandler(command, args)) {

@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
-import '../../core/database/app_database.dart';
 import '../../core/dsl/dsl_app_repository.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/market/market_service.dart';
-import '../../core/market/rule_import_service.dart';
 import '../../core/toolkits/capability_base_registry.dart';
-import '../../core/toolkits/dsl_capability_install_helper.dart';
 import '../../domain/models/rule.dart';
 import '../dsl/deep_app_host_page.dart';
 import '../pages/market/market_capability_tags.dart';
+import 'capability_base_onboarding_dialog.dart';
 import 'capability_registry_dialogs.dart';
+import 'platform_capability_matrix_sheet.dart';
 
 /// 侧边栏嵌入式「能力底座」动态注册与管理面板
 class CapabilityRegistrySidebarPane extends StatefulWidget {
@@ -84,28 +83,6 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
       _toast('注册底座失败：$e', isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _registerViaImport() async {
-    final beforeIds = widget.allRawRules.map((e) => e.id).toSet();
-    final res = await DslCapabilityInstallHelper.showQuickImportDialog(context);
-    if (res == null || !mounted) return;
-    if (!res.ok) {
-      _toast(res.message, isError: true);
-      return;
-    }
-    try {
-      final allAfter = await AppDatabase.instance.getAllRuleMetadata();
-      final added = allAfter.where((r) => !beforeIds.contains(r.id)).toList();
-      for (final r in added) {
-        await CapabilityBaseRegistry.instance.registerRule(r, source: 'import');
-      }
-      RuleImportService.changeNotifier.notifyRuleChanged();
-      widget.onRefreshRules();
-      _toast(added.isNotEmpty ? '已导入并注册 ${added.length} 个能力底座' : res.message);
-    } catch (e) {
-      _toast('导入后同步底座失败：$e', isError: true);
     }
   }
 
@@ -184,62 +161,82 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                       child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                     )
                   else
-                    IconButton(
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      tooltip: '刷新能力列表',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                      padding: EdgeInsets.zero,
-                      onPressed: widget.onRefreshRules,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          key: const ValueKey('cap_matrix_btn'),
+                          icon: const Icon(Icons.grid_view_rounded, size: 17),
+                          tooltip: '跨端能力矩阵与协同引导',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          padding: EdgeInsets.zero,
+                          onPressed: () => PlatformCapabilityMatrixSheet.show(context),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          tooltip: '刷新能力列表',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          padding: EdgeInsets.zero,
+                          onPressed: widget.onRefreshRules,
+                        ),
+                      ],
                     ),
                 ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
+              child: Row(
                 children: [
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('cap_register_local_btn'),
-                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
-                    icon: const Icon(Icons.playlist_add_rounded, size: 15),
-                    label: const Text('纳管本地规则', style: TextStyle(fontSize: 11.5)),
-                    onPressed: _busy ? null : _registerLocalMiniApps,
+                  Expanded(
+                    flex: 6,
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('cap_register_local_btn'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      ),
+                      icon: const Icon(Icons.playlist_add_rounded, size: 15),
+                      label: const Text(
+                        '纳管本地规则',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      onPressed: _busy ? null : _registerLocalMiniApps,
+                    ),
                   ),
-                  OutlinedButton.icon(
-                    key: const ValueKey('cap_register_market_btn'),
-                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
-                    icon: const Icon(Icons.cloud_download_outlined, size: 15),
-                    label: const Text('仓库添加', style: TextStyle(fontSize: 11.5)),
-                    onPressed: _busy ? null : () => _registerFromMarket(registeredKeys),
-                  ),
-                  OutlinedButton.icon(
-                    key: const ValueKey('cap_register_import_btn'),
-                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
-                    icon: const Icon(Icons.link_rounded, size: 15),
-                    label: const Text('口令/文件', style: TextStyle(fontSize: 11.5)),
-                    onPressed: _busy ? null : _registerViaImport,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 5,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('cap_register_market_btn'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      ),
+                      icon: const Icon(Icons.cloud_download_outlined, size: 15),
+                      label: const Text(
+                        '仓库添加',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      onPressed: _busy ? null : () => _registerFromMarket(registeredKeys),
+                    ),
                   ),
                 ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: Row(
-                children: [
-                  for (final f in const [('all', '全部'), ('enabled', '已启用'), ('disabled', '已停用')]) ...[
-                    ChoiceChip(
-                      label: Text(f.$2, style: const TextStyle(fontSize: 11)),
-                      selected: _filter == f.$1,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() => _filter = f.$1),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
+              child: _buildFilterBar(theme, cs),
             ),
             const Divider(height: 1),
             Expanded(
@@ -370,7 +367,7 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                 const SizedBox(height: 6),
                 snap.roles.isNotEmpty
                     ? MarketCapabilityTags(roles: snap.roles, maxTags: 6)
-                    : Text('尚未识别到提供角色，可点击「编辑能力」手工标记', style: TextStyle(fontSize: 11, color: cs.error)),
+                    : Text('尚未识别到提供角色，可点击「编辑」手工标记', style: TextStyle(fontSize: 11, color: cs.error)),
                 if (snap.exportedPipelines.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -381,41 +378,103 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                   ),
                 ],
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    if (canOpen)
-                      FilledButton.tonal(
-                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2)),
-                        onPressed: () => _openCapabilityBase(snap),
-                        child: const Text('进入页面', style: TextStyle(fontSize: 11)),
-                      ),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                      onPressed: () => _editRoles(snap),
-                      child: const Text('编辑能力', style: TextStyle(fontSize: 11)),
-                    ),
-                    if (snap.rule != null)
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                        onPressed: () => _moveBackToMiniApp(snap),
-                        child: const Text('移回小程序', style: TextStyle(fontSize: 11)),
-                      ),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: cs.error,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      ),
-                      onPressed: () => _uninstallBase(snap),
-                      child: const Text('卸载', style: TextStyle(fontSize: 11)),
-                    ),
-                  ],
-                ),
+                _buildCardActionBar(context, snap, canOpen),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterBar(ThemeData theme, ColorScheme cs) {
+    const items = [('all', '全部'), ('enabled', '已启用'), ('disabled', '已停用')];
+    return Row(
+      children: [
+        for (int i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(
+            child: Material(
+              color: _filter == items[i].$1 ? cs.primaryContainer.withOpacity(0.7) : cs.surface,
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() => _filter = items[i].$1),
+                child: Container(
+                  height: 30,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: _filter == items[i].$1
+                          ? cs.primary.withOpacity(0.35)
+                          : theme.dividerColor.withOpacity(0.3),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_filter == items[i].$1) ...[
+                        Icon(Icons.check_rounded, size: 13, color: cs.onPrimaryContainer),
+                        const SizedBox(width: 3),
+                      ],
+                      Flexible(
+                        child: Text(
+                          items[i].$2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: _filter == items[i].$1 ? FontWeight.w600 : FontWeight.w500,
+                            color: _filter == items[i].$1 ? cs.onPrimaryContainer : cs.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCardActionBar(BuildContext context, CapabilityBaseSnapshot snap, bool canOpen) {
+    final cs = Theme.of(context).colorScheme;
+    final actions = <Widget>[
+      if (canOpen) buildCapabilityCardActionButton('进入', () => _openCapabilityBase(snap), filled: true),
+      buildCapabilityCardActionButton(
+        '向导',
+        () => CapabilityBaseOnboardingDialog.show(
+          context,
+          capabilityKey: snap.key,
+          title: snap.title,
+          roles: snap.roles,
+          rule: snap.rule,
+          onOpenMarket: widget.onOpenMarketCapabilities,
+        ),
+      ),
+      buildCapabilityCardActionButton('编辑', () => _editRoles(snap)),
+      if (snap.rule != null) buildCapabilityCardActionButton('移回', () => _moveBackToMiniApp(snap)),
+      buildCapabilityCardActionButton('卸载', () => _uninstallBase(snap), foreground: cs.error),
+    ];
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (int i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              actions[i],
+            ],
+          ],
         ),
       ),
     );

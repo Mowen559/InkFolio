@@ -35,7 +35,7 @@ class EpisodePreloaderService {
   EpisodePreloaderService._();
 
   static const Duration defaultTtl = Duration(minutes: 8);
-  static const int maxCachedEntries = 12;
+  static const int maxCachedEntries = 6;
   static const int defaultPreloadLeadSeconds = 150;
 
   final LinkedHashMap<String, PreloadedEpisodeEntry> _cache = LinkedHashMap();

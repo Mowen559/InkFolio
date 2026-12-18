@@ -41,10 +41,11 @@ public class XLTaskHelper {
     private static XLDownloadManager mXlDownloadManager;
 
     public static void init(Context context, String a, String b) {
-        if (mXlDownloadManager != null) {
+        if (mXlDownloadManager != null
+                && mXlDownloadManager.getManagerStatus() == XLConstant.XLManagerStatus.MANAGER_RUNNING) {
             return;
         }
-        mXlDownloadManager = XLDownloadManager.getInstance();
+        XLDownloadManager manager = XLDownloadManager.getInstance();
         InitParam initParam = new InitParam();
         initParam.mAppKey = a;
         initParam.mAppVersion = b;
@@ -53,7 +54,15 @@ public class XLTaskHelper {
         initParam.mStatCfgSavePath = context.getFilesDir().getPath();
         initParam.mPermissionLevel = 1;
         initParam.mQueryConfOnInit = 0;
-        mXlDownloadManager.init(context, initParam);
+        int initCode = manager.init(context, initParam);
+        if (initCode != XLConstant.XLErrorCode.NO_ERROR
+                || manager.getManagerStatus() != XLConstant.XLManagerStatus.MANAGER_RUNNING) {
+            mXlDownloadManager = null;
+            throw new IllegalStateException(
+                    "XLDownloadManager init failed: code=" + initCode + ", status=" + manager.getManagerStatus()
+            );
+        }
+        mXlDownloadManager = manager;
         mXlDownloadManager.setStatReportSwitch(false);
 
         GetDownloadLibVersion getDownloadLibVersion = new GetDownloadLibVersion();

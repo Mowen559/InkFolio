@@ -23,22 +23,32 @@ class DslPlayPayloadHelper {
     final cleanRemove = removeRawUrl.trim();
     if (rawUrls is List) {
       for (final entry in rawUrls) {
-        final rawU = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
-        if (rawU.isEmpty || (prependFallback && cleanRemove.isNotEmpty && rawU == cleanRemove)) {
+        final rawU =
+            entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
+        if (rawU.isEmpty ||
+            (prependFallback &&
+                cleanRemove.isNotEmpty &&
+                rawU == cleanRemove)) {
           continue;
         }
         final mergedHdrs = <String, String>{
           ...fallbackHeaders,
-          if (entry is Map) ...DslHikerInteropHelper.coerceHeaderMap(entry['headers'] ?? entry['header']),
+          if (entry is Map)
+            ...DslHikerInteropHelper.coerceHeaderMap(
+                entry['headers'] ?? entry['header']),
         };
-        final packed = DslHikerInteropHelper.packHeadersIntoUrl(rawU, mergedHdrs);
+        final packed =
+            DslHikerInteropHelper.packHeadersIntoUrl(rawU, mergedHdrs);
         if (packed.isEmpty || urls.contains(packed)) continue;
-        final rawName = entry is Map ? '${entry['name'] ?? entry['label'] ?? ''}'.trim() : '';
+        final rawName = entry is Map
+            ? '${entry['name'] ?? entry['label'] ?? ''}'.trim()
+            : '';
         urls.add(packed);
         names.add(rawName.isNotEmpty ? rawName : '优选源 ${urls.length}');
       }
     }
-    final packedFallback = DslHikerInteropHelper.packHeadersIntoUrl(fallbackUrl.trim(), fallbackHeaders);
+    final packedFallback = DslHikerInteropHelper.packHeadersIntoUrl(
+        fallbackUrl.trim(), fallbackHeaders);
     if (packedFallback.isNotEmpty) {
       if (prependFallback) {
         final existingIdx = urls.indexOf(packedFallback);
@@ -57,7 +67,9 @@ class DslPlayPayloadHelper {
       }
     }
     if (urls.isEmpty) return '';
-    if (urls.length == 1 && (names.first == '默认' || names.first.startsWith('优选源'))) return urls.first;
+    if (urls.length == 1 &&
+        (names.first == '默认' || names.first.startsWith('优选源')))
+      return urls.first;
     return jsonEncode({'names': names, 'urls': urls});
   }
 
@@ -87,15 +99,27 @@ class DslPlayPayloadHelper {
         final norm = TvBoxSpiderAdapter.normalizePlayerContent(effective);
         if (norm.isNotEmpty) effective = {...effective, ...norm};
       } else if (effective['url'] is List ||
-          '${effective['url'] ?? ''}'.trim().toLowerCase().startsWith('toast://')) {
-        effective = {...effective, ...TvBoxSpiderAdapter.normalizePlayerContent(effective)};
+          '${effective['url'] ?? ''}'
+              .trim()
+              .toLowerCase()
+              .startsWith('toast://')) {
+        effective = {
+          ...effective,
+          ...TvBoxSpiderAdapter.normalizePlayerContent(effective)
+        };
       }
       if (effective['urls'] is List && (effective['urls'] as List).isNotEmpty) {
         outCandidates = effective['urls'];
       }
       if (effective['url'] != null) outUrl = effective['url'].toString();
-      outHeaders = {...outHeaders, ...DslHikerInteropHelper.coerceHeaderMap(effective['headers'] ?? effective['header'])};
-      outErr = '${effective['error'] ?? effective['msg'] ?? effective['message'] ?? ''}'.trim();
+      outHeaders = {
+        ...outHeaders,
+        ...DslHikerInteropHelper.coerceHeaderMap(
+            effective['headers'] ?? effective['header'])
+      };
+      outErr =
+          '${effective['error'] ?? effective['msg'] ?? effective['message'] ?? ''}'
+              .trim();
     } else if (resolvedData is String) {
       final trimmed = resolvedData.trim();
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
@@ -125,15 +149,22 @@ class DslPlayPayloadHelper {
         NetdiskShareResolver.detectProvider(initialUrl) != null) {
       outUrl = initialUrl;
     }
-    return (streamUrl: outUrl, candidateUrls: outCandidates, headers: outHeaders, error: outErr);
+    return (
+      streamUrl: outUrl,
+      candidateUrls: outCandidates,
+      headers: outHeaders,
+      error: outErr
+    );
   }
 
   static void showPlayErrorSnackBar(BuildContext context, String message) {
     if (!context.mounted || message.trim().isEmpty) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message.trim())));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message.trim())));
   }
 
-  static Map? pickActivePlaylist(List rawPlaylists, Map<String, dynamic> scope) {
+  static Map? pickActivePlaylist(
+      List rawPlaylists, Map<String, dynamic> scope) {
     final clicked = scope['item'] is Map ? scope['item'] as Map : null;
     final itemId = '${clicked?['id'] ?? ''}'.trim();
     final itemUrl = '${clicked?['url'] ?? ''}'.trim();
@@ -141,13 +172,17 @@ class DslPlayPayloadHelper {
     final itemName = '${clicked?['name'] ?? ''}'.trim();
     Map? fallback;
     for (final pl in rawPlaylists) {
-      if (pl is! Map || pl['episodes'] is! List || (pl['episodes'] as List).isEmpty) continue;
+      if (pl is! Map ||
+          pl['episodes'] is! List ||
+          (pl['episodes'] as List).isEmpty) continue;
       fallback ??= pl;
       if (clicked == null) break;
       final plName = '${pl['sourceName'] ?? ''}'.trim();
       for (final ep in (pl['episodes'] as List).whereType<Map>()) {
-        if (itemId.isNotEmpty && '${ep['id'] ?? ''}'.trim() == itemId) return pl;
-        if (itemUrl.isNotEmpty && '${ep['url'] ?? ''}'.trim() == itemUrl) return pl;
+        if (itemId.isNotEmpty && '${ep['id'] ?? ''}'.trim() == itemId)
+          return pl;
+        if (itemUrl.isNotEmpty && '${ep['url'] ?? ''}'.trim() == itemUrl)
+          return pl;
         if (itemFlag.isNotEmpty &&
             ('${ep['flag'] ?? plName}'.trim() == itemFlag) &&
             itemName.isNotEmpty &&
@@ -159,10 +194,12 @@ class DslPlayPayloadHelper {
     return fallback;
   }
 
-  static List<Map<String, String>>? extractDrawerEpisodes(Map<String, dynamic> scope) {
-    final rawPlaylists = DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
-        DslExpressionAndExtractors.readPath(scope, 'route.playlists') ??
-        DslExpressionAndExtractors.readPath(scope, 'item.playlists');
+  static List<Map<String, String>>? extractDrawerEpisodes(
+      Map<String, dynamic> scope) {
+    final rawPlaylists =
+        DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
+            DslExpressionAndExtractors.readPath(scope, 'route.playlists') ??
+            DslExpressionAndExtractors.readPath(scope, 'item.playlists');
     if (rawPlaylists is! List || rawPlaylists.isEmpty) return null;
     final activePl = pickActivePlaylist(rawPlaylists, scope);
     final eps = activePl?['episodes'];
@@ -184,7 +221,9 @@ class DslPlayPayloadHelper {
           if (key.isNotEmpty && val.isNotEmpty) urlFlags[key] = val;
         });
       }
-      if (rawUrl.isNotEmpty && epFlag.isNotEmpty && !urlFlags.containsKey(rawUrl)) {
+      if (rawUrl.isNotEmpty &&
+          epFlag.isNotEmpty &&
+          !urlFlags.containsKey(rawUrl)) {
         urlFlags[rawUrl] = epFlag;
       }
       out.add(DslEpisodePlayResolver.buildDrawerEpisodeEntry(
@@ -196,5 +235,77 @@ class DslPlayPayloadHelper {
       ));
     }
     return out.isNotEmpty ? out : null;
+  }
+
+  static List<Map<String, String>> buildLiveChannelEpisodes(
+      dynamic rawChannels) {
+    if (rawChannels is! List) {
+      return const [];
+    }
+    final out = <Map<String, String>>[];
+    for (final raw in rawChannels) {
+      if (raw is! Map) {
+        continue;
+      }
+      final row = Map<String, dynamic>.from(raw);
+      final rawUrl = '${row['url'] ?? ''}'.trim();
+      final headers = DslHikerInteropHelper.coerceHeaderMap(
+          row['headers'] ?? row['header']);
+      final payload = encodeMultiSourcePayload(row['urls'], rawUrl,
+          fallbackHeaders: headers, prependFallback: true);
+      if (payload.isEmpty) {
+        continue;
+      }
+      final title = '${row['title'] ?? row['name'] ?? '未命名频道'}'.trim();
+      final channelKey = '${row['channelKey'] ?? row['id'] ?? ''}'.trim();
+      final params = <String, dynamic>{
+        if (row['params'] is Map)
+          ...Map<String, dynamic>.from(row['params'] as Map),
+        for (final key in const ['sourceId', 'sourceType', 'apiBase', 'id'])
+          if ('${row[key] ?? ''}'.trim().isNotEmpty) key: row[key],
+        'url': rawUrl,
+        'urls': row['urls'] ?? const [],
+        'headers': headers,
+      };
+      final item = <String, dynamic>{
+        'title': title,
+        'name': title,
+        if (channelKey.isNotEmpty) 'channelKey': channelKey,
+        for (final key in const [
+          'sourceId',
+          'sourceType',
+          'group',
+          'logo',
+          'cover',
+          'pic'
+        ])
+          if ('${row[key] ?? ''}'.trim().isNotEmpty) key: row[key],
+      };
+      out.add({
+        'title': title,
+        'url': payload,
+        'dslItem': jsonEncode(item),
+        'dslParams': jsonEncode(params),
+      });
+    }
+    return out;
+  }
+
+  static int resolveLiveChannelIndex(
+    List<Map<String, String>>? episodes,
+    String channelKey,
+  ) {
+    if (episodes == null || episodes.isEmpty || channelKey.trim().isEmpty) {
+      return 0;
+    }
+    for (var index = 0; index < episodes.length; index++) {
+      try {
+        final item = jsonDecode(episodes[index]['dslItem'] ?? '');
+        if (item is Map && '${item['channelKey'] ?? ''}' == channelKey) {
+          return index;
+        }
+      } catch (_) {}
+    }
+    return 0;
   }
 }

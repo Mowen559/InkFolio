@@ -5,6 +5,8 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../toolkits/app_source_manifest_prober.dart';
+import '../toolkits/host_source_provider_materializer.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -12,6 +14,7 @@ import 'import/rule_import_models.dart';
 import 'import/rule_interface_importer.dart';
 import 'import/rule_media_externalizer.dart';
 import 'import/rule_text_resolver.dart';
+import 'import/rule_token_scanner.dart';
 import 'market_index_cache.dart';
 import 'market_service.dart';
 import 'rule_command_splitter.dart';
@@ -43,6 +46,22 @@ class RuleImportService {
   String getRuleKindBadge(String rawInput) =>
       RuleCommandClassifier.getRuleKindBadge(rawInput);
 
+  static final RegExp _mainRuleTagNameReg = RegExp(
+    r'^(?:home_rule(?:_v2|_url)?|my_home(?:_theme|_element)?|rule(?:_v2)?)$',
+    caseSensitive: false,
+  );
+
+  /// 精准判定输入单元是否为独立的 `@import=` 子接口扩展口令（严禁劫持完整 JSON/主程序规则内脚本文本）
+  static bool _isStandaloneImportInterfaceUnit(String unit) {
+    final t = unit.trim();
+    if (!t.toLowerCase().contains('@import=')) return false;
+    if (t.startsWith('dcapp1:') || t.startsWith('dcapp1j:')) return false;
+    if (RuleCommandSplitter.tryParseJsonPayload(t) != null) return false;
+    final tags = RuleTokenScanner.findTagMatches(t);
+    if (tags.any((m) => _mainRuleTagNameReg.hasMatch(m.tag))) return false;
+    return RuleCommandSplitter.hasImportCommandPattern(t);
+  }
+
   /// 核心入口：解析单条或批量混合口令并入库（默认绝不自动切换激活规则或触发跳转）
   Future<RuleImportResult> parseAndImport(
     String rawInput, {
@@ -70,7 +89,7 @@ class RuleImportService {
     }
 
     final units = RuleCommandSplitter.splitCommandUnits(text);
-    if (units.length == 1 && !units.first.contains('@import=')) {
+    if (units.length == 1 && !_isStandaloneImportInterfaceUnit(units.first)) {
       final single = units.first.trim();
       if (single.startsWith('http://') || single.startsWith('https://')) {
         final inspected = await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(single);
@@ -107,7 +126,7 @@ class RuleImportService {
       }
     }
 
-    if (units.length == 1 && units.first.contains('@import=')) {
+    if (units.length == 1 && _isStandaloneImportInterfaceUnit(units.first)) {
       final res = await RuleInterfaceImporter.importRuleInterface(
         units.first,
         onRuleChanged: changeNotifier.notifyRuleChanged,
@@ -138,7 +157,7 @@ class RuleImportService {
       final regularUnits = <String>[];
 
       for (final unit in units) {
-        if (unit.contains('@import=')) {
+        if (_isStandaloneImportInterfaceUnit(unit)) {
           final subRes = await RuleInterfaceImporter.importRuleInterface(
             unit,
             onRuleChanged: () {},
@@ -210,6 +229,7 @@ class RuleImportService {
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
       for (final r in mergedRules) {
         HikerIsolateWarmPool.instance.invalidateRule(r.title);
+        await AppSourceManifestProber.syncRuleSourcesToStore(r);
         if (r.isDeepApp && (r.sourceJson?.trim().isNotEmpty ?? false)) {
           try {
             final decoded = jsonDecode(r.sourceJson!);
@@ -230,6 +250,7 @@ class RuleImportService {
         await AppDatabase.instance.setActiveRuleId(allImported.first.id);
       }
       await DslAppRepository.syncContributions();
+      await HostSourceProviderMaterializer.refresh();
 
       changeNotifier.notifyRuleChanged();
 

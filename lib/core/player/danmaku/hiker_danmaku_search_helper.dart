@@ -16,6 +16,9 @@ import 'hiker_danmaku_plugin_resolver.dart';
 class HikerDanmakuSearchHelper {
   HikerDanmakuSearchHelper._();
 
+  static const _loadEpisodeActionTimeout = Duration(seconds: 30);
+  static const _loadEpisodeRunnerTimeout = Duration(seconds: 32);
+
   static Future<List<Map<String, dynamic>>> searchShows({
     required HikerRule dmRule,
     required String keyword,
@@ -25,7 +28,8 @@ class HikerDanmakuSearchHelper {
     if (kw.isEmpty) return const [];
 
     final registry = JsEngineSubpageRegistry()..loadFromJson(dmRule.pages);
-    final searchSubpages = HikerDanmakuPluginResolver.extractDanmuSearchSubpages(registry);
+    final searchSubpages =
+        HikerDanmakuPluginResolver.extractDanmuSearchSubpages(registry);
     if (searchSubpages.isEmpty) return const [];
 
     final runner = _acquireRunner(dmRule, runnerFactory: runnerFactory);
@@ -57,17 +61,22 @@ class HikerDanmakuSearchHelper {
             ? remaining
             : const Duration(milliseconds: 3500);
         try {
-          final shows = await runner.executeCode(script).timeout(perChannelTimeout);
+          final shows =
+              await runner.executeCode(script).timeout(perChannelTimeout);
           final channelName = subPath.replaceFirst(RegExp(r'^danmu#'), '');
           for (final it in shows) {
             final actionUrl = (it.url ?? '').trim();
-            if (actionUrl.isEmpty || actionUrl.startsWith('toast://') || actionUrl == 'hiker://empty') {
+            if (actionUrl.isEmpty ||
+                actionUrl.startsWith('toast://') ||
+                actionUrl == 'hiker://empty') {
               continue;
             }
             final plainTitle = HikerRichText.getPlainText(it.title)
                 .replaceAll(RegExp(r'[\[\(]?\s*⭐.*$'), '')
                 .trim();
-            if (plainTitle.isEmpty || plainTitle.startsWith('未找到') || plainTitle.startsWith('⚠️')) {
+            if (plainTitle.isEmpty ||
+                plainTitle.startsWith('未找到') ||
+                plainTitle.startsWith('⚠️')) {
               continue;
             }
             results.add({
@@ -91,7 +100,8 @@ class HikerDanmakuSearchHelper {
       }
     } catch (e) {
       shouldDispose = true;
-      debugPrint('[HikerDanmakuSearchHelper] searchShows 异常 (${dmRule.title}): $e');
+      debugPrint(
+          '[HikerDanmakuSearchHelper] searchShows 异常 (${dmRule.title}): $e');
     } finally {
       _releaseRunner(runner, dispose: shouldDispose);
     }
@@ -125,8 +135,11 @@ class HikerDanmakuSearchHelper {
           .timeout(const Duration(seconds: 6));
       for (var hop = 0; hop < 2; hop++) {
         if (!_looksLikeIntermediateBranchList(items)) break;
-        final branch = HikerDanmakuPluginResolver.pickIntermediateBranchMatch(items);
-        final branchAct = branch != null ? HikerActionParser.parseScriptAction(branch.url ?? '') : null;
+        final branch =
+            HikerDanmakuPluginResolver.pickIntermediateBranchMatch(items);
+        final branchAct = branch != null
+            ? HikerActionParser.parseScriptAction(branch.url ?? '')
+            : null;
         if (branchAct == null) break;
         final next = await runner
             .executeCode('js:${branchAct.executionCode}', fromAction: true)
@@ -135,11 +148,15 @@ class HikerDanmakuSearchHelper {
         items = next;
       }
 
-      final sourceLabel = channelName.isNotEmpty ? '${dmRule.title} · $channelName' : dmRule.title;
+      final sourceLabel = channelName.isNotEmpty
+          ? '${dmRule.title} · $channelName'
+          : dmRule.title;
       final out = <Map<String, dynamic>>[];
       for (final it in items) {
         final epAction = (it.url ?? '').trim();
-        if (epAction.isEmpty || epAction.startsWith('toast://') || epAction == 'hiker://empty') {
+        if (epAction.isEmpty ||
+            epAction.startsWith('toast://') ||
+            epAction == 'hiker://empty') {
           continue;
         }
         final epTitle = HikerRichText.getPlainText(it.title).trim();
@@ -159,7 +176,8 @@ class HikerDanmakuSearchHelper {
       return out;
     } catch (e) {
       shouldDispose = true;
-      debugPrint('[HikerDanmakuSearchHelper] expandEpisodes 异常 (${dmRule.title}): $e');
+      debugPrint(
+          '[HikerDanmakuSearchHelper] expandEpisodes 异常 (${dmRule.title}): $e');
       return const [];
     } finally {
       _releaseRunner(runner, dispose: shouldDispose);
@@ -177,13 +195,19 @@ class HikerDanmakuSearchHelper {
     final parsed = HikerActionParser.parseScriptAction(actionUrl);
     if (parsed == null) {
       if (!actionUrl.contains('lazyRule=') && actionUrl.trim().isNotEmpty) {
-        final label = channelName.isNotEmpty ? '${dmRule.title} · $channelName' : dmRule.title;
+        final label = channelName.isNotEmpty
+            ? '${dmRule.title} · $channelName'
+            : dmRule.title;
         return loadDanmaku(actionUrl.trim(), label);
       }
       return null;
     }
 
-    final runner = _acquireRunner(dmRule, runnerFactory: runnerFactory);
+    final runner = _acquireRunner(
+      dmRule,
+      runnerFactory: runnerFactory,
+      timeout: _loadEpisodeRunnerTimeout,
+    );
     var shouldDispose = false;
 
     try {
@@ -197,8 +221,10 @@ class HikerDanmakuSearchHelper {
       );
       final epOut = await runner
           .executeCode('js:${parsed.executionCode}', fromAction: true)
-          .timeout(const Duration(seconds: 12));
-      final label = channelName.isNotEmpty ? '${dmRule.title} · $channelName' : dmRule.title;
+          .timeout(_loadEpisodeActionTimeout);
+      final label = channelName.isNotEmpty
+          ? '${dmRule.title} · $channelName'
+          : dmRule.title;
       return await HikerDanmakuPluginResolver.loadFromPluginResultItems(
         runner: runner,
         items: epOut,
@@ -208,7 +234,8 @@ class HikerDanmakuSearchHelper {
       );
     } catch (e) {
       shouldDispose = true;
-      debugPrint('[HikerDanmakuSearchHelper] loadEpisode 异常 (${dmRule.title}): $e');
+      debugPrint(
+          '[HikerDanmakuSearchHelper] loadEpisode 异常 (${dmRule.title}): $e');
       return null;
     } finally {
       _releaseRunner(runner, dispose: shouldDispose);
@@ -218,31 +245,46 @@ class HikerDanmakuSearchHelper {
   static HikerIsolateRunner _acquireRunner(
     HikerRule dmRule, {
     HikerIsolateRunner Function(HikerRule rule)? runnerFactory,
+    Duration timeout = const Duration(seconds: 16),
   }) {
     if (runnerFactory != null) return runnerFactory(dmRule);
     return HikerIsolateRunner.acquire(
       rule: dmRule,
-      timeout: const Duration(seconds: 16),
+      timeout: timeout,
       poolScope: 'danmaku',
     );
   }
 
   static bool _looksLikeIntermediateBranchList(List<dynamic> items) {
     if (items.isEmpty || items.length > 8) return false;
-    final hasDownloadRoute = items.any((it) => '${it.url ?? ''}'.contains('downloadRoute'));
+    final hasDownloadRoute =
+        items.any((it) => '${it.url ?? ''}'.contains('downloadRoute'));
     if (hasDownloadRoute) return false;
-    final branchKeys = {'qq', 'qiyi', 'imgo', 'bilibili', 'bilibili1', 'youku', 'tx', 'qy', 'mg', 'yk'};
+    final branchKeys = {
+      'qq',
+      'qiyi',
+      'imgo',
+      'bilibili',
+      'bilibili1',
+      'youku',
+      'tx',
+      'qy',
+      'mg',
+      'yk'
+    };
     var branchHits = 0;
     for (final it in items) {
       final url = '${it.url ?? ''}'.trim();
       if (!url.contains('lazyRule=')) return false;
-      final t = HikerRichText.getPlainText('${it.title ?? ''}').trim().toLowerCase();
+      final t =
+          HikerRichText.getPlainText('${it.title ?? ''}').trim().toLowerCase();
       if (branchKeys.contains(t)) branchHits++;
     }
     return branchHits > 0;
   }
 
-  static void _releaseRunner(HikerIsolateRunner runner, {required bool dispose}) {
+  static void _releaseRunner(HikerIsolateRunner runner,
+      {required bool dispose}) {
     if (dispose) {
       runner.dispose();
     } else {

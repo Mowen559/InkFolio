@@ -16,6 +16,15 @@ import 'package:deepcloud_mobile/presentation/theme/system_ui_style_helper.dart'
 void main() {
   final service = AppearanceConfigService.instance;
   final memStore = <String, String>{};
+  Widget buildAppearanceRoot(Widget home) => AnimatedBuilder(
+        animation: service,
+        builder: (context, _) => MaterialApp(
+          theme: AppTheme.buildLightTheme(service.accentColor),
+          darkTheme: AppTheme.buildDarkTheme(service.accentColor),
+          themeMode: service.themeMode,
+          home: home,
+        ),
+      );
 
   setUp(() async {
     memStore.clear();
@@ -48,6 +57,24 @@ void main() {
     expect(service.accentColorValue, 0xFFE11D48);
     expect(service.liquidGlassEnabled, isTrue);
     expect(service.statusBarMode, AppStatusBarMode.lightIcons);
+  });
+
+  test('background mode labels preserve existing persisted keys across reloads', () async {
+    expect(AppThemeModePref.auto.label, '跟随系统');
+    expect(AppThemeModePref.light.label, '日间');
+    expect(AppThemeModePref.dark.label, '黑夜');
+
+    await service.setThemeModePref(AppThemeModePref.dark);
+    for (final mode in AppThemeModePref.values) {
+      await service.setThemeModePref(mode);
+      final stored = Map<String, dynamic>.from(jsonDecode(memStore[AppearanceConfigService.storageKey]!) as Map);
+      expect(stored['themeMode'], mode.key);
+
+      await service.resetDefaults();
+      memStore[AppearanceConfigService.storageKey] = jsonEncode(stored);
+      await service.init(force: true);
+      expect(service.themeModePref, mode);
+    }
   });
 
   test('AppTheme builders and SystemUiStyleHelper honor accent & statusBarMode', () {
@@ -84,7 +111,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('主题强调色'), findsOneWidget);
-    await tester.tap(find.text('深色'));
+    expect(find.text('背景模式'), findsOneWidget);
+    expect(find.text('跟随系统'), findsOneWidget);
+    expect(find.text('日间'), findsOneWidget);
+    expect(find.text('黑夜'), findsOneWidget);
+    await tester.tap(find.text('日间'));
+    await tester.pump();
+    expect(service.themeModePref, AppThemeModePref.light);
+    await tester.tap(find.text('黑夜'));
     await tester.pump();
     await tester.tap(find.text('玫瑰红'));
     await tester.pump();
@@ -111,8 +145,8 @@ void main() {
     final stageFocusNode = FocusNode();
     addTearDown(stageFocusNode.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: DslEditorialThemeScope(
+      buildAppearanceRoot(
+        DslEditorialThemeScope(
           surfaceMode: 'auto',
           enabled: true,
           child: Scaffold(
@@ -152,7 +186,7 @@ void main() {
     await service.setThemeModePref(AppThemeModePref.dark);
     await service.setAccentColor(0xFF06B6D4);
     await service.setLiquidGlassEnabled(true);
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(find.byType(BackdropFilter), findsWidgets);
     expect(Theme.of(capturedChildCtx!).brightness, Brightness.dark);

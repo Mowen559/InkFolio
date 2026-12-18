@@ -297,22 +297,21 @@ class RuleSubcommandImporter {
 
   /// 从 @import= 代码与内容段中提取母体小程序名称
   static String extractTargetMotherRule(String importCode, String contentPart) {
-    // 1. 匹配 ?rule=xxx / &rule=xxx（兼容引号拼接、URL 编码及中文符号）
+    // 1. 匹配 ?rule=xxx / &rule=xxx（兼容引号拼接、JSON 转义反斜杠、URL 编码及中文符号）
     final ruleParamMatch = RegExp(
-      r'''[?&]rule=(?:['"]\s*\+\s*['"]?)?([^'"&;()\r\n]+)''',
+      r'''[?&]rule=(?:['"]\s*\+\s*['"]?)?([^'"\\&;()\r\n]+)''',
     ).firstMatch(importCode);
     if (ruleParamMatch != null && ruleParamMatch.group(1) != null) {
-      final raw = ruleParamMatch.group(1)!.trim();
+      var raw = ruleParamMatch.group(1)!.trim();
       try {
-        final decoded = Uri.decodeComponent(raw).trim();
-        if (decoded.isNotEmpty) return decoded;
-      } catch (_) {
-        if (raw.isNotEmpty) return raw;
-      }
+        raw = Uri.decodeComponent(raw).trim();
+      } catch (_) {}
+      raw = raw.replaceAll(RegExp(r'''^[\s\\"'`]+|[\s\\"'`]+$'''), '').trim();
+      if (raw.isNotEmpty) return raw;
     }
 
     // 2. 匹配 getRule('xxx') / findRule('xxx')
-    final fnMatch = RegExp(r'''(?:getRule|findRule)\(\s*['"]([^'"]+)['"]\s*\)''').firstMatch(importCode);
+    final fnMatch = RegExp(r'''(?:getRule|findRule)\(\s*\\?['"]([^'"\\]+)\\?['"]\s*\)''').firstMatch(importCode);
     if (fnMatch != null && fnMatch.group(1)!.trim().isNotEmpty) {
       return fnMatch.group(1)!.trim();
     }

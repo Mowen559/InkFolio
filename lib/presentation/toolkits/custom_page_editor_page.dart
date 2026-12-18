@@ -121,27 +121,27 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
                       decoration: InputDecoration(labelText: '区块标题', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
                     ),
                     const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
+                    _buildSectionDropdown(
+                      label: '展示形式',
                       value: style,
-                      decoration: InputDecoration(labelText: '展示形式', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
                       items: const [
-                        DropdownMenuItem(value: CustomSectionStyles.carousel, child: Text('轮播图（焦点横幅）')),
-                        DropdownMenuItem(value: CustomSectionStyles.posterRow, child: Text('横滑海报（3:4 竖版）')),
-                        DropdownMenuItem(value: CustomSectionStyles.landscapeRow, child: Text('横屏卡片（16:9 剧照）')),
-                        DropdownMenuItem(value: CustomSectionStyles.grid, child: Text('多列网格')),
-                        DropdownMenuItem(value: CustomSectionStyles.rankedList, child: Text('榜单排行列表')),
+                        (CustomSectionStyles.carousel, '轮播图（焦点横幅）'),
+                        (CustomSectionStyles.posterRow, '横滑海报（3:4 竖版）'),
+                        (CustomSectionStyles.landscapeRow, '横屏卡片（16:9 剧照）'),
+                        (CustomSectionStyles.grid, '多列网格'),
+                        (CustomSectionStyles.rankedList, '榜单排行列表'),
                       ],
                       onChanged: (v) {
                         if (v != null) setLocal(() => style = v);
                       },
                     ),
                     const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
+                    _buildSectionDropdown(
+                      label: '数据源类型',
                       value: sourceKind,
-                      decoration: InputDecoration(labelText: '数据源类型', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
                       items: const [
-                        DropdownMenuItem(value: 'widget', child: Text('已导入组件仓库模块 (Forward / Capy)')),
-                        DropdownMenuItem(value: 'tmdb', child: Text('TMDB 刮削工具包模块')),
+                        ('widget', '已导入组件仓库模块 (Forward / Capy)'),
+                        ('tmdb', 'TMDB 刮削工具包模块'),
                       ],
                       onChanged: (v) {
                         if (v != null) setLocal(() => sourceKind = v);
@@ -149,15 +149,15 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
                     ),
                     const SizedBox(height: 10),
                     if (sourceKind == 'tmdb')
-                      DropdownButtonFormField<String>(
+                      _buildSectionDropdown(
+                        label: 'TMDB 数据维度',
                         value: tmdbEndpoint,
-                        decoration: InputDecoration(labelText: 'TMDB 数据维度', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
                         items: const [
-                          DropdownMenuItem(value: 'trending_all', child: Text('TMDB 今日流行总榜')),
-                          DropdownMenuItem(value: 'trending_movie', child: Text('TMDB 今日热门电影')),
-                          DropdownMenuItem(value: 'trending_tv', child: Text('TMDB 今日热门剧集')),
-                          DropdownMenuItem(value: 'discover_movie', child: Text('TMDB 高分电影发现')),
-                          DropdownMenuItem(value: 'discover_tv', child: Text('TMDB 高分剧集发现')),
+                          ('trending_all', 'TMDB 今日流行总榜'),
+                          ('trending_movie', 'TMDB 今日热门电影'),
+                          ('trending_tv', 'TMDB 今日热门剧集'),
+                          ('discover_movie', 'TMDB 高分电影发现'),
+                          ('discover_tv', 'TMDB 高分剧集发现'),
                         ],
                         onChanged: (v) {
                           if (v != null) setLocal(() => tmdbEndpoint = v);
@@ -170,10 +170,10 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
                           child: Text('组件仓库为空，请先返回上一页导入 .js 组件，或切换为 TMDB 数据源。', style: TextStyle(fontSize: 12.5, color: Colors.orange)),
                       )
                       else ...[
-                        DropdownButtonFormField<String>(
+                        _buildSectionDropdown(
+                          label: '选择组件',
                           value: selectedWidgetId.isNotEmpty ? selectedWidgetId : null,
-                          decoration: InputDecoration(labelText: '选择组件', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
-                          items: [for (final w in _widgets) DropdownMenuItem(value: w.id, child: Text('${w.title} (v${w.version})'))],
+                          items: [for (final w in _widgets) (w.id, '${w.title} (v${w.version})')],
                           onChanged: (v) {
                             if (v == null) return;
                             setLocal(() {
@@ -185,10 +185,10 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
                         ),
                         const SizedBox(height: 10),
                         if (currentWidget != null && currentWidget.modules.isNotEmpty)
-                          DropdownButtonFormField<String>(
+                          _buildSectionDropdown(
+                            label: '导出模块函数',
                             value: selectedFn.isNotEmpty ? selectedFn : null,
-                            decoration: InputDecoration(labelText: '导出模块函数', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
-                            items: [for (final m in currentWidget.modules) DropdownMenuItem(value: m.functionName, child: Text('${m.title} (${m.functionName})'))],
+                            items: [for (final m in currentWidget.modules) (m.functionName, '${m.title} (${m.functionName})')],
                             onChanged: (v) {
                               if (v == null) return;
                               setLocal(() {
@@ -201,10 +201,10 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
                           for (final p in currentMod.params) ...[
                             const SizedBox(height: 8),
                             if (p.enumOptions.isNotEmpty)
-                              DropdownButtonFormField<String>(
+                              _buildSectionDropdown(
+                                label: p.title,
                                 value: paramControllers[p.name]?.text.isNotEmpty == true ? paramControllers[p.name]!.text : p.enumOptions.first['value'],
-                                decoration: InputDecoration(labelText: p.title, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)), isDense: true),
-                                items: [for (final o in p.enumOptions) DropdownMenuItem(value: o['value'], child: Text(o['title'] ?? o['value'] ?? ''))],
+                                items: [for (final o in p.enumOptions) (o['value'] ?? '', o['title'] ?? o['value'] ?? '')],
                                 onChanged: (v) => paramControllers[p.name]?.text = v ?? '',
                               )
                             else
@@ -265,6 +265,31 @@ class _CustomPageEditorPageState extends State<CustomPageEditorPage> {
         _sections.add(savedSec);
       }
     });
+  }
+
+  Widget _buildSectionDropdown({
+    required String label,
+    required String? value,
+    required List<(String, String)> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        isDense: true,
+      ),
+      items: [
+        for (final item in items)
+          DropdownMenuItem(
+            value: item.$1,
+            child: Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: onChanged,
+    );
   }
 
   @override

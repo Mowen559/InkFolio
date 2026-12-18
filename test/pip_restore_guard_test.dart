@@ -90,5 +90,49 @@ void main() {
       expect(expired.action, PipPositionAction.accept);
       expect(guard.isArmed, isFalse);
     });
+
+    test('repeated PTS<=3s drop near same spot (ad discontinuity) suppresses seek loop', () {
+      final guard = PipRestoreGuard();
+      final t0 = DateTime(2026, 12, 17, 10, 20, 0);
+
+      // 1st drop near 59:58 triggers single steady-state recovery seek
+      final first = guard.evaluatePosition(
+        const Duration(seconds: 1),
+        currentUiPos: const Duration(seconds: 3598),
+        duration: const Duration(seconds: 5400),
+        now: t0,
+      );
+      expect(first.action, PipPositionAction.recoverSeek);
+
+      // Recovers back near keyframe 59:54 -> disarms
+      final recovered = guard.evaluatePosition(
+        const Duration(seconds: 3595),
+        currentUiPos: const Duration(seconds: 3598),
+        duration: const Duration(seconds: 5400),
+        now: t0.add(const Duration(seconds: 1)),
+      );
+      expect(recovered.action, PipPositionAction.accept);
+      expect(guard.isArmed, isFalse);
+
+      // 4.6s later hits the same ad PTS=0 again -> must suppress and accept (no infinite loop)
+      final second = guard.evaluatePosition(
+        const Duration(seconds: 1),
+        currentUiPos: const Duration(seconds: 3598),
+        duration: const Duration(seconds: 5400),
+        now: t0.add(const Duration(milliseconds: 4600)),
+      );
+      expect(second.action, PipPositionAction.accept);
+      expect(guard.isArmed, isFalse);
+
+      // User seek clears suppression cleanly
+      final manualSeek = guard.evaluatePosition(
+        const Duration(seconds: 1),
+        currentUiPos: const Duration(seconds: 3598),
+        duration: const Duration(seconds: 5400),
+        isUserSeeking: true,
+        now: t0.add(const Duration(seconds: 5)),
+      );
+      expect(manualSeek.action, PipPositionAction.accept);
+    });
   });
 }

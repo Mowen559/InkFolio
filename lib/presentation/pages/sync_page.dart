@@ -9,6 +9,7 @@ import '../../core/sync/sync_manager.dart';
 import '../components/tv_focusable_card.dart';
 import 'sync/cloud_auth_subpage.dart';
 import 'sync/lan_sync_subpage.dart';
+import 'sync/sync_domain_status_card.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
@@ -145,7 +146,8 @@ class _SyncPageState extends State<SyncPage> {
 
     final content = ListView(
       cacheExtent: 1200,
-      padding: EdgeInsets.symmetric(horizontal: isTv ? 28 : 16, vertical: isTv ? 18 : 12),
+      padding: EdgeInsets.symmetric(
+          horizontal: isTv ? 28 : 16, vertical: isTv ? 18 : 12),
       children: [
         _buildCloudAuthTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
@@ -154,6 +156,11 @@ class _SyncPageState extends State<SyncPage> {
         _buildLanSyncTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
         _buildAgentBridgeTile(),
+        SizedBox(height: isTv ? 14 : 12),
+        SyncDomainStatusCard(
+          isBusy: SyncManager.instance.isSyncing,
+          onSyncNow: () => SyncManager.instance.syncAll(),
+        ),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -169,11 +176,14 @@ class _SyncPageState extends State<SyncPage> {
           cacheReport: _cacheReport,
           isScanningCache: _isScanningCache,
           isClearingCache: _isClearingCache,
-          onImportBackup: () => HikerFileImportHelper.pickAndImportFile(context: context, onImported: _refreshState),
-          onExportBackup: () => HikerFileExportHelper.exportAndSaveBackup(context: context),
+          onImportBackup: () => HikerFileImportHelper.pickAndImportFile(
+              context: context, onImported: _refreshState),
+          onExportBackup: () =>
+              HikerFileExportHelper.exportAndSaveBackup(context: context),
           onManageCache: _handleClearCache,
           onOpenDownloads: () async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
+            await Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
             _refreshCacheReport();
           },
           downloadSettingsSummary:
@@ -204,16 +214,23 @@ class _SyncPageState extends State<SyncPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('多端协同与中枢设置', style: TextStyle(fontSize: isTv ? 20 : 18, fontWeight: FontWeight.bold)),
+        title: Text('多端协同与中枢设置',
+            style: TextStyle(
+                fontSize: isTv ? 20 : 18, fontWeight: FontWeight.bold)),
         centerTitle: false,
       ),
       body: isTv
-          ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1080), child: content))
+          ? Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1080),
+                  child: content))
           : content,
     );
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title, {bool isTv = false}) {
+  Widget _buildSectionHeader(ThemeData theme, String title,
+      {bool isTv = false}) {
     return Padding(
       padding: const EdgeInsets.only(left: 4),
       child: Text(
@@ -231,19 +248,27 @@ class _SyncPageState extends State<SyncPage> {
     final enabled = AppSettings.instance.enableAgentMcpServer;
     final running = LocalAgentMcpServer.instance.isRunning;
     final allowLan = AppSettings.instance.enableLanAgentBridge;
-    return _buildNavTile(
-      context: context,
-      icon: Icons.smart_toy_outlined,
-      iconColor: enabled ? Colors.deepPurple : Colors.grey,
-      title: 'AI 助手与 MCP 网关',
-      subtitle: !enabled
-          ? 'MCP 模式已完全关闭（未监听端口）'
-          : (running
-              ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
-              : '配置本地 MCP 端点、局域网开关与配对令牌'),
-      badgeText: !enabled ? '已关闭' : (allowLan ? '局域网' : (running ? '本机活跃' : '待机')),
-      badgeColor: !enabled ? Colors.grey : (allowLan ? Colors.deepPurple : (running ? Colors.green : Colors.grey)),
-      targetPage: const AgentBridgeSubpage(),
+    return FeatureGuideAnchor(
+      anchorId: FeatureGuideAnchors.settingsAgentMcp,
+      child: _buildNavTile(
+        context: context,
+        icon: Icons.smart_toy_outlined,
+        iconColor: enabled ? Colors.deepPurple : Colors.grey,
+        title: 'AI 助手与 MCP 网关',
+        subtitle: !enabled
+            ? 'MCP 模式已完全关闭（未监听端口）'
+            : (running
+                ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
+                : '配置本地 MCP 端点、局域网开关与配对令牌'),
+        badgeText:
+            !enabled ? '已关闭' : (allowLan ? '局域网' : (running ? '本机活跃' : '待机')),
+        badgeColor: !enabled
+            ? Colors.grey
+            : (allowLan
+                ? Colors.deepPurple
+                : (running ? Colors.green : Colors.grey)),
+        targetPage: const AgentBridgeSubpage(),
+      ),
     );
   }
 
@@ -269,23 +294,37 @@ class _SyncPageState extends State<SyncPage> {
         if (onTap != null) {
           onTap();
         } else if (targetPage != null) {
-          await Navigator.push(context, MaterialPageRoute(builder: (_) => targetPage));
+          await Navigator.push(
+              context, MaterialPageRoute(builder: (_) => targetPage));
           _refreshState();
         }
       },
       builder: (context, isFocused) {
         final cardBg = isFocused
-            ? (isDark ? theme.colorScheme.primary.withAlpha(55) : theme.colorScheme.primaryContainer.withAlpha(160))
+            ? (isDark
+                ? theme.colorScheme.primary.withAlpha(55)
+                : theme.colorScheme.primaryContainer.withAlpha(160))
             : (isDark ? theme.colorScheme.surface : Colors.white);
         final cardBorder = isFocused
-            ? Border.all(color: theme.colorScheme.primary, width: isTv ? 2.5 : 2.0)
-            : Border.all(color: isDark ? Colors.white12 : Colors.grey.withAlpha(50), width: 1.0);
-        final titleColor = isFocused ? (isDark ? Colors.white : theme.colorScheme.primary) : theme.colorScheme.onSurface;
-        final chevronColor = isFocused ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(100);
+            ? Border.all(
+                color: theme.colorScheme.primary, width: isTv ? 2.5 : 2.0)
+            : Border.all(
+                color: isDark ? Colors.white12 : Colors.grey.withAlpha(50),
+                width: 1.0);
+        final titleColor = isFocused
+            ? (isDark ? Colors.white : theme.colorScheme.primary)
+            : theme.colorScheme.onSurface;
+        final chevronColor = isFocused
+            ? theme.colorScheme.primary
+            : theme.colorScheme.onSurface.withAlpha(100);
 
         return Container(
-          padding: EdgeInsets.symmetric(horizontal: isTv ? 20 : 16, vertical: isTv ? 16 : 14),
-          decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14), border: cardBorder),
+          padding: EdgeInsets.symmetric(
+              horizontal: isTv ? 20 : 16, vertical: isTv ? 16 : 14),
+          decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: cardBorder),
           child: Row(
             children: [
               Container(
@@ -303,14 +342,22 @@ class _SyncPageState extends State<SyncPage> {
                   children: [
                     Text(
                       title,
-                      style: TextStyle(fontSize: isTv ? 17 : 15, fontWeight: isFocused ? FontWeight.bold : FontWeight.w600, color: titleColor),
+                      style: TextStyle(
+                          fontSize: isTv ? 17 : 15,
+                          fontWeight:
+                              isFocused ? FontWeight.bold : FontWeight.w600,
+                          color: titleColor),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     SizedBox(height: isTv ? 5 : 3),
                     Text(
                       subtitle,
-                      style: TextStyle(fontSize: isTv ? 13 : 12, color: isFocused ? theme.colorScheme.onSurface.withAlpha(190) : theme.colorScheme.onSurface.withAlpha(140)),
+                      style: TextStyle(
+                          fontSize: isTv ? 13 : 12,
+                          color: isFocused
+                              ? theme.colorScheme.onSurface.withAlpha(190)
+                              : theme.colorScheme.onSurface.withAlpha(140)),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -319,15 +366,21 @@ class _SyncPageState extends State<SyncPage> {
               ),
               const SizedBox(width: 8),
               Container(
-                padding: EdgeInsets.symmetric(horizontal: isTv ? 9 : 7, vertical: isTv ? 4 : 3),
+                padding: EdgeInsets.symmetric(
+                    horizontal: isTv ? 9 : 7, vertical: isTv ? 4 : 3),
                 decoration: BoxDecoration(
                   color: badgeColor.withAlpha(isFocused ? 40 : 22),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(badgeText, style: TextStyle(fontSize: isTv ? 11.5 : 11, fontWeight: FontWeight.w600, color: badgeColor)),
+                child: Text(badgeText,
+                    style: TextStyle(
+                        fontSize: isTv ? 11.5 : 11,
+                        fontWeight: FontWeight.w600,
+                        color: badgeColor)),
               ),
               const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: isTv ? 24 : 20, color: chevronColor),
+              Icon(Icons.chevron_right_rounded,
+                  size: isTv ? 24 : 20, color: chevronColor),
             ],
           ),
         );
@@ -366,9 +419,13 @@ class _SyncPageState extends State<SyncPage> {
       title: 'WebDAV 私有时光机',
       subtitle: cloudDeleted
           ? '检测到云端备份文件已被删除，请进入处理'
-          : (hasConfig ? '已配置: $url · ${cfg.wifiOnly ? "仅Wi-Fi自动" : "不限网络"}' : '未配置私有云 (支持坚果云/AList/群晖)'),
+          : (hasConfig
+              ? '已配置: $url · ${cfg.wifiOnly ? "仅Wi-Fi自动" : "不限网络"}'
+              : '未配置私有云 (支持坚果云/AList/群晖)'),
       badgeText: cloudDeleted ? '云端已删除' : (hasConfig ? '已配置' : '未开启'),
-      badgeColor: cloudDeleted ? Colors.deepOrange : (hasConfig ? Colors.orange : Colors.grey),
+      badgeColor: cloudDeleted
+          ? Colors.deepOrange
+          : (hasConfig ? Colors.orange : Colors.grey),
       targetPage: const WebDavSubpage(),
     );
   }
@@ -380,7 +437,9 @@ class _SyncPageState extends State<SyncPage> {
       icon: Icons.wifi_tethering,
       iconColor: Colors.teal,
       title: '局域网极速互传',
-      subtitle: isRunning ? '服务监听中 (端口 ${LanSyncService.instance.port})' : '点对点跨端互传与电视投送',
+      subtitle: isRunning
+          ? '服务监听中 (端口 ${LanSyncService.instance.port})'
+          : '点对点跨端互传与电视投送',
       badgeText: isRunning ? '运行中' : '未启动',
       badgeColor: isRunning ? Colors.teal : Colors.grey,
       targetPage: const LanSyncSubpage(),
@@ -403,5 +462,15 @@ class _SyncPageState extends State<SyncPage> {
         },
       );
 
-  Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent, title: '应用与设备信息', subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号', badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent, onTap: () => AppInfoDialog.show(context));
+  Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(
+      context: context,
+      icon: Icons.info_outline,
+      iconColor: Colors.blueAccent,
+      title: '应用与设备信息',
+      subtitle: _deviceInfo != null
+          ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
+          : '点击查看当前应用版本、运行环境与手机品牌型号',
+      badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0',
+      badgeColor: Colors.blueAccent,
+      onTap: () => AppInfoDialog.show(context));
 }

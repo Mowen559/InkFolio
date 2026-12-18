@@ -4,6 +4,7 @@ import '../history/history_dedupe_helper.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_storage_filter.dart';
 import '../sync/webdav_restore_helper.dart';
+import 'resilient_table_loader.dart';
 import 'rule_dao_resilient_loader.dart';
 import 'sync_rule_payload_optimizer.dart';
 import 'sync_tombstone_helper.dart';
@@ -78,8 +79,8 @@ class DeltaSyncDao {
     final hasIsDeleted = ruleCols.contains('is_deleted');
     List<Map<String, dynamic>> rules;
     try {
-      rules = await db.query(
-        'hk_rules',
+      rules = await RuleDaoResilientLoader.queryRulesBatched(
+        db,
         where: hasIsDeleted ? 'is_deleted = 0 OR is_deleted IS NULL' : null,
       );
     } catch (e) {
@@ -107,12 +108,12 @@ class DeltaSyncDao {
       'hk_rule_sources',
       where: 'is_deleted = 0 OR is_deleted IS NULL',
     );
-    final rawStorage = await db.query('hk_storage');
+    final rawStorage = await ResilientTableLoader.queryStorageSafe(db);
     final storage = rawStorage
         .where((row) => !SyncStorageFilter.isLocalOnlyStorageKey(row['storage_key']?.toString() ?? ''))
         .toList();
-    final history = await db.query('hk_history', orderBy: 'update_time DESC', limit: 200);
-    final favorites = await db.query('hk_favorites');
+    final history = await ResilientTableLoader.queryHistorySafe(db, orderBy: 'update_time DESC', limit: 200);
+    final favorites = await ResilientTableLoader.queryFavoritesSafe(db);
     final tombstones = await SyncTombstoneHelper.exportAllTombstones(db);
 
     return {
@@ -250,8 +251,8 @@ class DeltaSyncDao {
 
     List<Map<String, dynamic>> rawRules;
     try {
-      rawRules = await db.query(
-        'hk_rules',
+      rawRules = await RuleDaoResilientLoader.queryRulesBatched(
+        db,
         where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
         whereArgs: [sinceTimestamp, sinceTimestamp],
       );
@@ -281,27 +282,19 @@ class DeltaSyncDao {
         .toList();
     final ruleDeletes = await _queryTombstones(db, 'hk_rules', sinceTimestamp, includeTitle: true);
 
-    final rawHistory = await db.query(
-      'hk_history',
-      where: '(updated_at > ? OR (updated_at = 0 AND update_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
-      whereArgs: [sinceTimestamp, sinceTimestamp],
-      orderBy: 'update_time DESC',
-      limit: 100,
-    );
+    final rawHistory = await ResilientTableLoader.queryHistorySafe(db,
+        where: '(updated_at > ? OR (updated_at = 0 AND update_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+        whereArgs: [sinceTimestamp, sinceTimestamp], orderBy: 'update_time DESC', limit: 100);
     final historyDeletes = await _queryTombstones(db, 'hk_history', sinceTimestamp);
 
-    final rawFavorites = await db.query(
-      'hk_favorites',
-      where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
-      whereArgs: [sinceTimestamp, sinceTimestamp],
-    );
+    final rawFavorites = await ResilientTableLoader.queryFavoritesSafe(db,
+        where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+        whereArgs: [sinceTimestamp, sinceTimestamp]);
     final favDeletes = await _queryTombstones(db, 'hk_favorites', sinceTimestamp);
 
-    final rawStorage = await db.query(
-      'hk_storage',
-      where: 'updated_at > ? OR (updated_at = 0 AND update_time > ?)',
-      whereArgs: [sinceTimestamp, sinceTimestamp],
-    );
+    final rawStorage = await ResilientTableLoader.queryStorageSafe(db,
+        where: 'updated_at > ? OR (updated_at = 0 AND update_time > ?)',
+        whereArgs: [sinceTimestamp, sinceTimestamp]);
     final filteredStorage = rawStorage
         .where((row) => !SyncStorageFilter.isLocalOnlyStorageKey(row['storage_key']?.toString() ?? ''))
         .toList();

@@ -41,3 +41,8 @@ Users SHALL be able to inspect the current auto-match source, manually search an
 #### Scenario: User manually searches or switches danmaku and lyrics
 - **WHEN** a user opens `DanmakuMatchSheet` in the video player or `LyricMatchSheet` in the audio stage
 - **THEN** they can search online candidates, pick a specific match, adjust lyric timing offset, or import a local `.xml`/`.lrc` file with immediate playback updates.
+
+#### Scenario: Slow plugin episode action completes before its bounded timeout
+- **WHEN** a user selects a plugin episode whose network fetch or local parsing takes more than 12 seconds but completes within 30 seconds
+- **THEN** the client SHALL keep the rule sandbox available until the episode action returns, load the returned XML/JSON, and apply the danmaku; the episode-action timeout, sandbox timeout, and outer plugin timeout SHALL increase in that order so a shorter wrapper does not discard a valid result
+- **AND** if the action exceeds 30 seconds, the client SHALL cancel the sandbox run and report a failed load without applying a late result

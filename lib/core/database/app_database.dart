@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databaseFactoryFfi;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart'
+    show sqfliteFfiInit, databaseFactoryFfi;
 import 'package:synchronized/synchronized.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
@@ -13,6 +14,9 @@ import 'database_schema_migrator.dart';
 import 'delta_sync_dao.dart';
 import 'download_and_search_dao.dart';
 import 'favorite_history_dao.dart';
+import 'history_page.dart';
+import 'history_page_loader.dart';
+import '../history/history_dedupe_maintenance.dart';
 import 'rule_dao.dart';
 import 'sync_tombstone_helper.dart';
 import 'variable_dao.dart';
@@ -26,16 +30,19 @@ class AppDatabase {
 
   /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
   static bool get isInitialized => _database != null;
-  static void claimPrimaryIsolate() => DatabaseIsolateGuard.claimPrimaryIsolate();
+  static void claimPrimaryIsolate() =>
+      DatabaseIsolateGuard.claimPrimaryIsolate();
   static void markWorkerIsolate() => DatabaseIsolateGuard.markWorkerIsolate();
   @visibleForTesting
-  static void releasePrimaryIsolateForTesting() => DatabaseIsolateGuard.releasePrimaryIsolateForTesting();
+  static void releasePrimaryIsolateForTesting() =>
+      DatabaseIsolateGuard.releasePrimaryIsolateForTesting();
 
   /// 全局数据库操作互斥锁 (解决 Windows FFI 环境下并发访问产生 SQLITE_MISUSE (21))
   final Lock _dbLock = Lock(reentrant: true);
 
   /// 供外部共享调用安全的数据库同步门禁
-  Future<T> withLock<T>(Future<T> Function() action) => _dbLock.synchronized(action);
+  Future<T> withLock<T>(Future<T> Function() action) =>
+      _dbLock.synchronized(action);
 
   /// 用户历史/收藏变更回调（用于配置了 WebDAV 时异步防抖推送）
   void Function()? onUserDataChanged;
@@ -72,7 +79,10 @@ class AppDatabase {
   }
 
   void _emitUrgentUserDataChanged() => _emitUserDataChanged(urgent: true);
-  void notifyRuleAuthoringCommit() => _emitUrgentUserDataChanged();
+  void notifyRuleAuthoringCommit() {
+    RuleDao.clearMemoryRuleCache();
+    _emitUrgentUserDataChanged();
+  }
 
   Completer<Database>? _openCompleter;
 
@@ -89,7 +99,8 @@ class AppDatabase {
     onUserDataChanged: _emitUrgentUserDataChanged,
   );
 
-  late final DownloadAndSearchDao _downloadAndSearchDao = DownloadAndSearchDao(() => database);
+  late final DownloadAndSearchDao _downloadAndSearchDao =
+      DownloadAndSearchDao(() => database);
 
   late final DeltaSyncDao _deltaSyncDao = DeltaSyncDao(
     () => database,
@@ -115,6 +126,9 @@ class AppDatabase {
     getVar: getVar,
     getDeviceId: getDeviceId,
   );
+
+  late final HistoryDedupeMaintenance _historyDedupeMaintenance =
+      HistoryDedupeMaintenance(runWithDb);
 
   AppDatabase._init();
 
@@ -172,7 +186,8 @@ class AppDatabase {
           return await action(db);
         } catch (e) {
           if (isMisuseException(e)) {
-            debugPrint('[AppDatabase] 检测到底层 SQLite 原生句柄失效 (SQLITE_MISUSE 21)，正在自愈重连并自动重试...');
+            debugPrint(
+                '[AppDatabase] 检测到底层 SQLite 原生句柄失效 (SQLITE_MISUSE 21)，正在自愈重连并自动重试...');
             await invalidateAndResetDatabase();
             final freshDb = await database;
             return await action(freshDb);
@@ -188,7 +203,9 @@ class AppDatabase {
       _pendingUserDataChanged = false;
       _pendingUrgentUserDataChanged = false;
       if (_suppressChangeNotificationDepth == 0) {
-        if (isUrgent) lastUrgentMutationAt = DateTime.now().millisecondsSinceEpoch;
+        if (isUrgent) {
+          lastUrgentMutationAt = DateTime.now().millisecondsSinceEpoch;
+        }
         if (isUrgent && onUrgentUserDataChanged != null) {
           onUrgentUserDataChanged!.call();
         } else {
@@ -233,7 +250,8 @@ class AppDatabase {
   /// 主动将 WAL 日志合并回主库（未初始化时不触发建库）
   Future<void> checkpointWal({bool truncate = true}) async {
     if (!isInitialized) return;
-    await runWithDb((db) => DatabaseSchemaMigrator.checkpointWal(db, truncate: truncate));
+    await runWithDb(
+        (db) => DatabaseSchemaMigrator.checkpointWal(db, truncate: truncate));
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -249,61 +267,99 @@ class AppDatabase {
   }
 
   // --- 1. 规则 CRUD 与分组管理 (委托 RuleDao) ---
-  static HikerRule? getCachedRuleByTitle(String title) => RuleDao.getCachedRuleByTitle(title);
-  static Set<String>? get loadedRuleTitlesSnapshot => RuleDao.loadedRuleTitlesSnapshot;
+  static HikerRule? getCachedRuleByTitle(String title) =>
+      RuleDao.getCachedRuleByTitle(title);
+  static Set<String>? get loadedRuleTitlesSnapshot =>
+      RuleDao.loadedRuleTitlesSnapshot;
   static int get ruleCacheEpoch => RuleDao.ruleCacheEpoch;
   static String? get lastRuleLoadWarning => RuleDao.lastLoadWarning;
   static void clearMemoryRuleCache() => RuleDao.clearMemoryRuleCache();
-  static const List<String> builtinStandardGroups = RuleDao.builtinStandardGroups;
+  static const List<String> builtinStandardGroups =
+      RuleDao.builtinStandardGroups;
 
-  Future<List<HikerRule>> getAllRules() => runWithDb((_) => _ruleDao.getAllRules());
-  Future<List<HikerRule>> getAllRuleMetadata() => runWithDb((_) => _ruleDao.getAllRuleMetadata());
-  Future<HikerRule?> getRuleByTitle(String title) => runWithDb((_) => _ruleDao.getRuleByTitle(title));
-  Future<HikerRule?> getRuleById(String id) => runWithDb((_) => _ruleDao.getRuleById(id));
-  Future<int> insertOrUpdateRule(HikerRule rule) => runWithDb((_) => _ruleDao.insertOrUpdateRule(rule));
-  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) => runWithDb((db) async {
+  Future<List<HikerRule>> getAllRules() =>
+      runWithDb((_) => _ruleDao.getAllRules());
+  Future<List<HikerRule>> getAllRuleMetadata() =>
+      runWithDb((_) => _ruleDao.getAllRuleMetadata());
+  Future<List<HikerRule>> getRuleSourceProjectionMetadata() =>
+      runWithDb((_) => _ruleDao.getRuleSourceProjectionMetadata());
+  Future<HikerRule?> getRuleByTitle(String title) =>
+      runWithDb((_) => _ruleDao.getRuleByTitle(title));
+  Future<HikerRule?> getRuleById(String id) =>
+      runWithDb((_) => _ruleDao.getRuleById(id));
+  Future<int> insertOrUpdateRule(HikerRule rule) =>
+      runWithDb((_) => _ruleDao.insertOrUpdateRule(rule));
+  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) =>
+      runWithDb((db) async {
         final count = await _ruleDao.insertOrUpdateRulesBatch(rules);
-        if (count > 0) await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+        if (count > 0) {
+          await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+        }
         return count;
       });
-  Future<int> deleteRule(String id) => runWithDb((_) => _ruleDao.deleteRule(id));
-  Future<int> deleteRules(Iterable<String> ids) => runWithDb((_) => _ruleDao.deleteRules(ids));
-  Future<void> setActiveRuleId(String ruleId) => runWithDb((_) => _ruleDao.setActiveRuleId(ruleId));
-  Future<String?> getActiveRuleId() => runWithDb((_) => _ruleDao.getActiveRuleId());
-  Future<int> updateRuleGroup(String ruleId, String newGroup) => runWithDb((_) => _ruleDao.updateRuleGroup(ruleId, newGroup));
-  Future<List<String>> getCustomRuleGroups() => runWithDb((_) => _ruleDao.getCustomRuleGroups());
-  Future<bool> addCustomRuleGroup(String groupName) => runWithDb((_) => _ruleDao.addCustomRuleGroup(groupName));
-  Future<bool> deleteCustomRuleGroup(String groupName, {bool deleteRules = false}) =>
-      runWithDb((_) => _ruleDao.deleteCustomRuleGroup(groupName, deleteRules: deleteRules));
-  Future<List<String>> getAllRuleGroups() => runWithDb((_) => _ruleDao.getAllRuleGroups());
+  Future<int> deleteRule(String id) =>
+      runWithDb((_) => _ruleDao.deleteRule(id));
+  Future<int> deleteRules(Iterable<String> ids) =>
+      runWithDb((_) => _ruleDao.deleteRules(ids));
+  Future<void> setActiveRuleId(String ruleId) =>
+      runWithDb((_) => _ruleDao.setActiveRuleId(ruleId));
+  Future<String?> getActiveRuleId() =>
+      runWithDb((_) => _ruleDao.getActiveRuleId());
+  Future<int> updateRuleGroup(String ruleId, String newGroup) =>
+      runWithDb((_) => _ruleDao.updateRuleGroup(ruleId, newGroup));
+  Future<List<String>> getCustomRuleGroups() =>
+      runWithDb((_) => _ruleDao.getCustomRuleGroups());
+  Future<bool> addCustomRuleGroup(String groupName) =>
+      runWithDb((_) => _ruleDao.addCustomRuleGroup(groupName));
+  Future<bool> deleteCustomRuleGroup(String groupName,
+          {bool deleteRules = false}) =>
+      runWithDb((_) =>
+          _ruleDao.deleteCustomRuleGroup(groupName, deleteRules: deleteRules));
+  Future<List<String>> getAllRuleGroups() =>
+      runWithDb((_) => _ruleDao.getAllRuleGroups());
 
   // --- 2. 变量隔离存储 (委托 VariableDao) ---
-  Future<void> putVar(String key, String value) => runWithDb((_) => _variableDao.putVar(key, value));
-  Future<String?> getVar(String key) => runWithDb((_) => _variableDao.getVar(key));
+  Future<void> putVar(String key, String value) =>
+      runWithDb((_) => _variableDao.putVar(key, value));
+  Future<String?> getVar(String key) =>
+      runWithDb((_) => _variableDao.getVar(key));
   Future<void> deleteVar(String key) => clearVar(key);
   Future<void> clearMyVar(String key) => clearVar(key);
-  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) => runWithDb((_) => _variableDao.getRuleConfig(ruleTitle));
+  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) =>
+      runWithDb((_) => _variableDao.getRuleConfig(ruleTitle));
   Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) =>
       runWithDb((_) => _variableDao.saveRuleConfig(ruleTitle, config));
-  Future<Map<String, String>> getVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.getVarsByPrefix(prefix));
-  Future<Map<String, String>> getScopedVars(String ruleTitle, {int maxUnscopedBytes = 65536}) =>
-      runWithDb((_) => _variableDao.getScopedVars(ruleTitle, maxUnscopedBytes: maxUnscopedBytes));
-  Future<int> purgeLegacyFileMirrorVars() => runWithDb((_) => _variableDao.purgeLegacyFileMirrorVars());
+  Future<Map<String, String>> getVarsByPrefix(String prefix) =>
+      runWithDb((_) => _variableDao.getVarsByPrefix(prefix));
+  Future<Map<String, String>> getScopedVars(String ruleTitle,
+          {int maxUnscopedBytes = 65536}) =>
+      runWithDb((_) => _variableDao.getScopedVars(ruleTitle,
+          maxUnscopedBytes: maxUnscopedBytes));
+  Future<int> purgeLegacyFileMirrorVars() =>
+      runWithDb((_) => _variableDao.purgeLegacyFileMirrorVars());
   Future<List<String>> findStorageValuesLike(String pattern, {int limit = 5}) =>
-      runWithDb((_) => _variableDao.findStorageValuesLike(pattern, limit: limit));
-  Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) =>
-      runWithDb((_) => _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs));
+      runWithDb(
+          (_) => _variableDao.findStorageValuesLike(pattern, limit: limit));
+  Future<void> saveAudiobookProgress(
+          String bookId, int chapterIndex, int positionMs) =>
+      runWithDb((_) =>
+          _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs));
   Future<int> getAudiobookProgress(String bookId, int chapterIndex) =>
       runWithDb((_) => _variableDao.getAudiobookProgress(bookId, chapterIndex));
   Future<Map<String, dynamic>?> getLastPlayedAudiobookChapter(String bookId) =>
       runWithDb((_) => _variableDao.getLastPlayedAudiobookChapter(bookId));
-  Future<Map<String, String>> getAllVars() => runWithDb((_) => _variableDao.getAllVars());
-  Future<void> clearVar(String key) => runWithDb((_) => _variableDao.clearVar(key));
-  Future<void> clearVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
+  Future<Map<String, String>> getAllVars() =>
+      runWithDb((_) => _variableDao.getAllVars());
+  Future<void> clearVar(String key) =>
+      runWithDb((_) => _variableDao.clearVar(key));
+  Future<void> clearVarsByPrefix(String prefix) =>
+      runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
   Future<int> clearTransientSearchVars([String? ruleTitle]) =>
       runWithDb((_) => _variableDao.clearTransientSearchVars(ruleTitle));
-  Future<int> clearRulePlayCachesForUrl(String ruleTitle, Iterable<String> failedUrls) =>
-      runWithDb((_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
+  Future<int> clearRulePlayCachesForUrl(
+          String ruleTitle, Iterable<String> failedUrls) =>
+      runWithDb(
+          (_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
 
   // --- 3. 播放足迹与收藏夹 (委托 FavoriteHistoryDao) ---
   Future<void> recordHistory({
@@ -354,8 +410,10 @@ class AppDatabase {
             duration: duration,
           ));
 
-  Future<Map<String, dynamic>?> getDetailHistory(String ruleTitle, String detailUrl) =>
-      runWithDb((_) => _favoriteHistoryDao.getDetailHistory(ruleTitle, detailUrl));
+  Future<Map<String, dynamic>?> getDetailHistory(
+          String ruleTitle, String detailUrl) =>
+      runWithDb(
+          (_) => _favoriteHistoryDao.getDetailHistory(ruleTitle, detailUrl));
 
   Future<void> addHistory({
     required String ruleTitle,
@@ -385,12 +443,20 @@ class AppDatabase {
       );
 
   Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) =>
-      runWithDb((_) => _favoriteHistoryDao.getHistoryList(limit: limit));
-  Future<void> clearAllHistory() => runWithDb((_) => _favoriteHistoryDao.clearAllHistory());
-  Future<void> deleteHistoryByRule(String ruleTitle) => runWithDb((_) => _favoriteHistoryDao.deleteHistoryByRule(ruleTitle));
-  Future<void> removeHistoryEntry({int? rowId, String? detailUrl, String? title}) =>
-      runWithDb((_) => _favoriteHistoryDao.removeHistoryEntry(rowId: rowId, detailUrl: detailUrl, title: title));
-  Future<int> clearZeroProgressHistory() => runWithDb((_) => _favoriteHistoryDao.clearZeroProgressHistory());
+      _historyDedupeMaintenance.load(limit: limit);
+  Future<HistoryPage> getHistoryPage({int limit = 50, HistoryCursor? before}) =>
+      runWithDb(
+          (db) => HistoryPageLoader.load(db, limit: limit, before: before));
+  Future<void> clearAllHistory() =>
+      runWithDb((_) => _favoriteHistoryDao.clearAllHistory());
+  Future<void> deleteHistoryByRule(String ruleTitle) =>
+      runWithDb((_) => _favoriteHistoryDao.deleteHistoryByRule(ruleTitle));
+  Future<void> removeHistoryEntry(
+          {int? rowId, String? detailUrl, String? title}) =>
+      runWithDb((_) => _favoriteHistoryDao.removeHistoryEntry(
+          rowId: rowId, detailUrl: detailUrl, title: title));
+  Future<int> clearZeroProgressHistory() =>
+      runWithDb((_) => _favoriteHistoryDao.clearZeroProgressHistory());
 
   Future<void> addFavorite({
     required String id,
@@ -409,33 +475,48 @@ class AppDatabase {
         ),
       );
 
-  Future<bool> isFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.isFavorite(id));
-  Future<void> removeFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.removeFavorite(id));
-  Future<void> clearAllFavorites() => runWithDb((_) => _favoriteHistoryDao.clearAllFavorites());
-  Future<List<Map<String, dynamic>>> getAllFavorites() => runWithDb((_) => _favoriteHistoryDao.getAllFavorites());
-  Future<int?> getPlaybackProgress(String videoUrl, {String? detailUrl, String? episodeTitle}) =>
-      runWithDb((_) => _favoriteHistoryDao.getPlaybackProgress(videoUrl, detailUrl: detailUrl, episodeTitle: episodeTitle));
+  Future<bool> isFavorite(String id) =>
+      runWithDb((_) => _favoriteHistoryDao.isFavorite(id));
+  Future<void> removeFavorite(String id) =>
+      runWithDb((_) => _favoriteHistoryDao.removeFavorite(id));
+  Future<void> clearAllFavorites() =>
+      runWithDb((_) => _favoriteHistoryDao.clearAllFavorites());
+  Future<List<Map<String, dynamic>>> getAllFavorites() =>
+      runWithDb((_) => _favoriteHistoryDao.getAllFavorites());
+  Future<int?> getPlaybackProgress(String videoUrl,
+          {String? detailUrl, String? episodeTitle}) =>
+      runWithDb((_) => _favoriteHistoryDao.getPlaybackProgress(videoUrl,
+          detailUrl: detailUrl, episodeTitle: episodeTitle));
 
   // --- 4. 全端快照与多端增量同步 (委托 DeltaSyncDao) ---
-  Future<Map<String, dynamic>> exportSnapshot() => runWithDb((_) => _deltaSyncDao.exportSnapshot());
-  Future<void> importSnapshot(Map<String, dynamic> snapshot, {bool respectTombstones = true}) =>
+  Future<Map<String, dynamic>> exportSnapshot() =>
+      runWithDb((_) => _deltaSyncDao.exportSnapshot());
+  Future<void> importSnapshot(Map<String, dynamic> snapshot,
+          {bool respectTombstones = true}) =>
       runWithoutChangeNotification(() async {
         await runWithDb((db) async {
-          await _deltaSyncDao.importSnapshot(snapshot, respectTombstones: respectTombstones);
+          await _deltaSyncDao.importSnapshot(snapshot,
+              respectTombstones: respectTombstones);
           await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
         });
         RuleDao.clearMemoryRuleCache();
       });
   Future<String> getDeviceId() => _deltaSyncDao.getDeviceId();
-  Future<void> recordTombstone(String tableName, String entityId, {String entityTitle = '', DatabaseExecutor? executor, String? deviceId}) =>
-      _deltaSyncDao.recordTombstone(tableName, entityId, entityTitle: entityTitle, executor: executor, deviceId: deviceId);
+  Future<void> recordTombstone(String tableName, String entityId,
+          {String entityTitle = '',
+          DatabaseExecutor? executor,
+          String? deviceId}) =>
+      _deltaSyncDao.recordTombstone(tableName, entityId,
+          entityTitle: entityTitle, executor: executor, deviceId: deviceId);
   Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) =>
-      runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
+      runWithDb(
+          (_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
   Future<List<Map<String, dynamic>>> exportAllTombstones() =>
       runWithDb((db) => SyncTombstoneHelper.exportAllTombstones(db));
   Future<int> applySnapshotTombstones(List<dynamic> tombstones) =>
       runWithoutChangeNotification(() => runWithDb((db) async {
-            final count = await db.transaction((txn) => SyncTombstoneHelper.applySnapshotTombstones(txn, tombstones));
+            final count = await db.transaction((txn) =>
+                SyncTombstoneHelper.applySnapshotTombstones(txn, tombstones));
             if (count > 0) RuleDao.clearMemoryRuleCache();
             return count;
           }));
@@ -443,7 +524,9 @@ class AppDatabase {
       runWithoutChangeNotification(() async {
         final count = await runWithDb((db) async {
           final n = await _deltaSyncDao.applyDelta(delta);
-          if (n > 0) await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+          if (n > 0) {
+            await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+          }
           return n;
         });
         if (count > 0) RuleDao.clearMemoryRuleCache();
@@ -451,46 +534,93 @@ class AppDatabase {
       });
 
   // --- 5. 离线下载与搜索历史 (委托 DownloadAndSearchDao) ---
-  Future<void> insertDownload(Map<String, dynamic> download) => runWithDb((_) => _downloadAndSearchDao.insertDownload(download));
-  Future<void> updateDownloadProgress(String id, double progress, String status, {String? localPath, int? totalBytes, String? errorMessage}) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(id, progress, status, localPath: localPath, totalBytes: totalBytes, errorMessage: errorMessage));
-  Future<void> updateDownloadStatus(String id, String status, {String? errorMessage}) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadStatus(id, status, errorMessage: errorMessage));
-  Future<void> updateDownloadMetadata(String id, {String? mediaType, int? totalBytes, String? headersJson, String? metaJson, String? errorMessage, String? videoUrl}) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadMetadata(id, mediaType: mediaType, totalBytes: totalBytes, headersJson: headersJson, metaJson: metaJson, errorMessage: errorMessage, videoUrl: videoUrl));
-  Future<List<Map<String, dynamic>>> getAllDownloads() => runWithDb((_) => _downloadAndSearchDao.getAllDownloads());
-  Future<Map<String, dynamic>?> getDownloadById(String id) => runWithDb((_) => _downloadAndSearchDao.getDownloadById(id));
-  Future<List<Map<String, dynamic>>> getDownloadsBySeries(String ruleTitle, String seriesTitle) =>
-      runWithDb((_) => _downloadAndSearchDao.getDownloadsBySeries(ruleTitle, seriesTitle));
-  Future<int> recoverStaleDownloadingTasks() => runWithDb((_) => _downloadAndSearchDao.recoverStaleDownloadingTasks());
-  Future<void> deleteDownload(String id) => runWithDb((_) => _downloadAndSearchDao.deleteDownload(id));
+  Future<void> insertDownload(Map<String, dynamic> download) =>
+      runWithDb((_) => _downloadAndSearchDao.insertDownload(download));
+  Future<void> updateDownloadProgress(String id, double progress, String status,
+          {String? localPath, int? totalBytes, String? errorMessage}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(
+          id, progress, status,
+          localPath: localPath,
+          totalBytes: totalBytes,
+          errorMessage: errorMessage));
+  Future<void> updateDownloadStatus(String id, String status,
+          {String? errorMessage}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadStatus(id, status,
+          errorMessage: errorMessage));
+  Future<void> updateDownloadMetadata(String id,
+          {String? mediaType,
+          int? totalBytes,
+          String? headersJson,
+          String? metaJson,
+          String? errorMessage,
+          String? videoUrl}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadMetadata(id,
+          mediaType: mediaType,
+          totalBytes: totalBytes,
+          headersJson: headersJson,
+          metaJson: metaJson,
+          errorMessage: errorMessage,
+          videoUrl: videoUrl));
+  Future<List<Map<String, dynamic>>> getAllDownloads() =>
+      runWithDb((_) => _downloadAndSearchDao.getAllDownloads());
+  Future<Map<String, dynamic>?> getDownloadById(String id) =>
+      runWithDb((_) => _downloadAndSearchDao.getDownloadById(id));
+  Future<List<Map<String, dynamic>>> getDownloadsBySeries(
+          String ruleTitle, String seriesTitle) =>
+      runWithDb((_) =>
+          _downloadAndSearchDao.getDownloadsBySeries(ruleTitle, seriesTitle));
+  Future<int> recoverStaleDownloadingTasks() =>
+      runWithDb((_) => _downloadAndSearchDao.recoverStaleDownloadingTasks());
+  Future<void> deleteDownload(String id) =>
+      runWithDb((_) => _downloadAndSearchDao.deleteDownload(id));
   Future<void> deleteDownloadsByMediaType(String mediaType, {String? status}) =>
-      runWithDb((_) => _downloadAndSearchDao.deleteDownloadsByMediaType(mediaType, status: status));
-  Future<void> clearCompletedDownloads() => runWithDb((_) => _downloadAndSearchDao.clearCompletedDownloads());
+      runWithDb((_) => _downloadAndSearchDao
+          .deleteDownloadsByMediaType(mediaType, status: status));
+  Future<void> clearCompletedDownloads() =>
+      runWithDb((_) => _downloadAndSearchDao.clearCompletedDownloads());
 
-  Future<void> addSearchHistory(String keyword) => runWithDb((_) => _downloadAndSearchDao.addSearchHistory(keyword));
-  Future<List<String>> getSearchHistory({int limit = 25}) => runWithDb((_) => _downloadAndSearchDao.getSearchHistory(limit: limit));
-  Future<void> clearSearchHistory() => runWithDb((_) => _downloadAndSearchDao.clearSearchHistory());
-  Future<void> removeSearchHistory(String keyword) => runWithDb((_) => _downloadAndSearchDao.removeSearchHistory(keyword));
+  Future<void> addSearchHistory(String keyword) =>
+      runWithDb((_) => _downloadAndSearchDao.addSearchHistory(keyword));
+  Future<List<String>> getSearchHistory({int limit = 25}) =>
+      runWithDb((_) => _downloadAndSearchDao.getSearchHistory(limit: limit));
+  Future<void> clearSearchHistory() =>
+      runWithDb((_) => _downloadAndSearchDao.clearSearchHistory());
+  Future<void> removeSearchHistory(String keyword) =>
+      runWithDb((_) => _downloadAndSearchDao.removeSearchHistory(keyword));
 
   // --- 6. 规则 SWR 缓存与订阅源 (委托 CacheAndSourceDao) ---
-  Future<void> saveRuleCache(String cacheKey, String ruleTitle, String itemsJson, {String? fingerprint}) =>
-      runWithDb((_) => _cacheAndSourceDao.saveRuleCache(cacheKey, ruleTitle, itemsJson, fingerprint: fingerprint));
+  Future<void> saveRuleCache(
+          String cacheKey, String ruleTitle, String itemsJson,
+          {String? fingerprint}) =>
+      runWithDb((_) => _cacheAndSourceDao.saveRuleCache(
+          cacheKey, ruleTitle, itemsJson,
+          fingerprint: fingerprint));
   Future<Map<String, dynamic>?> getRuleCache(
     String cacheKey, {
     String? expectedFingerprint,
     Duration maxAge = const Duration(hours: 4),
   }) =>
-      runWithDb((_) => _cacheAndSourceDao.getRuleCache(cacheKey, expectedFingerprint: expectedFingerprint, maxAge: maxAge));
-  Future<void> clearRuleCache(String keyOrTitleOrRuleId) => runWithDb((_) => _cacheAndSourceDao.clearRuleCache(keyOrTitleOrRuleId));
-  Future<int> getRuleCacheCount() => runWithDb((_) => _cacheAndSourceDao.getRuleCacheCount());
-  Future<void> clearAllRuleCaches() => runWithDb((_) => _cacheAndSourceDao.clearAllRuleCaches());
+      runWithDb((_) => _cacheAndSourceDao.getRuleCache(cacheKey,
+          expectedFingerprint: expectedFingerprint, maxAge: maxAge));
+  Future<void> clearRuleCache(String keyOrTitleOrRuleId) =>
+      runWithDb((_) => _cacheAndSourceDao.clearRuleCache(keyOrTitleOrRuleId));
+  Future<int> getRuleCacheCount() =>
+      runWithDb((_) => _cacheAndSourceDao.getRuleCacheCount());
+  Future<void> clearAllRuleCaches() =>
+      runWithDb((_) => _cacheAndSourceDao.clearAllRuleCaches());
 
-  Future<List<RuleSource>> getRuleSources() => runWithDb((_) => _cacheAndSourceDao.getRuleSources());
-  Future<RuleSource?> getActiveRuleSource() => runWithDb((_) => _cacheAndSourceDao.getActiveRuleSource());
-  Future<void> addRuleSource(RuleSource source) => runWithDb((_) => _cacheAndSourceDao.addRuleSource(source));
-  Future<void> updateRuleSource(RuleSource source) => runWithDb((_) => _cacheAndSourceDao.updateRuleSource(source));
-  Future<void> deleteRuleSource(String id) => runWithDb((_) => _cacheAndSourceDao.deleteRuleSource(id));
-  Future<void> setActiveRuleSource(String id) => runWithDb((_) => _cacheAndSourceDao.setActiveRuleSource(id));
-  Future<void> clearAllRuleSources() => runWithDb((_) => _cacheAndSourceDao.clearAllRuleSources());
+  Future<List<RuleSource>> getRuleSources() =>
+      runWithDb((_) => _cacheAndSourceDao.getRuleSources());
+  Future<RuleSource?> getActiveRuleSource() =>
+      runWithDb((_) => _cacheAndSourceDao.getActiveRuleSource());
+  Future<void> addRuleSource(RuleSource source) =>
+      runWithDb((_) => _cacheAndSourceDao.addRuleSource(source));
+  Future<void> updateRuleSource(RuleSource source) =>
+      runWithDb((_) => _cacheAndSourceDao.updateRuleSource(source));
+  Future<void> deleteRuleSource(String id) =>
+      runWithDb((_) => _cacheAndSourceDao.deleteRuleSource(id));
+  Future<void> setActiveRuleSource(String id) =>
+      runWithDb((_) => _cacheAndSourceDao.setActiveRuleSource(id));
+  Future<void> clearAllRuleSources() =>
+      runWithDb((_) => _cacheAndSourceDao.clearAllRuleSources());
 }

@@ -7,9 +7,12 @@ import '../../core/router/hiker_action_parser.dart';
 import '../../domain/models/rule.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/comic_episodes_sheet.dart';
+import 'reader/comic_reader_fullscreen_controller.dart';
 import 'reader/comic_scroll_page_tracker.dart';
 import 'reader/reader_offline_actions.dart';
 import 'reader/reader_tv_helper.dart';
+
+part 'comic_reader_page_controls.dart';
 
 /// 漫画阅读模式
 enum ComicReadingMode {
@@ -43,10 +46,14 @@ class ComicReaderPage extends StatefulWidget {
 }
 
 class _ComicReaderPageState extends State<ComicReaderPage> {
-  final FocusNode _readerFocusNode = FocusNode(debugLabel: 'comic_reader_surface');
+  final FocusNode _readerFocusNode =
+      FocusNode(debugLabel: 'comic_reader_surface');
   final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'comic_top_back');
   final FocusNode _topModeFocusNode = FocusNode(debugLabel: 'comic_top_mode');
-  final FocusNode _topDownloadFocusNode = FocusNode(debugLabel: 'comic_top_download');
+  final FocusNode _topFullscreenFocusNode =
+      FocusNode(debugLabel: 'comic_top_fullscreen');
+  final FocusNode _topDownloadFocusNode =
+      FocusNode(debugLabel: 'comic_top_download');
   final FocusNode _topMenuFocusNode = FocusNode(debugLabel: 'comic_top_menu');
   final FocusNode _prevEpFocusNode = FocusNode(debugLabel: 'comic_prev_ep');
   final FocusNode _nextEpFocusNode = FocusNode(debugLabel: 'comic_next_ep');
@@ -64,6 +71,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   final ComicScrollPageTracker _scrollPageTracker = ComicScrollPageTracker();
   late PageController _pageController;
   final _chapterLoader = HikerReaderChapterLoader();
+  final _fullscreenController = ComicReaderFullscreenController();
   int _episodeRequest = 0;
 
   @override
@@ -77,6 +85,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     _pageController = PageController();
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _fullscreenController.initialize();
     if (widget.episodes.isEmpty || widget.images.isNotEmpty) {
       _recordHistory();
     } else {
@@ -87,9 +96,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   @override
   void dispose() {
     SystemUiStyleHelper.restoreFromPlatformBrightness();
+    _fullscreenController.restoreAndDispose();
     _readerFocusNode.dispose();
     _topBackFocusNode.dispose();
     _topModeFocusNode.dispose();
+    _topFullscreenFocusNode.dispose();
     _topDownloadFocusNode.dispose();
     _topMenuFocusNode.dispose();
     _prevEpFocusNode.dispose();
@@ -101,6 +112,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   }
 
   void _recordHistory() {
+    if (!AppDatabase.isInitialized) return;
     AppDatabase.instance.addHistory(
       ruleTitle: widget.rule?.title ?? '漫画',
       seriesTitle: widget.comicTitle,
@@ -137,7 +149,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
           url: url,
           title: title,
           detailUrl: widget.detailUrl,
-          extra: Map<String, dynamic>.from(episode['extra'] as Map? ?? const {}),
+          extra:
+              Map<String, dynamic>.from(episode['extra'] as Map? ?? const {}),
         );
         images = [
           for (final item in items) ..._chapterImages(item.url, item.img),
@@ -158,9 +171,13 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_showControls) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (_prevEpFocusNode.hasPrimaryFocus && !_prevEpFocusNode.canRequestFocus && _nextEpFocusNode.canRequestFocus) {
+        if (_prevEpFocusNode.hasPrimaryFocus &&
+            !_prevEpFocusNode.canRequestFocus &&
+            _nextEpFocusNode.canRequestFocus) {
           _nextEpFocusNode.requestFocus();
-        } else if (_nextEpFocusNode.hasPrimaryFocus && !_nextEpFocusNode.canRequestFocus && _prevEpFocusNode.canRequestFocus) {
+        } else if (_nextEpFocusNode.hasPrimaryFocus &&
+            !_nextEpFocusNode.canRequestFocus &&
+            _prevEpFocusNode.canRequestFocus) {
           _prevEpFocusNode.requestFocus();
         }
       });
@@ -173,7 +190,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       if (pics != null) return pics;
       final parsed = HikerActionParser.extractUrlAndHeaders(url);
       final path = Uri.tryParse(parsed.url)?.path ?? '';
-      if (RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false).hasMatch(path)) {
+      if (RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false)
+          .hasMatch(path)) {
         return [url];
       }
     }
@@ -200,10 +218,25 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     });
   }
 
+  void _toggleComicReadingMode() {
+    final nextMode = _mode == ComicReadingMode.scroll
+        ? ComicReadingMode.flip
+        : ComicReadingMode.scroll;
+    setState(() => _mode = nextMode);
+    if (nextMode != ComicReadingMode.flip) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(_currentPageIndex);
+      }
+    });
+  }
+
   void _turnFlipPage(int delta) {
     if (_mode != ComicReadingMode.flip || !_pageController.hasClients) {
       if (delta < 0 && _currentIndex > 0) _loadEpisode(_currentIndex - 1);
-      if (delta > 0 && _currentIndex < widget.episodes.length - 1) _loadEpisode(_currentIndex + 1);
+      if (delta > 0 && _currentIndex < widget.episodes.length - 1) {
+        _loadEpisode(_currentIndex + 1);
+      }
       return;
     }
     final nextPage = _currentPageIndex + delta;
@@ -244,16 +277,21 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
         event: event,
         showControls: _showControls,
         viewportHeight: viewportHeight,
-        scrollController: _mode == ComicReadingMode.scroll ? _scrollController : null,
+        scrollController:
+            _mode == ComicReadingMode.scroll ? _scrollController : null,
         onToggleControls: _toggleControls,
         onPrevious: () {
           if (_currentIndex > 0) _loadEpisode(_currentIndex - 1);
         },
         onNext: () {
-          if (_currentIndex < widget.episodes.length - 1) _loadEpisode(_currentIndex + 1);
+          if (_currentIndex < widget.episodes.length - 1) {
+            _loadEpisode(_currentIndex + 1);
+          }
         },
-        onPreviousPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(-1) : null,
-        onNextPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(1) : null,
+        onPreviousPage:
+            _mode == ComicReadingMode.flip ? () => _turnFlipPage(-1) : null,
+        onNextPage:
+            _mode == ComicReadingMode.flip ? () => _turnFlipPage(1) : null,
         onOpenDrawer: widget.episodes.isNotEmpty ? _showEpisodesDrawer : null,
         onEnsureControlsFocus: () {
           if (_readerFocusNode.hasPrimaryFocus) {
@@ -274,10 +312,12 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
               child: GestureDetector(
                 onTap: _toggleControls,
                 child: _isLoadingEpisode
-                    ? const Center(child: CircularProgressIndicator(color: Colors.white70))
+                    ? const Center(
+                        child: CircularProgressIndicator(color: Colors.white70))
                     : _currentImages.isEmpty
                         ? const Center(
-                            child: Text('未解析到漫画图片，请检查图集源站', style: TextStyle(color: Colors.white60)),
+                            child: Text('未解析到漫画图片，请检查图集源站',
+                                style: TextStyle(color: Colors.white60)),
                           )
                         : _mode == ComicReadingMode.scroll
                             ? ComicScrollViewport(
@@ -286,11 +326,14 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                                 itemCount: _currentImages.length,
                                 currentPageIndex: _currentPageIndex,
                                 onPageChanged: (idx) {
-                                  if (mounted) setState(() => _currentPageIndex = idx);
+                                  if (mounted) {
+                                    setState(() => _currentPageIndex = idx);
+                                  }
                                 },
-                                itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
+                                itemBuilder: (ctx, idx) =>
+                                    ReaderOfflineActions.buildComicImage(
                                   _currentImages[idx],
-                                  fit: BoxFit.fitWidth,
+                                  fit: BoxFit.contain,
                                   rule: widget.rule,
                                   fallbackReferer: widget.detailUrl,
                                 ),
@@ -298,8 +341,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             : ComicFlipViewport(
                                 controller: _pageController,
                                 itemCount: _currentImages.length,
-                                onPageChanged: (idx) => setState(() => _currentPageIndex = idx),
-                                itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
+                                onPageChanged: (idx) =>
+                                    setState(() => _currentPageIndex = idx),
+                                itemBuilder: (ctx, idx) =>
+                                    ReaderOfflineActions.buildComicImage(
                                   _currentImages[idx],
                                   fit: BoxFit.contain,
                                   rule: widget.rule,
@@ -317,176 +362,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                   totalCount: _currentImages.length,
                 ),
               ),
-            if (_showControls)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: FocusTraversalGroup(
-                  policy: OrderedTraversalPolicy(),
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: (_, event) {
-                      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                        final preferPrev = _topBackFocusNode.hasPrimaryFocus && _prevEpFocusNode.canRequestFocus;
-                        final target = preferPrev
-                            ? _prevEpFocusNode
-                            : (_nextEpFocusNode.canRequestFocus ? _nextEpFocusNode : (_prevEpFocusNode.canRequestFocus ? _prevEpFocusNode : null));
-                        if (target != null) {
-                          target.requestFocus();
-                          return KeyEventResult.handled;
-                        }
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    child: Container(
-                  color: Colors.black.withOpacity(0.85),
-                  padding: EdgeInsets.only(
-                    top: MediaQuery.of(context).padding.top + 4,
-                    bottom: 8,
-                    left: 8,
-                    right: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      ReaderTvIconButton(
-                        focusNode: _topBackFocusNode,
-                        icon: Icons.arrow_back,
-                        color: Colors.white,
-                        tooltip: '返回',
-                        onTap: () => SafeNavigator.safePop(context),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.comicTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
-                            ),
-                            Text(
-                              _currentEpisodeTitle,
-                              style: const TextStyle(fontSize: 11, color: Colors.white60),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ReaderTvIconButton(
-                        focusNode: _topModeFocusNode,
-                        icon: _mode == ComicReadingMode.scroll
-                            ? Icons.view_day_outlined
-                            : Icons.auto_stories_outlined,
-                        color: Colors.white,
-                        tooltip: _mode == ComicReadingMode.scroll ? '切换为横向翻页' : '切换为长卷轴',
-                        onTap: () {
-                          final nextMode = _mode == ComicReadingMode.scroll
-                              ? ComicReadingMode.flip
-                              : ComicReadingMode.scroll;
-                          setState(() => _mode = nextMode);
-                          if (nextMode == ComicReadingMode.flip) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted && _pageController.hasClients) {
-                                _pageController.jumpToPage(_currentPageIndex);
-                              }
-                            });
-                          }
-                        },
-                      ),
-                      if (_currentImages.isNotEmpty)
-                        ReaderTvIconButton(
-                          focusNode: _topDownloadFocusNode,
-                          icon: Icons.download_for_offline_outlined,
-                          color: Colors.white,
-                          tooltip: '缓存本话图片',
-                          onTap: () => ReaderOfflineActions.cacheComicAlbum(
-                            context,
-                            comicTitle: widget.comicTitle,
-                            episodeTitle: _currentEpisodeTitle,
-                            images: _currentImages,
-                            rule: widget.rule,
-                          ),
-                        ),
-                      ReaderTvIconButton(
-                        focusNode: _topMenuFocusNode,
-                        icon: Icons.menu,
-                        color: Colors.white,
-                        tooltip: '话数目录',
-                        onTap: _showEpisodesDrawer,
-                      ),
-                    ],
-                  ),
-                ),
-                  ),
-                ),
-              ),
-            if (_showControls)
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: FocusTraversalGroup(
-                  policy: OrderedTraversalPolicy(),
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: (_, event) {
-                      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                        final target = _prevEpFocusNode.hasPrimaryFocus ? _topBackFocusNode : _topMenuFocusNode;
-                        if (target.canRequestFocus) {
-                          target.requestFocus();
-                          return KeyEventResult.handled;
-                        }
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    child: Container(
-                  color: Colors.black.withOpacity(0.85),
-                  padding: EdgeInsets.only(
-                    top: 12,
-                    bottom: MediaQuery.of(context).padding.bottom + 12,
-                    left: 20,
-                    right: 20,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      ReaderTvPillButton(
-                        focusNode: _prevEpFocusNode,
-                        label: '上一话',
-                        icon: Icons.arrow_back_ios,
-                        foregroundColor: Colors.white,
-                        borderSide: const BorderSide(color: Colors.white24),
-                        onTap: _currentIndex > 0 ? () => _loadEpisode(_currentIndex - 1) : null,
-                      ),
-                      Text(
-                        '第 ${_currentIndex + 1} / ${widget.episodes.isNotEmpty ? widget.episodes.length : 1} 话',
-                        style: const TextStyle(fontSize: 13, color: Colors.white70),
-                      ),
-                      ReaderTvPillButton(
-                        focusNode: _nextEpFocusNode,
-                        label: '下一话',
-                        icon: Icons.arrow_forward_ios,
-                        iconTrailing: true,
-                        foregroundColor: Colors.white,
-                        backgroundColor: Theme.of(context).colorScheme.primary,
-                        onTap: _currentIndex < widget.episodes.length - 1
-                            ? () => _loadEpisode(_currentIndex + 1)
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-                  ),
-                ),
-              ),
+            if (_showControls) _buildComicReaderTopControls(context),
+            if (_showControls) _buildComicReaderBottomControls(context),
           ],
         ),
       ),
     );
   }
-
 }

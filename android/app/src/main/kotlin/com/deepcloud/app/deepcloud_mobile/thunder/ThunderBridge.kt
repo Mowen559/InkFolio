@@ -3,6 +3,7 @@ package com.deepcloud.app.deepcloud_mobile.thunder
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.xunlei.downloadlib.XLDownloadManager
 import com.xunlei.downloadlib.XLTaskHelper
 import com.xunlei.downloadlib.parameter.TorrentFileInfo
 import com.xunlei.downloadlib.parameter.TorrentInfo
@@ -21,13 +22,15 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
     @Volatile
     private var isEngineInitialized = false
     @Volatile
+    private var lastInitError: String? = null
+    @Volatile
     private var activeTaskId: Long = -1L
     private val engineInitLock = Any()
 
     companion object {
         private const val CHANNEL_NAME = "deepcloud/thunder"
-        // 海阔视界原生验证特征密钥
-        private const val THUNDER_APP_KEY = "axzNjAwMQ^^yb==0^852^083dbcf^^cee25055f125a2fde"
+        // 海阔视界原生验证特征密钥（appId=6001, package=com.android.providers.downloads）
+        private const val THUNDER_APP_KEY = "xzNjAwMQ^^yb==0^852^083dbcff^cee25055f125a2fde"
         private const val THUNDER_APP_VER = "21.01.07.800002"
 
         fun registerWith(messenger: BinaryMessenger, context: Context): MethodChannel {
@@ -38,17 +41,22 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
         }
     }
 
-    private fun ensureEngineInit() {
-        if (isEngineInitialized) return
+    private fun ensureEngineInit(): Boolean {
+        if (isEngineInitialized) return true
         synchronized(engineInitLock) {
             if (!isEngineInitialized) {
                 try {
                     XLTaskHelper.init(context.applicationContext, THUNDER_APP_KEY, THUNDER_APP_VER)
+                    try { XLDownloadManager.getInstance().setNetworkEnable() } catch (_: Throwable) {}
+                    lastInitError = null
                     isEngineInitialized = true
                 } catch (e: Throwable) {
+                    lastInitError = "${e.javaClass.simpleName}: ${e.message ?: "init failed"}"
+                    isEngineInitialized = false
                     e.printStackTrace()
                 }
             }
+            return isEngineInitialized
         }
     }
 
@@ -70,7 +78,10 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                     return
                 }
                 executor.execute {
-                    ensureEngineInit()
+                    if (!ensureEngineInit()) {
+                        replyError(result, "ENGINE_INIT_FAILED", lastInitError ?: "Thunder engine init failed")
+                        return@execute
+                    }
                     handleParseMagnet(url, result)
                 }
             }
@@ -82,7 +93,10 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                     return
                 }
                 executor.execute {
-                    ensureEngineInit()
+                    if (!ensureEngineInit()) {
+                        replyError(result, "ENGINE_INIT_FAILED", lastInitError ?: "Thunder engine init failed")
+                        return@execute
+                    }
                     handleStartStreaming(torrentPath, fileIndex, result)
                 }
             }
@@ -117,59 +131,93 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
 
     private fun handleParseMagnet(magnetUrl: String, result: MethodChannel.Result) {
         try {
+            val cleanInput = magnetUrl.trim()
+            val lowerInput = cleanInput.lowercase()
+            if (!lowerInput.startsWith("magnet:?") && !lowerInput.startsWith("thunder://")) {
+                replyError(result, "UNSUPPORTED_NON_MAGNET_URI", "非 BT 磁力链接，跳过种子等待: $cleanInput")
+                return
+            }
+
             val cacheDir = File(context.externalCacheDir ?: context.cacheDir, "thunder_torrents")
             if (!cacheDir.exists()) cacheDir.mkdirs()
 
             // 提取磁力哈希值作为种子文件名
-            val decodedUrl = try { URLDecoder.decode(magnetUrl, "UTF-8") } catch (_: Throwable) { magnetUrl }
+            val decodedUrl = try { URLDecoder.decode(cleanInput, "UTF-8") } catch (_: Throwable) { cleanInput }
             val hashMatch = Regex("btih:([a-zA-Z0-9]+)", RegexOption.IGNORE_CASE).find(decodedUrl)
             val hash = hashMatch?.groupValues?.getOrNull(1)?.lowercase() ?: System.currentTimeMillis().toString()
             val torrentFileName = "$hash.torrent"
             val targetTorrentFile = File(cacheDir, torrentFileName)
 
-            // 若已有下载成功的种子文件，直接解析返回
-            if (targetTorrentFile.exists() && targetTorrentFile.length() > 0) {
-                val torrentInfo = XLTaskHelper.instance().getTorrentInfo(targetTorrentFile.absolutePath)
-                if (torrentInfo != null && torrentInfo.mSubFileInfo != null && torrentInfo.mSubFileInfo.isNotEmpty()) {
-                    replySuccess(result, formatTorrentResult(targetTorrentFile.absolutePath, torrentInfo))
-                    return
+            val helper = XLTaskHelper.instance()
+            // 若已有完整种子文件直接解析返回；损坏或空缓存先清理重建
+            if (targetTorrentFile.exists()) {
+                if (targetTorrentFile.length() > 64) {
+                    val cachedInfo = helper.getTorrentInfo(targetTorrentFile.absolutePath)
+                    if (cachedInfo?.mSubFileInfo != null && cachedInfo.mSubFileInfo.isNotEmpty()) {
+                        replySuccess(result, formatTorrentResult(targetTorrentFile.absolutePath, cachedInfo))
+                        return
+                    }
                 }
+                try { targetTorrentFile.delete() } catch (_: Throwable) {}
             }
 
-            val helper = XLTaskHelper.instance()
-            val taskId = helper.addMagentTask(magnetUrl, cacheDir.absolutePath, torrentFileName)
+            try { XLDownloadManager.getInstance().setNetworkEnable() } catch (_: Throwable) {}
+
+            var taskId = helper.addMagentTask(cleanInput, cacheDir.absolutePath, torrentFileName)
+            if (taskId <= 0 && lowerInput.startsWith("magnet:?") && cleanInput.contains("&tr=")) {
+                val stripped = cleanInput.substringBefore("&tr=")
+                taskId = helper.addMagentTask(stripped, cacheDir.absolutePath, torrentFileName)
+            }
             if (taskId <= 0) {
                 replyError(result, "TASK_CREATE_FAILED", "Failed to add magnet task, taskId=$taskId")
                 return
             }
 
-            // 轮询等待种子元数据抓取完成 (最多等待 45 秒)
+            // 快速高频探针轮询 (最多 25 秒)：.torrent 一旦落盘可读即提前返回
             val startWait = System.currentTimeMillis()
-            var isSuccess = false
-            while (System.currentTimeMillis() - startWait < 45000) {
-                Thread.sleep(1000)
-                val info = helper.getTaskInfo(taskId)
-                if (info == null) continue
+            var earlyResult: Map<String, Any?>? = null
+            var lastStatus = -1
+            var lastErrorCode = 0
+            while (System.currentTimeMillis() - startWait < 25000) {
+                val elapsed = System.currentTimeMillis() - startWait
+                Thread.sleep(if (elapsed < 3000) 350L else 700L)
 
+                if (targetTorrentFile.exists() && targetTorrentFile.length() > 64) {
+                    val quickInfo = helper.getTorrentInfo(targetTorrentFile.absolutePath)
+                    if (quickInfo?.mSubFileInfo != null && quickInfo.mSubFileInfo.isNotEmpty()) {
+                        earlyResult = formatTorrentResult(targetTorrentFile.absolutePath, quickInfo)
+                        break
+                    }
+                }
+
+                val info = helper.getTaskInfo(taskId) ?: continue
+                lastStatus = info.mTaskStatus
+                lastErrorCode = info.mErrorCode
                 if (info.mTaskStatus == XLConstant.XLTaskStatus.TASK_SUCCESS) {
-                    isSuccess = true
+                    if (targetTorrentFile.exists() && targetTorrentFile.length() > 0) {
+                        val doneInfo = helper.getTorrentInfo(targetTorrentFile.absolutePath)
+                        if (doneInfo?.mSubFileInfo != null && doneInfo.mSubFileInfo.isNotEmpty()) {
+                            earlyResult = formatTorrentResult(targetTorrentFile.absolutePath, doneInfo)
+                        }
+                    }
                     break
                 } else if (info.mTaskStatus == XLConstant.XLTaskStatus.TASK_FAILED) {
                     break
                 }
             }
 
-            helper.stopTask(taskId)
+            try { helper.stopTask(taskId) } catch (_: Throwable) {}
 
-            if (isSuccess && targetTorrentFile.exists() && targetTorrentFile.length() > 0) {
-                val torrentInfo = helper.getTorrentInfo(targetTorrentFile.absolutePath)
-                if (torrentInfo != null && torrentInfo.mSubFileInfo != null) {
-                    replySuccess(result, formatTorrentResult(targetTorrentFile.absolutePath, torrentInfo))
-                    return
-                }
+            if (earlyResult != null) {
+                replySuccess(result, earlyResult)
+                return
             }
 
-            replyError(result, "METADATA_TIMEOUT", "Fetch magnet metadata timed out or failed")
+            replyError(
+                result,
+                "METADATA_TIMEOUT",
+                "Fetch magnet metadata failed/timed out (status=$lastStatus, errorCode=$lastErrorCode)"
+            )
         } catch (e: Throwable) {
             replyError(result, "PARSE_EXCEPTION", e.message ?: "Unknown error")
         }

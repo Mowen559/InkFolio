@@ -47,7 +47,7 @@ class AppearanceSettingsTile extends StatelessWidget {
                       Text('外观与主题', style: TextStyle(fontSize: isTv ? 16 : 15, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(
-                        '深浅色、强调色、液态玻璃、状态栏',
+                        '背景模式、强调色、液态玻璃、状态栏',
                         style: TextStyle(fontSize: 12, color: theme.hintColor),
                       ),
                     ],
@@ -76,7 +76,7 @@ class AppearanceSettingsTile extends StatelessWidget {
   }
 }
 
-/// 四维原生外观设置面板（深浅色 / 强调色 / 液态玻璃 / 状态栏）
+/// 四维原生外观设置面板（背景模式 / 强调色 / 液态玻璃 / 状态栏）
 class AppearanceSettingsSheet extends StatelessWidget {
   const AppearanceSettingsSheet({super.key});
 
@@ -119,7 +119,7 @@ class AppearanceSettingsSheet extends StatelessWidget {
                   children: [
                     _buildHeader(context, theme, accent, service),
                     const SizedBox(height: 16),
-                    _buildSectionTitle(theme, '深浅色模式'),
+                    _buildSectionTitle(theme, '背景模式'),
                     const SizedBox(height: 8),
                     _buildThemeModeRow(theme, accent, service),
                     const SizedBox(height: 18),

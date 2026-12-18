@@ -20,6 +20,8 @@ class ActiveMediaCoordinator {
   @visibleForTesting
   int? get activeVideoToken => _activeVideoToken;
 
+  bool isSlotActive(int? token) => token != null && token == _activeVideoToken;
+
   void registerAudioPauseHandler(FutureOr<void> Function()? handler) {
     _audioPauseHandler = handler;
   }
@@ -59,9 +61,9 @@ class ActiveMediaCoordinator {
     pauseActiveAudio();
   }
 
-  /// 声明激活音频/音乐/听书槽位：自动暂停活跃视频与画中画
+  /// 声明激活音频/音乐/听书槽位：自动暂停活跃视频与画中画（保留小窗会话供用户稍后恢复）
   void claimAudioSlot() {
-    pauseActiveVideo(closePip: true);
+    pauseActiveVideo(closePip: false);
   }
 
   void pauseActiveAudio() {

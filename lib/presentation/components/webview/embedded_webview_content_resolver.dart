@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/auth/oidc_webview_bridge.dart';
 import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
@@ -168,6 +170,7 @@ class EmbeddedWebviewContentResolver {
   static Future<String> evaluateFbaLazyRule(
     String lazyExpr, {
     required String currentUrl,
+    String? inputOverride,
     String? ruleTitle,
     void Function(bool refresh)? onBackRequested,
     VoidCallback? onRefreshRequested,
@@ -189,9 +192,12 @@ class EmbeddedWebviewContentResolver {
     if (onBackRequested != null) runner.onBack = onBackRequested;
     if (onRefreshRequested != null) runner.onRefresh = onRefreshRequested;
     try {
+      final effectiveInput = (inputOverride != null && inputOverride.trim().isNotEmpty)
+          ? inputOverride.trim()
+          : (action?.baseUrl ?? currentUrl);
       await runner.initSandbox(
         currentUrl: currentUrl,
-        input: action?.baseUrl ?? currentUrl,
+        input: effectiveInput,
       );
       final items = await runner.executeCode('js:$code', fromAction: true);
       if (items.isEmpty) return '';
@@ -317,8 +323,60 @@ class EmbeddedWebviewContentResolver {
     }
     if (shouldEvaluateHikerAction(decodedTarget)) {
       evaluateFbaLazyRule(decodedTarget, currentUrl: currentUrl, ruleTitle: ruleTitle);
+      return NavigationActionPolicy.CANCEL;
+    }
+    if (context != null &&
+        context.mounted &&
+        !const {'blob', 'javascript', 'vbscript', 'intent'}.contains(scheme)) {
+      unawaited(promptAndLaunchExternalScheme(context, uri));
     }
     return NavigationActionPolicy.CANCEL;
+  }
+
+  /// 对未内置处理的第三方应用 Scheme 弹窗确认后再拉起外部应用，避免静默失败或静默越权跳转
+  static Future<bool> promptAndLaunchExternalScheme(
+    BuildContext context,
+    Uri uri, {
+    bool Function(String scheme)? confirmOverride,
+  }) async {
+    if (confirmOverride != null) {
+      if (!confirmOverride(uri.scheme)) return false;
+      return launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    if (!context.mounted) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('打开外部应用'),
+        content: Text('当前页面请求跳转至外部协议 "${uri.scheme}://"，是否继续打开？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('允许打开')),
+        ],
+      ),
+    );
+    if (confirmed != true) return false;
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  /// 对齐海阔 X5Extra.canBack：开启后优先响应系统返回进行 WebView 后退
+  static Widget wrapCanBackPopScope({
+    required bool canBackEnabled,
+    required bool webCanGoBack,
+    required InAppWebViewController? controller,
+    required Widget child,
+  }) {
+    if (!canBackEnabled) return child;
+    return PopScope(
+      canPop: !webCanGoBack,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || controller == null) return;
+        if (await controller.canGoBack()) {
+          await controller.goBack();
+        }
+      },
+      child: child,
+    );
   }
 
   /// 注册海阔 X5 扩展 JS 桥接处理器
@@ -370,9 +428,42 @@ class EmbeddedWebviewContentResolver {
       callback: (args) => evaluateFbaLazyRule(
         args.isNotEmpty ? args[0].toString() : '',
         currentUrl: currentUrl,
+        inputOverride: args.length > 1 ? args[1]?.toString() : null,
         ruleTitle: ruleTitle,
         onBackRequested: onBackRequested,
       ),
+    );
+  }
+
+  /// 注册统一的 Windows/移动端 JS 流媒体嗅探上报处理器
+  static void registerUnifiedMediaSniffHandler(
+    InAppWebViewController controller, {
+    required void Function(String url, String mediaType, Map<String, String> headers) onDetected,
+  }) {
+    controller.addJavaScriptHandler(
+      handlerName: 'dcDslMediaDetected',
+      callback: (args) {
+        if (args.isEmpty) return;
+        try {
+          final raw = args.first;
+          final map = raw is Map
+              ? Map<String, dynamic>.from(raw)
+              : Map<String, dynamic>.from(jsonDecode(raw.toString()) as Map);
+          final url = '${map['url'] ?? ''}'.trim();
+          if (url.isEmpty) return;
+          final mediaType = '${map['mediaType'] ?? 'video'}'.trim();
+          final rawHeaders = map['headers'];
+          final headers = <String, String>{};
+          if (rawHeaders is Map) {
+            for (final e in rawHeaders.entries) {
+              final k = e.key.toString().trim();
+              final v = e.value?.toString().trim() ?? '';
+              if (k.isNotEmpty && v.isNotEmpty) headers[k] = v;
+            }
+          }
+          onDetected(url, mediaType, headers);
+        } catch (_) {}
+      },
     );
   }
 }

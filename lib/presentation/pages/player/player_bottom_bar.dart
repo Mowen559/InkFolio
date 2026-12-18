@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../components/danmaku_heatmap.dart';
 import '../../../core/player/danmaku_service.dart';
+import '../../../core/player/video_thumbnail_catalog.dart';
 import 'player_bottom_controls_layout.dart';
+import 'player_seek_progress_bar.dart';
 
 /// 播放器底部控制条与进度控制组件 (PlayerBottomBar)
 ///
@@ -32,6 +33,8 @@ class PlayerBottomBar extends StatelessWidget {
   final VoidCallback onInteractionStart;
   final VoidCallback onInteractionEnd;
   final bool? centerPlaybackControls;
+  final VideoThumbnailCatalog? seekThumbnailCatalog;
+  final double? videoAspectRatio;
 
   const PlayerBottomBar({
     super.key,
@@ -56,6 +59,8 @@ class PlayerBottomBar extends StatelessWidget {
     required this.onInteractionStart,
     required this.onInteractionEnd,
     this.centerPlaybackControls,
+    this.seekThumbnailCatalog,
+    this.videoAspectRatio,
   });
 
   static String formatDuration(Duration d) {
@@ -105,60 +110,24 @@ class PlayerBottomBar extends StatelessWidget {
   }
 
   Widget _buildProgressRow(BuildContext context) {
-    return Row(
-      children: [
-        Text(
-          formatDuration(position),
-          style: TextStyle(
-            color: Colors.white70,
-            fontSize: isSmallScreen ? 11.5 : 13,
-          ),
-        ),
-        Expanded(
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (danmakuList.isNotEmpty && duration.inSeconds > 0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: DanmakuHeatmap(
-                    danmakuList: danmakuList,
-                    duration: duration,
-                    height: isSmallScreen ? 18 : 22,
-                    waveColor: Theme.of(context).colorScheme.primary.withOpacity(0.45),
-                  ),
-                ),
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  thumbShape: RoundSliderThumbShape(enabledThumbRadius: isSmallScreen ? 5 : 6),
-                  overlayShape: RoundSliderOverlayShape(overlayRadius: isSmallScreen ? 10 : 12),
-                  activeTrackColor: Theme.of(context).colorScheme.primary,
-                  secondaryActiveTrackColor: Colors.white54,
-                  inactiveTrackColor: Colors.white24,
-                  thumbColor: Colors.white,
-                ),
-                child: Slider(
-                  value: position.inSeconds.clamp(0, duration.inSeconds).toDouble(),
-                  secondaryTrackValue: duration.inSeconds > 0
-                      ? bufferPosition.inSeconds.clamp(0, duration.inSeconds).toDouble()
-                      : 0.0,
-                  max: duration.inSeconds > 0 ? duration.inSeconds.toDouble() : 1.0,
-                  onChangeStart: (_) => onInteractionStart(),
-                  onChangeEnd: (_) => onInteractionEnd(),
-                  onChanged: (val) => onSeek(Duration(seconds: val.toInt())),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Text(
-          formatDuration(duration),
-          style: TextStyle(
-            color: Colors.white70,
-            fontSize: isSmallScreen ? 11.5 : 13,
-          ),
-        ),
-      ],
+    final maxSecs = duration.inSeconds > 0 ? duration.inSeconds.toDouble() : 1.0;
+    final sliderVal = position.inSeconds
+        .clamp(0, duration.inSeconds > 0 ? duration.inSeconds : 1)
+        .toDouble();
+    return PlayerSeekProgressBar(
+      displayPos: position,
+      duration: duration,
+      bufferPosition: bufferPosition,
+      isSmallScreen: isSmallScreen,
+      sliderVal: sliderVal,
+      maxSecs: maxSecs,
+      danmakuList: danmakuList,
+      seekThumbnailCatalog: seekThumbnailCatalog,
+      videoAspectRatio: videoAspectRatio,
+      formatDuration: formatDuration,
+      onChangeStart: (_) => onInteractionStart(),
+      onChangeEnd: (_) => onInteractionEnd(),
+      onChanged: (val) => onSeek(Duration(seconds: val.toInt())),
     );
   }
 

@@ -276,11 +276,11 @@ class RuleCommandClassifier {
     if (RegExp(r'云[0-9]+[o0]+le').hasMatch(text)) return '云口令';
     if (RegExp(r'[￥¥]\s*home_rule_v2\s*[￥¥]').hasMatch(text)) return '标准小程序 V2';
     if (RegExp(r'[￥¥]\s*home_rule\s*[￥¥]').hasMatch(text)) return '标准小程序';
+    if (text.startsWith('{') || text.startsWith('[')) return 'JSON 规则';
     if (text.contains('base64://')) return 'Base64 离线口令';
-    if (text.contains('@import=')) return '扩展接口口令';
+    if (RuleCommandSplitter.hasImportCommandPattern(text)) return '扩展接口口令';
     if (isRuleRepoUrl(text)) return '规则仓库';
     if (text.startsWith('http://') || text.startsWith('https://')) return '网络直链';
-    if (text.startsWith('{') || text.startsWith('[')) return 'JSON 规则';
     return '扩展口令';
   }
 }

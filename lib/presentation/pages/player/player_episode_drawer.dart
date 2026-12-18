@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import '../../components/hiker_rich_text.dart';
 import '../../components/tv_focusable_card.dart';
 import 'player_episode_drawer_widgets.dart';
+import 'player_live_channel_list.dart';
+export 'player_live_channel_queue_helper.dart';
 
 /// 播放器剧集选集抽屉与批量离线缓存组件（封闭 FocusScope + 当前集自动获焦，全兼容 TV 遥控器）
 class PlayerEpisodeDrawer extends StatefulWidget {
@@ -15,6 +17,7 @@ class PlayerEpisodeDrawer extends StatefulWidget {
   final int episodeRangeIndex;
   final bool isEpisodesReversed;
   final bool isBatchDownloadMode;
+  final bool isLiveChannelQueue;
   final Set<int> selectedDownloadIndices;
   final Map<String, String> downloadStatusMap;
   final bool isEnqueueingBatch;
@@ -39,6 +42,7 @@ class PlayerEpisodeDrawer extends StatefulWidget {
     required this.episodeRangeIndex,
     required this.isEpisodesReversed,
     required this.isBatchDownloadMode,
+    this.isLiveChannelQueue = false,
     required this.selectedDownloadIndices,
     required this.downloadStatusMap,
     required this.isEnqueueingBatch,
@@ -88,8 +92,7 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
   @override
   void didUpdateWidget(covariant PlayerEpisodeDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isBatchDownloadMode != widget.isBatchDownloadMode ||
-        (!_drawerFocusScope.hasFocus && !_activeEpFocusNode.hasPrimaryFocus)) {
+    if (oldWidget.isBatchDownloadMode != widget.isBatchDownloadMode || (!_drawerFocusScope.hasFocus && !_activeEpFocusNode.hasPrimaryFocus)) {
       _scheduleInitialFocus();
     }
   }
@@ -137,9 +140,7 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
       widget.isEpisodesReversed,
       widget.episodePageSize,
     );
-    final panelWidth = widget.screenWidth > 600
-        ? 392.0
-        : (widget.screenWidth < 400 ? widget.screenWidth * 0.90 : widget.screenWidth * 0.82);
+    final panelWidth = widget.screenWidth > 600 ? 392.0 : (widget.screenWidth < 400 ? widget.screenWidth * 0.90 : widget.screenWidth * 0.82);
 
     return Positioned.fill(
       child: FocusScope(
@@ -178,51 +179,59 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
                               currentBackupIndex: widget.currentBackupIndex,
                               onSwitchBackupLine: widget.onSwitchBackupLine!,
                             ),
-                          if (rangeCount > 1) _buildRangeTabs(total, rangeCount, safeRange),
+                          if (!widget.isLiveChannelQueue && rangeCount > 1) _buildRangeTabs(total, rangeCount, safeRange),
                           const Divider(color: Colors.white24),
                           Expanded(
-                            child: GridView.builder(
-                              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: widget.screenWidth < 450 ? 2 : 3,
-                                mainAxisSpacing: 8,
-                                crossAxisSpacing: 8,
-                                childAspectRatio: widget.screenWidth < 450 ? 2.5 : 2.1,
-                              ),
-                              itemCount: endOffset - startOffset,
-                              itemBuilder: (_, localIdx) {
-                                final displayIdx = startOffset + localIdx;
-                                final realIdx = widget.isEpisodesReversed ? (total - 1 - displayIdx) : displayIdx;
-                                final ep = widget.episodes[realIdx];
-                                final title = PlayerEpisodeDrawer.cleanEpTitle(ep, realIdx);
-                                final rawTitle = (ep is Map ? ep['title']?.toString() : null) ?? title;
-                                final isPlaying = realIdx == widget.currentEpIndex;
-                                final focusNode = isPlaying ? _activeEpFocusNode : (localIdx == 0 ? _firstVisibleEpFocusNode : null);
-                                final autoFocus = isPlaying || focusNode == _firstVisibleEpFocusNode;
+                            child: widget.isLiveChannelQueue
+                                ? PlayerLiveChannelList(
+                                    episodes: widget.episodes,
+                                    currentEpIndex: widget.currentEpIndex,
+                                    activeFocusNode: _activeEpFocusNode,
+                                    firstFocusNode: _firstVisibleEpFocusNode,
+                                    onSelectEpisode: widget.onSelectEpisode,
+                                  )
+                                : GridView.builder(
+                                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: widget.screenWidth < 450 ? 2 : 3,
+                                      mainAxisSpacing: 8,
+                                      crossAxisSpacing: 8,
+                                      childAspectRatio: widget.screenWidth < 450 ? 2.5 : 2.1,
+                                    ),
+                                    itemCount: endOffset - startOffset,
+                                    itemBuilder: (_, localIdx) {
+                                      final displayIdx = startOffset + localIdx;
+                                      final realIdx = widget.isEpisodesReversed ? (total - 1 - displayIdx) : displayIdx;
+                                      final ep = widget.episodes[realIdx];
+                                      final title = PlayerEpisodeDrawer.cleanEpTitle(ep, realIdx);
+                                      final rawTitle = (ep is Map ? ep['title']?.toString() : null) ?? title;
+                                      final isPlaying = realIdx == widget.currentEpIndex;
+                                      final focusNode = isPlaying ? _activeEpFocusNode : (localIdx == 0 ? _firstVisibleEpFocusNode : null);
+                                      final autoFocus = isPlaying || focusNode == _firstVisibleEpFocusNode;
 
-                                return widget.isBatchDownloadMode
-                                    ? PlayerEpisodeDrawerWidgets.buildBatchItem(
-                                        context,
-                                        realIdx: realIdx,
-                                        title: title,
-                                        rawTitle: rawTitle,
-                                        isPlaying: isPlaying,
-                                        isSelected: widget.selectedDownloadIndices.contains(realIdx),
-                                        downloadStatus: widget.downloadStatusMap[rawTitle] ?? widget.downloadStatusMap[title],
-                                        autoFocus: autoFocus,
-                                        focusNode: focusNode,
-                                        onTap: () => widget.onToggleDownloadItem(realIdx),
-                                      )
-                                    : PlayerEpisodeDrawerWidgets.buildStandardItem(
-                                        context,
-                                        realIdx: realIdx,
-                                        title: title,
-                                        isPlaying: isPlaying,
-                                        autoFocus: autoFocus,
-                                        focusNode: focusNode,
-                                        onTap: () => widget.onSelectEpisode(realIdx),
-                                      );
-                              },
-                            ),
+                                      return widget.isBatchDownloadMode
+                                          ? PlayerEpisodeDrawerWidgets.buildBatchItem(
+                                              context,
+                                              realIdx: realIdx,
+                                              title: title,
+                                              rawTitle: rawTitle,
+                                              isPlaying: isPlaying,
+                                              isSelected: widget.selectedDownloadIndices.contains(realIdx),
+                                              downloadStatus: widget.downloadStatusMap[rawTitle] ?? widget.downloadStatusMap[title],
+                                              autoFocus: autoFocus,
+                                              focusNode: focusNode,
+                                              onTap: () => widget.onToggleDownloadItem(realIdx),
+                                            )
+                                          : PlayerEpisodeDrawerWidgets.buildStandardItem(
+                                              context,
+                                              realIdx: realIdx,
+                                              title: title,
+                                              isPlaying: isPlaying,
+                                              autoFocus: autoFocus,
+                                              focusNode: focusNode,
+                                              onTap: () => widget.onSelectEpisode(realIdx),
+                                            );
+                                    },
+                                  ),
                           ),
                           if (widget.isBatchDownloadMode)
                             PlayerEpisodeBatchBottomBar(
@@ -276,7 +285,7 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.isBatchDownloadMode ? '选择离线下载集数' : '剧集选集 (共 $total 集)',
+                widget.isLiveChannelQueue ? '频道列表 (共 $total 台)' : (widget.isBatchDownloadMode ? '选择离线下载集数' : '剧集选集 (共 $total 集)'),
                 style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 2),
@@ -291,7 +300,16 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
             ],
           ),
         ),
-        if (!widget.isBatchDownloadMode) ...[
+        if (widget.isLiveChannelQueue)
+          _buildHeaderIcon(
+            key: const ValueKey('drawer-close-btn'),
+            icon: Icons.close,
+            color: Colors.white70,
+            size: 22,
+            tooltip: '关闭频道列表',
+            onTap: widget.onClose,
+          )
+        else if (!widget.isBatchDownloadMode) ...[
           if (rangeCount > 1 && safeRange != activeRange)
             TvFocusable(
               borderRadius: BorderRadius.circular(8),

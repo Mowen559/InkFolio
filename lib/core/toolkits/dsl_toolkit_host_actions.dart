@@ -98,6 +98,7 @@ class DslToolkitHostActions {
           context,
           initialPackKind: isCatvodApp ? 'catvod' : '${params?['packKind'] ?? ''}'.trim(),
           initialPackId: '${params?['packId'] ?? ''}'.trim(),
+          initialDomain: '${params?['domain'] ?? ''}'.trim(),
           titleOverride: isCatvodApp ? '已导入猫源资源包' : null,
         );
       case 'toolkitConfigPictureEq':

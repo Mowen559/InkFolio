@@ -10,6 +10,7 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
       );
       return false;
     }
+    _inlineBridge.pause();
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
@@ -24,6 +25,7 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
 
   void _handleNavigateBack(int delta, Map<String, dynamic>? result) {
     if (!mounted) return;
+    _inlineBridge.pause();
     final nav = Navigator.of(context);
     for (var i = 0; i < delta && nav.canPop(); i++) {
       nav.pop(i == 0 ? result : null);
@@ -46,6 +48,7 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
       Navigator.of(context).pop();
       return;
     }
+    _inlineBridge.pause();
     final nav = Navigator.of(context);
     final routeBuilder = MaterialPageRoute<dynamic>(
       builder: (_) => DeepAppHostPage(

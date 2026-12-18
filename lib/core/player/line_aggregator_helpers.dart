@@ -1,5 +1,6 @@
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
+import '../engine/netdisk_episode_cleaner.dart';
 import 'multi_line_tab_extractor.dart';
 
 /// 多线路拓扑识别、清洗、中文集数解析、质量评分与潜在线路统计纯函数集
@@ -18,7 +19,7 @@ class LineAggregatorHelpers {
     r'^(?:▶\s*)?(?:第\s*\d+\s*季(?:\(\d+\))?|全部选集)\s*·\s*共\s*\d+\s*集$',
   );
 
-  /// 提取 `S-E` 多季分集序号（例如 `1-1`、`1-80`、`2-12`），保留原始顺序且不与分页区间混淆
+  /// 提取 `S-E` / `SxxEyy` / `第X季第Y集` 多季分集序号，保留原始顺序且不与分页区间混淆
   static ({int season, int episode})? parseSeasonEpisodePair(String rawTitle) {
     final clean = rawTitle
         .replaceAll(_htmlTagRegex, '')
@@ -26,11 +27,18 @@ class LineAggregatorHelpers {
         .trim();
     if (clean.isEmpty) return null;
     final m = _seasonEpisodeNumericRegex.firstMatch(clean);
-    if (m == null) return null;
-    final s = int.tryParse(m.group(1) ?? '');
-    final e = int.tryParse(m.group(2) ?? '');
-    if (s == null || e == null || s <= 0 || s > 20 || e <= 0) return null;
-    return (season: s, episode: e);
+    if (m != null) {
+      final s = int.tryParse(m.group(1) ?? '');
+      final e = int.tryParse(m.group(2) ?? '');
+      if (s != null && e != null && s > 0 && s <= 20 && e > 0) {
+        return (season: s, episode: e);
+      }
+    }
+    final parsed = NetdiskEpisodeCleaner.parse(clean);
+    if (parsed.isExplicitSeasonEpisode && parsed.season != null && parsed.episode != null) {
+      return (season: parsed.season!, episode: parsed.episode!);
+    }
+    return null;
   }
 
   /// 判断 URL 是否明确携带可播媒体或非刷新型 `@lazyRule` 脚本

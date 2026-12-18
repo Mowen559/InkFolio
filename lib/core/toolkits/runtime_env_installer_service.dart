@@ -15,6 +15,7 @@ import '../workbench/code_environment_config.dart';
 import 'magnet_tracker_store.dart';
 import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_detector_service.dart';
+import 'runtime_env_uninstaller.dart';
 import 'tvbox_runtime_manifest_helper.dart';
 
 /// 中立沙箱运行时下载、本地包导入与路径配置服务（零内置下载源地址）
@@ -454,6 +455,16 @@ class RuntimeEnvInstallerService {
       isIosPlatform: isIosOverride ?? (!kIsWeb && Platform.isIOS),
     );
   }
+
+  /// 卸载并清理指定沙盒运行时
+  static Future<Map<String, dynamic>> uninstall({
+    required String runtimeId,
+    Directory? sandboxRootOverride,
+  }) =>
+      RuntimeEnvUninstaller.uninstall(
+        runtimeId: runtimeId,
+        sandboxRootOverride: sandboxRootOverride,
+      );
 
   static String _deriveFileName(String url) {
     final uri = Uri.tryParse(url);

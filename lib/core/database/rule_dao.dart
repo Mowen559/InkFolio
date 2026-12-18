@@ -41,17 +41,21 @@ class RuleDao {
   static String? lastLoadWarning;
 
   @visibleForTesting
-  static Future<List<Map<String, dynamic>>> Function(Database db)? testQueryAllRules;
+  static Future<List<Map<String, dynamic>>> Function(Database db)?
+      testQueryAllRules;
   @visibleForTesting
-  static Future<HikerRule?> Function(Database db, String id)? testReadWholeRowById;
+  static Future<HikerRule?> Function(Database db, String id)?
+      testReadWholeRowById;
 
-  static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
+  static HikerRule? getCachedRuleByTitle(String title) =>
+      _titleRuleCache[title];
 
   static Set<String>? get loadedRuleTitlesSnapshot =>
       _allRulesLoaded ? Set<String>.unmodifiable(_titleRuleCache.keys) : null;
 
-  static List<HikerRule>? get loadedRulesSnapshot =>
-      _allRulesLoaded ? List<HikerRule>.unmodifiable(_titleRuleCache.values) : null;
+  static List<HikerRule>? get loadedRulesSnapshot => _allRulesLoaded
+      ? List<HikerRule>.unmodifiable(_titleRuleCache.values)
+      : null;
 
   /// 清空规则实体内存缓存
   static void clearMemoryRuleCache() {
@@ -65,13 +69,17 @@ class RuleDao {
     final duplicateBlockPattern = RegExp(
       r'return\s+out;\s*\}\s*for\s*\(\s*var\s+i\s*=\s*0;\s*i\s*<\s*marks\.length[\s\S]*?return\s+out;\s*\}',
     );
-    return raw.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
+    return raw.replaceFirstMapped(
+        duplicateBlockPattern, (_) => 'return out;\n}');
   }
 
   static bool _shouldRegisterMetaTemplate(HikerRule r) {
     return r.pages != null &&
         r.pages!.isNotEmpty &&
-        (r.title.contains('模板') || r.title.contains('聚阅') || r.group == '元模板' || r.type == 'tool');
+        (r.title.contains('模板') ||
+            r.title.contains('聚阅') ||
+            r.group == '元模板' ||
+            r.type == 'tool');
   }
 
   Future<HikerRule> _normalizeAndCacheRule(Database db, HikerRule rule) async {
@@ -80,7 +88,8 @@ class RuleDao {
       final cleanedPages = _cleanDuplicateHsCode(r.pages!);
       if (cleanedPages != r.pages) {
         r = r.copyWith(pages: cleanedPages);
-        unawaited(db.update('hk_rules', {'pages': cleanedPages}, where: 'id = ?', whereArgs: [r.id]));
+        unawaited(db.update('hk_rules', {'pages': cleanedPages},
+            where: 'id = ?', whereArgs: [r.id]));
       }
     }
     _titleRuleCache[r.title] = r;
@@ -100,7 +109,8 @@ class RuleDao {
     try {
       final result = testQueryAllRules != null
           ? await testQueryAllRules!(db)
-          : await db.query('hk_rules', orderBy: 'create_time DESC');
+          : await RuleDaoResilientLoader.queryRulesBatched(db,
+              orderBy: 'create_time DESC');
       final outcome = await RuleDaoResilientLoader.parseRowsIsolated(
         db,
         result,
@@ -114,7 +124,8 @@ class RuleDao {
     } catch (e) {
       if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
         debugPrint('[RuleDao] 遇到 CursorWindow/超限异常，启动逐行分段容错加载: $e');
-        final outcome = await RuleDaoResilientLoader.loadRowByRowWithChunkFallback(
+        final outcome =
+            await RuleDaoResilientLoader.loadRowByRowWithChunkFallback(
           db,
           readWholeRowById: (id) => _readRawRuleById(db, id),
           normalizeAndCache: _normalizeAndCacheRule,
@@ -135,29 +146,43 @@ class RuleDao {
     return RuleDaoResilientLoader.loadAllRuleMetadata(db);
   }
 
+  Future<List<HikerRule>> getRuleSourceProjectionMetadata() async {
+    final db = await _getDb();
+    return RuleDaoResilientLoader.loadRuleSourceProjectionMetadata(db);
+  }
+
   Future<HikerRule?> _readRawRuleById(Database db, String id) async {
     if (testReadWholeRowById != null) {
       return await testReadWholeRowById!(db, id);
     }
-    final maps = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
+    final maps =
+        await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
     return maps.isNotEmpty ? HikerRule.fromMap(maps.first) : null;
   }
 
   Future<HikerRule?> getRuleByTitle(String title) async {
     final db = await _getDb();
     try {
-      var maps = await db.query('hk_rules', where: 'title = ? AND (is_deleted IS NULL OR is_deleted = 0)', whereArgs: [title], orderBy: 'updated_at DESC');
-      if (maps.isEmpty) maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title], orderBy: 'updated_at DESC');
-      if (maps.isNotEmpty) return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
+      var maps = await db.query('hk_rules',
+          where: 'title = ? AND (is_deleted IS NULL OR is_deleted = 0)',
+          whereArgs: [title],
+          orderBy: 'updated_at DESC');
+      if (maps.isEmpty)
+        maps = await db.query('hk_rules',
+            where: 'title = ?', whereArgs: [title], orderBy: 'updated_at DESC');
+      if (maps.isNotEmpty)
+        return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
       _titleRuleCache.remove(title);
       return null;
     } catch (e) {
       if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
-        final idRows = await db.query('hk_rules', columns: ['id'], where: 'title = ?', whereArgs: [title], limit: 1);
+        final idRows = await db.query('hk_rules',
+            columns: ['id'], where: 'title = ?', whereArgs: [title], limit: 1);
         if (idRows.isNotEmpty) {
           final id = idRows.first['id']?.toString() ?? '';
           if (id.isNotEmpty) {
-            final chunked = await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
+            final chunked =
+                await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
             if (chunked != null) return _normalizeAndCacheRule(db, chunked);
           }
         }
@@ -173,8 +198,11 @@ class RuleDao {
       return raw != null ? await _normalizeAndCacheRule(db, raw) : null;
     } catch (e) {
       if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
-        final chunked = await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
-        return chunked != null ? await _normalizeAndCacheRule(db, chunked) : null;
+        final chunked =
+            await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
+        return chunked != null
+            ? await _normalizeAndCacheRule(db, chunked)
+            : null;
       }
       rethrow;
     }
@@ -192,7 +220,8 @@ class RuleDao {
       await clearRuleCache(rule.title);
     }
     final db = await _getDb();
-    final colNames = await RuleBatchUpsertHelper.resolveRuleColumns(db, _ensureTableColumns);
+    final colNames =
+        await RuleBatchUpsertHelper.resolveRuleColumns(db, _ensureTableColumns);
     final cleanMap = RuleBatchUpsertHelper.buildCleanRowMap(
       rule,
       colNames,
@@ -200,21 +229,28 @@ class RuleDao {
     );
 
     try {
-      final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
-      if (rule.title.trim().isNotEmpty) await db.delete('hk_rules', where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
+      final res = await db.insert('hk_rules', cleanMap,
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      if (rule.title.trim().isNotEmpty)
+        await db.delete('hk_rules',
+            where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
       await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
       _onUserDataChanged?.call();
       return res;
     } catch (e) {
-      final match = RegExp(r'table hk_rules has no column named (\w+)').firstMatch(e.toString());
+      final match = RegExp(r'table hk_rules has no column named (\w+)')
+          .firstMatch(e.toString());
       if (match != null) {
         final missingCol = match.group(1)!;
         try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
+          await db
+              .execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
           DatabaseSchemaMigrator.cachedRuleColumns?.add(missingCol);
           cleanMap[missingCol] = rule.toMap()[missingCol];
-          final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
-          await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
+          final res = await db.insert('hk_rules', cleanMap,
+              conflictAlgorithm: ConflictAlgorithm.replace);
+          await SyncTombstoneHelper.clearTombstonesForRule(
+              db, rule.id, rule.title);
           _onUserDataChanged?.call();
           return res;
         } catch (_) {}
@@ -234,7 +270,9 @@ class RuleDao {
       ensureTableColumns: _ensureTableColumns,
     );
     for (final rule in rules) {
-      if (rule.title.trim().isNotEmpty) await db.delete('hk_rules', where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
+      if (rule.title.trim().isNotEmpty)
+        await db.delete('hk_rules',
+            where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
       _titleRuleCache[rule.title] = rule;
       if (_shouldRegisterMetaTemplate(rule)) {
         BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
@@ -273,9 +311,11 @@ class RuleDao {
       }
     } catch (_) {}
 
-    int count = await db.delete('hk_rules', where: 'id = ?', whereArgs: [actualId]);
+    int count =
+        await db.delete('hk_rules', where: 'id = ?', whereArgs: [actualId]);
     if (count == 0 && title.isNotEmpty) {
-      count = await db.delete('hk_rules', where: 'title = ?', whereArgs: [title]);
+      count =
+          await db.delete('hk_rules', where: 'title = ?', whereArgs: [title]);
     }
     if (count > 0) {
       await _insertRuleTombstone(db, actualId, title, devId);
@@ -294,7 +334,8 @@ class RuleDao {
     final idList = ids.where((id) => id.trim().isNotEmpty).toList();
     if (idList.isEmpty) return 0;
 
-    _titleRuleCache.removeWhere((_, r) => idList.contains(r.id) || idList.contains(r.title));
+    _titleRuleCache.removeWhere(
+        (_, r) => idList.contains(r.id) || idList.contains(r.title));
     ruleCacheEpoch++;
     final getDeviceId = _getDeviceId;
     final devId = getDeviceId != null ? await getDeviceId() : '';
@@ -391,11 +432,15 @@ class RuleDao {
     }
     final count = await db.update(
       'hk_rules',
-      {'rule_group': cleanGroup, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+      {
+        'rule_group': cleanGroup,
+        'updated_at': DateTime.now().millisecondsSinceEpoch
+      },
       where: 'id = ?',
       whereArgs: [ruleId],
     );
     if (count > 0) {
+      ruleCacheEpoch++;
       for (final entry in _titleRuleCache.entries) {
         if (entry.value.id == ruleId) {
           _titleRuleCache[entry.key] = entry.value.copyWith(group: cleanGroup);
@@ -415,7 +460,8 @@ class RuleDao {
       if (decoded is List) {
         return decoded
             .map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
+            .where((e) =>
+                e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
             .toList();
       }
     } catch (_) {}
@@ -436,20 +482,28 @@ class RuleDao {
     return false;
   }
 
-  Future<bool> deleteCustomRuleGroup(String groupName, {bool deleteRules = false}) async {
+  Future<bool> deleteCustomRuleGroup(String groupName,
+      {bool deleteRules = false}) async {
     final name = groupName.trim();
     if (builtinStandardGroups.contains(name) || name == '全部') {
       return false;
     }
     final db = await _getDb();
     if (deleteRules) {
-      final rulesInGroup = await db.query('hk_rules', columns: ['id'], where: 'rule_group = ?', whereArgs: [name]);
+      final rulesInGroup = await db.query('hk_rules',
+          columns: ['id'], where: 'rule_group = ?', whereArgs: [name]);
       final ids = rulesInGroup.map((r) => r['id'].toString()).toList();
       if (ids.isNotEmpty) {
         await this.deleteRules(ids);
       }
     } else {
-      await db.update('hk_rules', {'rule_group': '默认'}, where: 'rule_group = ?', whereArgs: [name]);
+      final changed = await db.update(
+        'hk_rules',
+        {'rule_group': '默认'},
+        where: 'rule_group = ?',
+        whereArgs: [name],
+      );
+      if (changed > 0) ruleCacheEpoch++;
       for (final entry in _titleRuleCache.entries) {
         if (entry.value.group == name) {
           _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
@@ -469,7 +523,8 @@ class RuleDao {
     groupSet.addAll(await getCustomRuleGroups());
 
     try {
-      final rows = await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
+      final rows =
+          await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
       for (final r in rows) {
         final g = r['rule_group']?.toString().trim();
         if (g != null && g.isNotEmpty && g != '全部') {

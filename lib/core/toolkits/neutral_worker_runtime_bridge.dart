@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
+import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
 import 'netdisk_account_store.dart';
@@ -67,7 +68,7 @@ class NeutralWorkerRuntimeBridge {
           return debugNodeRpcOverride!(
               {'action': 'probe', 'sourceId': effId, 'dirPath': dirPath});
         }
-        return CatVodNodeHostClient.instance.probeSource(effId, dirPath, dio);
+        return CatVodRestrictedFallbackHelper.probeWithRelay(effId, dirPath, dio);
       case 'rpc':
       case 'call':
       default:

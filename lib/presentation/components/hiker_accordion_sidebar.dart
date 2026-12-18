@@ -284,34 +284,17 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                       : 168.0));
 
           final secondPane = HikerSidebarSecondaryPane(
-            section: effectiveSection,
-        allRules: primaryRules,
-        allRawRules: widget.rules,
-        filteredRules: filteredRules,
-        groupOptions: groupOptions,
-        selectedGroup: _selectedGroup,
-        onSelectGroup: (grp) => setState(() => _selectedGroup = grp),
-        groupName: _resolveGroupName,
-        currentRule: widget.currentRule,
-        onLaunchRule: widget.onSelectRule,
-        searchController: _searchController,
-        searchFocusNode: _searchFocusNode,
-        pickerFocusNode: _pickerFocusNode,
-        searchQuery: _searchQuery,
-        onSearchChanged: (value) => setState(() => _searchQuery = value),
-        onClearSearch: () {
-          _searchController.clear();
-          setState(() => _searchQuery = '');
-        },
-        autofocus: widget.autofocus,
-        onRefreshRules: widget.onRefreshRules,
-        onOpenManage: widget.onOpenImport,
-        onOpenDownloads: widget.onOpenDownloads,
-        onOpenSettings: widget.onOpenSettings,
-        onOpenCloudPassport: widget.onOpenCloudPassport,
-        onOpenMarketCapabilities: () => _selectSection(SidebarNavSection.repo),
-        onCloseSidebar: widget.onClose,
-      );
+            section: effectiveSection, allRules: primaryRules, allRawRules: widget.rules, filteredRules: filteredRules,
+            groupOptions: groupOptions, selectedGroup: _selectedGroup, onSelectGroup: (grp) => setState(() => _selectedGroup = grp),
+            groupName: _resolveGroupName, currentRule: widget.currentRule, onLaunchRule: widget.onSelectRule,
+            searchController: _searchController, searchFocusNode: _searchFocusNode, pickerFocusNode: _pickerFocusNode,
+            searchQuery: _searchQuery, onSearchChanged: (value) => setState(() => _searchQuery = value),
+            onClearSearch: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+            autofocus: widget.autofocus, onRefreshRules: widget.onRefreshRules, onOpenManage: widget.onOpenImport,
+            onOpenDownloads: widget.onOpenDownloads, onOpenSettings: widget.onOpenSettings,
+            onOpenCloudPassport: widget.onOpenCloudPassport, onOpenMarketCapabilities: () => _selectSection(SidebarNavSection.repo),
+            onCloseSidebar: widget.onClose,
+          );
       final Widget activeSecondPane = FeatureGuideAnchor(
         anchorId: FeatureGuideAnchors.sidebarSecondaryPane,
         child: activeDynamicPanel != null
@@ -335,16 +318,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                             final liveIconOnly = iconOnlyRail || colConstraints.maxWidth < 104.0;
                             final liveCompact = colConstraints.maxWidth < 148.0;
                             return _buildFirstColumn(
-                              context,
-                              navEntries,
-                              liveCompact,
-                              liveIconOnly,
-                              isDark,
-                              theme,
-                              offlineOnly,
-                              effectiveSection,
-                              dynamicPanels,
-                              activeDynamicPanel?.uniqueKey,
+                              context, navEntries, liveCompact, liveIconOnly, colConstraints.maxHeight,
+                              isDark, theme, offlineOnly, effectiveSection, dynamicPanels, activeDynamicPanel?.uniqueKey,
                             );
                           },
                         ),
@@ -356,7 +331,12 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                 : Column(children: [
                     SizedBox(
                       height: (constraints.maxHeight * 0.36).clamp(130.0, 220.0),
-                      child: _buildFirstColumn(context, navEntries, true, false, isDark, theme, offlineOnly, effectiveSection, dynamicPanels, activeDynamicPanel?.uniqueKey),
+                      child: LayoutBuilder(
+                        builder: (ctx, stackCol) => _buildFirstColumn(
+                          ctx, navEntries, true, false, stackCol.maxHeight,
+                          isDark, theme, offlineOnly, effectiveSection, dynamicPanels, activeDynamicPanel?.uniqueKey,
+                        ),
+                      ),
                     ),
                     Container(height: 1, color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
                     Expanded(child: activeSecondPane),
@@ -372,6 +352,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     List<({SidebarNavSection id, String label, IconData icon, String? badge})> entries,
     bool compact,
     bool iconOnly,
+    double availHeight,
     bool isDark,
     ThemeData theme,
     bool offlineOnly,
@@ -380,37 +361,35 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     String? activeDynamicKey,
   ) {
     final isTv = DeviceProfile.isTv(context);
+    final showProfile = !offlineOnly && !iconOnly && availHeight >= 300;
+    final showCheckin = showProfile && availHeight >= 430;
+    final compactClose = availHeight < 360;
     return Column(
       children: [
-        if (!offlineOnly && !iconOnly)
+        if (showProfile)
           Padding(
-            padding: EdgeInsets.fromLTRB(compact ? 6 : 10, 8, compact ? 6 : 10, 6),
+            padding: EdgeInsets.fromLTRB(compact ? 6 : 10, 6, compact ? 6 : 10, 4),
             child: FeatureGuideAnchor(
               anchorId: FeatureGuideAnchors.sidebarProfile,
-              child: HikerSidebarProfileEntry(
-                compact: true,
-                onTap: widget.onOpenCloudPassport ?? () {},
-              ),
+              child: HikerSidebarProfileEntry(compact: true, onTap: widget.onOpenCloudPassport ?? () {}),
             ),
           ),
-        if (!offlineOnly && !iconOnly) ...[
+        if (showCheckin) ...[
           Padding(
             padding: EdgeInsets.fromLTRB(compact ? 6 : 10, 0, compact ? 6 : 10, 6),
             child: FeatureGuideAnchor(
               anchorId: FeatureGuideAnchors.sidebarCheckin,
-              child: HikerSidebarCheckinBar(
-                compact: compact,
-                onOpenCloudPassport: widget.onOpenCloudPassport,
-              ),
+              child: HikerSidebarCheckinBar(compact: compact, onOpenCloudPassport: widget.onOpenCloudPassport),
             ),
           ),
+        ],
+        if (showProfile)
           Container(
             height: 1,
             margin: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
             color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
           ),
-        ],
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Expanded(
           child: ListView(
             padding: EdgeInsets.symmetric(horizontal: iconOnly ? 4 : (compact ? 6 : 10), vertical: 2),
@@ -433,20 +412,20 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             ),
           ),
         ),
-        if (widget.onClose != null) ...[
+        if (widget.onClose != null && availHeight >= 150) ...[
           Container(
             height: 1,
             margin: EdgeInsets.symmetric(horizontal: iconOnly ? 6 : (compact ? 8 : 12)),
             color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
           ),
           Padding(
-            padding: EdgeInsets.fromLTRB(iconOnly ? 4 : (compact ? 6 : 10), 6, iconOnly ? 4 : (compact ? 6 : 10), 8),
+            padding: EdgeInsets.fromLTRB(iconOnly ? 4 : (compact ? 6 : 10), compactClose ? 4 : 6, iconOnly ? 4 : (compact ? 6 : 10), compactClose ? 4 : 8),
             child: InkWell(
               key: const ValueKey('sidebar_close_btn'),
               borderRadius: BorderRadius.circular(10),
               onTap: widget.onClose,
               child: Container(
-                height: 34,
+                height: compactClose ? 28 : 34,
                 padding: EdgeInsets.symmetric(horizontal: iconOnly ? 4 : (compact ? 8 : 10)),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surfaceContainerHighest.withOpacity(isDark ? 0.36 : 0.55),

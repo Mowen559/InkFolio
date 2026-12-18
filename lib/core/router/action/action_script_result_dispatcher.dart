@@ -8,12 +8,14 @@ import '../../../domain/models/rule_item.dart';
 import '../../../presentation/components/hiker_rich_text.dart';
 import '../../../presentation/pages/subpage_page.dart';
 import '../../database/app_database.dart';
+import '../../engine/episode_cluster.dart';
 import '../../engine/hiker_isolate_runner.dart';
 import '../../engine/hiker_ui_actions.dart';
 import '../action_dialog_helper.dart';
-import '../action_media_parser.dart';
 import '../action_script_handler.dart';
 import 'action_loading_overlay.dart';
+import 'comic_context_helper.dart';
+import 'page_title_resolver.dart';
 
 /// 脚本求值与 select 弹窗回调结果路由分发器
 class ActionScriptResultDispatcher {
@@ -125,28 +127,29 @@ class ActionScriptResultDispatcher {
 
         // 规则结果和原始点击使用相同的导航分流（保持加载遮罩贯穿嗅探与起播切换，无缝衔接到播放器）
         if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
-          final media = ActionMediaParser.parseMediaNavigation(targetUrl);
+          final isMediaOrReader =
+              ComicContextHelper.isMediaOrReaderProtocolUrl(targetUrl);
           final srcExtra = {
-            if (item.extra['__comicChapters'] != null)
-              '__comicChapters': item.extra['__comicChapters'],
-            if (item.extra['__comicSeriesTitle'] != null)
-              '__comicSeriesTitle': item.extra['__comicSeriesTitle'],
-            if (item.extra['__comicEpisodeTitle'] != null)
-              '__comicEpisodeTitle': item.extra['__comicEpisodeTitle'],
-            if (item.extra['__comicEpisodeIndex'] != null)
-              '__comicEpisodeIndex': item.extra['__comicEpisodeIndex'],
-            if (item.extra['__comicDetailUrl'] != null)
-              '__comicDetailUrl': item.extra['__comicDetailUrl'],
+            ...ComicContextHelper.carryComicExtra(item),
             ...firstItem.extra,
             if (item.url != null && item.url!.isNotEmpty)
               '__sourceActionUrl': item.url,
           };
-          final resultItem = media != null &&
+          if (targetUrl.toLowerCase().startsWith('pics://') &&
+              (srcExtra['__comicSeriesTitle'] != null ||
+                  srcExtra['__seriesTitle'] != null ||
+                  EpisodeCluster.isPlayableEpisode(item))) {
+            ComicContextHelper.attachChaptersIfMissing(srcExtra, currentItems, item);
+          }
+          final fallbackSafeTitle = PageTitleResolver.sanitize(item.title) ??
+              PageTitleResolver.sanitize(targetTitle) ??
+              (targetUrl.toLowerCase().startsWith('pics://') ? '图集阅览' : '播放');
+          final resultItem = isMediaOrReader &&
                   (targetTitle.isEmpty ||
                       targetTitle == targetUrl ||
                       targetTitle.startsWith(RegExp(r'^(?:[\[{]|\w+://)')))
               ? firstItem.copyWith(
-                  title: item.title.isNotEmpty ? item.title : (targetTitle.isNotEmpty ? targetTitle : '播放'),
+                  title: fallbackSafeTitle,
                   img: firstItem.img ?? item.img,
                   extra: srcExtra,
                 )

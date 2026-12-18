@@ -12,7 +12,15 @@ class DslEpisodeParamsHelper {
     required String flag,
     required Map<String, String> urlFlags,
   }) {
-    const ignored = {'title', 'name', 'url', 'urls', 'flag', 'urlFlags', 'backupSources'};
+    const ignored = {
+      'title',
+      'name',
+      'url',
+      'urls',
+      'flag',
+      'urlFlags',
+      'backupSources'
+    };
     final itemMeta = <String, dynamic>{};
     ep.forEach((rawKey, v) {
       final k = '$rawKey'.trim();
@@ -44,7 +52,8 @@ class DslEpisodeParamsHelper {
     final itemName = '${item?['name'] ?? ''}'.trim();
     final targetTitle = epTitle.isNotEmpty ? epTitle : itemName;
     final hitIdx = drawerEpisodes.indexWhere((e) {
-      if (itemFid.isNotEmpty && (e['dslItem'] ?? '').contains('"fid":"$itemFid"')) return true;
+      if (itemFid.isNotEmpty &&
+          (e['dslItem'] ?? '').contains('"fid":"$itemFid"')) return true;
       return targetTitle.isNotEmpty && e['title'] == targetTitle;
     });
     return (hitIdx >= 0 ? hitIdx : epIndex).clamp(0, drawerEpisodes.length - 1);
@@ -56,7 +65,9 @@ class DslEpisodeParamsHelper {
     List<dynamic>? episodes,
     int epIndex,
   ) {
-    if (episodes == null || epIndex < 0 || epIndex >= episodes.length) return baseParams;
+    if (episodes == null || epIndex < 0 || epIndex >= episodes.length) {
+      return baseParams;
+    }
     final rawEp = episodes[epIndex];
     if (rawEp is! Map) return baseParams;
     final epFlag = '${rawEp['flag'] ?? ''}'.trim();
@@ -68,7 +79,8 @@ class DslEpisodeParamsHelper {
         if (parsed is Map) {
           decodedFlags = {
             for (final e in parsed.entries)
-              if ('${e.key}'.trim().isNotEmpty && '${e.value}'.trim().isNotEmpty)
+              if ('${e.key}'.trim().isNotEmpty &&
+                  '${e.value}'.trim().isNotEmpty)
                 '${e.key}'.trim(): '${e.value}'.trim(),
           };
         }
@@ -84,20 +96,40 @@ class DslEpisodeParamsHelper {
         }
       } catch (_) {}
     }
+    Map<String, dynamic>? decodedParams;
+    final rawParams = '${rawEp['dslParams'] ?? ''}'.trim();
+    if (rawParams.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(rawParams);
+        if (parsed is Map && parsed.isNotEmpty) {
+          decodedParams = Map<String, dynamic>.from(parsed);
+        }
+      } catch (_) {}
+    }
     if (epFlag.isEmpty &&
         (decodedFlags == null || decodedFlags.isEmpty) &&
-        (decodedItem == null || decodedItem.isEmpty)) {
+        (decodedItem == null || decodedItem.isEmpty) &&
+        (decodedParams == null || decodedParams.isEmpty)) {
       return baseParams;
     }
+    final resolveParams = baseParams?['__dslResolvePlayParams'] is Map
+        ? Map<String, dynamic>.from(
+            baseParams!['__dslResolvePlayParams'] as Map)
+        : <String, dynamic>{};
     return {
       if (baseParams != null) ...baseParams,
+      if (decodedParams != null && decodedParams.isNotEmpty)
+        '__dslResolvePlayParams': {...resolveParams, ...decodedParams},
       if (epFlag.isNotEmpty) '__dslCurrentFlag': epFlag,
-      if (decodedFlags != null && decodedFlags.isNotEmpty) '__dslUrlFlags': decodedFlags,
-      if (decodedItem != null && decodedItem.isNotEmpty) '__dslTrackItem': decodedItem,
+      if (decodedFlags != null && decodedFlags.isNotEmpty)
+        '__dslUrlFlags': decodedFlags,
+      if (decodedItem != null && decodedItem.isNotEmpty)
+        '__dslTrackItem': decodedItem,
     };
   }
 
-  static String resolveFlagForUrl(String rawUrl, Map<String, dynamic>? pageParams) {
+  static String resolveFlagForUrl(
+      String rawUrl, Map<String, dynamic>? pageParams) {
     final trimmed = rawUrl.trim();
     final rawFlags = pageParams?['__dslUrlFlags'];
     if (rawFlags is Map) {

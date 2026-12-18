@@ -60,6 +60,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(opener.canRequestFocus, false);
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('应用 0'));
     await tester.pumpAndSettle();
     expect(selections, 1);
@@ -68,6 +70,8 @@ void main() {
     opener.requestFocus();
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
@@ -95,6 +99,8 @@ void main() {
                 onOpenImport: () {},
                 onOpenDownloads: () {},
                 onClose: () {}))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pumpAndSettle();
     expect(find.text('未找到符合条件的小程序'), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);

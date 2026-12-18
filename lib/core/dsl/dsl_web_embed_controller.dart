@@ -60,6 +60,15 @@ abstract class DslWebEmbedHandle {
   Future<void> reload();
   Future<void> stopLoading();
   Future<void> setUa(String ua);
+  Future<void> setMuted(bool muted) async {}
+  Future<void> clearSiteData({String? url}) async {}
+  Future<void> syncCookie({String? url}) async {}
+  Future<void> openMedia({
+    required String url,
+    Map<String, String> headers = const {},
+    String title = '',
+  }) async {}
+  Future<void> closeTab({String? tabId}) async {}
 }
 
 /// 隔离于单个 DSL 页面实例的 WebEmbed 控制器注册表
@@ -85,11 +94,12 @@ class DslWebEmbedRegistry {
   bool get isEmpty => _handles.isEmpty;
 
   Future<({bool ok, String? error})> dispatchCommand(Map<String, dynamic> act) async {
-    final target = act['target']?.toString().trim() ?? '';
+    final target = (act['target'] ?? act['targetId'])?.toString().trim() ?? '';
     if (target.isEmpty) {
       return (ok: false, error: 'webCommand 缺少目标组件 target ID');
     }
-    final handle = _handles[target];
+    final tabId = act['tabId']?.toString().trim() ?? '';
+    final handle = (tabId.isNotEmpty ? _handles['$target::$tabId'] : null) ?? _handles[target];
     if (handle == null) {
       return (ok: false, error: '未找到存活的 WebEmbed 实例: $target');
     }
@@ -101,13 +111,7 @@ class DslWebEmbedRegistry {
         if (normalized.blocked || normalized.url == null || normalized.url!.isEmpty) {
           return (ok: false, error: normalized.reason ?? '目标地址无效');
         }
-        final headers = <String, String>{};
-        if (act['headers'] is Map) {
-          (act['headers'] as Map).forEach((k, v) {
-            final key = '$k'.trim();
-            if (key.isNotEmpty) headers[key] = '${v ?? ''}';
-          });
-        }
+        final headers = _coerceHeaders(act['headers']);
         await handle.loadUrl(normalized.url!, headers: headers.isEmpty ? null : headers);
         return (ok: true, error: null);
       case 'goBack':
@@ -126,8 +130,42 @@ class DslWebEmbedRegistry {
         final ua = act['ua']?.toString().trim() ?? 'desktop';
         await handle.setUa(ua.isEmpty ? 'desktop' : ua);
         return (ok: true, error: null);
+      case 'openMedia':
+        final normalizedMedia = normalizeDslWebUrl(act['url']?.toString() ?? '');
+        if (normalizedMedia.blocked || normalizedMedia.url == null || normalizedMedia.url!.isEmpty) {
+          return (ok: false, error: normalizedMedia.reason ?? '媒体地址无效');
+        }
+        await handle.openMedia(
+          url: normalizedMedia.url!,
+          headers: _coerceHeaders(act['headers']),
+          title: '${act['title'] ?? ''}'.trim(),
+        );
+        return (ok: true, error: null);
+      case 'clearSiteData':
+        await handle.clearSiteData(url: act['url']?.toString());
+        return (ok: true, error: null);
+      case 'syncCookie':
+        await handle.syncCookie(url: act['url']?.toString());
+        return (ok: true, error: null);
+      case 'setTabMuted':
+        await handle.setMuted(act['muted'] != false);
+        return (ok: true, error: null);
+      case 'closeTab':
+        await handle.closeTab(tabId: tabId.isEmpty ? null : tabId);
+        return (ok: true, error: null);
       default:
         return (ok: false, error: '不支持的 webCommand 指令: $command');
     }
+  }
+
+  static Map<String, String> _coerceHeaders(dynamic raw) {
+    final headers = <String, String>{};
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        final key = '$k'.trim();
+        if (key.isNotEmpty) headers[key] = '${v ?? ''}';
+      });
+    }
+    return headers;
   }
 }

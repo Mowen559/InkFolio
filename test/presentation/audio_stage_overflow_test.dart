@@ -16,7 +16,8 @@ void main() {
 
     final audio = AudioService();
     audio.setLyric('');
-    const rawHtmlTitle = '""""<small><b><font color="#FFFFFF">▶ 点击播放</font></b></small>';
+    const rawHtmlTitle =
+        '""""<small><b><font color="#FFFFFF">▶ 点击播放</font></b></small>';
     await audio.playTrack(const AudioTrack(
       id: 'test_track',
       title: rawHtmlTitle,
@@ -58,18 +59,20 @@ void main() {
     final testSizes = [
       const Size(720, 480), // isWide 临界点
       const Size(800, 600), // 小型桌面窗口
+      const Size(1024, 573), // 宽屏控制区
       const Size(1366, 768), // 常见笔记本
       const Size(390, 844), // iPhone 紧凑竖屏
       const Size(844, 390), // 手机横屏模式
     ];
 
     final audio = AudioService();
-    audio.setLyric('[00:00.00]测试歌词第一行\n[00:05.00]测试歌词第二行');
     await audio.playTrack(const AudioTrack(
       id: 'test_track_2',
-      title: '"""""<small><b><font color="#FFFFFF">▶ 点击播放</font></b></small> 晴天 - 周杰伦',
+      title:
+          '"""""<small><b><font color="#FFFFFF">▶ 点击播放</font></b></small> 晴天 - 周杰伦',
       artist: '周杰伦',
       url: 'https://example.com/audio2.mp3',
+      lyric: '[00:00.00]测试歌词第一行\n[00:05.00]测试歌词第二行',
     ));
 
     final rootKey = GlobalKey<NavigatorState>();
@@ -100,6 +103,24 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.textContaining('<small>'), findsNothing);
       expect(find.textContaining('歌词微调'), findsNothing);
+      final header = find.byKey(const ValueKey('audio_stage_track_header'));
+      final lyric = find.byKey(const ValueKey('audio_stage_current_lyric'));
+      final actions = find.byKey(const ValueKey('audio_stage_track_actions'));
+      expect(header, findsOneWidget);
+      expect(lyric, findsOneWidget);
+      expect(actions, findsOneWidget);
+      expect(
+        (tester.getCenter(lyric).dx - tester.getCenter(header).dx).abs(),
+        lessThanOrEqualTo(1),
+      );
+      expect(
+        tester.getRect(actions).right,
+        lessThanOrEqualTo(tester.getRect(header).right + 1),
+      );
+      expect(
+        tester.getRect(actions).top,
+        greaterThanOrEqualTo(tester.getRect(lyric).bottom - 1),
+      );
     }
 
     tester.view.resetPhysicalSize();

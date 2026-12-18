@@ -6,14 +6,19 @@ import 'package:path/path.dart' as p;
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import '../engine/catvod/catvod_ios_jsc_shim_script.dart';
+import '../engine/catvod/catvod_node_host_client.dart';
 import '../market/import/hiker_archive_import_service.dart';
 import '../market/rule_import_service.dart';
+import 'app_source_manifest_prober.dart';
 import 'catvod_package_importer.dart';
 import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
+import 'platform_capability_matrix.dart';
 import 'toolkit_models.dart';
 import 'tvbox_config_decryptor.dart';
 import 'tvbox_live_parser.dart';
+import 'unified_source_ingestor.dart';
 
 class LocalResourceImportSummary {
   final int importedResources;
@@ -42,7 +47,7 @@ class LocalResourceImportService {
   LocalResourceImportService._();
 
   static const Set<String> _liveExts = {'.m3u', '.m3u8', '.txt'};
-  static const Set<String> _allSupportedExts = {'.py', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
+  static const Set<String> _allSupportedExts = {'.py', '.js', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
 
   static Future<LocalResourceImportSummary?> pickAndImportFiles({
     bool liveOnly = false,
@@ -140,9 +145,9 @@ class LocalResourceImportService {
         sourcePath: dirPath,
         entries: [catEntry],
       );
-      return const LocalResourceImportSummary(
+      return LocalResourceImportSummary(
         importedResources: 1,
-        notes: ['已导入 CatVod 猫源资源包'],
+        notes: await _buildCatVodImportNotes(catEntry.baseUrl, defaultNote: '已导入 CatVod 猫源资源包'),
       );
     }
     final collected = <String>[];
@@ -230,11 +235,28 @@ class LocalResourceImportService {
         }
       }
 
+      if (ext == '.js') {
+        final jsEntry = await UnifiedSourceIngestor.tryImportJsSource(filePath, raw);
+        if (jsEntry != null) {
+          toResources.add(jsEntry);
+          notes.add('已识别音频脚本源：${jsEntry.title}');
+          continue;
+        }
+      }
+
       if (ext == '.json' || ext == '.txt' || ext.isEmpty) {
         try {
           final decrypted = TvBoxConfigDecryptor.decryptToJsonText(raw, rawBytes: rawBytes);
           final cleaned = TvBoxLiveParser.stripJsonComments(decrypted);
           final decoded = jsonDecode(cleaned);
+          final domainEntries = await UnifiedSourceIngestor.tryImportDomainJson(
+            decoded,
+            fallbackTitle: p.basenameWithoutExtension(filePath),
+          );
+          if (domainEntries.isNotEmpty) {
+            toResources.addAll(domainEntries);
+            continue;
+          }
           if (TvBoxLiveParser.looksLikeTvBoxConfig(decoded)) {
             final parsed = TvBoxLiveParser.parseTvBoxConfigText(
               raw,
@@ -263,10 +285,15 @@ class LocalResourceImportService {
               sourceJson: cleaned,
             );
             await AppDatabase.instance.insertOrUpdateRule(rule);
+            await AppSourceManifestProber.syncRuleSourcesToStore(rule);
             rulesCount++;
             continue;
           }
         } catch (_) {}
+      }
+
+      if (ext == '.txt' && UnifiedSourceIngestor.isPlainProseOrNonRuleText(raw)) {
+        continue;
       }
 
       final hikerRes = await RuleImportService.instance.parseAndImport(raw, activateImported: false);
@@ -280,6 +307,15 @@ class LocalResourceImportService {
     }
 
     final savedResources = await DslResourceSourceStore.upsertAll(toResources);
+    if (toResources.any((e) => e.kind == 'tvbox_jar' || e.kind == 'tvbox_cat')) {
+      try {
+        final report = await PlatformCapabilityMatrix.evaluateCurrent();
+        final needsRelay = report.hasAnyRelayPending;
+        if (needsRelay) {
+          notes.add('当前端受沙箱限制无法直跑 JAR/CatVod，请前往「同步 → 局域网协同」配对节点运行');
+        }
+      } catch (_) {}
+    }
     return LocalResourceImportSummary(importedResources: savedResources, importedRules: rulesCount, notes: notes);
   }
 
@@ -316,9 +352,9 @@ class LocalResourceImportService {
         sourcePath: zipPath,
         entries: [catEntry],
       );
-      return const LocalResourceImportSummary(
+      return LocalResourceImportSummary(
         importedResources: 1,
-        notes: ['已解包 CatVod 猫源资源包'],
+        notes: await _buildCatVodImportNotes(catEntry.baseUrl, defaultNote: '已解包 CatVod 猫源资源包'),
       );
     }
 
@@ -390,6 +426,24 @@ class LocalResourceImportService {
       entries: toResources,
     );
     return LocalResourceImportSummary(importedResources: savedList.length);
+  }
+
+  static Future<List<String>> _buildCatVodImportNotes(
+    String dirPath, {
+    required String defaultNote,
+  }) async {
+    final isIos = Platform.isIOS || CatVodNodeHostClient.instance.useIosJscHost;
+    if (!isIos) return [defaultNote];
+    try {
+      final entryFile = File(p.join(dirPath, 'index.js'));
+      if (await entryFile.exists()) {
+        final unsupported = CatVodIosJscShimScript.detectUnsupportedModuleInSource(await entryFile.readAsString());
+        if (unsupported != null) {
+          return ['$defaultNote（检测到 Node 原生扩展 $unsupported，iOS 需配对局域网协同节点运行）'];
+        }
+      }
+    } catch (_) {}
+    return ['$defaultNote（iOS 已启用纯 JS 本地兼容引擎；原生扩展可配合局域网协同节点运行）'];
   }
 
   static Future<String?> _copyPyIntoSandbox(String sourcePath, {String? sandboxPyDirOverride}) async {

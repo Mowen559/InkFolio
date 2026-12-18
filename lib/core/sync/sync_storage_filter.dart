@@ -26,7 +26,9 @@ class SyncStorageFilter {
 
   static const List<String> localOnlyPrefixes = [
     'cloud_device_',
+    'cloud_sync_',
     'last_delta_sync_',
+    'sys_domain_sync_',
     'sys_webdav_',
     'sys_hiker_webdav_',
     'sys_last_',
@@ -36,6 +38,17 @@ class SyncStorageFilter {
     '__rule_cache__',
     'app_update_',
   ];
+
+  /// 已被 WebDAV V2 专用域拆解并做逐条合并的存储键（避免通配 KV 覆盖整数组）
+  static const Set<String> domainManagedStorageKeys = {
+    'dsl_toolkit_resources_v1',
+    'dsl_toolkit_resource_packs_v1',
+    'sys_capability_bases_v1',
+    'sys_appearance_config_v1',
+  };
+
+  /// 是否属于独立断点续播进度域（允许通过 WebDAV V2 play_progress 同步，但不混入通用 KV）
+  static bool isPlayProgressKey(String rawKey) => rawKey.trim().startsWith('play_pos:');
 
   /// 判断 `hk_storage` 键是否属于本机私有状态（禁止跨端导出与导入覆盖）
   static bool isLocalOnlyStorageKey(String rawKey) {

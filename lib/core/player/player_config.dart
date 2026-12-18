@@ -51,6 +51,7 @@ final Expando<bool> _lastPlayerLocalMode = Expando<bool>('dc_mpv_local_mode');
 final Expando<bool> _lastPlayerHttpPersistent = Expando<bool>('dc_mpv_http_persistent');
 final Expando<bool> _lastPlayerLiveMode = Expando<bool>('dc_mpv_live_mode');
 final Expando<bool> _hasAttachedExternalAudio = Expando<bool>('dc_mpv_ext_audio');
+final Expando<bool> _speedDownshiftedScalers = Expando<bool>('dc_mpv_speed_scaler');
 
 /// Windows 下仅对非 HTTPS 直连（如 `http://127.0.0.1` 本地代理或明文 HTTP）启用持久连接复用，
 /// 严格规避 2023 版 libmpv 内置 mbedTLS 在 HTTPS `http_persistent+multiple_requests` 下的并发崩溃（#693）。
@@ -154,6 +155,8 @@ Future<void> configurePlayerAvSync(
 }
 
 /// 统一倍速切换入口：先同步音画时钟与自适应丢帧策略，再应用目标播放速率
+/// 倍速 (>1.15x) 时自动将 `framedrop` 切为仅显示层丢帧 (`vo`) 并将高开销 Jinc 缩放退至 `bilinear`，
+/// 防止超分开启下高倍速导致 GPU/解码管线拥塞与参考帧撕裂卡顿；降回常速时无感恢复画质增强。
 Future<void> applyPlaybackRateWithAvSync(
   Player player,
   double rate,
@@ -161,11 +164,25 @@ Future<void> applyPlaybackRateWithAvSync(
   if (isPlayerDisposed(player)) return;
   final safeRate = (rate.isFinite && rate > 0) ? rate : 1.0;
   const framedropMode = 'decoder+vo';
+  final isFastSpeed = safeRate > 1.15;
+  final effectiveFramedrop = isFastSpeed ? 'vo' : framedropMode;
   try {
     final platform = player.platform as dynamic;
     await platform.setProperty('video-sync', 'audio');
     await platform.setProperty('audio-pitch-correction', 'yes');
-    await platform.setProperty('framedrop', framedropMode);
+    await platform.setProperty('framedrop', effectiveFramedrop);
+    if (isFastSpeed) {
+      _speedDownshiftedScalers[player] = true;
+      await platform.setProperty('scale', 'bilinear');
+      await platform.setProperty('cscale', 'bilinear');
+      await platform.setProperty('dscale', 'bilinear');
+      if (safeRate >= 2.5) {
+        await platform.setProperty('glsl-shaders', '');
+      }
+    } else if (_speedDownshiftedScalers[player] == true) {
+      _speedDownshiftedScalers[player] = false;
+      await PlayerPictureConfigService.applyStoredToPlayer(player);
+    }
     if (!isPlayerDisposed(player)) {
       await player.setRate(safeRate);
     }
@@ -312,6 +329,7 @@ Future<void> configurePlayerDirectAndUa(
   int networkTimeoutSeconds = 15,
   bool isLocalFile = false,
   bool? isLiveStream,
+  bool applyPictureConfig = true,
   bool Function()? isCancelled,
 }) async {
   if (_isAborted(player, isCancelled)) return;
@@ -358,7 +376,7 @@ Future<void> configurePlayerDirectAndUa(
             isLocalFile: isLocalFile, isLiveStream: effectiveLive, isCancelled: isCancelled,
           ),
           configurePlayerAvSync(player, rate: playbackRate, isCancelled: isCancelled),
-          if (!_isAborted(player, isCancelled)) PlayerPictureConfigService.applyStoredToPlayer(player),
+          if (applyPictureConfig && !_isAborted(player, isCancelled)) PlayerPictureConfigService.applyStoredToPlayer(player),
         ]);
         succeeded = !_isAborted(player, isCancelled);
       } finally {

@@ -30,10 +30,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       await _popReturningFullscreenSession();
       return;
     }
-    if (fullscreen &&
-        !widget.embeddedMode &&
-        WindowService.isWindows &&
-        _slackerBinder.isActive) {
+    if (fullscreen && !widget.embeddedMode && WindowService.isWindows && _slackerBinder.isActive) {
       await CompactWindowController.instance.exitSlackerMini();
     }
     if (_isFullscreen == fullscreen) return;
@@ -159,14 +156,11 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     try {
       final existingTasks = await AppDatabase.instance.getAllDownloads();
       if (!mounted) return;
-      final map = <String, String>{};
-      for (final t in existingTasks) {
-        if (t['series_title'] == _effectiveTitle) {
-          final ep = t['episode_title'] as String?;
-          final status = t['status'] as String?;
-          if (ep != null && status != null) map[ep] = status;
-        }
-      }
+      final map = PlayerDownloadUrlResolver.collectEpisodeStatuses(
+        existingTasks,
+        normalizedSeriesTitle: _displaySeriesTitle,
+        fallbackRawTitle: _effectiveTitle,
+      );
       _mutateState(() => _downloadStatusMap = map);
     } catch (e) {
       debugPrint('[PlayerPage] 读取下载任务列表失败: $e');
@@ -223,22 +217,36 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     final epList = _episodes;
     final epTitle =
         (epList != null && epIndex < epList.length) ? (epList[epIndex]['title'] ?? '第${epIndex + 1}集') : '正片';
-    final targetUrl = (epIndex == _currentEpIndex)
+    final rawTarget = (epIndex == _currentEpIndex)
         ? (_resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl)
         : (epList != null && epIndex < epList.length
             ? (epList[epIndex]['url'] ?? _effectiveVideoUrl)
             : _effectiveVideoUrl);
+    final resolvedUrl = await PlayerDownloadUrlResolver.resolveEpisodeDownloadUrl(
+      rawUrl: rawTarget,
+      episodeTitle: epTitle,
+      ruleTitle: widget.ruleTitle,
+      detailUrl: widget.detailUrl,
+      detailExtra: widget.detailExtra,
+      episodes: epList,
+      episodeIndex: epIndex,
+    );
+    if (resolvedUrl == null || resolvedUrl.isEmpty) {
+      if (showToast && mounted) _showOsd(text: '未能解析出可下载直链: $epTitle', icon: Icons.error_outline);
+      return false;
+    }
 
+    final seriesName = _displaySeriesTitle.isNotEmpty ? _displaySeriesTitle : _effectiveTitle;
     final taskId =
-        '${widget.ruleTitle ?? "default"}_${_effectiveTitle}_$epTitle'.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+        '${widget.ruleTitle ?? "default"}_${seriesName}_$epTitle'.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
 
     try {
       await DownloadService.instance.enqueueTask(
         id: taskId,
         ruleTitle: widget.ruleTitle ?? '默认规则',
-        seriesTitle: _effectiveTitle,
+        seriesTitle: seriesName,
         episodeTitle: epTitle,
-        videoUrl: targetUrl,
+        videoUrl: resolvedUrl,
       );
       if (showToast) {
         _showOsd(text: '已加入离线缓存: $epTitle', icon: Icons.download_done_rounded);
@@ -276,20 +284,23 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     return PlayerEpisodeDrawer(
       screenWidth: screenWidth,
       episodes: _episodes!,
+      isLiveChannelQueue: widget.detailExtra?['__isLiveChannelQueue'] == true,
       currentEpIndex: _currentEpIndex,
       episodePageSize: _PlayerPageState._episodePageSize,
       episodeRangeIndex: _episodeRangeIndex,
       isEpisodesReversed: _isEpisodesReversed,
-      isBatchDownloadMode: _isBatchDownloadMode,
+      isBatchDownloadMode: widget.detailExtra?['__isLiveChannelQueue'] == true ? false : _isBatchDownloadMode,
       selectedDownloadIndices: _selectedDownloadIndices,
       downloadStatusMap: _downloadStatusMap,
       isEnqueueingBatch: _isEnqueueingBatch,
       currentBackupIndex: _currentBackupIndex,
       onSelectEpisode: (idx) {
         _switchEpisode(idx);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
-        });
+        if (widget.detailExtra?['__isLiveChannelQueue'] != true) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
+          });
+        }
       },
       onRangeIndexChanged: (rIdx) => _mutateState(() => _episodeRangeIndex = rIdx),
       onToggleReversed: () {
@@ -305,21 +316,40 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onToggleDownloadItem: _toggleDownloadItem,
       onStartBatchDownload: _startBatchDownload,
       onSwitchBackupLine: (lIdx, lineName, lineUrl) {
+        final inheritPos = _prepareSourceSwitch(isNewEpisode: false);
         _mutateState(() {
           _currentBackupIndex = lIdx;
           _hasRenderedFirstFrame = false;
           _isBuffering = true;
           _resolvingSource = true;
           _playbackError = null;
+          _manualQualityLocked = false;
+          _stallDowngradedThisEpisode = false;
         });
         _showOsd(text: '正在切换线路: $lineName...', icon: Icons.shuffle);
-        _initPlayer(lineUrl, inheritPosition: _position, preserveExistingTracks: true);
+        _initPlayer(lineUrl, inheritPosition: inheritPos, preserveExistingTracks: true);
       },
       onClose: _closeEpisodeDrawerAndRestoreFocus,
     );
   }
 
+  Duration? _prepareSourceSwitch({required bool isNewEpisode}) {
+    _qualitySwitchEpoch++;
+    unawaited(_player.pause().catchError((_) {}));
+    return PlayerLockAndSwitchHelper.prepareSourceSwitch(
+      isNewEpisode: isNewEpisode,
+      currentPosition: _position,
+      pendingResumePosition: _pendingResumePosition,
+      pipRestoreGuard: _pipRestoreGuard,
+      progressGuard: _progressGuard,
+      qualityPrepareRequest: _qualityPrepareRequest,
+    );
+  }
+
   Widget _buildAutoNextEpisodeOverlay([int? remainingOverride, bool compact = false]) {
+    if (widget.detailExtra?['__isLiveChannelQueue'] == true) {
+      return const SizedBox.shrink();
+    }
     final nextIdx = _currentEpIndex + 1;
     final nextEp = _episodes![nextIdx];
     final nextTitle = _cleanEpTitle(nextEp, nextIdx);
@@ -410,6 +440,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   void _evaluateSkipIntroOutro(Duration pos) {
+    if (widget.detailExtra?['__isLiveChannelQueue'] == true) return;
     final introTarget = _skipController.evaluateAutoSkipIntro(
       position: pos,
       duration: _duration,
@@ -437,7 +468,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
         _showOsd(text: '睡眠定时生效：本集已到达片尾并自动暂停', icon: Icons.bedtime_rounded);
         return;
       }
-      if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
+      if ((widget.episodes?.length ?? 0) > _currentEpIndex + 1) {
         _showOsd(text: '已自动跳过片尾，连播下一集', icon: Icons.skip_next_rounded);
         _switchEpisode(_currentEpIndex + 1);
       } else {

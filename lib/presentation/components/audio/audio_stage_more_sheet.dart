@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import '../../../core/audio/audio_service.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/player/audio_sound_effect_service.dart';
+import '../../../core/player/desktop_lyric_controller.dart';
 import '../../../core/player/sleep_timer_service.dart';
 import '../../pages/reader/reader_offline_actions.dart';
 import '../../kernel/kernel_slot_action_runner.dart';
 import '../../kernel/kernel_slot_bar.dart';
 import '../tv_focusable_card.dart';
 import 'audio_sound_effect_sheet.dart';
+import 'desktop_lyric_settings_sheet.dart';
 import 'lyric_match_sheet.dart';
 import 'sleep_timer_dialog.dart';
 
@@ -77,12 +79,14 @@ class AudioStageMoreSheet extends StatelessWidget {
     final isTv = DeviceProfile.isTv(context);
 
     return ListenableBuilder(
-      listenable: Listenable.merge([audio, SleepTimerService.instance]),
+      listenable: Listenable.merge([audio, SleepTimerService.instance, DesktopLyricController.instance]),
       builder: (context, _) {
         final sleep = SleepTimerService.instance;
-        final sleepLabel = sleep.stopAfterCurrent
-            ? '播完当前曲目后自动停止'
-            : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining} 后暂停' : '未开启');
+        final sleepLabel = sleep.stopAfterChapters > 1
+            ? '播完接下来 ${sleep.stopAfterChapters} 集后自动停止'
+            : (sleep.stopAfterCurrent
+                ? '播完当前曲目后自动停止'
+                : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining} 后暂停' : '未开启'));
         final lyricLabel = track.lyricSource ?? (audio.parsedLyrics.isNotEmpty ? '已加载歌词' : '搜索在线歌词 / 导入本地 LRC');
 
         return Focus(
@@ -199,6 +203,26 @@ class AudioStageMoreSheet extends StatelessWidget {
                         }
                       },
                     ),
+                    if (DesktopLyricController.isDesktopSupported) ...[
+                      const SizedBox(height: 8),
+                      _ActionTile(
+                        key: const Key('audio_more_desktop_lyric'),
+                        icon: Icons.subtitles_rounded,
+                        iconColor: DesktopLyricController.instance.isEnabled
+                            ? theme.colorScheme.primary
+                            : null,
+                        title: '桌面悬浮歌词',
+                        subtitle: DesktopLyricController.instance.isEnabled
+                            ? (DesktopLyricController.instance.isLocked ? '已开启（已锁定穿透）' : '已开启（可拖拽定位）')
+                            : '独立置顶半透明歌词条',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          if (hostContext.mounted) {
+                            DesktopLyricSettingsSheet.show(hostContext);
+                          }
+                        },
+                      ),
+                    ],
                     KernelSlotBar(
                       slotName: 'player.moreMenu',
                       evalContext: const {'mediaType': 'audio'},

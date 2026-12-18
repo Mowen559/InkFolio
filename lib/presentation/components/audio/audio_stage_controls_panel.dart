@@ -4,6 +4,7 @@ import '../../../core/audio/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/together/together_playback_coordinator.dart';
 import '../tv_focusable_card.dart';
+import 'audiobook_controls_strip.dart';
 import 'audio_stage_track_actions.dart';
 
 bool _blockAudioIfTogetherMemberLocked(BuildContext context) {
@@ -45,6 +46,7 @@ class AudioStageTrackHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: SizedBox(
+        key: const ValueKey('audio_stage_track_header'),
         width: double.infinity,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -67,8 +69,10 @@ class AudioStageTrackHeader extends StatelessWidget {
             const SizedBox(height: 4),
             if (audio.currentLyricLine.isNotEmpty) ...[
               Center(
+                key: const ValueKey('audio_stage_current_lyric'),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primary.withOpacity(0.08),
                     borderRadius: BorderRadius.circular(12),
@@ -88,9 +92,13 @@ class AudioStageTrackHeader extends StatelessWidget {
               ),
               const SizedBox(height: 4),
             ],
+            if (audio.isSpokenContent) AudiobookQuickActionBar(audio: audio),
             Align(
               alignment: Alignment.centerRight,
-              child: AudioStageTrackActions(track: track),
+              child: AudioStageTrackActions(
+                key: const ValueKey('audio_stage_track_actions'),
+                track: track,
+              ),
             ),
           ],
         ),
@@ -134,8 +142,12 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final audio = widget.audio;
-    final currentSec = _isSeeking ? _seekingSeconds : audio.position.inSeconds.toDouble();
-    final totalSec = audio.duration.inSeconds > 0 ? audio.duration.inSeconds.toDouble() : 1.0;
+    if (audio.isLiveRadio) return RadioLiveIndicatorBar(audio: audio);
+    final currentSec =
+        _isSeeking ? _seekingSeconds : audio.position.inSeconds.toDouble();
+    final totalSec = audio.duration.inSeconds > 0
+        ? audio.duration.inSeconds.toDouble()
+        : 1.0;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -147,7 +159,9 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
             borderRadius: BorderRadius.circular(14),
             scaleMultiplier: 1.02,
             onTap: () {
-              if (!_blockAudioIfTogetherMemberLocked(context)) audio.togglePlay();
+              if (!_blockAudioIfTogetherMemberLocked(context)) {
+                audio.togglePlay();
+              }
             },
             onCustomKeyEvent: (_, event) {
               if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -177,15 +191,19 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
             builder: (_, isFocused) => Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: isFocused ? theme.colorScheme.primary.withAlpha(20) : Colors.transparent,
+                color: isFocused
+                    ? theme.colorScheme.primary.withAlpha(20)
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: ExcludeFocus(
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     trackHeight: isFocused ? 5.0 : 3.5,
-                    thumbShape: RoundSliderThumbShape(enabledThumbRadius: isFocused ? 8 : 6),
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                    thumbShape: RoundSliderThumbShape(
+                        enabledThumbRadius: isFocused ? 8 : 6),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 14),
                   ),
                   child: Slider(
                     value: currentSec.clamp(0.0, totalSec),
@@ -328,19 +346,22 @@ class AudioStageTransportBar extends StatelessWidget {
                 ScaffoldMessenger.maybeOf(context)
                   ?..hideCurrentSnackBar()
                   ..showSnackBar(
-                    SnackBar(content: Text('已切换为：$nextLabel'), duration: const Duration(milliseconds: 1100)),
+                    SnackBar(
+                        content: Text('已切换为：$nextLabel'),
+                        duration: const Duration(milliseconds: 1100)),
                   );
               },
             ),
             const SizedBox(width: 4),
             _iconControl(
+              widgetKey: const Key('audio_stage_step_back_button'),
               index: 1,
-              tooltip: '快退 10 秒',
-              icon: Icons.replay_10_rounded,
+              tooltip: audio.isSpokenContent ? '回退 15 秒' : '快退 10 秒',
+              icon: audio.isSpokenContent ? Icons.replay_rounded : Icons.replay_10_rounded,
               iconSize: 24,
               onTap: () {
                 if (!_blockAudioIfTogetherMemberLocked(context)) {
-                  audio.seek(audio.position - const Duration(seconds: 10));
+                  audio.seekStepSeconds(audio.isSpokenContent ? -15 : -10);
                 }
               },
             ),
@@ -351,7 +372,9 @@ class AudioStageTransportBar extends StatelessWidget {
               icon: Icons.skip_previous_rounded,
               iconSize: 30,
               onTap: () {
-                if (!_blockAudioIfTogetherMemberLocked(context)) audio.previous();
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.previous();
+                }
               },
             ),
             const SizedBox(width: 10),
@@ -363,7 +386,9 @@ class AudioStageTransportBar extends StatelessWidget {
               scaleMultiplier: 1.10,
               onCustomKeyEvent: (_, e) => _handleButtonKey(3, e),
               onTap: () {
-                if (!_blockAudioIfTogetherMemberLocked(context)) audio.togglePlay();
+                if (!_blockAudioIfTogetherMemberLocked(context)) {
+                  audio.togglePlay();
+                }
               },
               child: Container(
                 width: 58,
@@ -381,7 +406,9 @@ class AudioStageTransportBar extends StatelessWidget {
                 ),
                 child: Center(
                   child: Icon(
-                    audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    audio.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
                     size: 34,
                     color: theme.colorScheme.onPrimary,
                   ),
@@ -400,13 +427,14 @@ class AudioStageTransportBar extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             _iconControl(
+              widgetKey: const Key('audio_stage_step_forward_button'),
               index: 5,
-              tooltip: '快进 10 秒',
-              icon: Icons.forward_10_rounded,
+              tooltip: audio.isSpokenContent ? '快进 30 秒' : '快进 10 秒',
+              icon: audio.isSpokenContent ? Icons.forward_30_rounded : Icons.forward_10_rounded,
               iconSize: 24,
               onTap: () {
                 if (!_blockAudioIfTogetherMemberLocked(context)) {
-                  audio.seek(audio.position + const Duration(seconds: 10));
+                  audio.seekStepSeconds(audio.isSpokenContent ? 30 : 10);
                 }
               },
             ),

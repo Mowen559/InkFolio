@@ -3,6 +3,7 @@ import '../../../core/config/app_settings.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
+import '../../../core/router/action/page_title_resolver.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_page_flags.dart';
 import '../../../domain/models/col_type.dart';
@@ -166,10 +167,12 @@ class HomeInlinePlayerHost extends StatelessWidget {
     return (banner: null, remainingItems: items);
   }
 
-  /// 从详情流条目提取显式剧名（如 `剧名:凡人修仙传`），规避顶栏副标题干扰弹幕与足迹识别
+  static bool isGenericTitleToken(String? raw) => PageTitleResolver.isGenericSeriesTitle(raw);
+
+  /// 从详情流条目提取显式剧名（如 `剧名:凡人修仙传`）或漫画/影视海报卡片首行标题，规避顶栏副标题干扰弹幕与足迹识别
   static String extractDramaTitleFromItems(List<RuleItem>? items) {
     if (items == null || items.isEmpty) return '';
-    final pattern = RegExp(r'(?:^|[\r\n|])\s*(?:剧名|片名|番名|动漫名|名称)\s*[:：]\s*([^\r\n|]+)');
+    final pattern = RegExp(r'(?:^|[\r\n|])\s*(?:剧名|片名|番名|动漫名|漫画名|书名|名称)\s*[:：]\s*([^\r\n|]+)');
     for (final item in items.take(8)) {
       for (final raw in [item.title, item.desc]) {
         if (raw == null || raw.isEmpty) continue;
@@ -185,18 +188,46 @@ class HomeInlinePlayerHost extends StatelessWidget {
               .split(RegExp(r'\s{2,}|\s*(?:导演|主演|编剧|类型|地区|语言|状态|年份|更新|简介)\s*[:：]'))
               .first
               .trim();
-          if (extracted.isNotEmpty) return extracted;
+          if (!isGenericTitleToken(extracted)) return extracted;
+        }
+      }
+    }
+    for (final item in items.take(4)) {
+      final col = item.colType;
+      if (col != ArticleColType.movie1VerticalPic &&
+          col != ArticleColType.movie1VerticalPicBlur &&
+          col != ArticleColType.movie1LeftPic &&
+          col != ArticleColType.icon1LeftPic) {
+        continue;
+      }
+      final lines = item.title
+          .replaceAll(RegExp(r'<br\s*/?>|</(?:p|div|li|tr|h\d)>', caseSensitive: false), '\n')
+          .replaceAll('<>', '')
+          .split(RegExp(r'[\r\n]+'))
+          .map((e) => HikerRichText.getPlainText(e).replaceAll('<>', '').trim())
+          .where((e) => e.isNotEmpty);
+      for (final line in lines) {
+        if (RegExp(r'^(?:作者|状态|类别|分类|类型|地区|年份|更新|简介|标签|人气|评分)\s*[:：]').hasMatch(line)) {
+          continue;
+        }
+        final clean = line.replaceFirst(RegExp(r'^(?:书名|漫画|名称|标题)\s*[:：]\s*'), '').trim();
+        if (!isGenericTitleToken(clean) && !RegExp(r'^(?:hiker|https?):\/\/', caseSensitive: false).hasMatch(clean)) {
+          return clean;
         }
       }
     }
     return '';
   }
 
-  /// 优先采用详情内容里的显式剧名，其次回退帧标题
+  /// 优先采用详情内容里的显式剧名，其次回退非泛化帧标题与父条目名
   static String resolveSeriesTitle(PageFrame? frame) {
     final hint = extractDramaTitleFromItems(frame?.items);
     if (hint.isNotEmpty) return hint;
-    return HikerRichText.getPlainText(frame?.pageTitle ?? '').trim();
+    final pageTitle = HikerRichText.getPlainText(frame?.pageTitle ?? '').trim();
+    if (!isGenericTitleToken(pageTitle)) return pageTitle;
+    final parentTitle = HikerRichText.getPlainText(frame?.parentItem?.title ?? '').trim();
+    if (!isGenericTitleToken(parentTitle)) return parentTitle;
+    return '';
   }
 
   /// 整合栈帧透传参数与封面图地址用于播放器首帧背景衔接

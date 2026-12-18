@@ -70,7 +70,8 @@ class DatabaseSchemaMigrator {
         try {
           legacyAppSupport = await getApplicationSupportDirectory();
         } catch (_) {}
-        _migrateDevDatabaseIfNeeded(filePath, targetPath, legacySupportDir: legacyAppSupport);
+        _migrateDevDatabaseIfNeeded(filePath, targetPath,
+            legacySupportDir: legacyAppSupport);
         return targetPath;
       } catch (e) {
         debugPrint('[AppDatabase] 获取桌面支持目录失败，回退默认路径: $e');
@@ -80,18 +81,34 @@ class DatabaseSchemaMigrator {
     return join(dbPath, filePath);
   }
 
-  static void _migrateDevDatabaseIfNeeded(String filePath, String targetPath, {Directory? legacySupportDir}) {
+  static void _migrateDevDatabaseIfNeeded(String filePath, String targetPath,
+      {Directory? legacySupportDir}) {
     final targetFile = File(targetPath);
     final targetSize = targetFile.existsSync() ? targetFile.lengthSync() : 0;
     // 严格防覆盖：仅当目标库完全不存在或为空文件时才执行首次历史/旧 AppSupport 库迁移，绝不覆盖含登录凭据的已有库
     if (targetFile.existsSync() && targetSize > 0) return;
 
     final candidates = [
-      if (legacySupportDir != null) File(join(legacySupportDir.path, 'databases', filePath)),
-      File(join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
-      File(join(Directory.current.path, '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
-      File(join(Directory.current.path, 'deepcloud-client', 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
-      File(join(Directory.current.path, 'deepcloud-client', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+      if (legacySupportDir != null)
+        File(join(legacySupportDir.path, 'databases', filePath)),
+      File(join(Directory.current.path, 'build', 'windows', 'x64', 'runner',
+          'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+      File(join(Directory.current.path, '.dart_tool', 'sqflite_common_ffi',
+          'databases', filePath)),
+      File(join(
+          Directory.current.path,
+          'deepcloud-client',
+          'build',
+          'windows',
+          'x64',
+          'runner',
+          'Debug',
+          '.dart_tool',
+          'sqflite_common_ffi',
+          'databases',
+          filePath)),
+      File(join(Directory.current.path, 'deepcloud-client', '.dart_tool',
+          'sqflite_common_ffi', 'databases', filePath)),
     ];
     File? bestCandidate;
     int bestSize = targetSize;
@@ -103,7 +120,8 @@ class DatabaseSchemaMigrator {
       }
     }
     if (bestCandidate != null) {
-      debugPrint('[AppDatabase] 检测到历史数据库 (${bestCandidate.path}, $bestSize 字节)，自动迁移导入...');
+      debugPrint(
+          '[AppDatabase] 检测到历史数据库 (${bestCandidate.path}, $bestSize 字节)，自动迁移导入...');
       try {
         bestCandidate.copySync(targetPath);
         for (final suffix in const ['-wal', '-shm']) {
@@ -136,6 +154,7 @@ class DatabaseSchemaMigrator {
       'CREATE INDEX IF NOT EXISTS idx_hk_rules_sync_state ON hk_rules(is_deleted, updated_at)',
       'CREATE INDEX IF NOT EXISTS idx_hk_rule_cache_title ON hk_rule_cache(rule_title)',
       'CREATE INDEX IF NOT EXISTS idx_hk_history_rule_time ON hk_history(rule_title, update_time DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_history_update_id ON hk_history(update_time DESC, id DESC)',
       'CREATE INDEX IF NOT EXISTS idx_hk_downloads_status_time ON hk_downloads(status, create_time DESC)',
     ];
     for (final sql in indexSqls) {
@@ -158,7 +177,8 @@ class DatabaseSchemaMigrator {
         )
       ''');
       try {
-        await db.execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
+        await db
+            .execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
       } catch (_) {}
       await db.execute('''
         CREATE TABLE IF NOT EXISTS hk_search_history (
@@ -183,19 +203,27 @@ class DatabaseSchemaMigrator {
   static Future<void> ensureTableColumns(Database db) async {
     try {
       final columns = await db.rawQuery('PRAGMA table_info(hk_rules)');
-      final existingCols = columns.map((c) => c['name']?.toString().toLowerCase()).toSet();
-      cachedRuleColumns = columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
+      final existingCols =
+          columns.map((c) => c['name']?.toString().toLowerCase()).toSet();
+      cachedRuleColumns =
+          columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
 
       for (final entry in _expectedRuleColumns.entries) {
         if (!existingCols.contains(entry.key.toLowerCase())) {
           try {
-            await db.execute('ALTER TABLE hk_rules ADD COLUMN "${entry.key}" ${entry.value}');
+            await db.execute(
+                'ALTER TABLE hk_rules ADD COLUMN "${entry.key}" ${entry.value}');
             cachedRuleColumns?.add(entry.key);
           } catch (_) {}
         }
       }
 
-      for (final table in const ['hk_history', 'hk_favorites', 'hk_storage', 'hk_rule_sources']) {
+      for (final table in const [
+        'hk_history',
+        'hk_favorites',
+        'hk_storage',
+        'hk_rule_sources'
+      ]) {
         await _ensureMissingColumns(db, table, _syncAuditColumns);
       }
       await _ensureMissingColumns(db, 'hk_history', _expectedHistoryColumns);
@@ -212,7 +240,8 @@ class DatabaseSchemaMigrator {
             device_id TEXT DEFAULT ''
           )
         ''');
-        await db.execute('CREATE INDEX IF NOT EXISTS idx_tombstone_time ON hk_sync_tombstones(deleted_at)');
+        await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_tombstone_time ON hk_sync_tombstones(deleted_at)');
       } catch (_) {}
     } catch (_) {}
   }
@@ -224,11 +253,13 @@ class DatabaseSchemaMigrator {
   ) async {
     try {
       final cols = await db.rawQuery('PRAGMA table_info($table)');
-      final existing = cols.map((c) => c['name']?.toString().toLowerCase()).toSet();
+      final existing =
+          cols.map((c) => c['name']?.toString().toLowerCase()).toSet();
       for (final entry in expected.entries) {
         if (!existing.contains(entry.key.toLowerCase())) {
           try {
-            await db.execute('ALTER TABLE $table ADD COLUMN "${entry.key}" ${entry.value}');
+            await db.execute(
+                'ALTER TABLE $table ADD COLUMN "${entry.key}" ${entry.value}');
           } catch (_) {}
         }
       }
@@ -352,7 +383,8 @@ class DatabaseSchemaMigrator {
   }
 
   /// 数据库版本渐进升级迁移
-  static Future<void> onUpgrade(Database db, int oldVersion, int newVersion) async {
+  static Future<void> onUpgrade(
+      Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await db.execute('''
         CREATE TABLE IF NOT EXISTS hk_favorites (

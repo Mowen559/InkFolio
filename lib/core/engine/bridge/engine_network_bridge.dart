@@ -383,7 +383,7 @@ class EngineNetworkBridge {
           );
           if (hikerResolved != null) {
             final safeResponse = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(hikerResolved));
-            jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse);');
+            jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse); null;');
             return;
           }
 
@@ -412,12 +412,12 @@ class EngineNetworkBridge {
           }
 
           final safeResponse = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(finalResponse));
-          jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse);');
+          jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse); null;');
         } catch (e) {
           final map = JsCodeSanitizer.safeMap(args);
           final reqId = map?['reqId']?.toString() ?? '';
           final safeErr = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(e.toString()));
-          jsRuntime.evaluate('global.__rejectRequest("$reqId", $safeErr);');
+          jsRuntime.evaluate('global.__rejectRequest("$reqId", $safeErr); null;');
         }
       });
       return null;

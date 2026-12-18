@@ -29,6 +29,8 @@ object NativeBytecodeBridge {
     private val bootstrappedLoaders = ConcurrentHashMap<String, Boolean>()
     private val instances = ConcurrentHashMap<String, Any>()
     private val lastCredDigests = ConcurrentHashMap<String, String>()
+    private val md5Cache = ConcurrentHashMap<String, String>()
+    private val methodCache = ConcurrentHashMap<String, Method>()
 
     fun registerWith(messenger: BinaryMessenger, context: Context) {
         val handler = MethodChannel.MethodCallHandler { call, result ->
@@ -40,6 +42,7 @@ object NativeBytecodeBridge {
                         "sdkInt" to Build.VERSION.SDK_INT,
                     )
                 )
+                "getProxyPort" -> result.success(AndroidTvboxLocalProxy.ensureStarted())
                 "probeDeps" -> {
                     val depJars = call.argument<List<String>>("depJars")
                         ?.map { it.trim() }
@@ -47,20 +50,23 @@ object NativeBytecodeBridge {
                         ?: emptyList()
                     val download = call.argument<Boolean>("download") ?: false
                     executor.execute {
-                        val items = depJars.map { dep ->
-                            try {
-                                val cached = findCachedArtifact(context.applicationContext, dep)
-                                val file = if (cached != null) cached else if (download) ensureArtifactFile(context.applicationContext, dep) else null
-                                mapOf(
-                                    "url" to dep,
-                                    "ready" to (file != null && file.isFile && file.length() > 0L),
-                                    "size" to (file?.length() ?: 0L),
-                                    "path" to (file?.absolutePath ?: ""),
-                                )
-                            } catch (t: Throwable) {
-                                mapOf("url" to dep, "ready" to false, "error" to formatError(t))
+                        val futures = depJars.map { dep ->
+                            executor.submit<Map<String, Any?>> {
+                                try {
+                                    val cached = findCachedArtifact(context.applicationContext, dep)
+                                    val file = if (cached != null) cached else if (download) ensureArtifactFile(context.applicationContext, dep) else null
+                                    mapOf(
+                                        "url" to dep,
+                                        "ready" to (file != null && file.isFile && file.length() > 0L),
+                                        "size" to (file?.length() ?: 0L),
+                                        "path" to (file?.absolutePath ?: ""),
+                                    )
+                                } catch (t: Throwable) {
+                                    mapOf("url" to dep, "ready" to false, "error" to formatError(t))
+                                }
                             }
                         }
+                        val items = futures.map { it.get() }
                         main.post { result.success(mapOf("ok" to true, "items" to items)) }
                     }
                 }
@@ -135,10 +141,21 @@ object NativeBytecodeBridge {
         val appCtx = context.applicationContext ?: context
         AndroidTvboxLocalProxy.ensureStarted()
         val credDigest = AndroidTvboxCredentialSync.sync(appCtx, driveCredentials)
-        val depFiles = depJars.distinct().mapNotNull { dep ->
-            runCatching { ensureArtifactFile(context, dep) }
-                .onFailure { Log.w("NativeBytecodeBridge", "optional depJar skipped ($dep): ${formatError(it)}") }
-                .getOrNull()
+        val distinctDeps = depJars.distinct()
+        val depFiles = if (distinctDeps.size <= 1) {
+            distinctDeps.mapNotNull { dep ->
+                runCatching { ensureArtifactFile(context, dep) }
+                    .onFailure { Log.w("NativeBytecodeBridge", "optional depJar skipped ($dep): ${formatError(it)}") }
+                    .getOrNull()
+            }
+        } else {
+            distinctDeps.map { dep ->
+                executor.submit<File?> {
+                    runCatching { ensureArtifactFile(context, dep) }
+                        .onFailure { Log.w("NativeBytecodeBridge", "optional depJar skipped ($dep): ${formatError(it)}") }
+                        .getOrNull()
+                }
+            }.mapNotNull { runCatching { it.get() }.getOrNull() }
         }
         val file = ensureArtifactFile(context, rawArtifact)
         val dexPaths = (depFiles + file).joinToString(File.pathSeparator) { it.absolutePath }
@@ -271,10 +288,11 @@ object NativeBytecodeBridge {
         if (m != null) {
             val (owner, repo, ref, path) = m.destructured
             val rawUrl = "https://raw.githubusercontent.com/$owner/$repo/$ref/$path"
-            out += "https://ghproxy.net/$rawUrl"
             out += "https://gh-proxy.com/$rawUrl"
-            out += rawUrl
+            out += "https://ghfast.top/$rawUrl"
             out += "https://fastly.jsdelivr.net/gh/$owner/$repo@$ref/$path"
+            out += rawUrl
+            out += "https://ghproxy.net/$rawUrl"
         }
         if (!out.contains(location)) out += location
         return out
@@ -284,8 +302,8 @@ object NativeBytecodeBridge {
         var current = initialUrl
         for (hop in 0..maxHops) {
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 20000
+                connectTimeout = 4500
+                readTimeout = 15000
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "okhttp/4.12.0")
                 setRequestProperty("Accept", "*/*")
@@ -416,9 +434,17 @@ object NativeBytecodeBridge {
         cls.methods.firstOrNull { it.name == "init" && it.parameterTypes.isEmpty() }?.invoke(obj)
     }
 
-    private fun findMatchingMethod(cls: Class<*>, name: String, argCount: Int): Method? =
-        cls.methods.firstOrNull { it.name == name && it.parameterTypes.size == argCount }
+    private fun findMatchingMethod(cls: Class<*>, name: String, argCount: Int): Method? {
+        val key = "${cls.name}|$name|$argCount"
+        methodCache[key]?.let { return it }
+        val found = cls.methods.firstOrNull { it.name == name && it.parameterTypes.size == argCount }
             ?: cls.methods.firstOrNull { it.name == name }
+        if (found != null) {
+            if (methodCache.size > 512) methodCache.clear()
+            methodCache[key] = found
+        }
+        return found
+    }
 
     private fun convertArgs(paramTypes: Array<Class<*>>, args: List<Any?>): Array<Any?> {
         return Array(paramTypes.size) { idx ->
@@ -445,5 +471,12 @@ object NativeBytecodeBridge {
     private fun md5Bytes(bytes: ByteArray): String =
         MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun md5File(file: File): String = md5Bytes(file.readBytes())
+    private fun md5File(file: File): String {
+        val cacheKey = "${file.absolutePath}|${file.length()}|${file.lastModified()}"
+        md5Cache[cacheKey]?.let { return it }
+        val computed = md5Bytes(file.readBytes())
+        if (md5Cache.size > 128) md5Cache.clear()
+        md5Cache[cacheKey] = computed
+        return computed
+    }
 }

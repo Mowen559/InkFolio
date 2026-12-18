@@ -7,6 +7,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/history/history_display_formatter.dart';
 import '../../core/history/history_episode_snapshot.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../../core/player/video_pip_manager.dart';
 import 'video_pip_controls_overlay.dart';
 
@@ -164,6 +165,10 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
   }
 
   void _restoreToFullPlayer() {
+    final navigator = widget.navigatorKey.currentState;
+    if (navigator == null || !navigator.mounted || !PlayerLaunchGuard.canPushVideoPlayer()) {
+      return;
+    }
     FloatingOverlayFocusBridge.instance.releaseToPageFocus();
     final rawSession = VideoPipManager.instance.takeSession();
     if (rawSession == null) return;
@@ -177,21 +182,24 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
       bufferPosition: effectiveBuf,
       wasPlaying: rawSession.player.state.playing || _isPlaying,
     );
-    widget.navigatorKey.currentState?.pushNamed(
-      '/player',
-      arguments: {
-        'videoUrl': session.videoUrl,
-        'sourceUrl': session.sourceUrl,
-        'title': session.title,
-        'seriesTitle': session.seriesTitle,
-        'ruleTitle': session.ruleTitle,
-        'detailUrl': session.detailUrl,
-        if (session.detailInlineRule != null) 'detailInlineRule': session.detailInlineRule,
-        if (session.detailExtra != null) 'detailExtra': session.detailExtra,
-        'episodes': session.episodes,
-        'initialEpisodeIndex': session.currentEpIndex,
-        'restoredSession': session,
-      },
+    unawaited(
+      PlayerLaunchGuard.pushNamedVideoPlayerWithNavigator(
+        navigator,
+        pauseExistingVideo: false,
+        arguments: {
+          'videoUrl': session.videoUrl,
+          'sourceUrl': session.sourceUrl,
+          'title': session.title,
+          'seriesTitle': session.seriesTitle,
+          'ruleTitle': session.ruleTitle,
+          'detailUrl': session.detailUrl,
+          if (session.detailInlineRule != null) 'detailInlineRule': session.detailInlineRule,
+          if (session.detailExtra != null) 'detailExtra': session.detailExtra,
+          'episodes': session.episodes,
+          'initialEpisodeIndex': session.currentEpIndex,
+          'restoredSession': session,
+        },
+      ),
     );
   }
 

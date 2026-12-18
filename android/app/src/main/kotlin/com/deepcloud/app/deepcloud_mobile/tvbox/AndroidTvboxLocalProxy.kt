@@ -1,13 +1,15 @@
 package com.deepcloud.app.deepcloud_mobile.tvbox
 
 import android.util.Log
-import java.io.ByteArrayOutputStream
+import java.io.BufferedOutputStream
 import java.io.InputStream
+import java.lang.reflect.Method
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -29,8 +31,14 @@ internal object AndroidTvboxLocalProxy {
         val headers: Map<String, String>,
     )
 
+    private class CachedMethod(val method: Method?)
     private val holders = CopyOnWriteArrayList<SpiderHolder>()
     private val executor = Executors.newCachedThreadPool()
+    private val globalProxyMethods = ConcurrentHashMap<ClassLoader, CachedMethod>()
+    private val instanceProxyMethods = ConcurrentHashMap<Class<*>, CachedMethod>()
+
+    @Volatile
+    private var lastHitHolder: SpiderHolder? = null
 
     @Volatile
     private var server: ServerSocket? = null
@@ -76,46 +84,63 @@ internal object AndroidTvboxLocalProxy {
     private fun handleSocket(sock: Socket) {
         try {
             sock.soTimeout = 30000
+            sock.tcpNoDelay = true
             val reader = sock.getInputStream().bufferedReader()
-            val requestLine = reader.readLine() ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val isHead = parts[0].equals("HEAD", ignoreCase = true)
-            val uri = URI.create("http://localhost${parts[1]}")
-            val params = LinkedHashMap<String, String>()
-            uri.rawQuery?.split("&")?.forEach { pair ->
-                val eq = pair.indexOf('=')
-                if (eq > 0) {
-                    params[decodeUrl(pair.substring(0, eq))] = decodeUrl(pair.substring(eq + 1))
+            val out = BufferedOutputStream(sock.getOutputStream(), 65536)
+            while (!sock.isClosed) {
+                val requestLine = reader.readLine() ?: break
+                if (requestLine.isEmpty()) continue
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) break
+                val httpMethod = parts[0].uppercase()
+                val isHead = httpMethod == "HEAD"
+                val isHttp10 = parts.getOrNull(2)?.equals("HTTP/1.0", ignoreCase = true) == true
+                val uri = URI.create("http://localhost${parts[1]}")
+                val params = LinkedHashMap<String, String>()
+                uri.rawQuery?.split("&")?.forEach { pair ->
+                    val eq = pair.indexOf('=')
+                    if (eq > 0) {
+                        params[decodeUrl(pair.substring(0, eq))] = decodeUrl(pair.substring(eq + 1))
+                    }
                 }
-            }
-            val rawPath = uri.rawPath ?: ""
-            if (rawPath.startsWith("/proxy/")) {
-                val sub = rawPath.removePrefix("/proxy/")
-                val slash = sub.indexOf('/')
-                val firstSeg = decodeUrl(if (slash >= 0) sub.substring(0, slash) else sub)
-                val rest = decodeUrl(if (slash >= 0) sub.substring(slash + 1) else "")
-                if (firstSeg.isNotEmpty() && !params.containsKey("do")) params["do"] = firstSeg
-                params["path"] = decodeUrl(sub)
-                params["uri"] = rawPath
-                if (rest.isNotEmpty()) params["subpath"] = rest
-            }
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    val key = line.substring(0, colon).trim().lowercase()
-                    val valStr = line.substring(colon + 1).trim()
-                    if (key.isNotEmpty() && !params.containsKey(key)) params[key] = valStr
+                val rawPath = uri.rawPath ?: ""
+                if (rawPath.startsWith("/proxy/")) {
+                    val sub = rawPath.removePrefix("/proxy/")
+                    val slash = sub.indexOf('/')
+                    val firstSeg = decodeUrl(if (slash >= 0) sub.substring(0, slash) else sub)
+                    val rest = decodeUrl(if (slash >= 0) sub.substring(slash + 1) else "")
+                    if (firstSeg.isNotEmpty() && !params.containsKey("do")) params["do"] = firstSeg
+                    params["path"] = decodeUrl(sub)
+                    params["uri"] = rawPath
+                    if (rest.isNotEmpty()) params["subpath"] = rest
                 }
+                var reqContentLen = 0L
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val key = line.substring(0, colon).trim().lowercase()
+                        val valStr = line.substring(colon + 1).trim()
+                        if (key == "content-length") {
+                            reqContentLen = valStr.toLongOrNull() ?: 0L
+                        }
+                        if (key.isNotEmpty() && !params.containsKey(key)) params[key] = valStr
+                    }
+                }
+                val connHeader = params["connection"]?.lowercase()
+                val clientWantsClose = (isHttp10 && connHeader != "keep-alive") || connHeader == "close" || reqContentLen > 0L
+                val reply = if (params["do"] == "ck") {
+                    ProxyReply(200, "text/plain; charset=utf-8", "ok".toByteArray(), null, emptyMap())
+                } else {
+                    dispatchToSpider(params)
+                }
+                val hasKnownLength = isHead || reply.bodyBytes != null ||
+                    reply.headers.keys.any { it.equals("Content-Length", ignoreCase = true) }
+                val keepAlive = !clientWantsClose && hasKnownLength && (httpMethod == "GET" || httpMethod == "HEAD")
+                writeHttpReply(out, reply, isHead, keepAlive)
+                if (!keepAlive) break
             }
-            val reply = if (params["do"] == "ck") {
-                ProxyReply(200, "text/plain; charset=utf-8", "ok".toByteArray(), null, emptyMap())
-            } else {
-                dispatchToSpider(params)
-            }
-            writeHttpReply(sock, reply, isHead)
         } catch (t: Throwable) {
             Log.w(TAG, "proxy handle error: ${t.message}")
         } finally {
@@ -128,7 +153,11 @@ internal object AndroidTvboxLocalProxy {
             return ProxyReply(503, "text/plain; charset=utf-8", "spider not loaded".toByteArray(), null, emptyMap())
         }
         var lastError: Throwable? = null
-        for (h in holders) {
+        val orderedHolders = LinkedHashSet<SpiderHolder>(holders.size + 1)
+        lastHitHolder?.let { if (holders.contains(it)) orderedHolders.add(it) }
+        orderedHolders.addAll(holders)
+
+        for (h in orderedHolders) {
             try {
                 val ret = if (params.containsKey("do")) {
                     invokeGlobalProxy(h.loader, params) ?: invokeInstanceProxy(h, params)
@@ -136,6 +165,7 @@ internal object AndroidTvboxLocalProxy {
                     invokeInstanceProxy(h, params) ?: invokeGlobalProxy(h.loader, params)
                 }
                 val arr = ret as? Array<*> ?: continue
+                lastHitHolder = h
                 val status = (arr.getOrNull(0) as? Number)?.toInt() ?: 200
                 val contentType = (arr.getOrNull(1) as? String)?.takeIf { it.isNotBlank() }
                 val hdrs = LinkedHashMap<String, String>()
@@ -158,19 +188,29 @@ internal object AndroidTvboxLocalProxy {
         return ProxyReply(500, "text/plain; charset=utf-8", msg.toByteArray(), null, emptyMap())
     }
 
-    private fun invokeGlobalProxy(loader: ClassLoader, params: Map<String, String>): Any? = runCatching {
-        Class.forName("com.github.catvod.spider.Proxy", true, loader)
-            .getMethod("proxy", Map::class.java)
-            .invoke(null, params)
-    }.getOrNull()
-
-    private fun invokeInstanceProxy(h: SpiderHolder, params: Map<String, String>): Any? {
-        runCatching { return h.clazz.getMethod("proxy", Map::class.java).invoke(h.instance, params) }
-        runCatching { return h.clazz.getMethod("proxyLocal", Map::class.java).invoke(h.instance, params) }
-        return null
+    private fun invokeGlobalProxy(loader: ClassLoader, params: Map<String, String>): Any? {
+        val cached = globalProxyMethods.getOrPut(loader) {
+            val m = runCatching {
+                Class.forName("com.github.catvod.spider.Proxy", true, loader)
+                    .getMethod("proxy", Map::class.java)
+            }.getOrNull()
+            CachedMethod(m)
+        }
+        val method = cached.method ?: return null
+        return runCatching { method.invoke(null, params) }.getOrNull()
     }
 
-    private fun writeHttpReply(sock: Socket, reply: ProxyReply, isHead: Boolean) {
+    private fun invokeInstanceProxy(h: SpiderHolder, params: Map<String, String>): Any? {
+        val cached = instanceProxyMethods.getOrPut(h.clazz) {
+            val m = runCatching { h.clazz.getMethod("proxy", Map::class.java) }.getOrNull()
+                ?: runCatching { h.clazz.getMethod("proxyLocal", Map::class.java) }.getOrNull()
+            CachedMethod(m)
+        }
+        val method = cached.method ?: return null
+        return runCatching { method.invoke(h.instance, params) }.getOrNull()
+    }
+
+    private fun writeHttpReply(os: BufferedOutputStream, reply: ProxyReply, isHead: Boolean, keepAlive: Boolean) {
         val hasCt = reply.headers.keys.any { it.equals("Content-Type", ignoreCase = true) }
         val hasLen = reply.headers.keys.any { it.equals("Content-Length", ignoreCase = true) }
         val hasCors = reply.headers.keys.any { it.equals("Access-Control-Allow-Origin", ignoreCase = true) }
@@ -184,15 +224,14 @@ internal object AndroidTvboxLocalProxy {
             }
             if (!hasLen && reply.bodyBytes != null) append("Content-Length: ${reply.bodyBytes.size}\r\n")
             if (!hasCors) append("Access-Control-Allow-Origin: *\r\n")
-            append("Connection: close\r\n\r\n")
+            append(if (keepAlive) "Connection: keep-alive\r\n\r\n" else "Connection: close\r\n\r\n")
         }
-        val os = sock.getOutputStream()
         os.write(headText.toByteArray())
         if (isHead) {
             runCatching { reply.bodyStream?.close() }
         } else if (reply.bodyStream != null) {
             reply.bodyStream.use { stream ->
-                val buf = ByteArray(8192)
+                val buf = ByteArray(65536)
                 while (true) {
                     val n = stream.read(buf)
                     if (n < 0) break

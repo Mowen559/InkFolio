@@ -11,6 +11,7 @@ import '../../core/toolkits/dsl_resource_source_store.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_resource_edit_dialog.dart';
+import 'dsl_resource_manage_rows.dart';
 import 'dsl_resource_pack_widgets.dart';
 
 /// 影客 / 自由壳「资源批量管理」弹窗抽屉（支持遥控器 D-Pad 多选、批量改分组、批量测速与删除）
@@ -18,6 +19,7 @@ class DslResourceManageSheet extends StatefulWidget {
   final Dio? dio;
   final String? initialPackKind;
   final String? initialPackId;
+  final String? initialDomain;
   final String? titleOverride;
 
   const DslResourceManageSheet({
@@ -25,6 +27,7 @@ class DslResourceManageSheet extends StatefulWidget {
     this.dio,
     this.initialPackKind,
     this.initialPackId,
+    this.initialDomain,
     this.titleOverride,
   });
 
@@ -33,6 +36,7 @@ class DslResourceManageSheet extends StatefulWidget {
     Dio? dio,
     String? initialPackKind,
     String? initialPackId,
+    String? initialDomain,
     String? titleOverride,
   }) async {
     final changed = await showDialog<bool>(
@@ -42,6 +46,7 @@ class DslResourceManageSheet extends StatefulWidget {
         dio: dio,
         initialPackKind: initialPackKind,
         initialPackId: initialPackId,
+        initialDomain: initialDomain,
         titleOverride: titleOverride,
       ),
     );
@@ -58,17 +63,21 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
   final Set<String> _selectedIds = {};
   final Map<String, String> _probeNotes = {};
   String _activeGroup = '';
+  String _activeDomain = '';
   bool _loading = true;
   bool _probing = false;
   bool _mutated = false;
 
-  List<ToolkitResourceEntry> get _visibleEntries => _activeGroup.isEmpty
-      ? _entries
-      : _entries.where((e) => (e.group.isEmpty ? '其他' : e.group) == _activeGroup).toList();
+  List<ToolkitResourceEntry> get _visibleEntries => _entries.where((e) {
+        if (_activeDomain.isNotEmpty && e.effectiveDomain != _activeDomain) return false;
+        if (_activeGroup.isNotEmpty && (e.group.isEmpty ? '其他' : e.group) != _activeGroup) return false;
+        return true;
+      }).toList();
 
   @override
   void initState() {
     super.initState();
+    _activeDomain = widget.initialDomain?.trim() ?? '';
     _reload();
   }
 
@@ -76,8 +85,12 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
     if (widget.initialPackKind == 'catvod') {
       await DslResourcePackSyncService.adoptLegacyCatVodEntries();
     }
-    final allItems = await DslResourceSourceStore.loadAll();
-    final allPacks = await DslResourcePackStore.loadAll();
+    late final List<ToolkitResourceEntry> allItems;
+    late final List<DslResourcePack> allPacks;
+    await Future.wait([
+      DslResourceSourceStore.loadAll().then((v) => allItems = v),
+      DslResourcePackStore.loadAll().then((v) => allPacks = v),
+    ]);
     final kindFilter = widget.initialPackKind?.trim() ?? '';
     final packFilter = widget.initialPackId?.trim() ?? '';
     final packs = kindFilter.isNotEmpty
@@ -194,6 +207,9 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
       });
       return res is Map ? '${res['note'] ?? (res['ok'] == true ? '可用' : '异常')}' : '探测失败';
     }
+    if (entry.kind == 'audio_custom_script') {
+      return entry.scriptCode.trim().isNotEmpty ? '音频脚本就绪' : '缺少脚本';
+    }
     final url = entry.baseUrl.trim();
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       return entry.cachedChannels.isNotEmpty ? '${entry.cachedChannels.length} 频道' : '本地源就绪';
@@ -260,79 +276,22 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
     );
   }
 
-  Widget _buildResourceRow(BuildContext context, ThemeData theme, Color cardBg, ToolkitResourceEntry e, int idx) {
-    final checked = _selectedIds.contains(e.id);
-    final probeNote = _probeNotes[e.id];
-    final accent = theme.colorScheme.primary;
-    final isDark = theme.brightness == Brightness.dark;
-    Future<void> openEdit() async {
-      final saved = await DslResourceEditDialog.show(context, e);
-      if (saved != null) {
-        _mutated = true;
-        await _reload();
-      }
-    }
+  Future<void> _toggleEnabled(ToolkitResourceEntry entry, bool next) async {
+    await DslResourceSourceStore.setEnabled(entry.id, next);
+    _mutated = true;
+    await _reload();
+  }
 
-    return TvFocusable(
-      autoFocus: idx == 0,
-      scaleMultiplier: 1.012,
-      showFocusBorder: false,
-      showFocusShadow: false,
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => _toggleSelect(e.id),
-      onLongPress: openEdit,
-      builder: (_, focused) => AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-        decoration: BoxDecoration(
-          color: focused
-              ? accent.withOpacity(isDark ? 0.18 : 0.08)
-              : (checked ? accent.withOpacity(isDark ? 0.12 : 0.05) : cardBg),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: focused ? accent : (checked ? accent.withOpacity(0.55) : Colors.grey.withOpacity(0.18)),
-            width: focused ? 1.6 : (checked ? 1.2 : 0.9),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-              color: (checked || focused) ? accent : Colors.grey,
-              size: 20,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    e.title,
-                    style: TextStyle(fontSize: 14, fontWeight: (focused || checked) ? FontWeight.w700 : FontWeight.w600),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${e.badgeLabel}${e.group.isNotEmpty ? " · ${e.group}" : ""}${probeNote != null ? " · $probeNote" : ""}',
-                    style: TextStyle(fontSize: 11.5, color: theme.textTheme.bodySmall?.color?.withOpacity(0.75)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            ExcludeFocus(
-              child: IconButton(
-                tooltip: '编辑资源',
-                icon: Icon(Icons.edit_outlined, size: 18, color: focused ? accent : theme.hintColor),
-                onPressed: openEdit,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _movePriority(int visibleIdx, int delta) async {
+    final visible = _visibleEntries;
+    final targetIdx = visibleIdx + delta;
+    if (visibleIdx < 0 || targetIdx < 0 || targetIdx >= visible.length) return;
+    final reordered = visible.map((e) => e.id).toList();
+    final item = reordered.removeAt(visibleIdx);
+    reordered.insert(targetIdx, item);
+    await DslResourceSourceStore.reorderIds(reordered);
+    _mutated = true;
+    await _reload();
   }
 
   @override
@@ -451,6 +410,12 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                       await _reload();
                     },
                   ),
+                if (!_loading && _entries.isNotEmpty)
+                  DslResourceDomainBar(
+                    entries: _entries,
+                    activeDomain: _activeDomain,
+                    onSelectDomain: (dom) => setState(() => _activeDomain = dom),
+                  ),
                 if (!_loading && _entries.isNotEmpty) _buildGroupChips(theme),
                 const Divider(height: 1),
                 Expanded(
@@ -462,7 +427,25 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                               padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
                               itemCount: visible.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 8),
-                              itemBuilder: (ctx, idx) => _buildResourceRow(ctx, theme, cardBg, visible[idx], idx),
+                              itemBuilder: (ctx, idx) => DslManagedSourceRow(
+                                entry: visible[idx],
+                                index: idx,
+                                totalCount: visible.length,
+                                checked: _selectedIds.contains(visible[idx].id),
+                                probeNote: _probeNotes[visible[idx].id],
+                                cardBg: cardBg,
+                                onToggleSelect: () => _toggleSelect(visible[idx].id),
+                                onToggleEnabled: (v) => _toggleEnabled(visible[idx], v),
+                                onMoveUp: () => _movePriority(idx, -1),
+                                onMoveDown: () => _movePriority(idx, 1),
+                                onOpenEdit: () async {
+                                  final saved = await DslResourceEditDialog.show(ctx, visible[idx]);
+                                  if (saved != null) {
+                                    _mutated = true;
+                                    await _reload();
+                                  }
+                                },
+                              ),
                             ),
                 ),
               ],

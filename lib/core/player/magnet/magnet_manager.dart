@@ -120,21 +120,38 @@ class MagnetStreamingManager {
     return null;
   }
 
-  /// 解析磁力链接或种子为元数据
+  /// 解析磁力链接或种子为元数据（主引擎失败/超时时自动尝试其它已就绪可用引擎）
   Future<TorrentMetadataResult?> parseMagnet(String url) async {
-    final driver = activeDriver;
-    if (driver == null) {
+    final primary = activeDriver;
+    if (primary == null) {
       debugPrint('[MagnetStreamingManager] No supported driver available for parseMagnet');
       return null;
     }
-    try {
-      await driver.init();
-      final preparedUrl = await MagnetUriNormalizer.prepareForDriver(url, driverId: driver.id);
-      return await driver.parseMagnet(preparedUrl);
-    } catch (e) {
-      debugPrint('[MagnetStreamingManager] parseMagnet error with driver ${driver.id}: $e');
-      return null;
+
+    final candidates = <MagnetStreamingEngineDriver>[
+      primary,
+      ...getSupportedDrivers().where((d) => d.id != primary.id),
+    ];
+
+    for (var i = 0; i < candidates.length; i++) {
+      final driver = candidates[i];
+      try {
+        if (i > 0 && !await driver.isAvailable()) continue;
+        await driver.init();
+        final preparedUrl = await MagnetUriNormalizer.prepareForDriver(url, driverId: driver.id);
+        final res = await driver.parseMagnet(preparedUrl);
+        if (res != null && res.files.isNotEmpty) {
+          if (i > 0) {
+            debugPrint('[MagnetStreamingManager] parseMagnet fallback switched ${primary.id} -> ${driver.id}');
+            _activeDriverId = driver.id;
+          }
+          return res;
+        }
+      } catch (e) {
+        debugPrint('[MagnetStreamingManager] parseMagnet error with driver ${driver.id}: $e');
+      }
     }
+    return null;
   }
 
   /// 启动指定文件索引的边下边播任务，返回本地 HTTP 播放流地址

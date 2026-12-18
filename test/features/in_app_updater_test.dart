@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/config/app_settings.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/updater/app_update_service.dart';
+import 'package:deepcloud_mobile/core/updater/release_checksums.dart';
 import 'package:deepcloud_mobile/core/updater/release_mirror.dart';
 import 'package:deepcloud_mobile/core/updater/release_models.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/app_update_dialog.dart';
+import 'package:deepcloud_mobile/presentation/pages/sync/app_update_dialog_sections.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync_page.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -52,11 +55,107 @@ void main() {
     expect(direct, raw);
   });
 
-  test('SemverComparator 正确比较常规版本号与带构建号版本', () {
+  test('SemverComparator 正确比较常规版本号、构建号与日期构建标签', () {
     expect(SemverComparator.compare('v1.0.7', 'v1.0.6+12'), 1);
     expect(SemverComparator.compare('1.0.6+13', 'v1.0.6+12'), 1);
     expect(SemverComparator.compare('1.0.6+12', 'v1.0.6+12'), 0);
     expect(SemverComparator.compare('v1.0.5', 'v1.0.6+12'), -1);
+    expect(SemverComparator.compare('v1.1.0', 'v1.1.0+8037', remoteBuildNumber: 8038), 1);
+    expect(SemverComparator.compare('v1.1.0+20261216', 'v1.1.0+8037'), 0);
+    expect(SemverComparator.compare('v1.1.0+20261216', 'v1.1.0+8037', remoteBuildNumber: 8038), 1);
+  });
+
+  test('selectBestAsset 精确匹配 armeabi-v7a、arm64-v8a 与 Android TV 专用包', () {
+    const release = AppReleaseInfo(
+      tagName: 'v1.1.0',
+      version: '1.1.0',
+      title: 'v1.1.0',
+      releaseNotes: '',
+      publishedAt: '',
+      htmlUrl: '',
+      assets: [
+        ReleaseAsset(name: 'MoHai-TV-universal-v1.1.0.apk', downloadUrl: 'u1', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'universal'),
+        ReleaseAsset(name: 'MoHai-arm64-v8a-v1.1.0.apk', downloadUrl: 'u2', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'arm64'),
+        ReleaseAsset(name: 'MoHai-armeabi-v7a-v1.1.0.apk', downloadUrl: 'u3', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'armv7'),
+        ReleaseAsset(name: 'MoHai-universal-v1.1.0.apk', downloadUrl: 'u4', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'universal'),
+      ],
+    );
+    expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'armeabi-v7a')?.name, 'MoHai-armeabi-v7a-v1.1.0.apk');
+    expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'arm64-v8a')?.name, 'MoHai-arm64-v8a-v1.1.0.apk');
+    expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'arm64-v8a', isTv: true)?.name, 'MoHai-TV-universal-v1.1.0.apk');
+  });
+
+  test('ReleaseChecksumsManifest 解析与 downloadAsset SHA-256 校验阻断及旧包清理', () async {
+    final payload = Uint8List.fromList(List<int>.generate(32 * 1024, (i) => i % 251));
+    final expectedSha = sha256.convert(payload).toString();
+    final manifest = ReleaseChecksumsManifest.parse(
+      '# tag=v1.1.0\n# pubspec_version=1.1.0+8037\n# build_number=8037\n$expectedSha  MoHai-x64-v1.1.0.exe\n',
+    );
+    expect(manifest.buildNumber, 8037);
+    expect(manifest.sha256ByFile['MoHai-x64-v1.1.0.exe'], expectedSha);
+
+    final tempDir = await Directory.systemTemp.createTemp('seacloud_sha_test_');
+    try {
+      final staleFile = File('${tempDir.path}/MoHai-x64-v1.0.9.exe')..writeAsStringSync('old');
+      final mockDio = Dio()..httpClientAdapter = _FakeStreamAdapter(bytes: payload);
+
+      // 1) SHA-256 不匹配时阻断并清理 .part
+      final badAsset = ReleaseAsset(
+        name: 'MoHai-x64-v1.1.0.exe',
+        downloadUrl: 'https://github.com/Mowen559/seacloud/releases/download/v1.1.0/MoHai-x64-v1.1.0.exe',
+        sizeBytes: payload.length,
+        platform: ReleasePlatform.windows,
+        sha256: '0' * 64,
+      );
+      await expectLater(
+        AppUpdateService.instance.downloadAsset(
+          asset: badAsset,
+          saveDirOverride: tempDir.path,
+          customDio: mockDio,
+          onProgress: (_) {},
+        ),
+        throwsA(predicate<Object>((e) => e.toString().contains('SHA-256'))),
+      );
+      expect(await staleFile.exists(), isFalse);
+      expect(await File('${tempDir.path}/MoHai-x64-v1.1.0.exe.part').exists(), isFalse);
+
+      // 2) SHA-256 匹配时正常落盘
+      final okPath = await AppUpdateService.instance.downloadAsset(
+        asset: badAsset.copyWith(sha256: expectedSha),
+        saveDirOverride: tempDir.path,
+        customDio: mockDio,
+        onProgress: (_) {},
+      );
+      expect(await File(okPath).exists(), isTrue);
+    } finally {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    }
+  });
+
+  testWidgets('UpdateDownloadProgressCard 在 TV 无直装权限提示时展示复制链接与目录按钮', (tester) async {
+    var copied = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: UpdateDownloadProgressCard(
+            isDownloading: false,
+            progress: null,
+            downloadedPath: '/tmp/MoHai-TV-universal.apk',
+            downloadError: null,
+            externalInstallNotice: 'TV 专用版已禁用应用内安装权限以兼容电视系统，请通过文件管理器安装',
+            onCancel: () {},
+            onOpenFile: () {},
+            onRevealFolder: () {},
+            onCopyLink: () => copied = true,
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('TV 专用版已禁用应用内安装权限'), findsOneWidget);
+    expect(find.text('安装 / 打开'), findsNothing);
+    await tester.tap(find.text('复制加速链接'));
+    expect(copied, isTrue);
+    expect(find.text('打开目录'), findsOneWidget);
   });
 
   test('parseExpandedAssetsHtml 从镜像网页资产片段解析全部 5 平台安装包', () {

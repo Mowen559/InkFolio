@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
+import '../../core/database/history_page.dart';
 import '../../core/history/history_replay_service.dart';
 import '../../core/history/recent_rules_store.dart';
 import '../../domain/models/rule.dart';
@@ -7,7 +9,9 @@ import 'favorites/favorites_grid_tab_view.dart';
 import 'favorites/history_list_tab_view.dart';
 import 'favorites/recent_rules_tab_view.dart';
 
-/// 最近与收藏中心 (最近访问小程序 + 播放足迹 + 我的收藏)
+enum _SectionLoadState { loading, loaded, error }
+
+/// 最近浏览中心 (最近访问小程序 + 播放足迹 + 我的收藏)
 class FavoritesHistoryPage extends StatefulWidget {
   final int initialTabIndex;
   final String? currentRuleId;
@@ -32,15 +36,22 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   List<({HikerRule rule, int visitedAt})> _recentRules = [];
   List<Map<String, dynamic>> _favorites = [];
   List<Map<String, dynamic>> _history = [];
+  HistoryCursor? _historyCursor;
+  bool _historyHasMore = false;
+  bool _isLoadingMoreHistory = false;
   Map<String, HikerRule> _rulesByTitle = {};
-  bool _isLoading = true;
+  _SectionLoadState _recentState = _SectionLoadState.loading;
+  _SectionLoadState _favoriteState = _SectionLoadState.loading;
+  _SectionLoadState _historyState = _SectionLoadState.loading;
+  bool _historyMaintenanceStarted = false;
   String _selectedHistoryRule = '全部';
 
   @override
   void initState() {
     super.initState();
     final safeInitial = widget.initialTabIndex.clamp(0, 2);
-    _tabController = TabController(length: 3, vsync: this, initialIndex: safeInitial);
+    _tabController =
+        TabController(length: 3, vsync: this, initialIndex: safeInitial);
     _tabController.addListener(() {
       if (mounted) setState(() {});
     });
@@ -49,7 +60,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   }
 
   void _onRecentRulesChanged() {
-    if (mounted) _loadData();
+    if (mounted) _loadRecentSection();
   }
 
   Map<String, int> get _historyRuleCounts {
@@ -79,28 +90,117 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    try {
-      final favs = await AppDatabase.instance.getAllFavorites();
-      final hist = await AppDatabase.instance.getHistoryList(limit: 100);
-      final rules = await AppDatabase.instance.getAllRuleMetadata();
-      final recent = await RecentRulesStore.instance.resolveRecentRules(rules);
-      final ruleMap = <String, HikerRule>{};
-      for (final r in rules) {
-        ruleMap[r.title] = r;
-      }
-
+    if (widget.embedded && !AppDatabase.isInitialized) {
       if (mounted) {
         setState(() {
-          _recentRules = recent;
-          _favorites = favs;
-          _history = hist;
-          _rulesByTitle = ruleMap;
-          _isLoading = false;
+          _recentRules = const [];
+          _favorites = const [];
+          _history = const [];
+          _rulesByTitle = const {};
+          _recentState = _SectionLoadState.loaded;
+          _favoriteState = _SectionLoadState.loaded;
+          _historyState = _SectionLoadState.loaded;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
+    unawaited(_loadRecentSection());
+    unawaited(_loadFavoriteSection());
+    unawaited(_loadHistorySection());
+  }
+
+  Future<void> _loadRecentSection() async {
+    setState(() => _recentState = _SectionLoadState.loading);
+    try {
+      final rules = await AppDatabase.instance.getAllRuleMetadata();
+      final recent = await RecentRulesStore.instance.resolveRecentRules(rules);
+      if (!mounted) return;
+      setState(() {
+        _recentRules = recent;
+        _rulesByTitle = {for (final rule in rules) rule.title: rule};
+        _recentState = _SectionLoadState.loaded;
+      });
+    } catch (error) {
+      debugPrint('[FavoritesHistoryPage] 最近访问读取失败: ${error.runtimeType}');
+      if (mounted) setState(() => _recentState = _SectionLoadState.error);
+    }
+  }
+
+  Future<void> _loadFavoriteSection() async {
+    setState(() => _favoriteState = _SectionLoadState.loading);
+    try {
+      final favorites = await AppDatabase.instance.getAllFavorites();
+      if (!mounted) return;
+      setState(() {
+        _favorites = favorites;
+        _favoriteState = _SectionLoadState.loaded;
+      });
+    } catch (error) {
+      debugPrint('[FavoritesHistoryPage] 收藏读取失败: ${error.runtimeType}');
+      if (mounted) setState(() => _favoriteState = _SectionLoadState.error);
+    }
+  }
+
+  Future<void> _loadHistorySection() async {
+    setState(() => _historyState = _SectionLoadState.loading);
+    try {
+      final page = await AppDatabase.instance.getHistoryPage(limit: 50);
+      if (!mounted) return;
+      setState(() {
+        _history = page.items;
+        _historyCursor = page.nextCursor;
+        _historyHasMore = page.hasMore;
+        _isLoadingMoreHistory = false;
+        _historyState = _SectionLoadState.loaded;
+      });
+      if (!_historyMaintenanceStarted) {
+        _historyMaintenanceStarted = true;
+        unawaited(_repairLegacyHistory());
+      }
+    } catch (error) {
+      debugPrint('[FavoritesHistoryPage] 播放足迹读取失败: ${error.runtimeType}');
+      if (mounted) setState(() => _historyState = _SectionLoadState.error);
+    }
+  }
+
+  Future<void> _repairLegacyHistory() async {
+    try {
+      await AppDatabase.instance.getHistoryList(limit: 50);
+      final page = await AppDatabase.instance.getHistoryPage(limit: 50);
+      if (!mounted || _history.length > 50) return;
+      setState(() {
+        _history = page.items;
+        _historyCursor = page.nextCursor;
+        _historyHasMore = page.hasMore;
+      });
+    } catch (error) {
+      debugPrint('[FavoritesHistoryPage] 历史整理延后: ${error.runtimeType}');
+    }
+  }
+
+  Future<void> _loadMoreHistory() async {
+    final cursor = _historyCursor;
+    if (!_historyHasMore || _isLoadingMoreHistory || cursor == null) return;
+    setState(() => _isLoadingMoreHistory = true);
+    try {
+      final page =
+          await AppDatabase.instance.getHistoryPage(limit: 50, before: cursor);
+      if (!mounted) return;
+      setState(() {
+        _history = [..._history, ...page.items];
+        _historyCursor = page.nextCursor;
+        _historyHasMore = page.hasMore;
+        _isLoadingMoreHistory = false;
+        _historyState = _SectionLoadState.loaded;
+      });
+    } catch (error) {
+      debugPrint('[FavoritesHistoryPage] 加载更多播放足迹失败: ${error.runtimeType}');
+      if (mounted) {
+        setState(() {
+          _isLoadingMoreHistory = false;
+          _historyState = _SectionLoadState.error;
+        });
+      }
     }
   }
 
@@ -117,7 +217,6 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
   Future<void> _removeRecentRule(HikerRule rule) async {
     await RecentRulesStore.instance.removeRule(rule);
-    await _loadData();
   }
 
   Future<void> _clearAllRecentRules() async {
@@ -127,14 +226,18 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         title: const Text('清空最近访问'),
         content: const Text('确定清空最近访问的小程序记录吗？此操作不会删除已导入的小程序规则。'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('清空')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('清空')),
         ],
       ),
     );
     if (confirmed == true) {
       await RecentRulesStore.instance.clearAll();
-      await _loadData();
+      await _loadRecentSection();
     }
   }
 
@@ -145,12 +248,12 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       item,
       matchedRule: _rulesByTitle[ruleTitle],
     );
-    if (mounted) _loadData();
+    if (mounted) _loadHistorySection();
   }
 
   Future<void> _removeFavorite(String id) async {
     await AppDatabase.instance.removeFavorite(id);
-    _loadData();
+    _loadFavoriteSection();
   }
 
   Future<void> _clearAllHistory() async {
@@ -177,7 +280,8 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
               ),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.cleaning_services_outlined, color: Colors.blue),
+              leading: const Icon(Icons.cleaning_services_outlined,
+                  color: Colors.blue),
               title: const Text('一键清理未起播无效记录'),
               subtitle: const Text('清理进度为 0% 且无法播放的僵尸足迹'),
               onTap: () => Navigator.of(ctx).pop('clean_zero'),
@@ -192,7 +296,9 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消')),
         ],
       ),
     );
@@ -200,7 +306,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     if (action == 'rule') {
       await AppDatabase.instance.deleteHistoryByRule(currentRule);
       if (mounted) setState(() => _selectedHistoryRule = '全部');
-      _loadData();
+      _loadHistorySection();
     } else if (action == 'clean_zero') {
       final count = await AppDatabase.instance.clearZeroProgressHistory();
       if (mounted) {
@@ -208,11 +314,11 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           SnackBar(content: Text('已清理 $count 条无效未播放记录')),
         );
       }
-      _loadData();
+      _loadHistorySection();
     } else if (action == 'all') {
       await AppDatabase.instance.clearAllHistory();
       if (mounted) setState(() => _selectedHistoryRule = '全部');
-      _loadData();
+      _loadHistorySection();
     }
   }
 
@@ -246,13 +352,52 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           ),
       ];
 
+  Widget _sectionContent({
+    required String label,
+    required _SectionLoadState state,
+    required bool hasData,
+    required Widget content,
+    required VoidCallback onRetry,
+  }) {
+    if (!hasData && state == _SectionLoadState.loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!hasData && state == _SectionLoadState.error) {
+      return _sectionError(label, onRetry);
+    }
+    return Column(
+      children: [
+        if (state == _SectionLoadState.error)
+          MaterialBanner(
+            content: Text('$label加载失败，现有内容仍可使用'),
+            actions: [TextButton(onPressed: onRetry, child: const Text('重试'))],
+          ),
+        Expanded(child: content),
+      ],
+    );
+  }
+
+  Widget _sectionError(String label, VoidCallback onRetry) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline_rounded, size: 36),
+            const SizedBox(height: 10),
+            Text('$label加载失败'),
+            const SizedBox(height: 8),
+            FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final tabBar = TabBar(
       controller: _tabController,
       isScrollable: widget.embedded,
       tabAlignment: widget.embedded ? TabAlignment.start : null,
-      labelStyle: TextStyle(fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
+      labelStyle: TextStyle(
+          fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
       tabs: [
         Tab(text: '最近小程序 (${_recentRules.length})'),
         Tab(text: '播放足迹 (${_history.length})'),
@@ -260,35 +405,55 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       ],
     );
 
-    final body = _isLoading
-        ? const Center(child: CircularProgressIndicator())
-        : TabBarView(
-            controller: _tabController,
-            children: [
-              RecentRulesTabView(
-                entries: _recentRules,
-                currentRuleId: widget.currentRuleId,
-                onSelectRule: _selectRecentRule,
-                onRemoveRule: _removeRecentRule,
-              ),
-              HistoryListTabView(
-                history: _history,
-                historyRules: _historyRules,
-                historyRuleCounts: _historyRuleCounts,
-                displayList: _filteredHistory,
-                selectedHistoryRule: _selectedHistoryRule,
-                rulesByTitle: _rulesByTitle,
-                onSelectHistoryRule: (r) => setState(() => _selectedHistoryRule = r),
-                onOpenHistoryItem: _openHistoryItem,
-              ),
-              FavoritesGridTabView(
-                favorites: _favorites,
-                rulesByTitle: _rulesByTitle,
-                onRemoveFavorite: _removeFavorite,
-                onRefresh: _loadData,
-              ),
-            ],
-          );
+    final body = TabBarView(
+      controller: _tabController,
+      children: [
+        _sectionContent(
+          label: '最近访问',
+          state: _recentState,
+          hasData: _recentRules.isNotEmpty,
+          onRetry: _loadRecentSection,
+          content: RecentRulesTabView(
+            entries: _recentRules,
+            currentRuleId: widget.currentRuleId,
+            onSelectRule: _selectRecentRule,
+            onRemoveRule: _removeRecentRule,
+          ),
+        ),
+        _sectionContent(
+          label: '播放足迹',
+          state: _historyState,
+          hasData: _history.isNotEmpty,
+          onRetry: _loadHistorySection,
+          content: HistoryListTabView(
+            history: _history,
+            historyRules: _historyRules,
+            historyRuleCounts: _historyRuleCounts,
+            displayList: _filteredHistory,
+            selectedHistoryRule: _selectedHistoryRule,
+            rulesByTitle: _rulesByTitle,
+            hasMore: _historyHasMore,
+            isLoadingMore: _isLoadingMoreHistory,
+            onLoadMore: _loadMoreHistory,
+            onSelectHistoryRule: (r) =>
+                setState(() => _selectedHistoryRule = r),
+            onOpenHistoryItem: _openHistoryItem,
+          ),
+        ),
+        _sectionContent(
+          label: '我的收藏',
+          state: _favoriteState,
+          hasData: _favorites.isNotEmpty,
+          onRetry: _loadFavoriteSection,
+          content: FavoritesGridTabView(
+            favorites: _favorites,
+            rulesByTitle: _rulesByTitle,
+            onRemoveFavorite: _removeFavorite,
+            onRefresh: _loadFavoriteSection,
+          ),
+        ),
+      ],
+    );
 
     if (widget.embedded) {
       final theme = Theme.of(context);
@@ -298,14 +463,16 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
             padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
             child: Row(
               children: [
-                Icon(Icons.history_rounded, size: 17, color: theme.colorScheme.primary),
+                Icon(Icons.history_rounded,
+                    size: 17, color: theme.colorScheme.primary),
                 const SizedBox(width: 6),
                 const Expanded(
                   child: Text(
-                    '最近与收藏',
+                    '最近浏览',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    style:
+                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
                 ),
                 ..._buildActions(),
@@ -320,7 +487,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('最近与收藏'),
+        title: const Text('最近浏览'),
         bottom: tabBar,
         actions: _buildActions(),
       ),

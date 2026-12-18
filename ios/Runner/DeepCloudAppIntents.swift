@@ -2,6 +2,14 @@ import Flutter
 import Foundation
 import UIKit
 
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+
+#if canImport(MediaPlayer)
+import MediaPlayer
+#endif
+
 #if canImport(AppIntents)
 import AppIntents
 #endif
@@ -18,6 +26,8 @@ final class AgentMethodChannelBridge {
   private var channel: FlutterMethodChannel?
   private var pendingDeepLink: String?
   private var pendingOpenFile: String?
+  private var remoteCommandsRegistered = false
+  private var audioSessionActivated = false
 
   private init() {}
 
@@ -41,11 +51,90 @@ final class AgentMethodChannelBridge {
         }
         result(true)
       case "updateMediaSession":
+        if let args = call.arguments as? [String: Any] {
+          self?.updateIosNowPlaying(args)
+        }
         result(true)
       default:
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private func activateAudioSessionIfNeeded() {
+    #if canImport(AVFoundation)
+    guard !audioSessionActivated else { return }
+    audioSessionActivated = true
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playback, mode: .default, options: [])
+    try? session.setActive(true)
+    #endif
+  }
+
+  private func registerRemoteCommandsIfNeeded() {
+    #if canImport(MediaPlayer)
+    guard !remoteCommandsRegistered else { return }
+    remoteCommandsRegistered = true
+    let center = MPRemoteCommandCenter.shared()
+    center.playCommand.isEnabled = true
+    center.playCommand.addTarget { [weak self] _ in
+      self?.sendMediaCommand("play")
+      return .success
+    }
+    center.pauseCommand.isEnabled = true
+    center.pauseCommand.addTarget { [weak self] _ in
+      self?.sendMediaCommand("pause")
+      return .success
+    }
+    center.togglePlayPauseCommand.isEnabled = true
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      self?.sendMediaCommand("play")
+      return .success
+    }
+    center.nextTrackCommand.isEnabled = true
+    center.nextTrackCommand.addTarget { [weak self] _ in
+      self?.sendMediaCommand("next")
+      return .success
+    }
+    center.previousTrackCommand.isEnabled = true
+    center.previousTrackCommand.addTarget { [weak self] _ in
+      self?.sendMediaCommand("prev")
+      return .success
+    }
+    center.changePlaybackPositionCommand.isEnabled = true
+    center.changePlaybackPositionCommand.addTarget { [weak self] event in
+      guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+      self?.sendMediaCommand("seekTo", extra: ["positionMs": Int(posEvent.positionTime * 1000.0)])
+      return .success
+    }
+    #endif
+  }
+
+  private func sendMediaCommand(_ command: String, extra: [String: Any] = [:]) {
+    var payload: [String: Any] = ["command": command]
+    for (k, v) in extra { payload[k] = v }
+    DispatchQueue.main.async { [weak self] in
+      self?.channel?.invokeMethod("onMediaCommand", arguments: payload)
+    }
+  }
+
+  private func updateIosNowPlaying(_ args: [String: Any]) {
+    activateAudioSessionIfNeeded()
+    registerRemoteCommandsIfNeeded()
+    #if canImport(MediaPlayer)
+    let title = (args["title"] as? String) ?? ""
+    let subtitle = (args["subtitle"] as? String) ?? ""
+    let isPlaying = (args["isPlaying"] as? Bool) ?? false
+    let posSec = ((args["positionMs"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
+    let durSec = ((args["durationMs"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+      MPMediaItemPropertyTitle: title,
+      MPMediaItemPropertyArtist: subtitle,
+      MPMediaItemPropertyPlaybackDuration: max(0.0, durSec),
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0.0, posSec),
+      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+    ]
+    #endif
   }
 
   func handleIncomingUrl(_ url: URL) -> Bool {

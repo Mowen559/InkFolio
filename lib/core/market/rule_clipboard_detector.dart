@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +9,8 @@ import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
 import '../database/app_database.dart';
+import '../together/together_invite_clipboard_parser.dart';
+import '../together/together_room_service.dart';
 import 'clipboard_media_link_detector.dart';
 import 'import/rule_command_classifier.dart';
 import 'clipboard_import_cooldown.dart';
@@ -25,18 +27,21 @@ class ClipboardRuleDetection {
   final String title;
   final String kindBadge;
   final ClipboardMediaLinkMatch? mediaLink;
+  final TogetherInviteClipboardMatch? togetherInvite;
 
   const ClipboardRuleDetection({
     required this.rawText,
     required this.title,
     required this.kindBadge,
     this.mediaLink,
+    this.togetherInvite,
   });
 }
 
 /// 全局海阔规则云剪切板检测器 (RuleClipboardDetector)
 class RuleClipboardDetector {
-  static final RuleClipboardDetector instance = RuleClipboardDetector._internal();
+  static final RuleClipboardDetector instance =
+      RuleClipboardDetector._internal();
   factory RuleClipboardDetector() => instance;
   RuleClipboardDetector._internal();
 
@@ -50,6 +55,9 @@ class RuleClipboardDetector {
   Timer? _delayedRetryTimer;
   BuildContext Function()? _foregroundContextProvider;
   bool Function()? _canPromptProvider;
+
+  @visibleForTesting
+  Future<bool> Function(String inviteCode)? debugJoinTogetherInviteOverride;
 
   void beginSuppress() => _suppressDepth++;
   void endSuppress() {
@@ -104,7 +112,8 @@ class RuleClipboardDetector {
 
   void _restartForegroundTimer() {
     _foregroundTimer?.cancel();
-    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     if (!isDesktop || _foregroundContextProvider == null) return;
     _foregroundTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       final ctx = _foregroundContextProvider?.call();
@@ -115,7 +124,10 @@ class RuleClipboardDetector {
   }
 
   Future<void> _pollForegroundClipboard(BuildContext context) async {
-    if (_suppressDepth > 0 || _isDialogShowing || _isChecking || !AppSettings.instance.autoDetectClipboard) {
+    if (_suppressDepth > 0 ||
+        _isDialogShowing ||
+        _isChecking ||
+        !AppSettings.instance.autoDetectClipboard) {
       return;
     }
     try {
@@ -159,12 +171,23 @@ class RuleClipboardDetector {
       return null;
     }
 
+    final togetherInvite = TogetherInviteClipboardParser.extract(text);
+    if (togetherInvite != null) {
+      return ClipboardRuleDetection(
+        rawText: text,
+        title: togetherInvite.isPersistent ? '永久一起听看房间' : '一起听看房间',
+        kindBadge: '一起听看口令',
+        togetherInvite: togetherInvite,
+      );
+    }
+
     final mediaMatch = ClipboardMediaLinkDetector.detect(text);
     if (mediaMatch != null) {
       return ClipboardRuleDetection(
         rawText: text,
         title: mediaMatch.providerTitle,
-        kindBadge: mediaMatch.kind == ClipboardMediaLinkKind.magnet ? '磁力链接' : '网盘分享',
+        kindBadge:
+            mediaMatch.kind == ClipboardMediaLinkKind.magnet ? '磁力链接' : '网盘分享',
         mediaLink: mediaMatch,
       );
     }
@@ -186,8 +209,12 @@ class RuleClipboardDetector {
   }
 
   /// 触发剪贴板扫描并弹出确认导入对话框（导入后询问打开/不打开，不默认跳转）
-  Future<void> checkAndPrompt(BuildContext context, {bool retryAfterFocusDelay = false}) async {
-    if (_suppressDepth > 0 || _isDialogShowing || _isChecking || !context.mounted) return;
+  Future<void> checkAndPrompt(BuildContext context,
+      {bool retryAfterFocusDelay = false}) async {
+    if (_suppressDepth > 0 ||
+        _isDialogShowing ||
+        _isChecking ||
+        !context.mounted) return;
     _isChecking = true;
     ClipboardRuleDetection? detection;
     try {
@@ -208,11 +235,17 @@ class RuleClipboardDetector {
 
     _lastHandledText = detection.rawText;
 
+    if (detection.togetherInvite != null) {
+      await _confirmAndJoinTogetherRoom(context, detection.togetherInvite!);
+      return;
+    }
+
     // 识别到裸磁力链或网盘分享链接时：弹出直链解析 / 磁力云播快捷确认框（不记入 30 分钟规则冷却，允许反复播放）
     if (detection.mediaLink != null) {
       _isDialogShowing = true;
       try {
-        await ClipboardMediaActionDialog.promptAndHandle(context, detection.mediaLink!);
+        await ClipboardMediaActionDialog.promptAndHandle(
+            context, detection.mediaLink!);
       } finally {
         _isDialogShowing = false;
       }
@@ -232,7 +265,8 @@ class RuleClipboardDetector {
         await CloudShareImportCoordinator.tryHandleCloudShareUri(
           context,
           detection.rawText,
-          onReloadRules: () async => RuleImportService.changeNotifier.notifyRuleChanged(),
+          onReloadRules: () async =>
+              RuleImportService.changeNotifier.notifyRuleChanged(),
         );
       } finally {
         _isDialogShowing = false;
@@ -266,9 +300,62 @@ class RuleClipboardDetector {
     }
   }
 
-  Future<void> _autoRegisterClipboardRepo(BuildContext context, String rawUrl) async {
+  Future<void> _confirmAndJoinTogetherRoom(
+    BuildContext context,
+    TogetherInviteClipboardMatch invite,
+  ) async {
+    _isDialogShowing = true;
     try {
-      final inspected = await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(rawUrl);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('加入一起听看房间'),
+          content: Text(
+            invite.isPersistent
+                ? '检测到永久房间口令。确认后将保存房间书签并进入房间。'
+                : '检测到云端房间口令。确认后将连接并加入该房间。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('加入房间'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return;
+
+      final service = TogetherRoomService.instance;
+      final joinOverride = debugJoinTogetherInviteOverride;
+      final joined = joinOverride != null
+          ? await joinOverride(invite.inviteCode)
+          : await service.joinByInvite(invite.inviteCode) != null;
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            !joined
+                ? (service.lastError?.trim().isNotEmpty == true
+                    ? service.lastError!
+                    : '加入房间失败')
+                : '已加入一起听看房间',
+          ),
+        ),
+      );
+    } finally {
+      _isDialogShowing = false;
+    }
+  }
+
+  Future<void> _autoRegisterClipboardRepo(
+      BuildContext context, String rawUrl) async {
+    try {
+      final inspected =
+          await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(rawUrl);
       final repo = inspected.repo;
       if (repo == null) return;
       final reg = await RuleRepoAutoRegistrar.registerOrActivate(

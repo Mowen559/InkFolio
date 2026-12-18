@@ -218,24 +218,32 @@ class RuleInterfaceImporter {
     return m?.group(1)?.trim();
   }
 
+  @visibleForTesting
+  static String extractTargetRuleForTest(String importCode, String contentPart) =>
+      _extractTargetRule(importCode, contentPart);
+
+  static String _sanitizeRuleToken(String raw) {
+    var s = raw.trim();
+    try {
+      s = Uri.decodeComponent(s).trim();
+    } catch (_) {}
+    return s.replaceAll(RegExp(r'''^[\s\\"'`]+|[\s\\"'`]+$'''), '').trim();
+  }
+
   static String _extractTargetRule(String importCode, String contentPart) {
     String targetRule = '';
     final ruleMatch = RegExp(
-      r'''[?&]rule=(?:['"]\s*\+\s*['"]?|['"]?)([^'"&;\s()#]+)['"]?''',
+      r'''[?&]rule=(?:['"]\s*\+\s*['"]?|['"]?)([^'"\\&;\s()#]+)['"]?''',
     ).firstMatch(importCode);
     if (ruleMatch != null && ruleMatch.group(1) != null) {
-      try {
-        targetRule = Uri.decodeComponent(ruleMatch.group(1)!.trim());
-      } catch (_) {
-        targetRule = ruleMatch.group(1)!.trim();
-      }
+      targetRule = _sanitizeRuleToken(ruleMatch.group(1)!);
     }
     if (targetRule.isEmpty) {
       final fnMatch = RegExp(
-        r'''(?:getRule|findRule)\(\s*['"]([^'"]+)['"]\s*\)''',
+        r'''(?:getRule|findRule)\(\s*\\?['"]([^'"\\]+)\\?['"]\s*\)''',
       ).firstMatch(importCode);
       if (fnMatch != null && fnMatch.group(1)!.trim().isNotEmpty) {
-        targetRule = fnMatch.group(1)!.trim();
+        targetRule = _sanitizeRuleToken(fnMatch.group(1)!);
       }
     }
     if (targetRule.isEmpty && contentPart.isNotEmpty) {

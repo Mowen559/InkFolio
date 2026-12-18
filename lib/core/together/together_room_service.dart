@@ -5,6 +5,7 @@ import '../auth/cloud_auth_service.dart';
 import 'cloud_stomp_transport_adapter.dart';
 import 'syncplay_transport_adapter.dart';
 import 'together_bookmark_store.dart';
+import 'together_invite_clipboard_parser.dart';
 import 'together_models.dart';
 import 'together_party_codec.dart';
 import 'together_room_api.dart';
@@ -16,6 +17,7 @@ import 'together_transport.dart';
 
 export 'together_room_api.dart' show TogetherAuthSnapshot;
 part 'together_room_ops_part.dart';
+part 'together_room_sharing_ops_part.dart';
 
 class TogetherRoomService extends ChangeNotifier {
   static final TogetherRoomService instance = TogetherRoomService._internal();
@@ -30,7 +32,8 @@ class TogetherRoomService extends ChangeNotifier {
     dioProvider: () => _customDio ?? CloudAuthService.instance.dio,
     authProvider: _auth,
     headersProvider: _authProvider == null
-        ? (method, path) => CloudAuthService.instance.buildAuthorizedHeaders(method, path)
+        ? (method, path) =>
+            CloudAuthService.instance.buildAuthorizedHeaders(method, path)
         : null,
   );
   final TogetherRoomStateModel _state = TogetherRoomStateModel();
@@ -108,8 +111,17 @@ class TogetherRoomService extends ChangeNotifier {
   String get missingRuleName => _missingRuleName;
 
   bool get isInRoom => currentRoom != null && currentRoom!.roomId.isNotEmpty;
+  bool isSelfChatMessage(TogetherChatMessage msg) {
+    if (msg.id.startsWith('local_')) return true;
+    final auth = _auth();
+    return (auth.userId.isNotEmpty && msg.userId == auth.userId) ||
+        (auth.nickname.isNotEmpty && msg.nickname == auth.nickname);
+  }
   bool get isHost =>
-      isInRoom && (_isHostOverride || (_auth().userId.isNotEmpty && currentRoom!.ownerId == _auth().userId));
+      isInRoom &&
+      (_isHostOverride ||
+          (_auth().userId.isNotEmpty &&
+              currentRoom!.ownerId == _auth().userId));
   bool get isMemberReadOnly => isInRoom && !isHost;
 
   TogetherAuthSnapshot _auth() {
@@ -119,7 +131,9 @@ class TogetherRoomService extends ChangeNotifier {
       baseUrl: svc.serverBaseUrl,
       token: svc.token ?? '',
       userId: svc.userId ?? '',
-      nickname: (svc.username?.trim().isNotEmpty == true ? svc.username!.trim() : '匿名用户'),
+      nickname: (svc.username?.trim().isNotEmpty == true
+          ? svc.username!.trim()
+          : '匿名用户'),
       avatar: svc.profile.avatar ?? '',
       isLoggedIn: svc.isLoggedIn && (svc.token?.isNotEmpty == true),
     );
@@ -134,7 +148,9 @@ class TogetherRoomService extends ChangeNotifier {
   }
 
   void clearError() {
-    if (_lastError == null && _state.closedNotice == null && _missingRuleName.isEmpty) return;
+    if (_lastError == null &&
+        _state.closedNotice == null &&
+        _missingRuleName.isEmpty) return;
     _lastError = null;
     _state.closedNotice = null;
     _missingRuleName = '';
@@ -186,12 +202,16 @@ class TogetherRoomService extends ChangeNotifier {
     }
   }
 
-  Future<TogetherRoomInfo?> _enterPersistentBookmark(TogetherRoomBookmark b) => _runAsyncEntry(() async {
+  Future<TogetherRoomInfo?> _enterPersistentBookmark(TogetherRoomBookmark b) =>
+      _runAsyncEntry(() async {
         await _resetRoomSession(notify: false);
-        _state.currentRoom = TogetherRoomPersistentHelper.buildRoomInfoFromBookmark(b, _auth());
+        _state.currentRoom =
+            TogetherRoomPersistentHelper.buildRoomInfoFromBookmark(b, _auth());
         _transportMode = TogetherTransportMode.syncplay;
         _controlMode = b.controlMode;
-        _activeEndpoint = b.endpoint.isNotEmpty ? b.endpoint : _relaySettings.effectiveEndpoint;
+        _activeEndpoint = b.endpoint.isNotEmpty
+            ? b.endpoint
+            : _relaySettings.effectiveEndpoint;
         _isHostOverride = b.isHostOwner;
         _followHost = true;
         final res = await TogetherRoomPersistentHelper.connectBookmarkAdapter(
@@ -226,7 +246,8 @@ class TogetherRoomService extends ChangeNotifier {
 
   Future<TogetherRoomInfo?> _runCloudEntry({
     required String unauthMsg,
-    required Future<TogetherRoomInfo?> Function(TogetherAuthSnapshot auth) request,
+    required Future<TogetherRoomInfo?> Function(TogetherAuthSnapshot auth)
+        request,
     bool refreshListAfter = false,
   }) async {
     final auth = _auth();
@@ -236,21 +257,27 @@ class TogetherRoomService extends ChangeNotifier {
     }
     return _runAsyncEntry(() async {
       final room = await request(auth);
-      if (room == null || room.roomId.trim().isEmpty) throw StateError('房间信息无效，无法进入房间');
+      if (room == null || room.roomId.trim().isEmpty) {
+        throw StateError('房间信息无效，无法进入房间');
+      }
       await _enterCloudRoom(room);
       if (refreshListAfter) await listRooms();
       return room;
     });
   }
 
-  Future<bool> _cloudHostPost((String, Map<String, dynamic>) Function(String, String) buildReq) async {
+  Future<bool> _cloudHostPost(
+      (String, Map<String, dynamic>) Function(String, String) buildReq) async {
     if (!isHost) return _fail('仅房主可执行此操作');
-    if (_transportMode != TogetherTransportMode.cloud) return _fail('固定私人房请直接从播放器推送上一集/下一集');
+    if (_transportMode != TogetherTransportMode.cloud) {
+      return _fail('固定私人房请直接从播放器推送上一集/下一集');
+    }
     final req = buildReq(currentRoom!.roomId, _auth().userId);
     return _postHostAndRefresh(req.$1, req.$2);
   }
 
-  Future<bool> _postHostAndRefresh(String path, Map<String, dynamic> body) async {
+  Future<bool> _postHostAndRefresh(
+      String path, Map<String, dynamic> body) async {
     try {
       await _api.postAction(path, body);
       await refreshRoomState();
@@ -270,11 +297,17 @@ class TogetherRoomService extends ChangeNotifier {
     _state.currentMedia = room.currentTrack;
     _followHost = true;
     await refreshRoomState();
-    final adapter = CloudStompTransportAdapter(api: _api, authProvider: _auth, transportFactory: _transportFactory);
+    final adapter = CloudStompTransportAdapter(
+        api: _api, authProvider: _auth, transportFactory: _transportFactory);
     _bindAdapter(adapter);
-    await adapter.connect(TogetherConnectParams(room: room, nickname: _auth().nickname, userId: _auth().userId, isHost: isHost));
+    await adapter.connect(TogetherConnectParams(
+        room: room,
+        nickname: _auth().nickname,
+        userId: _auth().userId,
+        isHost: isHost));
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => unawaited(refreshRoomState()));
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500),
+        (_) => unawaited(refreshRoomState()));
     notifyListeners();
   }
 
@@ -294,7 +327,8 @@ class TogetherRoomService extends ChangeNotifier {
         notifyListeners();
       } else {
         _state.applyTransportEvent(evt, DateTime.now().millisecondsSinceEpoch);
-        if (evt is TogetherMediaSwitchedEvent && isLocalRelayUrl(evt.media.playUrl)) {
+        if (evt is TogetherMediaSwitchedEvent &&
+            isLocalRelayUrl(evt.media.playUrl)) {
           unawaited(tryResolveCurrentMediaViaRuleLocator());
         }
         notifyListeners();
@@ -319,14 +353,16 @@ class TogetherRoomService extends ChangeNotifier {
 
   @visibleForTesting
   void handleStompEvent(String destination, Map<String, dynamic> msg) {
-    if (_state.applyStompEvent(destination, msg, DateTime.now().millisecondsSinceEpoch)) {
+    if (_state.applyStompEvent(
+        destination, msg, DateTime.now().millisecondsSinceEpoch)) {
       unawaited(_resetRoomSession(closedNotice: _state.closedNotice));
       return;
     }
     notifyListeners();
   }
 
-  Future<void> _resetRoomSession({bool notify = true, String? closedNotice}) async {
+  Future<void> _resetRoomSession(
+      {bool notify = true, String? closedNotice}) async {
     _pollTimer?.cancel();
     _pollTimer = null;
     await _adapterSub?.cancel();
@@ -354,7 +390,9 @@ class TogetherRoomService extends ChangeNotifier {
     if (err is DioException) {
       final status = err.response?.statusCode;
       final body = err.response?.data;
-      if (body is Map && body['message'] != null && '${body['message']}'.trim().isNotEmpty) return '${body['message']}';
+      if (body is Map &&
+          body['message'] != null &&
+          '${body['message']}'.trim().isNotEmpty) return '${body['message']}';
       if (status == 401 || status == 403) return '请先登录云端账号或检查房间权限 ($status)';
       if (status == 404) return '房间服务接口未部署或不可达 (404)';
       return '网络请求失败，请检查网络连接';
@@ -363,12 +401,26 @@ class TogetherRoomService extends ChangeNotifier {
   }
 
   Map<String, dynamic> toSnapshotMap() => buildTogetherDslSnapshot(
-        isInRoom: isInRoom, isHost: isHost, isMemberReadOnly: isMemberReadOnly, wsConnected: _wsConnected,
-        followHost: _followHost, loading: _loading, room: currentRoom, state: _state, activeMedia: _activeRuleMedia,
-        rooms: _rooms, roomShares: _roomShares, isCurrentRoomShared: isCurrentRoomShared,
-        bookmarks: _bookmarks, relaySettings: _relaySettings, transportMode: _transportMode,
-        controlMode: _controlMode, activeEndpoint: _activeEndpoint, lastError: _lastError,
-        missingRuleName: _missingRuleName, canRetryRuleLocator: currentMedia?.ruleLocator?.isValid ?? false,
+        isInRoom: isInRoom,
+        isHost: isHost,
+        isMemberReadOnly: isMemberReadOnly,
+        wsConnected: _wsConnected,
+        followHost: _followHost,
+        loading: _loading,
+        room: currentRoom,
+        state: _state,
+        activeMedia: _activeRuleMedia,
+        rooms: _rooms,
+        roomShares: _roomShares,
+        isCurrentRoomShared: isCurrentRoomShared,
+        bookmarks: _bookmarks,
+        relaySettings: _relaySettings,
+        transportMode: _transportMode,
+        controlMode: _controlMode,
+        activeEndpoint: _activeEndpoint,
+        lastError: _lastError,
+        missingRuleName: _missingRuleName,
+        canRetryRuleLocator: currentMedia?.ruleLocator?.isValid ?? false,
         locatorResolving: _locatorResolving,
       );
 }

@@ -143,7 +143,18 @@ class HikerX5BridgeScript {
   }
   global.hexify = hexify;
 
+  var __hadExternalDollar = (typeof global['\$'] !== 'undefined' && global['\$'] && !global['\$'].__isHikerDollar);
+  var __extDollar = __hadExternalDollar ? global['\$'] : undefined;
   $dslShim
+  if (global['\$\$\$'] && typeof global['\$\$\$'] === 'function') {
+    global['\$\$\$'].__isHikerDollar = true;
+  }
+  if (global['\$'] && typeof global['\$'] === 'function' && global['\$'] !== __extDollar) {
+    global['\$'].__isHikerDollar = true;
+  }
+  if (__hadExternalDollar) {
+    global['\$'] = __extDollar;
+  }
 })(window);
 ''';
     final safeThemeJson = jsonEncode(themeSource);
@@ -197,13 +208,20 @@ class HikerX5BridgeScript {
         try { _callHandler('hikerBridgeParseLazyRule', s); } catch (_) {}
         return '';
       };
-      fba.parseLazyRuleAsync = function(ruleStr, cbName) {
-        _callHandler('hikerBridgeParseLazyRule', String(ruleStr || '')).then(function(res) {
+      fba.parseLazyRuleAsync = function(arg1, arg2, arg3) {
+        var inputOverride = arguments.length >= 3 ? String(arg1 || '') : '';
+        var ruleStr = arguments.length >= 3 ? String(arg2 || '') : String(arg1 || '');
+        var cbName = arguments.length >= 3 ? arg3 : arg2;
+        _callHandler('hikerBridgeParseLazyRule', ruleStr, inputOverride).then(function(res) {
+          var out = (res === undefined || res === null) ? '' : String(res);
           if (typeof cbName === 'function') {
-            cbName(res);
-          } else if (typeof cbName === 'string') {
-            try { new Function('input', cbName)(res); }
-            catch (_) { if (typeof window[cbName] === 'function') window[cbName](res); }
+            cbName(out);
+          } else if (typeof cbName === 'string' && cbName) {
+            if (typeof window[cbName] === 'function') {
+              window[cbName](out);
+            } else {
+              try { new Function('input', cbName)(out); } catch (_) {}
+            }
           }
         }).catch(function(err) {
           console.error('[fba.parseLazyRuleAsync error]', err);

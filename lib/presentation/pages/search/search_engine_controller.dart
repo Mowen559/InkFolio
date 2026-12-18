@@ -14,12 +14,22 @@ import 'search_scope.dart';
 /// 多源并发聚合搜索调度引擎与联想词获取服务
 ///
 /// 专职负责搜索范围筛选、3 并发限流 QuickJS Isolate 调度、流式结果聚合与热搜联想词请求。
+typedef SearchRuleExecutor = Future<List<RuleItem>> Function(
+  HikerRule rule,
+  String keyword,
+);
+
 class SearchEngineController {
+  SearchEngineController({this.searchExecutorOverride});
+
+  final SearchRuleExecutor? searchExecutorOverride;
   final Set<HikerIsolateRunner> _activeSearches = {};
   int _searchEpoch = 0;
 
   final Map<String, List<RuleItem>> ruleResultsMap = {};
-  final Map<RuleItem, HikerRule> itemRuleMap = HashMap<RuleItem, HikerRule>.identity();
+  final Map<RuleItem, HikerRule> itemRuleMap =
+      HashMap<RuleItem, HikerRule>.identity();
+  final Map<String, Object> ruleErrors = {};
 
   int get currentEpoch => _searchEpoch;
 
@@ -27,6 +37,7 @@ class SearchEngineController {
   void clearResults() {
     ruleResultsMap.clear();
     itemRuleMap.clear();
+    ruleErrors.clear();
     ruleResultsMap['aggregate'] = [];
   }
 
@@ -41,7 +52,8 @@ class SearchEngineController {
   void dispose() => cancelSearches();
 
   /// 获取当前指定范围下的规则列表
-  List<HikerRule> getScopeRules(SearchScope scope, List<HikerRule> availableRules) {
+  List<HikerRule> getScopeRules(
+      SearchScope scope, List<HikerRule> availableRules) {
     switch (scope.type) {
       case SearchScopeType.single:
         return scope.rule != null ? [scope.rule!] : [];
@@ -64,7 +76,9 @@ class SearchEngineController {
     final type = (rule.type ?? '').trim().toLowerCase();
     if (type == 'danmaku' || type == 'dm' || type == 'utility') return true;
     final meta = '${rule.title} ${rule.group ?? ''}'.toLowerCase();
-    if (meta.contains('dm盒子') || meta.contains('弹幕') || meta.contains('danmaku')) {
+    if (meta.contains('dm盒子') ||
+        meta.contains('弹幕') ||
+        meta.contains('danmaku')) {
       return true;
     }
     if (type == 'tool' && !rule.isDeepApp) {
@@ -119,7 +133,9 @@ class SearchEngineController {
   }) async {
     var nextRule = 0;
     await Future.wait(targetRules.take(6).map((_) async {
-      while (isMounted() && epoch == _searchEpoch && nextRule < targetRules.length) {
+      while (isMounted() &&
+          epoch == _searchEpoch &&
+          nextRule < targetRules.length) {
         await _searchSingleRule(
           rule: targetRules[nextRule++],
           keyword: keyword,
@@ -167,7 +183,8 @@ class SearchEngineController {
       searchUrl = searchUrl.replaceAll('%%', effectiveKeyword);
     }
 
-    final firstPageMatch = RegExp(r'\[firstPage=([\s\S]*?)\]').firstMatch(searchUrl);
+    final firstPageMatch =
+        RegExp(r'\[firstPage=([\s\S]*?)\]').firstMatch(searchUrl);
     if (firstPageMatch != null) {
       searchUrl = page == 1
           ? firstPageMatch.group(1)!
@@ -188,7 +205,8 @@ class SearchEngineController {
       if (searchUrl.startsWith('/') && !searchUrl.startsWith('//')) {
         searchUrl = '$origin$searchUrl';
       } else if (searchUrl.startsWith('hiker://empty##/')) {
-        searchUrl = 'hiker://empty##$origin${searchUrl.substring('hiker://empty##'.length)}';
+        searchUrl =
+            'hiker://empty##$origin${searchUrl.substring('hiker://empty##'.length)}';
       }
     }
 
@@ -202,7 +220,8 @@ class SearchEngineController {
         .split(';')[0]
         .split('#')[0]
         .trim();
-    final match = RegExp(r'^(https?://[^/?#]+)', caseSensitive: false).firstMatch(clean);
+    final match =
+        RegExp(r'^(https?://[^/?#]+)', caseSensitive: false).firstMatch(clean);
     return match?.group(1) ?? '';
   }
 
@@ -213,42 +232,56 @@ class SearchEngineController {
     required bool Function() isMounted,
     required VoidCallback onResultsUpdated,
   }) async {
+    final override = searchExecutorOverride;
+    if (override != null) {
+      try {
+        final items = await override(rule, keyword);
+        if (!isMounted() || epoch != _searchEpoch) return;
+        _mergeRuleResults(rule, items, onResultsUpdated);
+      } catch (error) {
+        _recordRuleError(rule, error, epoch, isMounted, onResultsUpdated);
+      }
+      return;
+    }
+
     if (rule.isDeepApp && rule.sourceJson != null) {
       try {
-        final pkg = DeepAppPackage.fromJson(jsonDecode(rule.sourceJson!) as Map<String, dynamic>);
+        final pkg = DeepAppPackage.fromJson(
+            jsonDecode(rule.sourceJson!) as Map<String, dynamic>);
         final pipeName = pkg.pipelines.containsKey('search')
             ? 'search'
-            : (pkg.pipelines.containsKey('searchInSource') ? 'searchInSource' : '');
+            : (pkg.pipelines.containsKey('searchInSource')
+                ? 'searchInSource'
+                : '');
         if (pipeName.isEmpty) return;
-        final entryState = pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
+        final entryState =
+            pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
         final out = await DslIsolateExecutor().execute(pkg, pipeName, {
           'params': {'keyword': keyword, 'page': 1},
           'state': {...entryState, 'keyword': keyword, 'page': 1},
           'route': const {},
         });
         if (!isMounted() || epoch != _searchEpoch || out.data is! List) return;
-        final items = (out.data as List).whereType<Map>().map((raw) {
-          final m = Map<String, dynamic>.from(raw);
-          return RuleItem(
-            title: '${m['title'] ?? m['name'] ?? ''}'.trim(),
-            img: '${m['cover'] ?? m['pic'] ?? ''}'.trim(),
-            desc: '${m['badge'] ?? m['subtitle'] ?? ''}'.trim(),
-            url: 'deepdsl://detail',
-            colType: ArticleColType.movie3Marquee,
-            extra: {'deepAppItem': m},
-          );
-        }).where((it) => it.title.isNotEmpty).toList();
-        if (items.isNotEmpty) {
-          for (final it in items) {
-            itemRuleMap[it] = rule;
-          }
-          ruleResultsMap[rule.id] = items;
-          final allList = ruleResultsMap['aggregate'] ?? [];
-          ruleResultsMap['aggregate'] = List<RuleItem>.from(allList)..addAll(items);
-          onResultsUpdated();
-        }
+        final items = (out.data as List)
+            .whereType<Map>()
+            .map((raw) {
+              final m = Map<String, dynamic>.from(raw);
+              return RuleItem(
+                title: '${m['title'] ?? m['name'] ?? ''}'.trim(),
+                img: '${m['cover'] ?? m['pic'] ?? ''}'.trim(),
+                desc: '${m['badge'] ?? m['subtitle'] ?? ''}'.trim(),
+                url: 'deepdsl://detail',
+                colType: ArticleColType.movie3Marquee,
+                extra: {'deepAppItem': m},
+              );
+            })
+            .where((it) => it.title.isNotEmpty)
+            .toList();
+        _mergeRuleResults(rule, items, onResultsUpdated);
       } catch (e) {
-        debugPrint('[SearchEngineController] DeepApp search "${rule.title}" error: $e');
+        debugPrint(
+            '[SearchEngineController] DeepApp search "${rule.title}" error: $e');
+        _recordRuleError(rule, e, epoch, isMounted, onResultsUpdated);
       }
       return;
     }
@@ -260,7 +293,8 @@ class SearchEngineController {
     );
     _activeSearches.add(engine);
     try {
-      final hasSearchFind = rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;
+      final hasSearchFind =
+          rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;
       final searchUrl = resolveSearchUrl(
         rawSearchUrl: rule.searchUrl ?? '',
         fallbackUrl: rule.url,
@@ -284,20 +318,46 @@ class SearchEngineController {
 
       final items = await engine.executeCode(searchCode);
       if (isMounted() && epoch == _searchEpoch && items.isNotEmpty) {
-        for (final it in items) {
-          itemRuleMap[it] = rule;
-        }
-        ruleResultsMap[rule.id] = items;
-        final allList = ruleResultsMap['aggregate'] ?? [];
-        ruleResultsMap['aggregate'] = List<RuleItem>.from(allList)..addAll(items);
-        onResultsUpdated();
+        _mergeRuleResults(rule, items, onResultsUpdated);
       }
     } catch (e) {
-      debugPrint('[SearchEngineController] search rule "${rule.title}" error: $e');
+      debugPrint(
+          '[SearchEngineController] search rule "${rule.title}" error: $e');
+      _recordRuleError(rule, e, epoch, isMounted, onResultsUpdated);
     } finally {
       _activeSearches.remove(engine);
       engine.recycleOrDispose();
     }
+  }
+
+  void _mergeRuleResults(
+    HikerRule rule,
+    List<RuleItem> items,
+    VoidCallback onResultsUpdated,
+  ) {
+    if (items.isEmpty) return;
+    ruleErrors.remove(rule.id);
+    for (final item in items) {
+      itemRuleMap[item] = rule;
+    }
+    ruleResultsMap[rule.id] = items;
+    ruleResultsMap['aggregate'] = [
+      ...?ruleResultsMap['aggregate'],
+      ...items,
+    ];
+    onResultsUpdated();
+  }
+
+  void _recordRuleError(
+    HikerRule rule,
+    Object error,
+    int epoch,
+    bool Function() isMounted,
+    VoidCallback onResultsUpdated,
+  ) {
+    if (!isMounted() || epoch != _searchEpoch) return;
+    ruleErrors[rule.id] = error;
+    onResultsUpdated();
   }
 
   /// 获取百度搜索实时热词联想建议

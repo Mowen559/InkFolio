@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:isolate';
 import 'package:dio/dio.dart';
+import '../toolkits/app_source_manifest_prober.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_isolate_executor.dart';
+import 'dsl_role_dispatcher.dart';
 import 'dsl_http_failover.dart';
 
 /// 多源流式渐进首包聚合引擎（委托 DslHttpFailover 处理多域名并发对冲与死源熔断）
@@ -262,6 +265,24 @@ class DslFederationEngine {
     });
   }
 
+  static Future<List<Map>> _applyHostGovernance(String appId, List<Map> rawSources) async {
+    if (appId.trim().isEmpty || rawSources.isEmpty) return rawSources;
+    final policy = await AppSourceManifestProber.resolveRuntimePolicy(appId);
+    if (policy.disabledSubIds.isEmpty && policy.orderedSubIds.isEmpty) return rawSources;
+    final filtered = rawSources.where((s) => !policy.disabledSubIds.contains('${s['id'] ?? ''}'.trim())).toList();
+    if (policy.orderedSubIds.isEmpty) return filtered;
+    final orderIndex = <String, int>{};
+    for (var i = 0; i < policy.orderedSubIds.length; i++) {
+      orderIndex[policy.orderedSubIds[i]] = i;
+    }
+    filtered.sort((a, b) {
+      final ia = orderIndex['${a['id'] ?? ''}'.trim()] ?? 1 << 20;
+      final ib = orderIndex['${b['id'] ?? ''}'.trim()] ?? 1 << 20;
+      return ia.compareTo(ib);
+    });
+    return filtered;
+  }
+
   static Future<dynamic> runFederateStep({
     required Dio dio,
     required Map<String, dynamic> rawStep,
@@ -293,12 +314,13 @@ class DslFederationEngine {
         : const <String, dynamic>{};
     final isHtml = extractCfg['type']?.toString() == 'html';
     final rawSources = rawStep['sources'] is List ? (rawStep['sources'] as List).whereType<Map>().toList() : const <Map>[];
+    final governedSources = await _applyHostGovernance(appId, rawSources);
 
     final tasks = <({String id, Map<String, dynamic> evalSrc})>[];
     final sourceMeta = <String, Map<String, String>>{};
     final sourceExtracts = <String, Map<String, dynamic>>{};
-    for (var i = 0; i < rawSources.length; i++) {
-      final rawSrc = Map<String, dynamic>.from(rawSources[i]);
+    for (var i = 0; i < governedSources.length; i++) {
+      final rawSrc = Map<String, dynamic>.from(governedSources[i]);
       var mappedCat = category;
       if (mode == 'list' && rawSrc['categoryMap'] is Map) {
         final cmap = rawSrc['categoryMap'] as Map;
@@ -424,7 +446,7 @@ class DslFederationEngine {
       onDiagnostic?.call('ALL_SOURCES_FAILED: ${failureReasons.toSet().take(2).join('；')}');
     }
 
-    return _mergePayloadsInIsolate(
+    final baseResult = await _mergePayloadsInIsolate(
       payloads: List<({String sourceId, String body, String usedUrl})>.from(rawPayloads),
       isHtml: isHtml,
       extractCfg: extractCfg,
@@ -435,5 +457,27 @@ class DslFederationEngine {
       sourceMeta: sourceMeta,
       sourceExtracts: sourceExtracts,
     );
+    final augmentRole = '${rawStep['augmentRole'] ?? ''}'.trim();
+    if (augmentRole.isEmpty || baseResult is! List) return baseResult;
+    try {
+      final extra = await DslRoleDispatcher.executeCallRole(
+        {
+          'op': 'callRole',
+          'role': augmentRole,
+          'pipeline': 'searchMusic',
+          'mode': 'aggregate',
+          'params': {'keyword': queryKeyword, 'category': category},
+          'fallback': const [],
+        },
+        DslIsolateExecutor(),
+        hostAppId: appId,
+        cancelToken: cancelToken,
+        customHttpAdapter: customHttpAdapter,
+      );
+      if (extra is List && extra.isNotEmpty) {
+        return <dynamic>[...baseResult, ...extra];
+      }
+    } catch (_) {}
+    return baseResult;
   }
 }

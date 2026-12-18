@@ -1,3 +1,4 @@
+import '../engine/netdisk_episode_cleaner.dart';
 import 'history_replay_service.dart';
 
 /// 足迹卡片结构化展示模型（剧名与集数优先，小程序来源弱化次要展示）
@@ -88,6 +89,14 @@ class HistoryDisplayFormatter {
             cleanEp = tail;
           }
         }
+      } else {
+        final netdisk = NetdiskEpisodeCleaner.parse(series);
+        if (netdisk.episode != null && netdisk.seriesTitle.isNotEmpty) {
+          series = netdisk.seriesTitle;
+          if (cleanEp.isEmpty || cleanEp == fallbackTitle || cleanEp == series) {
+            cleanEp = netdisk.formattedEpisodeLabel;
+          }
+        }
       }
     }
 
@@ -161,6 +170,14 @@ class HistoryDisplayFormatter {
         series = head;
         if (episode.isEmpty || episode == row['series_title']?.toString().trim()) {
           episode = tail;
+        }
+      }
+    } else {
+      final netdisk = NetdiskEpisodeCleaner.parse(series);
+      if (netdisk.episode != null && netdisk.seriesTitle.isNotEmpty) {
+        series = netdisk.seriesTitle;
+        if (episode.isEmpty || episode == row['series_title']?.toString().trim()) {
+          episode = netdisk.formattedEpisodeLabel;
         }
       }
     }

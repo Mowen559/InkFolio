@@ -76,11 +76,17 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
           orElse: () => null,
         );
     final dockItems = items.where((it) => '${it['value'] ?? ''}' != 'search').toList(growable: false);
-    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
-    final topSafe = MediaQuery.viewPaddingOf(context).top;
+    final viewPad = MediaQuery.viewPaddingOf(context);
+    final size = MediaQuery.sizeOf(context);
+    final isPhoneLandscape = size.shortestSide < 600 && size.width > size.height;
+    final bottomSafe = viewPad.bottom;
+    final topSafe = viewPad.top;
+    final leftSafe = isPhoneLandscape ? viewPad.left : 0.0;
+    final rightSafe = isPhoneLandscape ? viewPad.right : 0.0;
+    final bottomReserve = isPhoneLandscape ? 78.0 : 96.0;
     final stagePadding = activeValue == 'home'
-        ? EdgeInsets.only(bottom: bottomSafe + 96)
-        : EdgeInsets.fromLTRB(14, topSafe + 48, 14, bottomSafe + 96);
+        ? EdgeInsets.fromLTRB(leftSafe, 0, rightSafe, bottomSafe + bottomReserve)
+        : EdgeInsets.fromLTRB(14 + leftSafe, topSafe + (isPhoneLandscape ? 40 : 48), 14 + rightSafe, bottomSafe + bottomReserve);
 
     return Stack(
       fit: StackFit.expand,
@@ -104,9 +110,9 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
           ),
         if (items.length > 1)
           Positioned(
-            left: 16,
-            right: 16,
-            bottom: bottomSafe + 12,
+            left: 16 + leftSafe,
+            right: 16 + rightSafe,
+            bottom: bottomSafe + (isPhoneLandscape ? 8 : 12),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

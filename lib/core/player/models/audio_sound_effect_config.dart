@@ -54,6 +54,7 @@ const List<MusicEqPreset> kMusicEqPresets = [
   MusicEqPreset(id: 'electronic', name: '电子乐', gains: [4, 3, 1, 0, -2, 1, 2, 3, 4, 5]),
   MusicEqPreset(id: 'subwoofer', name: '重低音', gains: [8, 7, 5, 2, 0, 0, 0, 0, 1, 1]),
   MusicEqPreset(id: 'soft', name: '柔和', gains: [1, 1, 0, 0, 0, -1, -2, -2, -3, -3]),
+  MusicEqPreset(id: 'voice_clarity', name: '有声清亮', gains: [-6, -4, -1, 3, 5, 5, 4, 2, -2, -3]),
 ];
 
 class AudioSoundEffectConfig {

@@ -44,6 +44,7 @@ class PlayerStallWatchdog {
   DateTime? _firstFrameRenderedAt;
   DateTime? _lastRecoveryAt;
   bool _wasBuffering = false;
+  bool _recoveryExhausted = false;
 
   PlayerStallWatchdog({
     this.hardStallThreshold = const Duration(milliseconds: 6500),
@@ -171,7 +172,11 @@ class PlayerStallWatchdog {
     _firstFrameRenderedAt = null;
     _lastRecoveryAt = null;
     _wasBuffering = false;
+    _recoveryExhausted = false;
   }
+
+  void markRecoveryExhausted() => _recoveryExhausted = true;
+  void resetRecoveryExhausted() => _recoveryExhausted = false;
 
   void markRecoveryTriggered([DateTime? now]) {
     final ts = now ?? DateTime.now();
@@ -226,6 +231,12 @@ class PlayerStallWatchdog {
       return StallRecoveryAction.none;
     }
     _startupStallStartedAt = null;
+
+    if (_recoveryExhausted && hasRenderedFirstFrame) {
+      _bufferingStartedAt = null;
+      _wasBuffering = false;
+      return StallRecoveryAction.none;
+    }
 
     if (!isInitialized || !isPlaying || isResolving || isRecovering || isSeeking) {
       _bufferingStartedAt = null;

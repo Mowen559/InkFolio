@@ -17,7 +17,9 @@ import 'package:deepcloud_mobile/presentation/pages/reader/reader_offline_action
 import 'package:deepcloud_mobile/presentation/theme/app_theme.dart';
 
 void main() {
-  test('ComicMediaDetector identifies cartoon envelopes and pics lazyRules generically', () {
+  test(
+      'ComicMediaDetector identifies cartoon envelopes and pics lazyRules generically',
+      () {
     final aggregatorRule = HikerRule(
       id: 'rule_agg',
       title: '多源合集',
@@ -52,7 +54,8 @@ void main() {
         episodes: const [
           {
             'title': '第1话',
-            'url': "https://example.com/c1@lazyRule=.js:'pics://https://img.example/1.jpg'",
+            'url':
+                "https://example.com/c1@lazyRule=.js:'pics://https://img.example/1.jpg'",
           },
         ],
       ),
@@ -72,7 +75,8 @@ void main() {
     );
   });
 
-  testWidgets('HikerSelectDialog renders extraButtonTitle and returns index -2', (tester) async {
+  testWidgets('HikerSelectDialog renders extraButtonTitle and returns index -2',
+      (tester) async {
     HikerSelectResult? result;
     await tester.pumpWidget(
       MaterialApp(
@@ -112,7 +116,9 @@ void main() {
     expect(cbScript, contains('var MY_INDEX = -2;'));
   });
 
-  testWidgets('TextLayoutTile.buildTextCenter displays non-actionable desc notice', (tester) async {
+  testWidgets(
+      'TextLayoutTile.buildTextCenter displays non-actionable desc notice',
+      (tester) async {
     final item = RuleItem(
       title: '解析失败：示例错误',
       desc: '可返回后重新进入，或切换其他接口',
@@ -125,7 +131,8 @@ void main() {
         theme: AppTheme.lightTheme,
         home: Scaffold(
           body: Builder(
-            builder: (context) => TextLayoutTile.buildTextCenter(context, item, () {}),
+            builder: (context) =>
+                TextLayoutTile.buildTextCenter(context, item, () {}),
           ),
         ),
       ),
@@ -136,12 +143,14 @@ void main() {
     expect(find.text('可返回后重新进入，或切换其他接口'), findsOneWidget);
   });
 
-  testWidgets('ReaderOfflineActions.buildComicImage uses ComicImageView and HikerImage for headers', (tester) async {
+  testWidgets(
+      'ReaderOfflineActions.buildComicImage keeps HikerImage for app URLs',
+      (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: ReaderOfflineActions.buildComicImage(
-            'https://img.example.com/p1.jpg@Referer=https://comic.example.com/',
+            'hiker://files/p1.jpg',
             fit: BoxFit.fitWidth,
           ),
         ),
@@ -153,11 +162,13 @@ void main() {
     final hikerImg = tester.widget<HikerImage>(find.byType(HikerImage));
     expect(
       hikerImg.imageUrl,
-      'https://img.example.com/p1.jpg@Referer=https://comic.example.com/',
+      'hiker://files/p1.jpg',
     );
   });
 
-  testWidgets('ComicReaderPage supports D-pad navigation between top bar, bottom episode pills, and episodes sheet', (tester) async {
+  testWidgets(
+      'ComicReaderPage supports D-pad navigation between top bar, bottom episode pills, and episodes sheet',
+      (tester) async {
     await tester.binding.setSurfaceSize(const Size(540, 960));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -188,7 +199,7 @@ void main() {
     expect(find.text('下一话'), findsOneWidget);
     expect(find.text('上一话'), findsOneWidget);
 
-    // 顶部栏右移到模式/下载/目录按钮，再按向下键跨屏直达底部栏，再按向上键回到顶部栏
+    // 顶部栏右移到模式/全屏/下载/目录按钮，再按向下键跨屏直达底部栏，再按向上键回到顶部栏
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -210,13 +221,17 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'comic_top_menu');
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('选集 (共 3 话)'), findsOneWidget);
   });
 
-  testWidgets('HikerSelectDialog supports D-pad Enter selection for >30 options', (tester) async {
+  testWidgets(
+      'HikerSelectDialog supports D-pad Enter selection for >30 options',
+      (tester) async {
     HikerSelectResult? result;
     final options = List.generate(35, (i) => '源站-${i + 1}');
     await tester.pumpWidget(

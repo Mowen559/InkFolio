@@ -163,7 +163,7 @@ void main() {
         await tester.pump();
       }
 
-      expect(find.text('最近与收藏'), findsOneWidget);
+      expect(find.text('最近浏览'), findsOneWidget);
       expect(find.text('最近小程序 (2)'), findsOneWidget);
       expect(find.text('播放足迹 (0)'), findsOneWidget);
       expect(find.text('我的收藏 (0)'), findsOneWidget);

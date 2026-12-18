@@ -8,6 +8,7 @@ import '../../player/hiker_web_proxy_service.dart';
 import 'filesystem_dir_scanner.dart';
 import 'filesystem_path_resolver.dart';
 import 'js_code_sanitizer.dart';
+import '../neutral_source_injection_bridge.dart';
 import 'random_access_file_bridge.dart';
 
 /// 沙箱本地文件系统桥接门面 (Facade)
@@ -125,6 +126,7 @@ class EngineFileSystemBridge {
     List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler,
     bool Function(String url, String targetPath, Map<String, String> headers)? downloadFileHandler,
   }) {
+    NeutralSourceInjectionBridge.register(jsRuntime, isDisposed: isDisposed);
     final randomFiles = _randomFiles[jsRuntime] ??= RandomAccessFileBridge(ruleFilesDirectory);
     jsRuntime.onMessage('__native_randomAccessFile', (dynamic args) {
       if (isDisposed()) return jsonEncode({'ok': false, 'error': 'Rule engine disposed'});

@@ -5,6 +5,7 @@ import '../../presentation/dsl/dsl_web_credential_modal.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
 import 'dsl_action_executor.dart';
+import 'dsl_browser_host_helper.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
@@ -201,7 +202,12 @@ class DslActionPrimitivesHelper {
     final target = '${act['target'] ?? ''}'.trim();
     var changed = false;
     var nextState = workingState;
-    if (target == 'toolkitTmdbMatch') {
+    if (target == 'browserTabs') {
+      nextState = DslBrowserHostHelper.executeBrowserTabs(workingState, act);
+      changed = false;
+    } else if (target == 'browserStore') {
+      changed = await DslBrowserHostHelper.executeBrowserStore(act);
+    } else if (target == 'toolkitTmdbMatch') {
       final detailMap = workingState['detail'] is Map ? Map<String, dynamic>.from(workingState['detail'] as Map) : <String, dynamic>{};
       final matched = await DslToolkitHostActions.pickAndBindTmdbMatch(uiContext, {
         ...route,

@@ -33,10 +33,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _showNotes = false;
 
   ReleaseAsset? _downloadingAsset;
+  ReleaseAsset? _downloadedAsset;
   DownloadProgress? _progress;
   CancelToken? _cancelToken;
   String? _downloadedPath;
   String? _downloadError;
+  String? _externalInstallNotice;
 
   @override
   void initState() {
@@ -80,10 +82,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     final token = CancelToken();
     setState(() {
       _downloadingAsset = asset;
+      _downloadedAsset = null;
       _progress = DownloadProgress(receivedBytes: 0, totalBytes: asset.sizeBytes, bytesPerSecond: 0);
       _cancelToken = token;
       _downloadedPath = null;
       _downloadError = null;
+      _externalInstallNotice = null;
     });
     try {
       final path = await AppUpdateService.instance.downloadAsset(
@@ -96,6 +100,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
       if (mounted) {
         setState(() {
           _downloadedPath = path;
+          _downloadedAsset = asset;
           _downloadingAsset = null;
           _cancelToken = null;
         });
@@ -103,10 +108,13 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     } catch (e) {
       if (!mounted) return;
       final isCancelled = e is DioException && e.type == DioExceptionType.cancel;
+      final rawErr = e.toString().replaceFirst('Exception: ', '');
       setState(() {
         _downloadingAsset = null;
         _cancelToken = null;
-        _downloadError = isCancelled ? '已取消下载' : '下载失败，请切换镜像节点或使用浏览器下载';
+        _downloadError = isCancelled
+            ? '已取消下载'
+            : (rawErr.contains('SHA-256') ? rawErr : '下载失败，请切换镜像节点或使用浏览器下载');
       });
     }
   }
@@ -116,6 +124,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     if (path == null) return;
     final res = await AppUpdateService.instance.installOrOpenFile(path);
     if (!mounted) return;
+    if (res.status == InstallActionStatus.externalInstallRequired) {
+      setState(() => _externalInstallNotice = res.message);
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
   }
 
@@ -258,9 +269,11 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             progress: _progress,
             downloadedPath: _downloadedPath,
             downloadError: _downloadError,
+            externalInstallNotice: _externalInstallNotice,
             onCancel: () => _cancelToken?.cancel('user_cancelled'),
             onOpenFile: _openDownloaded,
             onRevealFolder: () => AppUpdateService.instance.revealInFolder(_downloadedPath!),
+            onCopyLink: _downloadedAsset != null ? () => _copyAcceleratedLink(_downloadedAsset!) : null,
           ),
         ],
         if (cleanedNotes.isNotEmpty) ...[

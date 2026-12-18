@@ -235,6 +235,24 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
                     Navigator.of(context).pop();
                   },
                 ),
+                if (!widget.isVideo) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [1, 2, 3, 5].map((n) {
+                      final active = _sleep.stopAfterChapters == n;
+                      return ChoiceChip(
+                        label: Text(n == 1 ? '播完本集' : '播完 $n 集'),
+                        selected: active,
+                        onSelected: (_) {
+                          _sleep.setStopAfterChapters(n);
+                          _notify('将在播完接下来 $n 集后自动停止');
+                          Navigator.of(context).pop();
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
                 const Divider(height: 12),
                 ...options.map((mins) {
                   final isSelected = !stopAfterCurrent && remSec > 0 && remMins == mins;
