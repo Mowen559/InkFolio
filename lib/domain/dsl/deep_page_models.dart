@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'deep_app_onboarding_guide.dart';
 
 part 'deep_page_models_templates_part.dart';
 
@@ -301,6 +302,7 @@ class DeepAppPackage {
   final int version;
   final String entryPage;
   final String? dslContract;
+  final DeepAppOnboardingGuide? onboardingGuide;
   final Map<String, dynamic> appState;
   final DeepStyleRecipe styleRecipe;
   final List<String> roles;
@@ -319,6 +321,7 @@ class DeepAppPackage {
     required this.version,
     required this.entryPage,
     this.dslContract,
+    this.onboardingGuide,
     this.appState = const {},
     this.styleRecipe = const DeepStyleRecipe(),
     this.roles = const [],
@@ -383,6 +386,7 @@ class DeepAppPackage {
       version: int.tryParse(app['version']?.toString() ?? '1') ?? 1,
       entryPage: app['entryPage']?.toString() ?? (pages.keys.isNotEmpty ? pages.keys.first : 'home'),
       dslContract: json['dslContract']?.toString(),
+      onboardingGuide: DeepAppOnboardingGuide.tryParse(app['onboardingGuide']),
       appState: _coerceJsonMap(json['appState']),
       styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],

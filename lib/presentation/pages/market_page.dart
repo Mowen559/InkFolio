@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/market/market_service.dart';
 import '../../core/toolkits/capability_base_onboarding_service.dart';
+import '../../domain/dsl/deep_app_onboarding_guide.dart';
 import '../../domain/models/rule.dart';
 import '../toolkits/capability_base_onboarding_dialog.dart';
 import '../toolkits/pre_import_compatibility_guard.dart';
@@ -328,8 +329,11 @@ class _MarketPageState extends State<MarketPage> {
           _installingId = null;
         });
         if (item.isCapabilityBase) {
-          final shouldGuide = !alreadyInstalled &&
-              await CapabilityBaseOnboardingService.instance.shouldPromptAfterInstall(importedRule.id);
+          final guideVersion = DeepAppOnboardingGuide.versionFromSourceJson(
+              importedRule.sourceJson);
+          final shouldGuide = await CapabilityBaseOnboardingService.instance
+              .shouldPromptAfterInstall(importedRule.id,
+                  guideVersion: guideVersion);
           if (shouldGuide && mounted) {
             await CapabilityBaseOnboardingDialog.show(
               context,

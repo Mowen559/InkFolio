@@ -126,6 +126,53 @@ void main() {
       expect((res['item'] as Map)['showDownloadControls'], isTrue);
     });
 
+    test('系统或沙箱外自定义运行时不会停止、删除或清空路径', () async {
+      final sandbox = await Directory.systemTemp.createTemp('dc_env_sandbox_');
+      final external =
+          await Directory.systemTemp.createTemp('dc_env_external_');
+      addTearDown(() async {
+        if (await sandbox.exists()) await sandbox.delete(recursive: true);
+        if (await external.exists()) await external.delete(recursive: true);
+      });
+
+      for (final id in RuntimeEnvUninstaller.uninstallableIds) {
+        final binary = File(p.join(external.path, '$id-runtime.bin'))
+          ..writeAsStringSync('external runtime');
+        final pathField = '${id}Path';
+        var savedConfig =
+            CodeEnvironmentConfig.fromJson({pathField: binary.path});
+        var saveCalls = 0;
+        var stopCalls = 0;
+        final result = await RuntimeEnvUninstaller.uninstall(
+          runtimeId: id,
+          sandboxRootOverride: sandbox,
+          stopNodeHost: () async => stopCalls++,
+          stopMagnetDaemon: () async => stopCalls++,
+          loadConfig: () async => savedConfig,
+          saveConfig: (next) async {
+            saveCalls++;
+            savedConfig = next;
+          },
+          reprobe: (probeId, cfg) async => RuntimeEnvItem(
+            id: probeId,
+            name: id,
+            category: '外部环境',
+            available: true,
+            requiredFor: '测试',
+            binaryPath: binary.path,
+            canUninstall: false,
+          ),
+        );
+
+        expect(result['removedCount'], 0, reason: id);
+        expect(binary.existsSync(), isTrue, reason: id);
+        expect(savedConfig.toJson()[pathField], binary.path, reason: id);
+        expect(saveCalls, 0, reason: id);
+        expect(stopCalls, 0, reason: id);
+        expect((result['item'] as Map)['canUninstall'], isFalse, reason: id);
+      }
+    });
+
     test('Android 迅雷内置就绪暴露 thunderBuiltin=true 且隐藏假下载占位 URL', () async {
       final mag = await RuntimeEnvDetectorService.probeMagnet(
         platformOverride: 'android',

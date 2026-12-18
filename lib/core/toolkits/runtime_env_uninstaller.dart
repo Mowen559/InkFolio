@@ -11,14 +11,24 @@ import 'runtime_env_detector_service.dart';
 class RuntimeEnvUninstaller {
   RuntimeEnvUninstaller._();
 
-  static const Set<String> uninstallableIds = {'python', 'node', 'java', 'magnet', 'thunder'};
+  static const Set<String> uninstallableIds = {
+    'python',
+    'node',
+    'java',
+    'magnet',
+    'thunder'
+  };
 
   static String resolveSandboxRoot([Directory? overrideRoot]) =>
-      overrideRoot?.path ?? EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path;
+      overrideRoot?.path ??
+      EngineFileSystemBridge.persistentRootDirectory ??
+      Directory.systemTemp.path;
 
-  static Directory resolveRuntimeDir(String runtimeId, [Directory? overrideRoot]) {
+  static Directory resolveRuntimeDir(String runtimeId,
+      [Directory? overrideRoot]) {
     final safeId = uninstallableIds.contains(runtimeId) ? runtimeId : 'custom';
-    return Directory(p.join(resolveSandboxRoot(overrideRoot), 'runtimes', safeId));
+    return Directory(
+        p.join(resolveSandboxRoot(overrideRoot), 'runtimes', safeId));
   }
 
   static bool isPathInsideDir(String candidatePath, String parentDir) {
@@ -30,9 +40,13 @@ class RuntimeEnvUninstaller {
     if (Platform.isWindows) {
       final lc = normC.toLowerCase();
       final lp = normP.toLowerCase();
-      return lc == lp || lc.startsWith('$lp${Platform.pathSeparator}') || lc.startsWith('$lp/');
+      return lc == lp ||
+          lc.startsWith('$lp${Platform.pathSeparator}') ||
+          lc.startsWith('$lp/');
     }
-    return normC == normP || normC.startsWith('$normP${Platform.pathSeparator}') || normC.startsWith('$normP/');
+    return normC == normP ||
+        normC.startsWith('$normP${Platform.pathSeparator}') ||
+        normC.startsWith('$normP/');
   }
 
   static bool _dirHasEntries(Directory dir) {
@@ -60,11 +74,23 @@ class RuntimeEnvUninstaller {
     final cleanBin = (binaryPath ?? '').trim();
     if (cleanBin.isEmpty) return false;
     if (isPathInsideDir(cleanBin, runtimeDir.path)) return true;
-    if (runtimeId == 'java' && isPathInsideDir(cleanBin, p.join(root, 'tvbox_runtime'))) {
+    if (runtimeId == 'java' &&
+        isPathInsideDir(cleanBin, p.join(root, 'tvbox_runtime'))) {
       return true;
     }
     return false;
   }
+
+  static String _configuredBinaryPath(
+          String runtimeId, CodeEnvironmentConfig cfg) =>
+      switch (runtimeId) {
+        'python' => cfg.pythonPath,
+        'node' => cfg.nodePath,
+        'java' => cfg.javaPath,
+        'magnet' => cfg.magnetPath,
+        'thunder' => cfg.thunderPath,
+        _ => '',
+      };
 
   /// 停止对应守护进程、删除沙箱安装目录并清理关联沙箱配置
   static Future<Map<String, dynamic>> uninstall({
@@ -74,7 +100,8 @@ class RuntimeEnvUninstaller {
     Future<void> Function()? stopNodeHost,
     Future<CodeEnvironmentConfig> Function()? loadConfig,
     Future<void> Function(CodeEnvironmentConfig)? saveConfig,
-    Future<RuntimeEnvItem> Function(String probeId, CodeEnvironmentConfig cfg)? reprobe,
+    Future<RuntimeEnvItem> Function(String probeId, CodeEnvironmentConfig cfg)?
+        reprobe,
   }) async {
     final id = runtimeId.trim();
     if (!uninstallableIds.contains(id)) {
@@ -83,9 +110,32 @@ class RuntimeEnvUninstaller {
     final root = resolveSandboxRoot(sandboxRootOverride);
     final targetDir = resolveRuntimeDir(id, sandboxRootOverride);
     final tvboxDir = Directory(p.join(root, 'tvbox_runtime'));
+    final current = await (loadConfig ?? CodeEnvironmentConfig.load)();
+    final managedBinaryPath = _configuredBinaryPath(id, current);
+    if (!hasSandboxArtifact(
+      id,
+      binaryPath: managedBinaryPath,
+      sandboxRootOverride: sandboxRootOverride,
+    )) {
+      final probeId = id == 'thunder' ? 'magnet' : id;
+      final item = await (reprobe ??
+          (pId, cfg) =>
+              RuntimeEnvDetectorService.probeRuntime(pId, config: cfg))(
+        probeId,
+        current,
+      );
+      return {
+        'ok': true,
+        'runtimeId': id,
+        'removedCount': 0,
+        'item': item.toJson(),
+        'message': '未发现应用管理的 $id 安装目录；外部环境和路径配置保持不变',
+      };
+    }
 
     if (id == 'magnet') {
-      await (stopMagnetDaemon ?? MagnetLocalDaemonLauncher.instance.stopManagedDaemon)();
+      await (stopMagnetDaemon ??
+          MagnetLocalDaemonLauncher.instance.stopManagedDaemon)();
     } else if (id == 'node') {
       await (stopNodeHost ?? CatVodNodeHostClient.instance.dispose)();
     }
@@ -106,38 +156,42 @@ class RuntimeEnvUninstaller {
       }
     }
 
-    final current = await (loadConfig ?? CodeEnvironmentConfig.load)();
     var next = current;
     var configCleared = false;
     switch (id) {
       case 'python':
-        if (current.pythonPath.trim().isNotEmpty && isPathInsideDir(current.pythonPath, targetDir.path)) {
+        if (current.pythonPath.trim().isNotEmpty &&
+            isPathInsideDir(current.pythonPath, targetDir.path)) {
           next = next.copyWith(pythonPath: '');
           PythonExecutableResolver.setCustomPythonPath('');
           configCleared = true;
         }
         break;
       case 'node':
-        if (current.nodePath.trim().isNotEmpty && isPathInsideDir(current.nodePath, targetDir.path)) {
+        if (current.nodePath.trim().isNotEmpty &&
+            isPathInsideDir(current.nodePath, targetDir.path)) {
           next = next.copyWith(nodePath: '');
           configCleared = true;
         }
         break;
       case 'java':
         if (current.javaPath.trim().isNotEmpty &&
-            (isPathInsideDir(current.javaPath, targetDir.path) || isPathInsideDir(current.javaPath, tvboxDir.path))) {
+            (isPathInsideDir(current.javaPath, targetDir.path) ||
+                isPathInsideDir(current.javaPath, tvboxDir.path))) {
           next = next.copyWith(javaPath: '');
           configCleared = true;
         }
         break;
       case 'thunder':
-        if (current.thunderPath.trim().isNotEmpty && isPathInsideDir(current.thunderPath, targetDir.path)) {
+        if (current.thunderPath.trim().isNotEmpty &&
+            isPathInsideDir(current.thunderPath, targetDir.path)) {
           next = next.copyWith(thunderPath: '');
           configCleared = true;
         }
         break;
       case 'magnet':
-        if (current.magnetPath.trim().isNotEmpty && isPathInsideDir(current.magnetPath, targetDir.path)) {
+        if (current.magnetPath.trim().isNotEmpty &&
+            isPathInsideDir(current.magnetPath, targetDir.path)) {
           next = next.copyWith(magnetPath: '');
           configCleared = true;
         }
@@ -148,7 +202,8 @@ class RuntimeEnvUninstaller {
     }
 
     final probeId = id == 'thunder' ? 'magnet' : id;
-    final probed = await (reprobe ?? (pId, cfg) => RuntimeEnvDetectorService.probeRuntime(pId, config: cfg))(
+    final probed = await (reprobe ??
+        (pId, cfg) => RuntimeEnvDetectorService.probeRuntime(pId, config: cfg))(
       probeId,
       next,
     );
