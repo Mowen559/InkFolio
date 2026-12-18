@@ -333,7 +333,15 @@ class DanmakuPluginProvider {
     if (extra != null) {
       danmakuTarget = extra['danmaku']?.toString() ?? extra['danmu']?.toString();
     }
-    if (danmakuTarget == null || danmakuTarget.isEmpty) {
+    if ((danmakuTarget == null || danmakuTarget.trim().isEmpty) && videoUrl.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(videoUrl.trim());
+        if (decoded is Map) {
+          danmakuTarget = decoded['danmaku']?.toString() ?? decoded['danmu']?.toString();
+        }
+      } catch (_) {}
+    }
+    if (danmakuTarget == null || danmakuTarget.trim().isEmpty) {
       final match = RegExp(r'[;#]danma?ku=([^;#&]+)', caseSensitive: false).firstMatch(videoUrl);
       if (match != null) {
         danmakuTarget = Uri.decodeComponent(match.group(1) ?? '');

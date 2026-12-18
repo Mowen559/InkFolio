@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/history/history_episode_matcher.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../tv_focusable_card.dart';
@@ -204,6 +206,30 @@ class ActionButtonGroup {
     return ScrollButtonBar(group: group, onItemTap: onItemTap);
   }
 
+  static bool isPlaybackMatch(RuleItem item, String? activePlaybackUrl) {
+    final active = activePlaybackUrl?.trim() ?? '';
+    if (active.isEmpty) return false;
+    if (active.startsWith('episode_title:')) {
+      final targetTitle = active.substring(14).trim();
+      final itemTitle = HikerRichText.getPlainText(item.title).trim();
+      return targetTitle.isNotEmpty &&
+          itemTitle.isNotEmpty &&
+          (itemTitle == targetTitle || HistoryEpisodeMatcher.isSameEpisode(itemTitle, targetTitle));
+    }
+    final cleanItUrl = (item.url ?? '').trim();
+    if (cleanItUrl.isEmpty) return false;
+    if (cleanItUrl == active) return true;
+    if (active.startsWith('{') && active.contains('"urls"')) {
+      try {
+        final decoded = jsonDecode(active);
+        if (decoded is Map && decoded['urls'] is List) {
+          return (decoded['urls'] as List).any((u) => '$u'.trim() == cleanItUrl);
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
   /// 构建自适应弹性流式按钮组 (flex_button 聚合，移动端保障最小触控高度与宽度上限，防堆积挤压)
   static Widget buildFlexButtonGroup(
     BuildContext context,
@@ -212,7 +238,6 @@ class ActionButtonGroup {
     String? activePlaybackUrl,
   }) {
     final theme = Theme.of(context);
-    final cleanActiveUrl = activePlaybackUrl?.trim() ?? '';
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
@@ -226,8 +251,7 @@ class ActionButtonGroup {
             spacing: 8,
             runSpacing: 10,
             children: group.map((it) {
-              final cleanItUrl = (it.url ?? '').trim();
-              final isPlayingMatch = cleanActiveUrl.isNotEmpty && cleanItUrl.isNotEmpty && cleanItUrl == cleanActiveUrl;
+              final isPlayingMatch = isPlaybackMatch(it, activePlaybackUrl);
               final spec = resolvePillColors(theme: theme, item: it, isPlayingMatch: isPlayingMatch);
 
               return TvFocusable(

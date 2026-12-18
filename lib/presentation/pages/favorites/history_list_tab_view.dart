@@ -265,14 +265,18 @@ class HistoryListTabView extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           );
+          final altSourceCount = (item['__altSourceCount'] as num?)?.toInt() ?? 0;
+          final ruleText = display.ruleLabel.isEmpty
+              ? ''
+              : (altSourceCount > 0 ? '${display.ruleLabel} · +$altSourceCount源' : display.ruleLabel);
           final metaRow = Row(
             children: [
               Flexible(child: progressText),
-              if (display.ruleLabel.isNotEmpty) ...[
+              if (ruleText.isNotEmpty) ...[
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
-                    display.ruleLabel,
+                    ruleText,
                     style: TextStyle(
                         fontSize: 10.5,
                         color: Theme.of(context).hintColor.withOpacity(0.72)),

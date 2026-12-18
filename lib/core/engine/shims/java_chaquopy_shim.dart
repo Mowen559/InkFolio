@@ -1,4 +1,5 @@
 import 'java_io_file_shim_script.dart';
+import 'java_zip_and_nio_shim_script.dart';
 import 'xml_to_json_shim_script.dart';
 
 /// 海阔视界 JS 垫片：Dalvik / Java IO / Chaquopy 虚拟沙箱与 window 全局挂载
@@ -10,6 +11,7 @@ class HikerJavaChaquopyShim {
 
   static String build() {
     final ioFileShim = HikerJavaIoFileShimScript.build();
+    final zipAndNioShim = HikerJavaZipAndNioShimScript.build();
     final xmlToJsonShim = HikerXmlToJsonShimScript.build();
     return '''
       // === Dalvik / Java 反射与 Chaquopy 全端虚拟沙箱垫片 ===
@@ -18,6 +20,7 @@ class HikerJavaChaquopyShim {
         HikerCoreShim.attachDalvikAndContextStubs(global, global.__hostBridge);
       }
       $ioFileShim
+      $zipAndNioShim
     '''
         r'''
       var _virtualPyhubRt = {

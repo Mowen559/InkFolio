@@ -4,6 +4,7 @@ import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/market_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
+import '../../presentation/toolkits/data_bootstrap_wizard_page.dart';
 import '../database/app_database.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
@@ -56,6 +57,11 @@ class DslHostNavigationHelper {
         return true;
       case 'ruleManager':
         await Navigator.of(context).pushNamed('/rules_manager');
+        return true;
+      case 'dataBootstrapWizard':
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const DataBootstrapWizardPage()),
+        );
         return true;
       case 'market':
         final cat = '${params?['category'] ?? ''}'.trim();

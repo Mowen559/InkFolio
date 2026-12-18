@@ -13,17 +13,70 @@ class VariableDao {
 
   const VariableDao(this._getDb, {this.onUserDataChanged});
 
+  static final Map<String, String?> _kvReadCache = {};
+  static int _kvCacheDbEpoch = -1;
+  static bool? _storageHasUpdatedAtCol;
+  static const int _maxKvCacheEntries = 512;
+  static const int _maxKvCacheValueLen = 256 * 1024;
+
+  static void syncCacheEpoch(int dbEpoch) {
+    if (_kvCacheDbEpoch != dbEpoch) {
+      _kvReadCache.clear();
+      _storageHasUpdatedAtCol = null;
+      _kvCacheDbEpoch = dbEpoch;
+    }
+  }
+
+  static Future<bool> hasStorageUpdatedAtColumn(DatabaseExecutor db) async {
+    final cached = _storageHasUpdatedAtCol;
+    if (cached != null) return cached;
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(hk_storage)');
+      final exists = cols.any((c) => c['name']?.toString() == 'updated_at');
+      _storageHasUpdatedAtCol = exists;
+      return exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void invalidateReadCache([String? key]) =>
+      key == null ? _kvReadCache.clear() : _kvReadCache.remove(key);
+
+  static bool tryGetCachedVar(String key, int dbEpoch, void Function(String?) out) {
+    syncCacheEpoch(dbEpoch);
+    if (!_kvReadCache.containsKey(key)) return false;
+    out(_kvReadCache[key]);
+    return true;
+  }
+
+  static void _storeCachedVar(String key, String? value) {
+    if (value != null && value.length > _maxKvCacheValueLen) {
+      _kvReadCache.remove(key);
+      return;
+    }
+    if (_kvReadCache.length >= _maxKvCacheEntries) {
+      _kvReadCache.remove(_kvReadCache.keys.first);
+    }
+    _kvReadCache[key] = value;
+  }
+
   /// 写入或更新变量 (key-value)，并同步刷新内存缓存
   Future<void> putVar(String key, String value) async {
     final db = await _getDb();
     try {
-      HikerStorageBridge.updateVarMemoryCache(key, value.toString());
+      final strVal = value.toString();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final includeUpdatedAt = await hasStorageUpdatedAtColumn(db);
+      HikerStorageBridge.updateVarMemoryCache(key, strVal);
+      _storeCachedVar(key, strVal);
       await db.insert(
         'hk_storage',
         {
           'storage_key': key,
-          'storage_value': value.toString(),
-          'update_time': DateTime.now().millisecondsSinceEpoch,
+          'storage_value': strVal,
+          'update_time': now,
+          if (includeUpdatedAt) 'updated_at': now,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
@@ -38,16 +91,18 @@ class VariableDao {
 
   /// 获取单个变量
   Future<String?> getVar(String key) async {
+    if (_kvReadCache.containsKey(key)) return _kvReadCache[key];
     final db = await _getDb();
     final maps = await db.query(
       'hk_storage',
+      columns: ['storage_value'],
       where: 'storage_key = ?',
       whereArgs: [key],
+      limit: 1,
     );
-    if (maps.isNotEmpty) {
-      return maps.first['storage_value'] as String?;
-    }
-    return null;
+    final val = maps.isNotEmpty ? maps.first['storage_value'] as String? : null;
+    _storeCachedVar(key, val);
+    return val;
   }
 
   /// 获取特定小程序规则的持久化 config 配置字典
@@ -260,6 +315,7 @@ class VariableDao {
   Future<void> clearVar(String key) async {
     final db = await _getDb();
     HikerStorageBridge.clearVarMemoryCache(key);
+    _kvReadCache.remove(key);
     await db.delete(
       'hk_storage',
       where: 'storage_key = ?',
@@ -287,6 +343,9 @@ class VariableDao {
         for (final k in transientSearchVarKeys) '$cleanTitle@$k',
       };
       HikerStorageBridge.removeMemoryKeys(keysToClear);
+      for (final k in keysToClear) {
+        _kvReadCache.remove(k);
+      }
       final placeholders = List.filled(keysToClear.length, '?').join(', ');
       return db.delete(
         'hk_storage',
@@ -301,6 +360,11 @@ class VariableDao {
       return atIdx >= 0 && transientSearchVarKeys.contains(k.substring(atIdx + 1));
     }).toList();
     HikerStorageBridge.removeMemoryKeys(memKeys);
+    _kvReadCache.removeWhere((k, _) {
+      if (transientSearchVarKeys.contains(k)) return true;
+      final atIdx = k.lastIndexOf('@');
+      return atIdx >= 0 && transientSearchVarKeys.contains(k.substring(atIdx + 1));
+    });
 
     final whereClauses = <String>[];
     final args = <Object>[];
@@ -321,6 +385,7 @@ class VariableDao {
   Future<void> clearVarsByPrefix(String prefix) async {
     final db = await _getDb();
     HikerStorageBridge.clearVarsByPrefix(prefix);
+    _kvReadCache.removeWhere((k, _) => k.startsWith(prefix));
     await db.delete(
       'hk_storage',
       where: 'storage_key LIKE ? ESCAPE \'\\\'',
@@ -374,6 +439,9 @@ class VariableDao {
     if (matchedKeys.isEmpty) return 0;
 
     HikerStorageBridge.removeMemoryKeys(matchedKeys);
+    for (final k in matchedKeys) {
+      _kvReadCache.remove(k);
+    }
     var deleted = 0;
     for (final key in matchedKeys) {
       deleted += await db.delete('hk_storage', where: 'storage_key = ?', whereArgs: [key]);

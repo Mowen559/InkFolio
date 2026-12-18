@@ -52,6 +52,7 @@ class HikerHttp2Transport {
     bool withStatusCode = false,
     bool onlyHeaders = false,
     bool toHex = false,
+    bool toBase64 = false,
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
@@ -138,7 +139,7 @@ class HikerHttp2Transport {
 
       List<int> decodedBytes = chunks;
       final enc = (respHeaders['content-encoding'] ?? '').toLowerCase();
-      if (!toHex && !onlyHeaders && chunks.isNotEmpty) {
+      if (!toHex && !toBase64 && !onlyHeaders && chunks.isNotEmpty) {
         try {
           if (enc.contains('gzip')) {
             decodedBytes = gzip.decode(chunks);
@@ -150,13 +151,15 @@ class HikerHttp2Transport {
 
       final bodyOut = onlyHeaders
           ? ''
-          : (toHex
-              ? decodedBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()
-              : ResponseCharsetDecoder.decodeBytes(
-                  decodedBytes,
-                  explicitCharset: explicitCharset,
-                  contentType: respHeaders['content-type'],
-                ));
+          : (toBase64
+              ? HttpBodyCoercer.bytesToBase64(decodedBytes)
+              : (toHex
+                  ? decodedBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()
+                  : ResponseCharsetDecoder.decodeBytes(
+                      decodedBytes,
+                      explicitCharset: explicitCharset,
+                      contentType: respHeaders['content-type'],
+                    )));
 
       if (onlyHeaders || withHeaders || withStatusCode) {
         return jsonEncode({
@@ -166,6 +169,7 @@ class HikerHttp2Transport {
           'headers': respHeaders,
           'trailers': respTrailers,
           'body': bodyOut,
+          if (toBase64) 'bodyEncoding': 'base64',
           'url': url,
         });
       }

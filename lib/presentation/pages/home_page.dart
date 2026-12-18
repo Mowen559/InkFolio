@@ -48,10 +48,12 @@ import '../components/immersive_hero_layout.dart';
 import '../components/player/immersive_back_button.dart';
 import '../dsl/dsl_preview_page.dart';
 import '../toolkits/capability_base_opener.dart';
+import '../toolkits/source_management_page.dart';
 import 'downloads_page.dart';
 import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
 import 'home/home_detail_aggregation_helper.dart';
+import 'home/home_detail_resume_helper.dart';
 import 'home/home_feature_guide_helper.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
@@ -113,6 +115,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
   final Set<String> _autoPlayedFrameIds = <String>{};
   final Set<String> _tabProbingFrameIds = <String>{};
+  final _detailResumeTracker = HomeDetailResumeTracker();
   Timer? _asyncFrameTabTimer;
   bool _isResolvingAutoPlay = false;
   bool get _hasActiveInlinePlayer =>
@@ -421,6 +424,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           ));
         },
         onOpenCloudPassport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage())),
+        onOpenSourceManagement: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (_) => SourceManagementPage(rules: _rules))); },
         onOpenSettings: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 3); },
         onOpenHistory: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 2); },
         onOpenDownloads: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage())); },

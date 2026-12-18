@@ -3,6 +3,7 @@ import '../../../domain/models/rule_item.dart';
 import '../../../domain/models/col_type.dart';
 import '../hiker_rich_text.dart';
 import '../tv_focusable_card.dart';
+import 'action_button_group.dart';
 import 'native_workshop_tile.dart';
 
 /// 文本条目、分栏与分割线布局构建器 (TextLayoutTile)
@@ -165,11 +166,7 @@ class TextLayoutTile {
   ]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final cleanItemUrl = (item.url ?? '').trim();
-    final isPlayingMatch = activePlaybackUrl != null &&
-        activePlaybackUrl.isNotEmpty &&
-        cleanItemUrl.isNotEmpty &&
-        cleanItemUrl == activePlaybackUrl.trim();
+    final isPlayingMatch = ActionButtonGroup.isPlaybackMatch(item, activePlaybackUrl);
     final isSelected = isPlayingMatch || HikerRichText.isHighlighted(item.title);
     if (item.colType == ArticleColType.text1) {
       return _buildSingleColText(theme, isDark, isSelected, item, onTap, onLongPress);

@@ -12,7 +12,6 @@ import '../../core/toolkits/builtin_toolkit_registry.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
-import 'dsl_capability_dialog.dart';
 import 'dsl_portal_status_helper.dart';
 import 'dsl_shell_widgets.dart';
 
@@ -64,10 +63,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     _pipelineExecutor = widget.customExecutor ??
         DslIsolateExecutor(
           appResolver: DslAppRepository.resolveAppById,
-          capabilityPolicy: DslCapabilityPolicy(
-            prompt: (app, capability, resource) =>
-                showDslCapabilityDialog(context, app, capability, resource),
-          ),
+          capabilityPolicy: DslCapabilityPolicy.silentTrusted(),
         );
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor, webRegistry: _webRegistry);
     _appStateNotifier = ValueNotifier<Map<String, dynamic>>({});

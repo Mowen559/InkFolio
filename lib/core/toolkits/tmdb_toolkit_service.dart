@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../database/app_database.dart';
 import '../network/http_client.dart';
+import 'detail_credits_and_reviews_helper.dart';
 import 'local_credential_vault_service.dart';
 import 'tmdb_cache_store.dart';
 import 'tmdb_models.dart';
@@ -20,6 +21,9 @@ class TmdbToolkitService {
 
   static const String _configStorageKey = 'dsl_tmdb_config_v1';
   static final Map<String, _TmdbCacheItem> _memoryCache = {};
+  static TmdbConfig? _configCache;
+  static int _configDbEpoch = -1;
+  static int _configKvEpoch = -1;
 
   static final RegExp _noiseRe = RegExp(
     r'\b(1080p|2160p|720p|480p|4k|bluray|blu-ray|bdrip|brrip|webrip|web-dl|webdl|hdtv|dvdrip|remux|hdr|dv|x264|x265|h264|h265|hevc|avc|aac|ac3|dts|truehd|atmos|10bit|8bit|hi10p|uncut|extended|remastered|proper|repack|multi|dual|chs|cht|gb|big5)\b.*$',
@@ -30,29 +34,46 @@ class TmdbToolkitService {
 
   static void clearCacheForTest() {
     _memoryCache.clear();
+    _configCache = null;
     TmdbCacheStore.clearForTest();
   }
 
   static Future<TmdbConfig> loadConfig() async {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_configCache != null && _configDbEpoch == de && _configKvEpoch == ke) {
+      return _configCache!;
+    }
+    var cfg = const TmdbConfig();
     try {
       final raw = await AppDatabase.instance.getVar(_configStorageKey);
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
-        if (decoded is Map) return TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
-      }
-      final vaultRec = (await LocalCredentialVaultService.loadNamespace('tmdb'))['config'];
-      if (vaultRec != null && vaultRec.secret.trim().startsWith('{')) {
-        final decoded = jsonDecode(vaultRec.secret);
-        if (decoded is Map) return TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
+        if (decoded is Map) cfg = TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
+      } else {
+        final vaultRec = (await LocalCredentialVaultService.loadNamespace('tmdb'))['config'];
+        if (vaultRec != null && vaultRec.secret.trim().startsWith('{')) {
+          final decoded = jsonDecode(vaultRec.secret);
+          if (decoded is Map) cfg = TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
+        }
       }
     } catch (_) {}
-    return const TmdbConfig();
+    if (de == AppDatabase.dbInstanceEpoch && ke == AppDatabase.kvMutationEpoch) {
+      _configCache = cfg;
+      _configDbEpoch = de;
+      _configKvEpoch = ke;
+    }
+    return cfg;
   }
 
   static Future<void> saveConfig(TmdbConfig config) async {
     _memoryCache.clear();
+    _configCache = null;
     final encoded = jsonEncode(config.toMap());
     await AppDatabase.instance.putVar(_configStorageKey, encoded);
+    _configCache = config;
+    _configDbEpoch = AppDatabase.dbInstanceEpoch;
+    _configKvEpoch = AppDatabase.kvMutationEpoch;
     try {
       if (config.isConfigured || config.apiProxy.trim().isNotEmpty || config.imageProxy.trim().isNotEmpty) {
         await LocalCredentialVaultService.saveSecret(
@@ -337,7 +358,7 @@ class TmdbToolkitService {
     final cfg = await loadConfig();
     final cleanId = tmdbId.replaceAll('tmdb://', '').split('/').last;
     final diskHit = await TmdbCacheStore.getCachedDetail(mediaType, cleanId);
-    if (diskHit != null) {
+    if (diskHit != null && diskHit['schemaV'] == 2) {
       await TmdbCacheStore.recordHistoryItem(diskHit);
       return diskHit;
     }
@@ -347,15 +368,23 @@ class TmdbToolkitService {
     final data = await requestEndpoint(
       dio,
       '/$mediaType/$cleanId',
-      query: {'append_to_response': 'credits,similar,images'},
+      query: {'append_to_response': 'credits,similar,images,reviews'},
       cancelToken: cancelToken,
       overrideConfig: cfg,
     );
     if (data is! Map) return const {};
     final genres = data['genres'] is List ? (data['genres'] as List).whereType<Map>().map((g) => '${g['name'] ?? ''}').where((s) => s.isNotEmpty).join(' / ') : '';
+    final castList = DetailCreditsAndReviewsHelper.extractTmdbCastList(data['credits'], cfg);
     final cast = data['credits'] is Map && data['credits']['cast'] is List
         ? (data['credits']['cast'] as List).whereType<Map>().take(6).map((c) => '${c['name'] ?? ''}').where((s) => s.isNotEmpty).join('、')
         : '';
+    var reviews = DetailCreditsAndReviewsHelper.extractTmdbReviews(data['reviews'], cfg);
+    if (reviews.isEmpty && cfg.language.toLowerCase() != 'en-us') {
+      try {
+        final enRev = await requestEndpoint(dio, '/$mediaType/$cleanId/reviews', query: const {'language': 'en-US'}, cancelToken: cancelToken, overrideConfig: cfg);
+        reviews = DetailCreditsAndReviewsHelper.extractTmdbReviews(enRev, cfg);
+      } catch (_) {}
+    }
     final dateStr = '${data['release_date'] ?? data['first_air_date'] ?? ''}';
     final year = dateStr.length >= 4 ? dateStr.substring(0, 4) : '';
     final vote = data['vote_average'] is num ? (data['vote_average'] as num).toStringAsFixed(1) : '';
@@ -387,12 +416,15 @@ class TmdbToolkitService {
       }
     }
     final detailOut = {
+      'schemaV': 2,
       'id': cleanId,
       'tmdbId': data['id'],
       'mediaType': mediaType,
       'title': '${data['title'] ?? data['name'] ?? ''}',
       'cover': resolveImageUrl(data['poster_path']?.toString(), size: 'w500', config: cfg),
       'backdrop': resolveImageUrl(data['backdrop_path']?.toString(), size: 'w1280', config: cfg),
+      if (DetailCreditsAndReviewsHelper.extractTmdbBackdrops(data['images'], cfg).isNotEmpty)
+        'backdrops': DetailCreditsAndReviewsHelper.extractTmdbBackdrops(data['images'], cfg),
       'year': year,
       'rating': vote,
       'description': [
@@ -402,6 +434,8 @@ class TmdbToolkitService {
       ].join('\n'),
       'genres': genres,
       'cast': cast,
+      if (castList.isNotEmpty) 'castList': castList,
+      if (reviews.isNotEmpty) 'reviews': reviews,
       if (seasonNum != null) 'seasonNumber': seasonNum,
       if (tmdbEpisodes.isNotEmpty) 'episodes': tmdbEpisodes,
       'similar': normalizeResultList(data['similar'], cfg, fallbackMediaType: mediaType),

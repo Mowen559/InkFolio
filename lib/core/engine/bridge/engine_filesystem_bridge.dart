@@ -8,6 +8,7 @@ import '../../player/hiker_web_proxy_service.dart';
 import 'filesystem_dir_scanner.dart';
 import 'filesystem_path_resolver.dart';
 import 'js_code_sanitizer.dart';
+import 'quickjs_direct_ffi_binder.dart';
 import '../neutral_source_injection_bridge.dart';
 import 'random_access_file_bridge.dart';
 
@@ -308,6 +309,44 @@ class EngineFileSystemBridge {
         return false;
       }
     });
+
+    jsRuntime.onMessage('__native_writeBase64File', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final filePath = map?['path']?.toString() ?? '';
+        final b64 = map?['base64']?.toString() ?? '';
+        final target = resolveHikerFile(filePath, ruleFilesDirectory: ruleFilesDirectory);
+        if (target == null) return false;
+        final bytes = b64.isEmpty ? const <int>[] : base64Decode(b64);
+        target.parent.createSync(recursive: true);
+        target.writeAsBytesSync(bytes);
+        invalidateDirCache(target.parent.path, ruleFilesDirectory);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
+    QuickJsDirectFfiBinder.bindGlobalFunction(
+      jsRuntime,
+      '__native_writeBinaryFile',
+      (dynamic filePathRaw, dynamic bytesRaw) {
+        if (isDisposed()) return false;
+        try {
+          final filePath = filePathRaw?.toString() ?? '';
+          final target = resolveHikerFile(filePath, ruleFilesDirectory: ruleFilesDirectory);
+          if (target == null) return false;
+          final bytes = bytesRaw is Uint8List ? bytesRaw : const <int>[];
+          target.parent.createSync(recursive: true);
+          target.writeAsBytesSync(bytes);
+          invalidateDirCache(target.parent.path, ruleFilesDirectory);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+    );
 
     jsRuntime.onMessage('__native_unzip', (dynamic args) {
       if (isDisposed()) return false;

@@ -26,10 +26,14 @@ class _FailingMagnetDriver implements MagnetStreamingEngineDriver {
   @override
   Future<TorrentMetadataResult?> parseMagnet(String url) async => null;
   @override
-  Future<MagnetStreamResult?> startStreaming(String torrentPathOrUrl, int fileIndex) async => null;
+  Future<MagnetStreamResult?> startStreaming(
+          String torrentPathOrUrl, int fileIndex) async =>
+      null;
   @override
-  Future<MagnetTaskProgress> getTaskInfo(String taskId, {int? fileIndex}) async =>
-      const MagnetTaskProgress(status: 0, downloadSpeed: 0, downloadSize: 0, fileSize: 0);
+  Future<MagnetTaskProgress> getTaskInfo(String taskId,
+          {int? fileIndex}) async =>
+      const MagnetTaskProgress(
+          status: 0, downloadSpeed: 0, downloadSize: 0, fileSize: 0);
   @override
   Future<bool> stopTask(String taskId) async => true;
   @override
@@ -58,20 +62,26 @@ class _HealthyFallbackMagnetDriver implements MagnetStreamingEngineDriver {
       multiFile: false,
       fileCount: 1,
       files: [
-        TorrentFileItem(fileIndex: 0, fileName: 'Demo.mkv', fileSize: 4096, subPath: ''),
+        TorrentFileItem(
+            fileIndex: 0, fileName: 'Demo.mkv', fileSize: 4096, subPath: ''),
       ],
     );
   }
 
   @override
-  Future<MagnetStreamResult?> startStreaming(String torrentPathOrUrl, int fileIndex) async => MagnetStreamResult(
+  Future<MagnetStreamResult?> startStreaming(
+          String torrentPathOrUrl, int fileIndex) async =>
+      MagnetStreamResult(
         taskId: 'fallback_1',
-        streamUrl: 'http://127.0.0.1:3030/torrents/$torrentPathOrUrl/files/$fileIndex/serve',
+        streamUrl:
+            'http://127.0.0.1:3030/torrents/$torrentPathOrUrl/files/$fileIndex/serve',
         engineId: id,
       );
   @override
-  Future<MagnetTaskProgress> getTaskInfo(String taskId, {int? fileIndex}) async =>
-      const MagnetTaskProgress(status: 1, downloadSpeed: 1024, downloadSize: 2048, fileSize: 4096);
+  Future<MagnetTaskProgress> getTaskInfo(String taskId,
+          {int? fileIndex}) async =>
+      const MagnetTaskProgress(
+          status: 1, downloadSpeed: 1024, downloadSize: 2048, fileSize: 4096);
   @override
   Future<bool> stopTask(String taskId) async => true;
   @override
@@ -86,20 +96,25 @@ void main() {
         if (await tmp.exists()) await tmp.delete(recursive: true);
       });
 
-      final nodeDir = Directory(p.join(tmp.path, 'runtimes', 'node'))..createSync(recursive: true);
-      final fakeNode = File(p.join(nodeDir.path, 'node.exe'))..writeAsStringSync('bin');
+      final nodeDir = Directory(p.join(tmp.path, 'runtimes', 'node'))
+        ..createSync(recursive: true);
+      final fakeNode = File(p.join(nodeDir.path, 'node.exe'))
+        ..writeAsStringSync('bin');
 
       expect(
-        RuntimeEnvUninstaller.hasSandboxArtifact('node', binaryPath: fakeNode.path, sandboxRootOverride: tmp),
+        RuntimeEnvUninstaller.hasSandboxArtifact('node',
+            binaryPath: fakeNode.path, sandboxRootOverride: tmp),
         isTrue,
       );
       expect(
-        RuntimeEnvUninstaller.hasSandboxArtifact('python', binaryPath: r'C:\Python312\python.exe', sandboxRootOverride: tmp),
+        RuntimeEnvUninstaller.hasSandboxArtifact('python',
+            binaryPath: r'C:\Python312\python.exe', sandboxRootOverride: tmp),
         isFalse,
       );
 
       var hostStopped = false;
-      var savedCfg = CodeEnvironmentConfig(nodePath: fakeNode.path, pythonPath: r'C:\Python312\python.exe');
+      var savedCfg = CodeEnvironmentConfig(
+          nodePath: fakeNode.path, pythonPath: r'C:\Python312\python.exe');
 
       final res = await RuntimeEnvUninstaller.uninstall(
         runtimeId: 'node',
@@ -113,7 +128,8 @@ void main() {
           category: '外部按需依赖',
           available: false,
           requiredFor: 'CatVod',
-          canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('node', sandboxRootOverride: tmp),
+          canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('node',
+              sandboxRootOverride: tmp),
         ),
       );
 
@@ -190,9 +206,26 @@ void main() {
         platform: 'android',
         checkedAtMs: 1,
         items: [
-          const RuntimeEnvItem(id: 'python', name: 'Python', category: '内置', available: true, requiredFor: 'py', isBuiltin: true),
-          const RuntimeEnvItem(id: 'node', name: 'Node', category: '外置', available: false, requiredFor: 'catvod'),
-          const RuntimeEnvItem(id: 'java', name: 'Java', category: '内置', available: true, requiredFor: 'tvbox', isBuiltin: true),
+          const RuntimeEnvItem(
+              id: 'python',
+              name: 'Python',
+              category: '内置',
+              available: true,
+              requiredFor: 'py',
+              isBuiltin: true),
+          const RuntimeEnvItem(
+              id: 'node',
+              name: 'Node',
+              category: '外置',
+              available: false,
+              requiredFor: 'catvod'),
+          const RuntimeEnvItem(
+              id: 'java',
+              name: 'Java',
+              category: '内置',
+              available: true,
+              requiredFor: 'tvbox',
+              isBuiltin: true),
           mag,
         ],
       );
@@ -201,8 +234,11 @@ void main() {
       expect(reportJson['catvodReady'], isFalse);
       expect(reportJson['magnetReady'], isTrue);
 
-      final envRule = File(p.join('..', 'deepcloud-rules', 'rules', 'tool', 'toolkit-env-detector', 'rule.json')).readAsStringSync();
-      expect(envRule, isNot(contains('https://mirror.example/thunder-arm64-v8a.zip')));
+      final envRule = File(p.join('..', 'deepcloud-rules', 'rules', 'tool',
+              'toolkit-env-detector', 'rule.json'))
+          .readAsStringSync();
+      expect(envRule,
+          isNot(contains('https://mirror.example/thunder-arm64-v8a.zip')));
       expect(envRule, contains('"删除卸载"'));
       expect(envRule, contains('"已内置就绪"'));
       expect(envRule, contains('"场景一键就绪"'));
@@ -211,19 +247,24 @@ void main() {
 
   group('Thunder Magnet Unwrap, Tracker Cap & Auto Fallback', () {
     test('prepareForDriver 为 thunder 解包 http/ed2k 并严格限制 tracker 长度', () async {
-      final thunderHttp = 'thunder://${base64Encode(utf8.encode('AAhttps://cdn.example.com/movie.mp4ZZ'))}';
-      final unwrapped = await MagnetUriNormalizer.prepareForDriver(thunderHttp, driverId: 'thunder', trackersOverride: const []);
+      final thunderHttp =
+          'thunder://${base64Encode(utf8.encode('AAhttps://cdn.example.com/movie.mp4ZZ'))}';
+      final unwrapped = await MagnetUriNormalizer.prepareForDriver(thunderHttp,
+          driverId: 'thunder', trackersOverride: const []);
       expect(unwrapped, 'https://cdn.example.com/movie.mp4');
 
-      const rawMagnet = 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10';
-      final manyTrackers = List.generate(30, (i) => 'udp://tracker$i.example.org:6969/announce');
+      const rawMagnet =
+          'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10';
+      final manyTrackers =
+          List.generate(30, (i) => 'udp://tracker$i.example.org:6969/announce');
       final bounded = await MagnetUriNormalizer.prepareForDriver(
         rawMagnet,
         driverId: 'thunder',
         trackersOverride: manyTrackers,
       );
       final parsed = Uri.parse(bounded);
-      expect(parsed.queryParametersAll['tr']?.length ?? 0, lessThanOrEqualTo(8));
+      expect(
+          parsed.queryParametersAll['tr']?.length ?? 0, lessThanOrEqualTo(8));
       expect(bounded.length, lessThanOrEqualTo(1200));
     });
 
@@ -236,7 +277,8 @@ void main() {
       mgr.registerDriver(fallback);
       await mgr.switchDriver(failing.id);
 
-      final meta = await mgr.parseMagnet('magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10');
+      final meta = await mgr.parseMagnet(
+          'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10');
       expect(meta, isNotNull);
       expect(meta!.files.single.fileName, 'Demo.mkv');
       expect(mgr.activeDriver?.id, fallback.id);
@@ -248,7 +290,8 @@ void main() {
   });
 
   group('PlayerRecoveryCoordinator TVBox Proxy Guard', () {
-    test('不劫持 127.0.0.1:9978/proxy?do=... 端口，仅改写播放器自用代理并支持 proxy:// 转换', () async {
+    test('不劫持 127.0.0.1:9978/proxy?do=... 端口，仅改写播放器自用代理并支持 proxy:// 转换',
+        () async {
       const tvboxUrl = 'http://127.0.0.1:9978/proxy?do=ali&type=video&id=abc';
       final kept = await PlayerRecoveryCoordinator.prepareMediaTarget(tvboxUrl);
       expect(kept.url, tvboxUrl);
@@ -257,18 +300,23 @@ void main() {
       final port = await LocalMediaProxyService.instance.start();
       addTearDown(() => LocalMediaProxyService.instance.stop());
 
-      final tvboxAfterProxyStart = await PlayerRecoveryCoordinator.prepareMediaTarget(tvboxUrl);
+      final tvboxAfterProxyStart =
+          await PlayerRecoveryCoordinator.prepareMediaTarget(tvboxUrl);
       expect(tvboxAfterProxyStart.url, tvboxUrl);
 
-      final stalePlayerProxy = 'http://127.0.0.1:${port + 7}/proxy?url=${Uri.encodeComponent("https://example.com/v.mp4")}';
-      final healed = await PlayerRecoveryCoordinator.prepareMediaTarget(stalePlayerProxy);
+      final stalePlayerProxy =
+          'http://127.0.0.1:${port + 7}/proxy?url=${Uri.encodeComponent("https://example.com/v.mp4")}';
+      final healed =
+          await PlayerRecoveryCoordinator.prepareMediaTarget(stalePlayerProxy);
       expect(Uri.parse(healed.url).port, port);
 
-      final rewrittenProxyScheme = await PlayerRecoveryCoordinator.prepareMediaTarget(
+      final rewrittenProxyScheme =
+          await PlayerRecoveryCoordinator.prepareMediaTarget(
         'proxy://do=quark&type=m3u8&id=xyz',
         androidTvboxProxyPortOverride: 9978,
       );
-      expect(rewrittenProxyScheme.url, 'http://127.0.0.1:9978/proxy?do=quark&type=m3u8&id=xyz');
+      expect(rewrittenProxyScheme.url,
+          'http://127.0.0.1:9978/proxy?do=quark&type=m3u8&id=xyz');
       expect(rewrittenProxyScheme.proxied, isTrue);
     });
   });

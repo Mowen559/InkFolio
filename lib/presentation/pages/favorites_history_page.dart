@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/history_page.dart';
+import '../../core/history/history_cross_source_service.dart';
 import '../../core/history/history_replay_service.dart';
 import '../../core/history/recent_rules_store.dart';
 import '../../domain/models/rule.dart';
@@ -36,6 +37,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   List<({HikerRule rule, int visitedAt})> _recentRules = [];
   List<Map<String, dynamic>> _favorites = [];
   List<Map<String, dynamic>> _history = [];
+  Map<String, Map<String, dynamic>> _latestBySeries = {};
   HistoryCursor? _historyCursor;
   bool _historyHasMore = false;
   bool _isLoadingMoreHistory = false;
@@ -81,25 +83,20 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   }
 
   List<Map<String, dynamic>> get _filteredHistory {
-    if (_selectedHistoryRule == '全部') return _history;
-    return _history.where((item) {
+    if (_selectedHistoryRule == '全部') return HistoryCrossSourceService.foldAllHistoryRows(_history, _latestBySeries);
+    final byRule = _history.where((item) {
       final r = (item['rule_title']?.toString() ?? '未知小程序').trim();
-      final ruleName = r.isNotEmpty ? r : '未知小程序';
-      return ruleName == _selectedHistoryRule;
+      return (r.isNotEmpty ? r : '未知小程序') == _selectedHistoryRule;
     }).toList();
+    return HistoryCrossSourceService.hydrateFilteredRows(byRule, _latestBySeries);
   }
 
   Future<void> _loadData() async {
     if (widget.embedded && !AppDatabase.isInitialized) {
       if (mounted) {
         setState(() {
-          _recentRules = const [];
-          _favorites = const [];
-          _history = const [];
-          _rulesByTitle = const {};
-          _recentState = _SectionLoadState.loaded;
-          _favoriteState = _SectionLoadState.loaded;
-          _historyState = _SectionLoadState.loaded;
+          _recentRules = const []; _favorites = const []; _history = const []; _rulesByTitle = const {};
+          _recentState = _favoriteState = _historyState = _SectionLoadState.loaded;
         });
       }
       return;
@@ -145,13 +142,12 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     setState(() => _historyState = _SectionLoadState.loading);
     try {
       final page = await AppDatabase.instance.getHistoryPage(limit: 50);
+      final latest = await AppDatabase.instance.loadLatestBySeries(page.items);
       if (!mounted) return;
       setState(() {
-        _history = page.items;
-        _historyCursor = page.nextCursor;
-        _historyHasMore = page.hasMore;
-        _isLoadingMoreHistory = false;
-        _historyState = _SectionLoadState.loaded;
+        _history = page.items; _latestBySeries = latest;
+        _historyCursor = page.nextCursor; _historyHasMore = page.hasMore;
+        _isLoadingMoreHistory = false; _historyState = _SectionLoadState.loaded;
       });
       if (!_historyMaintenanceStarted) {
         _historyMaintenanceStarted = true;
@@ -167,11 +163,11 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     try {
       await AppDatabase.instance.getHistoryList(limit: 50);
       final page = await AppDatabase.instance.getHistoryPage(limit: 50);
+      final latest = await AppDatabase.instance.loadLatestBySeries(page.items);
       if (!mounted || _history.length > 50) return;
       setState(() {
-        _history = page.items;
-        _historyCursor = page.nextCursor;
-        _historyHasMore = page.hasMore;
+        _history = page.items; _latestBySeries = latest;
+        _historyCursor = page.nextCursor; _historyHasMore = page.hasMore;
       });
     } catch (error) {
       debugPrint('[FavoritesHistoryPage] 历史整理延后: ${error.runtimeType}');
@@ -185,9 +181,12 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     try {
       final page =
           await AppDatabase.instance.getHistoryPage(limit: 50, before: cursor);
+      final combined = [..._history, ...page.items];
+      final latest = await AppDatabase.instance.loadLatestBySeries(combined);
       if (!mounted) return;
       setState(() {
-        _history = [..._history, ...page.items];
+        _history = combined;
+        _latestBySeries = latest;
         _historyCursor = page.nextCursor;
         _historyHasMore = page.hasMore;
         _isLoadingMoreHistory = false;
@@ -400,7 +399,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
       tabs: [
         Tab(text: '最近小程序 (${_recentRules.length})'),
-        Tab(text: '播放足迹 (${_history.length})'),
+        Tab(text: '播放足迹 (${_filteredHistory.length})'),
         Tab(text: '我的收藏 (${_favorites.length})'),
       ],
     );

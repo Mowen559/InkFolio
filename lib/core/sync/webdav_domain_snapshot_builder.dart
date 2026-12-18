@@ -6,9 +6,11 @@ import '../database/app_database.dart';
 import '../database/resilient_table_loader.dart';
 import '../database/rule_dao_resilient_loader.dart';
 import '../database/sync_rule_payload_optimizer.dart';
+import '../database/sync_timestamp_helper.dart';
 import '../toolkits/capability_base_registry.dart';
 import '../toolkits/dsl_resource_pack_store.dart';
 import '../toolkits/dsl_resource_source_store.dart';
+import '../together/together_bookmark_store.dart';
 import 'sync_storage_filter.dart';
 import 'webdav_domain_sync_models.dart';
 
@@ -68,6 +70,22 @@ class WebDavDomainSnapshotBuilder {
         'maxConcurrentTasks': DownloadPreferences.instance.maxConcurrentTasks,
         'hlsSegmentThreads': DownloadPreferences.instance.hlsSegmentThreads,
       },
+      'together': await exportTogetherMap(),
+    };
+  }
+
+  /// 导出一起听看（永久书签、中继偏好与当前会话）供跨端云同步与 WebDAV 快照复用
+  static Future<Map<String, dynamic>> exportTogetherMap({
+    TogetherBookmarkStore? store,
+  }) async {
+    final targetStore = store ?? TogetherBookmarkStore();
+    final bookmarks = await targetStore.loadBookmarks();
+    final relaySettings = await targetStore.loadRelaySettings();
+    final activeSession = await targetStore.loadActiveSession();
+    return {
+      'bookmarks': bookmarks.map((b) => b.toJson()).toList(),
+      'relaySettings': relaySettings.toJson(),
+      if (activeSession != null) 'activeSession': activeSession.toJson(),
     };
   }
 
@@ -121,7 +139,7 @@ class WebDavDomainSnapshotBuilder {
         playProgress.add({
           'key': k,
           'value': row['storage_value']?.toString() ?? '',
-          'updateTime': (row['updated_at'] as num?)?.toInt() ?? (row['update_time'] as num?)?.toInt() ?? 0,
+          'updateTime': SyncTimestampHelper.maxTimestamp(row, const ['updated_at', 'update_time']),
         });
         continue;
       }
@@ -132,7 +150,7 @@ class WebDavDomainSnapshotBuilder {
       storageKv.add({
         'key': k,
         'value': row['storage_value']?.toString() ?? '',
-        'updateTime': (row['updated_at'] as num?)?.toInt() ?? (row['update_time'] as num?)?.toInt() ?? 0,
+        'updateTime': SyncTimestampHelper.maxTimestamp(row, const ['updated_at', 'update_time']),
       });
     }
 
@@ -154,7 +172,7 @@ class WebDavDomainSnapshotBuilder {
       if (id.isEmpty || title.isEmpty) continue;
       final file = WebDavDomainCodec.safeRuleFileName(id);
       final hash = WebDavDomainCodec.sha256Json(compact);
-      final updatedAt = (compact['updated_at'] as num?)?.toInt() ?? (compact['create_time'] as num?)?.toInt() ?? 0;
+      final updatedAt = SyncTimestampHelper.pickTimestamp(compact, const ['updated_at', 'create_time']);
       rulePayloadsById[id] = compact;
       ruleIndexItems.add(WebDavRuleIndexItem(
         id: id,

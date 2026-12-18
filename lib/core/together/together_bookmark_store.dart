@@ -6,6 +6,8 @@ import 'together_transport.dart';
 
 const String kTogetherBookmarksStorageKey = '__together_room_bookmarks_v1__';
 const String kTogetherRelaySettingsStorageKey = '__together_relay_settings_v1__';
+const String kTogetherActiveSessionStorageKey = '__together_active_session_v1__';
+const String _kDomainPrefUpdatedAtKey = 'sys_domain_sync_pref_updated_at';
 
 typedef VarReader = Future<String?> Function(String key);
 typedef VarWriter = Future<void> Function(String key, String value);
@@ -169,14 +171,57 @@ class TogetherRoomBookmark {
       };
 }
 
+class TogetherActiveSession {
+  final String roomId;
+  final String bookmarkId;
+  final TogetherTransportMode transportMode;
+  final int updatedAtMs;
+  final bool cleared;
+
+  const TogetherActiveSession({
+    this.roomId = '',
+    this.bookmarkId = '',
+    this.transportMode = TogetherTransportMode.syncplay,
+    this.updatedAtMs = 0,
+    this.cleared = false,
+  });
+
+  bool get isActive =>
+      !cleared && (roomId.trim().isNotEmpty || bookmarkId.trim().isNotEmpty);
+
+  factory TogetherActiveSession.fromJson(Map<String, dynamic> json) =>
+      TogetherActiveSession(
+        roomId: '${json['roomId'] ?? ''}'.trim(),
+        bookmarkId: '${json['bookmarkId'] ?? ''}'.trim(),
+        transportMode: TogetherTransportMode.parse(json['transportMode']),
+        updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+        cleared: json['cleared'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'roomId': roomId,
+        'bookmarkId': bookmarkId,
+        'transportMode': transportMode.apiValue,
+        'updatedAtMs': updatedAtMs,
+        'cleared': cleared,
+      };
+}
+
 /// 端侧固定房间书签与中继设置持久化仓储（存入 AppDatabase.hk_storage，免疫清理缓存）
 class TogetherBookmarkStore {
-  TogetherBookmarkStore({VarReader? readVar, VarWriter? writeVar})
-      : _readVar = readVar ?? ((k) => AppDatabase.instance.getVar(k)),
-        _writeVar = writeVar ?? ((k, v) => AppDatabase.instance.putVar(k, v));
+  TogetherBookmarkStore({
+    VarReader? readVar,
+    VarWriter? writeVar,
+    void Function()? onChanged,
+  })  : _readVar = readVar ?? ((k) => AppDatabase.instance.getVar(k)),
+        _writeVar = writeVar ?? ((k, v) => AppDatabase.instance.putVar(k, v)),
+        _usesDefaultDb = readVar == null && writeVar == null,
+        _onChanged = onChanged;
 
   final VarReader _readVar;
   final VarWriter _writeVar;
+  final bool _usesDefaultDb;
+  final void Function()? _onChanged;
 
   Future<List<TogetherRoomBookmark>> loadBookmarks() async {
     try {
@@ -204,6 +249,17 @@ class TogetherBookmarkStore {
       kTogetherBookmarksStorageKey,
       jsonEncode(items.map((e) => e.toJson()).toList()),
     );
+    await _markSyncedMutation();
+  }
+
+  Future<void> _markSyncedMutation() async {
+    if (_usesDefaultDb) {
+      await _writeVar(
+        _kDomainPrefUpdatedAtKey,
+        '${DateTime.now().millisecondsSinceEpoch}',
+      );
+    }
+    _onChanged?.call();
   }
 
   Future<List<TogetherRoomBookmark>> upsertBookmark(TogetherRoomBookmark bookmark) async {
@@ -287,6 +343,56 @@ class TogetherBookmarkStore {
 
   Future<TogetherRelaySettings> saveRelaySettings(TogetherRelaySettings settings) async {
     await _writeVar(kTogetherRelaySettingsStorageKey, jsonEncode(settings.toJson()));
+    await _markSyncedMutation();
     return settings;
+  }
+
+  Future<TogetherActiveSession?> loadActiveSession() async {
+    try {
+      final raw = await _readVar(kTogetherActiveSessionStorageKey);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      return decoded is Map
+          ? TogetherActiveSession.fromJson(Map<String, dynamic>.from(decoded))
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveActiveSession(TogetherActiveSession session) async {
+    await _writeVar(kTogetherActiveSessionStorageKey, jsonEncode(session.toJson()));
+    await _markSyncedMutation();
+  }
+
+  Future<void> clearActiveSession() => saveActiveSession(TogetherActiveSession(
+        cleared: true,
+        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      ));
+
+  /// 跨端合并写回本地存储（静默更新，不反写域时间戳或触发反向云推送循环）
+  Future<void> applyMergedSyncState({
+    List<TogetherRoomBookmark>? bookmarks,
+    TogetherRelaySettings? relaySettings,
+    TogetherActiveSession? activeSession,
+  }) async {
+    if (bookmarks != null) {
+      await _writeVar(
+        kTogetherBookmarksStorageKey,
+        jsonEncode(bookmarks.map((e) => e.toJson()).toList()),
+      );
+    }
+    if (relaySettings != null) {
+      await _writeVar(
+        kTogetherRelaySettingsStorageKey,
+        jsonEncode(relaySettings.toJson()),
+      );
+    }
+    if (activeSession != null) {
+      await _writeVar(
+        kTogetherActiveSessionStorageKey,
+        jsonEncode(activeSession.toJson()),
+      );
+    }
   }
 }

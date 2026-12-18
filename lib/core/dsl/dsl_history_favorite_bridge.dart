@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../history/history_cross_source_service.dart';
 import '../history/history_episode_snapshot.dart';
 import '../history/history_replay_service.dart';
 import 'dsl_app_scope_filter.dart';
@@ -133,6 +134,7 @@ class DslHistoryFavoriteBridge {
         rowId: rowId,
         detailUrl: detailUrl,
         title: _str(step['title']),
+        seriesKey: _str(step['seriesKey']),
       );
       return loadHistoryForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
     }
@@ -158,10 +160,11 @@ class DslHistoryFavoriteBridge {
           final rawDetail = _str(r['detail_url']);
           final ruleTitle = _str(r['rule_title']);
           final title = _str(r['title']).isNotEmpty ? _str(r['title']) : '未命名';
-          final cover = _str(r['pic_url']);
+          var cover = _str(r['pic_url']);
           final parsed = parseDetailUri(rawDetail) ?? parseDetailUri(rawId);
           if (parsed != null) {
             final rp = parsed.routeParams;
+            if (cover.isEmpty) cover = _str(rp['cover']);
             final originUrl = _str(rp['detailUrl']).isNotEmpty ? _str(rp['detailUrl']) : (rawDetail.isNotEmpty ? rawDetail : rawId);
             out.add(<String, dynamic>{
               'id': _str(rp['id']).isNotEmpty ? _str(rp['id']) : rawId,
@@ -213,16 +216,16 @@ class DslHistoryFavoriteBridge {
   }) async {
     try {
       final rows = await AppDatabase.instance.getHistoryList(limit: 200);
-      final matchedHost = <Map<String, dynamic>>[];
-      final others = <Map<String, dynamic>>[];
-      for (final r in rows) {
-        if (DslAppScopeFilter.isHistoryOwnedByApp(r, hostAppId: hostAppId, appName: appName)) {
-          matchedHost.add(r);
-        } else {
-          others.add(r);
-        }
+      final latestBySeries = await AppDatabase.instance.loadLatestBySeries(rows);
+      final List<Map<String, dynamic>> combined;
+      if (currentAppOnly) {
+        final matchedHost = rows
+            .where((r) => DslAppScopeFilter.isHistoryOwnedByApp(r, hostAppId: hostAppId, appName: appName))
+            .toList();
+        combined = HistoryCrossSourceService.hydrateFilteredRows(matchedHost, latestBySeries);
+      } else {
+        combined = HistoryCrossSourceService.foldAllHistoryRows(rows, latestBySeries);
       }
-      final combined = currentAppOnly ? matchedHost : <Map<String, dynamic>>[...matchedHost, ...others];
       final scopedRows = combined.length > 50 ? combined.take(50).toList() : combined;
       final ruleLookup = await _loadRuleLookup();
       final out = <Map<String, dynamic>>[];
@@ -251,6 +254,9 @@ class DslHistoryFavoriteBridge {
             'episodeTitle': ep,
             'progress': (r['progress'] as num?)?.toInt() ?? 0,
             'duration': (r['duration'] as num?)?.toInt() ?? 0,
+            if ((r['__seriesKey']?.toString() ?? '').isNotEmpty) 'seriesKey': r['__seriesKey'].toString(),
+            if (((r['__altSourceCount'] as num?)?.toInt() ?? 0) > 0)
+              'altSourceCount': (r['__altSourceCount'] as num).toInt(),
           };
           if (dslRef != null) {
             final rp = dslRef.routeParams;
@@ -296,10 +302,20 @@ class DslHistoryFavoriteBridge {
     final detail = state['detail'] is Map ? Map<String, dynamic>.from(state['detail'] as Map) : const <String, dynamic>{};
     final item = scope['item'] is Map ? Map<String, dynamic>.from(scope['item'] as Map) : const <String, dynamic>{};
 
+    final itemCover = _str(act['cover']).isNotEmpty
+        ? _str(act['cover'])
+        : (_str(item['cover']).isNotEmpty
+            ? _str(item['cover'])
+            : _str(item['pic'] ?? item['img']));
+    final fallbackCover = _str(detail['cover']).isNotEmpty
+        ? _str(detail['cover'])
+        : _str(rawRoute['cover']);
+    final effectiveCover = itemCover.isNotEmpty ? itemCover : fallbackCover;
     final cleanRoute = unwrapRouteParams({
       ...rawRoute,
       if (_str(rawRoute['title']).isEmpty && _str(act['title']).isNotEmpty) 'title': _str(act['title']),
-      if (_str(rawRoute['cover']).isEmpty && _str(detail['cover']).isNotEmpty) 'cover': _str(detail['cover']),
+      if (effectiveCover.isNotEmpty && (_str(rawRoute['cover']).isEmpty || itemCover.isNotEmpty))
+        'cover': effectiveCover,
       if (_str(act['mediaType']).isNotEmpty) 'mediaType': _str(act['mediaType']),
       if (_str(item['kwRid']).isNotEmpty) 'kwRid': _str(item['kwRid']),
       if (_str(item['wyId']).isNotEmpty) 'wyId': _str(item['wyId']),
@@ -307,7 +323,7 @@ class DslHistoryFavoriteBridge {
         'artist': _str(item['artist']).isNotEmpty ? _str(item['artist']) : _str(act['episodeTitle']),
     });
     final detailUri = buildDetailUri(pkg.id, cleanRoute);
-    final coverUrl = _str(cleanRoute['cover']).isNotEmpty ? _str(cleanRoute['cover']) : _str(detail['cover']);
+    final coverUrl = effectiveCover.isNotEmpty ? effectiveCover : _str(cleanRoute['cover']);
     final desc = _str(detail['description']).isNotEmpty ? _str(detail['description']) : _str(cleanRoute['description']);
     final resolvePipe = _str(act['resolvePlayPipeline']);
 

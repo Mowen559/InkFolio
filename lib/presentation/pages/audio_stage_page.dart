@@ -251,7 +251,9 @@ class _AudioStagePageState extends State<AudioStagePage> {
                       onTap: lyricCtrl.toggleEnabled,
                       onLongPress: () => DesktopLyricSettingsSheet.show(context),
                       child: Tooltip(
-                        message: lyricCtrl.isEnabled ? '桌面歌词已开启（点击切换 / 长按设置）' : '开启桌面悬浮歌词',
+                        message: DesktopLyricController.isWindowsTaskbarMode
+                            ? (lyricCtrl.isEnabled ? '任务栏歌词已开启（点击切换 / 长按设置）' : '开启任务栏歌词')
+                            : (lyricCtrl.isEnabled ? '桌面歌词已开启（点击切换 / 长按设置）' : '开启桌面悬浮歌词'),
                         child: Padding(
                           padding: const EdgeInsets.all(8),
                           child: Icon(

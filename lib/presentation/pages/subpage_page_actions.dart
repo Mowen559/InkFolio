@@ -148,4 +148,48 @@ extension _SubpagePageActions on _SubpagePageState {
       ),
     );
   }
+
+  /// 桌面端独立 `x5_webview_single` 沉浸页的非重叠顶部返回条，防止 Win32 HWND 遮挡返回按钮
+  Widget _buildDesktopStandaloneBackBar(
+    BuildContext context, {
+    required bool showRefresh,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(color: theme.dividerColor.withOpacity(0.25), width: 0.8),
+        ),
+      ),
+      child: Row(
+        children: [
+          ImmersiveBackButton(
+            hitSize: 32,
+            iconSize: 18,
+            onTap: () => Navigator.of(context).maybePop(),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              HikerRichText.getPlainText(_pageTitle),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (showRefresh)
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              tooltip: '刷新子页面',
+              visualDensity: VisualDensity.compact,
+              onPressed: _initSubpage,
+            ),
+          const DesktopWindowControls(),
+        ],
+      ),
+    );
+  }
 }

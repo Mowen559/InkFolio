@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../agent/host_capability_catalog.dart';
+import '../bootstrap/data_bootstrap_coordinator.dart';
 import '../browser/browser_dsl_store.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
@@ -35,26 +36,36 @@ class DslHostBridge {
   static Future<Map<String, dynamic>> Function(String appId)?
       debugLoadAppPrefsOverride;
 
-  static Future<Map<String, dynamic>> loadAppPrefs(String appId) async {
-    final override = debugLoadAppPrefsOverride;
-    if (override != null) return override(appId);
-    try {
-      final raw = await AppDatabase.instance.getVar(prefStorageKey(appId));
-      if (raw == null || raw.trim().isEmpty) return <String, dynamic>{};
-      final decoded = jsonDecode(raw);
-      return decoded is Map
-          ? Map<String, dynamic>.from(decoded)
-          : <String, dynamic>{};
-    } catch (_) {
-      return <String, dynamic>{};
+  static final Map<String, Map<String, dynamic>> _prefsCache = {};
+  static int _prefsDbEpoch = -1;
+  static int _prefsKvEpoch = -1;
+
+  static void _syncPrefsCacheEpoch() {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_prefsDbEpoch != de || _prefsKvEpoch != ke) {
+      _prefsCache.clear();
+      _prefsDbEpoch = de;
+      _prefsKvEpoch = ke;
     }
   }
 
-  static Future<Map<String, dynamic>> saveAppPref(
-      String appId, String key, dynamic value) async {
-    if (key.trim().isEmpty) return loadAppPrefs(appId);
-    return saveAppPrefs(appId, {key: value});
+  static Future<Map<String, dynamic>> loadAppPrefs(String appId) async {
+    final override = debugLoadAppPrefsOverride;
+    if (override != null) return override(appId);
+    _syncPrefsCacheEpoch();
+    final cached = _prefsCache[appId];
+    if (cached != null) return Map<String, dynamic>.from(cached);
+    try {
+      final raw = await AppDatabase.instance.getVar(prefStorageKey(appId));
+      final parsed = (raw != null && raw.trim().isNotEmpty) ? jsonDecode(raw) : null;
+      final out = parsed is Map ? Map<String, dynamic>.from(parsed) : <String, dynamic>{};
+      return _prefsCache[appId] = Map<String, dynamic>.from(out);
+    } catch (_) { return <String, dynamic>{}; }
   }
+
+  static Future<Map<String, dynamic>> saveAppPref(String appId, String key, dynamic value) async =>
+      key.trim().isEmpty ? loadAppPrefs(appId) : saveAppPrefs(appId, {key: value});
 
   static Future<Map<String, dynamic>> saveAppPrefs(
       String appId, Map<String, dynamic> patch) async {
@@ -63,6 +74,8 @@ class DslHostBridge {
       if (entry.key.trim().isNotEmpty) prefs[entry.key] = entry.value;
     }
     await AppDatabase.instance.putVar(prefStorageKey(appId), jsonEncode(prefs));
+    _syncPrefsCacheEpoch();
+    _prefsCache[appId] = Map<String, dynamic>.from(prefs);
     return prefs;
   }
 
@@ -78,107 +91,59 @@ class DslHostBridge {
     await DslCapabilityPolicy.requireStep({...step, 'op': 'hostQuery'});
     final target = step['target']?.toString() ?? '';
     switch (target) {
-      case 'appPrefs':
-        return loadAppPrefs(appId);
-      case 'favorites':
-        return DslHistoryFavoriteBridge.executeFavoritesQuery(appId, step,
-            appName: appName);
-      case 'history':
-        return DslHistoryFavoriteBridge.executeHistoryQuery(appId, step,
-            appName: appName);
-      case 'tracking':
-        return (await SeriesTrackerService.loadTracked())
-            .map((e) => e.toCardMap())
-            .toList();
-      case 'installedRules':
-        return _loadInstalledSources(
-          appId,
-          activeSourceId: '${step['activeSourceId'] ?? ''}'.trim(),
-        );
+      case 'appPrefs': return loadAppPrefs(appId);
+      case 'favorites': return DslHistoryFavoriteBridge.executeFavoritesQuery(appId, step, appName: appName);
+      case 'history': return DslHistoryFavoriteBridge.executeHistoryQuery(appId, step, appName: appName);
+      case 'tracking': return (await SeriesTrackerService.loadTracked()).map((e) => e.toCardMap()).toList();
+      case 'installedRules': return _loadInstalledSources(appId, activeSourceId: '${step['activeSourceId'] ?? ''}'.trim());
       case 'mediaCatalog':
-        if (step['stage'] == 'detail' && step['unifyPlaylists'] == true) {
-          await NetdiskAccountStore.ensureLoaded();
-        }
-        final catalogRes = await DslMediaCatalogBridge.queryCatalog(step,
-            hostAppId: appId, dio: dio, cancelToken: cancelToken, onPartialData: onPartialData);
-        if (step['stage'] == 'detail' &&
-            step['unifyPlaylists'] == true &&
-            catalogRes is Map) {
-          return DslDetailEnrichmentService.convergeDetailPlaylists(
-              Map<String, dynamic>.from(catalogRes));
+        if (step['stage'] == 'detail' && step['unifyPlaylists'] == true) await NetdiskAccountStore.ensureLoaded();
+        final catalogRes = await DslMediaCatalogBridge.queryCatalog(step, hostAppId: appId, dio: dio, cancelToken: cancelToken, onPartialData: onPartialData);
+        if (step['stage'] == 'detail' && step['unifyPlaylists'] == true && catalogRes is Map) {
+          return DslDetailEnrichmentService.convergeDetailPlaylists(Map<String, dynamic>.from(catalogRes));
         }
         return catalogRes;
-      case 'toolkit':
-        return DslToolkitCatalogRouter.queryToolkit(
-          step,
-          dio,
-          appId: appId,
-          cancelToken: cancelToken,
-        );
-      case 'localVault':
-        return LocalCredentialVaultService.handleHostQuery(step);
-      case 'nodeWorker':
-        return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio,
-            cancelToken: cancelToken);
-      case 'pythonSpider':
-        return NeutralWorkerRuntimeBridge.executePythonSpider(step);
+      case 'toolkit': return DslToolkitCatalogRouter.queryToolkit(step, dio, appId: appId, cancelToken: cancelToken);
+      case 'localVault': return LocalCredentialVaultService.handleHostQuery(step);
+      case 'nodeWorker': return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio, cancelToken: cancelToken);
+      case 'pythonSpider': return NeutralWorkerRuntimeBridge.executePythonSpider(step);
       case 'androidJarBridge':
-      case 'bytecodeReflect':
-        return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step,
-            dio: dio);
-      case 'jsEval':
-        return NeutralJsEvalBridge.execute(step, dio);
-      case 'lanRpc':
-        return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
-      case 'resourceStore':
-        return _executeResourceStoreQuery(step, ctx: ctx, appId: appId);
-      case 'sandboxFile':
-        return NeutralSandboxFileBridge.execute(step, dio);
-      case 'listProviders':
-        return DslRoleDispatcher.listProvidersForHost(step);
-      case 'capabilityStatus':
-        return DslAppCapabilityBindingStore.computeCapabilityStatus(appId);
-      case 'hostCapabilities':
-        return HostCapabilityCatalog.query(
-          category: '${step['category'] ?? 'all'}',
-          query: '${step['query'] ?? ''}',
-        );
+      case 'bytecodeReflect': return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step, dio: dio);
+      case 'jsEval': return NeutralJsEvalBridge.execute(step, dio);
+      case 'lanRpc': return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
+      case 'resourceStore': return _executeResourceStoreQuery(step, ctx: ctx, appId: appId);
+      case 'sandboxFile': return NeutralSandboxFileBridge.execute(step, dio);
+      case 'listProviders': return DslRoleDispatcher.listProvidersForHost(step);
+      case 'capabilityStatus': return DslAppCapabilityBindingStore.computeCapabilityStatus(appId);
+      case 'hostCapabilities': return HostCapabilityCatalog.query(category: '${step['category'] ?? 'all'}', query: '${step['query'] ?? ''}');
       case 'static':
         final raw = step['value'] ?? step['fallback'] ?? const [];
         final key = '${step['keyParam'] ?? ''}'.trim();
-        if (key.isNotEmpty && raw is Map) {
-          return raw[key] ?? step['fallback'];
-        }
-        return raw;
-      case 'probeUrl':
-        return _probeSources(step['urls'], dio, cancelToken: cancelToken);
+        return (key.isNotEmpty && raw is Map) ? (raw[key] ?? step['fallback']) : raw;
+      case 'probeUrl': return _probeSources(step['urls'], dio, cancelToken: cancelToken);
       case 'browserBookmarks':
-        final bms = await BrowserDslStore.instance
-            .getBookmarks(groupId: step['groupId']?.toString());
-        return bms.isEmpty && step['fallback'] is List
-            ? step['fallback']
-            : bms.map((b) => b.toMap()).toList();
+        final bms = await BrowserDslStore.instance.getBookmarks(groupId: step['groupId']?.toString());
+        return bms.isEmpty && step['fallback'] is List ? step['fallback'] : bms.map((b) => b.toMap()).toList();
       case 'browserGroups':
         final groups = await BrowserDslStore.instance.getGroups();
-        return groups.isEmpty && step['fallback'] is List
-            ? step['fallback']
-            : groups.map((g) => g.toMap()).toList();
-      case 'browserHistory':
-        return (await BrowserDslStore.instance.getHistory())
-            .map((h) => h.toMap())
-            .toList();
+        return groups.isEmpty && step['fallback'] is List ? step['fallback'] : groups.map((g) => g.toMap()).toList();
+      case 'browserHistory': return (await BrowserDslStore.instance.getHistory()).map((h) => h.toMap()).toList();
       case 'browserDomainConfig':
-        final cfg = await BrowserDslStore.instance
-            .getDomainConfig('${step['host'] ?? ''}');
+        final cfg = await BrowserDslStore.instance.getDomainConfig('${step['host'] ?? ''}');
         return cfg?.toMap() ?? step['fallback'] ?? const <String, dynamic>{};
-      case 'bookmarkSearch':
-        final allBms = await BrowserDslStore.instance.getBookmarks();
-        return BrowserDslStore.expandBookmarkSearch(
-            '${step['query'] ?? ''}', allBms);
-      case 'togetherRoom':
-        return TogetherDslBridge.executeHostQuery(step);
-      default:
-        return step['fallback'] ?? const [];
+      case 'bookmarkSearch': return BrowserDslStore.expandBookmarkSearch('${step['query'] ?? ''}', await BrowserDslStore.instance.getBookmarks());
+      case 'togetherRoom': return TogetherDslBridge.executeHostQuery(step);
+      case 'bootstrap':
+        await DataBootstrapCoordinator.instance.ensureLoaded();
+        final st = DataBootstrapCoordinator.instance.state;
+        return {
+          'completedCount': st.completedCount,
+          'totalCount': st.totalCount,
+          'failedCount': st.failedCount,
+          'hasResumable': st.hasResumableWork,
+          'isRunning': DataBootstrapCoordinator.instance.isRunning,
+        };
+      default: return step['fallback'] ?? const [];
     }
   }
 

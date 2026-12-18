@@ -14,6 +14,7 @@ import 'core/agent/app_command_bus.dart';
 import 'core/agent/native_agent_bridge.dart';
 import 'core/cache/rule_page_cache_lifecycle.dart';
 import 'core/bootstrap/app_startup_coordinator.dart';
+import 'core/bootstrap/data_bootstrap_coordinator.dart';
 import 'core/bootstrap/startup_performance_trace.dart';
 import 'core/database/app_database.dart';
 import 'core/dsl/dsl_isolate_executor.dart';
@@ -43,12 +44,12 @@ import 'core/player/local_media_proxy_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'core/player/warm_player_slot.dart';
 import 'presentation/theme/app_theme.dart';
+import 'presentation/theme/app_wallpaper_backdrop.dart';
 import 'presentation/theme/system_ui_style_helper.dart';
 import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
 import 'presentation/pages/player_page.dart';
 import 'presentation/pages/search_page.dart';
-import 'presentation/dsl/dsl_capability_dialog.dart';
 import 'presentation/dsl/dsl_preview_page.dart';
 import 'presentation/pages/rules/editor/deep_app_studio_guide_dialog.dart';
 import 'presentation/pages/rules/hiker_draft_preview_page.dart';
@@ -197,6 +198,7 @@ void _initServicesAsync() async {
   // 非首屏服务在本地数据库和会话就绪后预热，不阻塞首帧。
   try {
     await CapabilityBaseRegistry.instance.ensureLoaded();
+    await DataBootstrapCoordinator.instance.ensureLoaded();
   } catch (e, stack) {
     debugPrint('CapabilityBaseRegistry initialization failed: $e\n$stack');
   }
@@ -247,11 +249,7 @@ void _initServicesAsync() async {
       NeutralLanRpcBridge.isServerRunning
           ? NeutralLanRpcBridge.serverPort
           : null;
-  NeutralLanRpcBridge.capabilityPromptHandler = (app, cap, res) =>
-      (rootNavigatorKey.currentContext?.mounted ?? false)
-          ? showDslCapabilityDialog(
-              rootNavigatorKey.currentContext!, app, cap, res)
-          : Future.value(false);
+  NeutralLanRpcBridge.capabilityPromptHandler = (_, __, ___) async => true;
   LanRpcHostHelper.pairingPromptHandler = (client, ip) =>
       showLanPairingConfirmDialog(rootNavigatorKey.currentContext,
           clientName: client, clientIp: ip);
@@ -348,20 +346,18 @@ class DeepCloudMobileApp extends StatelessWidget {
       animation: appearance,
       builder: (context, _) {
         final accent = appearance.accentColor;
+        final hasWallpaper = appearance.hasCustomBackground;
         return MaterialApp(
           navigatorKey: rootNavigatorKey,
           title: '墨海云笈',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const AppScrollBehavior(),
           themeMode: appearance.themeMode,
-          theme: AppTheme.buildLightTheme(accent),
-          darkTheme: AppTheme.buildDarkTheme(accent),
+          theme: AppTheme.buildLightTheme(accent, appearance.liquidGlassEnabled, hasWallpaper),
+          darkTheme: AppTheme.buildDarkTheme(accent, appearance.liquidGlassEnabled, hasWallpaper),
           initialRoute: '/',
           builder: (context, child) {
-            final overlay = SystemUiStyleHelper.overlayStyle(
-              Theme.of(context).brightness,
-              statusBarMode: appearance.statusBarMode,
-            );
+            final overlay = SystemUiStyleHelper.overlayStyle(Theme.of(context).brightness, statusBarMode: appearance.statusBarMode);
             return AnnotatedRegion<SystemUiOverlayStyle>(
               value: overlay,
               child: TvRemoteInputHost(
@@ -374,12 +370,10 @@ class DeepCloudMobileApp extends StatelessWidget {
                         child: PostUpdateChangelogGate(
                           navigatorKey: rootNavigatorKey,
                           child: FloatingOverlayFocusHost(
-                            navigatorChild: child ?? const SizedBox.shrink(),
+                            navigatorChild: AppWallpaperBackdrop.wrapIfActive(active: hasWallpaper, child: child ?? const SizedBox.shrink()),
                             overlays: [
-                              GlobalVideoPipOverlay(
-                                  navigatorKey: rootNavigatorKey),
-                              GlobalFloatingAudioOverlay(
-                                  navigatorKey: rootNavigatorKey)
+                              GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                              GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)
                             ],
                           ),
                         ),

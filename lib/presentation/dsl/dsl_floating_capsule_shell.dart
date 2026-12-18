@@ -1,7 +1,7 @@
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../../core/config/appearance_config_service.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/liquid_glass_style.dart';
 import 'dsl_icon_or_image.dart';
 
 /// 移动端悬浮胶囊导览壳（`SidebarShell(variant: "floating-capsule")`）：
@@ -39,31 +39,29 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final glass = AppearanceConfigService.instance.liquidGlassEnabled;
-    final bg = isDark
-        ? const Color(0xFF1A2236).withOpacity(glass ? 0.78 : 0.94)
-        : Colors.white.withOpacity(glass ? 0.86 : 0.96);
-    final border = isDark ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.06);
-    final box = Container(
+    final fallbackBg = isDark
+        ? const Color(0xFF1A2236).withOpacity(0.94)
+        : Colors.white.withOpacity(0.96);
+    final fallbackBorder = Border.all(
+      color: isDark ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.06),
+      width: 0.8,
+    );
+    return LiquidGlassStyle.wrapFrosted(
+      enabled: glass,
+      borderRadius: borderRadius,
+      sigma: LiquidGlassStyle.pillBlurSigma,
       width: width,
       height: height,
       padding: padding,
-      decoration: BoxDecoration(
-        color: bg,
+      decoration: LiquidGlassStyle.chromeDecoration(
+        brightness: theme.brightness,
+        accent: theme.colorScheme.primary,
         borderRadius: borderRadius,
-        border: Border.all(color: border, width: 0.8),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.36 : 0.10),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        fallbackColor: fallbackBg,
+        fallbackBorder: glass ? null : fallbackBorder,
+        liquidGlass: glass,
       ),
       child: child,
-    );
-    return ClipRRect(
-      borderRadius: borderRadius,
-      child: glass ? BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: box) : box,
     );
   }
 
@@ -151,8 +149,14 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
     final val = '${it['value'] ?? ''}';
     final label = '${it['label'] ?? val}';
     final selected = val == activeValue;
+    final isDark = theme.brightness == Brightness.dark;
     final rawIcon = it['icon']?.toString();
-    final color = selected ? accent : theme.colorScheme.onSurface.withOpacity(0.76);
+    final color = selected
+        ? accent
+        : (isDark ? Colors.white.withOpacity(0.78) : const Color(0xFF1F2937));
+    final pillFill = selected
+        ? (isDark ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.065))
+        : Colors.transparent;
 
     return TvFocusable(
       scaleMultiplier: 1.04,
@@ -160,15 +164,15 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
       onTap: () => onSelect(val, label),
       builder: (_, focused) => AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? accent.withOpacity(0.12) : Colors.transparent,
+          color: pillFill,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            DslIconOrImage(rawIcon: rawIcon, fallbackIcon: resolveIcon(rawIcon), size: 19, color: color),
+            DslIconOrImage(rawIcon: rawIcon, fallbackIcon: resolveIcon(rawIcon), size: 20, color: color),
             const SizedBox(height: 2),
             Text(
               label,
@@ -201,8 +205,8 @@ class DslFloatingCapsuleMobileShell extends StatelessWidget {
       onTap: () => onSelect(val, label),
       builder: (_, __) => _glassPill(
         context: context,
-        width: 50,
-        height: 50,
+        width: 52,
+        height: 52,
         borderRadius: BorderRadius.circular(999),
         child: Center(
           child: Icon(

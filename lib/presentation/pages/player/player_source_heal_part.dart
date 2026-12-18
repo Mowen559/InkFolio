@@ -327,9 +327,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (inheritPosition != null && inheritPosition > Duration.zero) return inheritPosition.inSeconds;
       if (_currentEpIndex == widget.initialEpisodeIndex && widget.initialPosition != null && widget.initialPosition! > Duration.zero) return widget.initialPosition!.inSeconds;
       final epTitle = _episodes != null && _currentEpIndex < _episodes!.length ? _episodes![_currentEpIndex]['title'] : null;
-      var saved = await AppDatabase.instance.getPlaybackProgress(targetUrl, detailUrl: widget.detailUrl, episodeTitle: epTitle);
+      final series = _displaySeriesTitle;
+      var saved = await AppDatabase.instance.getPlaybackProgress(targetUrl, detailUrl: widget.detailUrl, episodeTitle: epTitle, seriesTitle: series);
       if ((saved == null || saved <= 3) && openTarget != targetUrl) {
-        saved = await AppDatabase.instance.getPlaybackProgress(openTarget, detailUrl: widget.detailUrl, episodeTitle: epTitle);
+        saved = await AppDatabase.instance.getPlaybackProgress(openTarget, detailUrl: widget.detailUrl, episodeTitle: epTitle, seriesTitle: series);
       }
       return saved;
     } catch (_) { return null; }
@@ -353,10 +354,11 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
     final epKey = _currentDanmakuEpisodeKey(effectiveSeries, effectiveEp);
     try {
+      final rawTarget = _effectiveVideoUrl.trim().startsWith('{') ? _effectiveVideoUrl : (_resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl);
       final matchResult = await _danmakuCoordinator.loadEpisodeDanmakuIfNeeded(
         episodeKey: epKey, readCurrentEpisodeKey: () => mounted ? _currentDanmakuEpisodeKey() : '',
         loader: () => DanmakuPluginProvider.instance.loadDanmaku(
-          videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl, seriesTitle: effectiveSeries, episodeTitle: effectiveEp, extra: widget.detailExtra,
+          videoUrl: rawTarget, seriesTitle: effectiveSeries, episodeTitle: effectiveEp, extra: widget.detailExtra,
         ),
       );
       if (mounted && matchResult != null && matchResult.items.isNotEmpty) {

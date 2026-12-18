@@ -6,6 +6,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import 'bridge/js_code_sanitizer.dart';
 import 'bridge/engine_filesystem_bridge.dart';
+import 'bridge/quickjs_raw_fetch_ffi_bridge.dart';
 import 'bridge/shield_webview_fallback.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine/js_engine_channel_registrar.dart';
@@ -64,6 +65,7 @@ class HikerJsEngine {
   final String Function(String content, String? preferred)? sharePasteHandler;
   final Object? Function(String op, int count)? rulesMetaHandler;
   final String Function(Map<String, dynamic> spec)? httpFetchHandler;
+  final HikerRawHttpFetchSyncFn? httpFetchRawHandler;
   final bool Function(String url, String targetPath, Map<String, String> headers)? downloadFileHandler;
   final List<String> Function(List<Map<String, dynamic>> tasks)? batchFetchHandler;
   final String Function(String url)? cookieLookupHandler;
@@ -101,6 +103,7 @@ class HikerJsEngine {
     this.sharePasteHandler,
     this.rulesMetaHandler,
     this.httpFetchHandler,
+    this.httpFetchRawHandler,
     this.downloadFileHandler,
     this.batchFetchHandler,
     this.cookieLookupHandler,
@@ -215,6 +218,7 @@ class HikerJsEngine {
       persistVariable: persistVariable,
       webViewFetch: webViewFetch,
       httpFetchSync: httpFetchSync ?? httpFetchHandler,
+      httpFetchRawHandler: httpFetchRawHandler,
       batchFetchHandler: batchFetchHandler,
       cacheM3u8Handler: cacheM3u8Handler,
       sharePasteHandler: sharePasteHandler,

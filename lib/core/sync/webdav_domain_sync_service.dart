@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../database/sync_timestamp_helper.dart';
 import 'sync_models.dart';
 import 'webdav_domain_merger.dart';
 import 'webdav_domain_snapshot_builder.dart';
@@ -132,6 +133,7 @@ class WebDavDomainSyncService {
       var pushedCount = 0;
       var bytesTransferred = 0;
       final mergedRuleHashes = <String, String>{...state.syncV2RuleHashes};
+      Map<String, String>? remoteRuleHashes;
 
       await AppDatabase.instance.runWithoutChangeNotification(() async {
         if (remoteManifest != null) {
@@ -164,7 +166,7 @@ class WebDavDomainSyncService {
           await pullDomain('history', (d) => AppDatabase.instance.importSnapshot({'history': d['items'] ?? const []}));
           await pullDomain('favorites', (d) => AppDatabase.instance.importSnapshot({'favorites': d['items'] ?? const []}));
 
-          // 按单条规则差量拉取
+          // 按单条规则差量拉取（先比对本地较新时间戳与版本号，防止误将本地更新降级或标记错位哈希）
           final rulesIdxMeta = remoteManifest.domains['rules_index'];
           if (rulesIdxMeta != null && rulesIdxMeta.hash != state.syncV2Hashes['rules_index']) {
             final idxData = await _getJson(dio, _v2Url(config, rulesIdxMeta.file));
@@ -172,10 +174,35 @@ class WebDavDomainSyncService {
                 .whereType<Map>()
                 .map((e) => WebDavRuleIndexItem.fromJson(Map<String, dynamic>.from(e)))
                 .toList();
+            remoteRuleHashes = {
+              for (final item in items)
+                if (item.id.isNotEmpty) item.id: item.hash,
+            };
+            final localRulesMeta = await AppDatabase.instance.runWithDb(
+              (sqlite) => sqlite.query('hk_rules', columns: ['id', 'title', 'updated_at', 'create_time', 'version']),
+            );
+            final localById = <String, Map<String, Object?>>{
+              for (final row in localRulesMeta)
+                if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}': row,
+            };
+            final localByTitle = <String, Map<String, Object?>>{
+              for (final row in localRulesMeta)
+                if ('${row['title'] ?? ''}'.isNotEmpty) '${row['title']}': row,
+            };
             final changedRules = <Map<String, dynamic>>[];
             for (final item in items) {
               if (item.id.isEmpty || item.file.isEmpty) continue;
               if (item.hash == state.syncV2RuleHashes[item.id]) continue;
+              final localRow = localById[item.id] ?? (item.title.isNotEmpty ? localByTitle[item.title] : null);
+              if (localRow != null) {
+                final localTs = SyncTimestampHelper.pickTimestamp(localRow, const ['updated_at', 'create_time']);
+                if (SyncTimestampHelper.shouldRejectRemoteRule(
+                  localUpdated: localTs,
+                  remoteUpdated: item.updatedAt,
+                )) {
+                  continue;
+                }
+              }
               final ruleJson = await _getJson(dio, _v2Url(config, 'domains/${item.file}'));
               if (ruleJson != null) {
                 changedRules.add(ruleJson);
@@ -192,11 +219,14 @@ class WebDavDomainSyncService {
 
       // 2. 重新导出合并后的本地分域状态，仅上传与远端存在差异的域及单条规则
       final localBundle = await WebDavDomainSnapshotBuilder.buildAll();
+      final remoteIdxMatch = remoteManifest?.domains['rules_index']?.hash ==
+          localBundle.manifest.domains['rules_index']?.hash;
       for (final item in localBundle.ruleIndexItems) {
-        final remoteIdxMatch = remoteManifest?.domains['rules_index']?.hash ==
-            localBundle.manifest.domains['rules_index']?.hash;
         if (remoteIdxMatch) break;
-        if (state.syncV2RuleHashes[item.id] == item.hash && remoteManifest != null) continue;
+        final syncedHash = remoteRuleHashes != null
+            ? remoteRuleHashes![item.id]
+            : state.syncV2RuleHashes[item.id];
+        if (syncedHash == item.hash && remoteManifest != null) continue;
         final rulePayload = localBundle.rulePayloadsById[item.id];
         if (rulePayload != null) {
           bytesTransferred += await _putJson(dio, config, 'domains/${item.file}', rulePayload);

@@ -60,6 +60,13 @@ class MarketIndexCache {
     }
   }
 
+  static Future<void> removeSnapshot(String subscriptionUrl) async {
+    if (subscriptionUrl.trim().isEmpty) return;
+    try {
+      await AppDatabase.instance.clearVar(_snapshotKey(subscriptionUrl));
+    } catch (_) {}
+  }
+
   static Future<void> writeSnapshot(
     String subscriptionUrl, {
     String? etag,
@@ -93,11 +100,34 @@ class MarketIndexCache {
 
   static Future<void> markInstalledHash(String itemId, String contentHash) async {
     if (itemId.trim().isEmpty || contentHash.trim().isEmpty) return;
+    await markInstalledHashes({itemId: contentHash});
+  }
+
+  /// 批量合并写入多个已安装规则内容指纹（避免并发逐条写盘相互覆盖）
+  static Future<void> markInstalledHashes(Map<String, String> updates) async {
+    if (updates.isEmpty) return;
     try {
       final current = await getInstalledHashes();
-      current[itemId.trim()] = contentHash.trim();
-      await AppDatabase.instance.putVar(_installedHashesVarKey, jsonEncode(current));
+      var changed = false;
+      updates.forEach((k, v) {
+        final id = k.trim();
+        final hash = v.trim();
+        if (id.isNotEmpty && hash.isNotEmpty && current[id] != hash) {
+          current[id] = hash;
+          changed = true;
+        }
+      });
+      if (changed) {
+        await AppDatabase.instance.putVar(_installedHashesVarKey, jsonEncode(current));
+      }
     } catch (_) {}
+  }
+
+  /// 批量同步多个 DeepApp 到 `DslAppRepository` 并驱逐各自管道缓存
+  static Future<void> syncDeepAppsBatchIfApplicable(List<Map<String, dynamic>> rawApps) async {
+    for (final raw in rawApps) {
+      await syncDeepAppIfApplicable(raw);
+    }
   }
 
   /// 市场安装/升级 DeepApp 时同步写入 DslAppRepository 并驱逐管道缓存，保障无需重启立即生效

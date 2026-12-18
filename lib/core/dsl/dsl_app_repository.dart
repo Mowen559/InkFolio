@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../../domain/dsl/deep_page_models.dart';
+import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../kernel/contribution_registry.dart';
 import '../toolkits/app_source_manifest_prober.dart';
@@ -13,28 +14,66 @@ import 'dsl_hiker_provider_invoker.dart';
 /// 主 Isolate 应用存储仓库（统一接入 AppDatabase KV 以自动纳入 SyncManager WebDAV 备份同步）
 class DslAppRepository {
   static const String _storageKey = 'sys_deep_dsl_apps_v1';
+  static List<DeepAppPackage>? _installedAppsCache;
+  static int _appsDbEpoch = -1;
+  static int _appsKvEpoch = -1;
+  static final Map<String, DeepAppPackage?> _resolvedAppCache = {};
+  static int _resolvedRuleEpoch = -1;
+  static int _resolvedDbEpoch = -1;
+  static int _resolvedKvEpoch = -1;
+
+  static void _ensureResolvedCacheEpoch() {
+    final re = AppDatabase.ruleCacheEpoch;
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_resolvedRuleEpoch != re || _resolvedDbEpoch != de || _resolvedKvEpoch != ke) {
+      _resolvedAppCache.clear();
+      _resolvedRuleEpoch = re;
+      _resolvedDbEpoch = de;
+      _resolvedKvEpoch = ke;
+    }
+  }
 
   static Future<List<DeepAppPackage>> loadInstalledApps() async {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_installedAppsCache != null && _appsDbEpoch == de && _appsKvEpoch == ke) {
+      return _installedAppsCache!;
+    }
     final raw = await AppDatabase.instance.getVar(_storageKey);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null || raw.isEmpty) {
+      _installedAppsCache = const [];
+      _appsDbEpoch = de;
+      _appsKvEpoch = ke;
+      return const [];
+    }
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
-      return decoded
+      final list = decoded
           .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
           .where(DeepAppPackage.isValidJson)
           .map(DeepAppPackage.fromJson)
-          .toList();
+          .toList(growable: false);
+      _installedAppsCache = list;
+      _appsDbEpoch = de;
+      _appsKvEpoch = ke;
+      return list;
     } catch (_) {
       return const [];
     }
   }
 
-  /// 按 appId 解析小程序（比对 `sys_deep_dsl_apps_v1` 与 `hk_rules`，始终取最高版本，同版本优先 `hk_rules`）
+  /// 按 appId 解析小程序（比对 `sys_deep_dsl_apps_v1` 与 `hk_rules`，始终取最高版本，同版本优先 `hk_rules`，带 Epoch 缓存）
   static Future<DeepAppPackage?> resolveAppById(String appId) async {
     final cleanId = appId.trim();
     if (cleanId.isEmpty) return null;
+    _ensureResolvedCacheEpoch();
+    if (_resolvedAppCache.containsKey(cleanId)) {
+      return _resolvedAppCache[cleanId];
+    }
+
     DeepAppPackage? best;
     for (final a in await loadInstalledApps()) {
       if (a.id == cleanId) {
@@ -43,7 +82,7 @@ class DslAppRepository {
       }
     }
     try {
-      final rules = await AppDatabase.instance.getAllRules();
+      final rules = await AppDatabase.instance.getRuleSourceProjectionMetadata();
       for (final r in rules) {
         if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
         final rawUrl = r.url.trim();
@@ -51,6 +90,8 @@ class DslAppRepository {
             r.title == cleanId ||
             rawUrl == 'deepapp://$cleanId' ||
             r.id.endsWith(':$cleanId');
+        // 仅当 id/title/url 未明确指向其他包或需要精确匹配 app.id 时才解码，避免无效全库 jsonDecode
+        if (!directMatch && !r.sourceJson!.contains('"$cleanId"')) continue;
         try {
           final decoded = jsonDecode(r.sourceJson!);
           if (decoded is Map) {
@@ -58,6 +99,7 @@ class DslAppRepository {
             final pkgAppId = (map['app'] is Map ? map['app']['id']?.toString().trim() : '') ?? '';
             if ((directMatch || pkgAppId == cleanId) && DeepAppPackage.isValidJson(map)) {
               final dbPkg = DeepAppPackage.fromJson(map);
+              _resolvedAppCache[dbPkg.id] = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(dbPkg);
               if (best == null || dbPkg.version >= best.version) {
                 best = dbPkg;
               }
@@ -66,8 +108,11 @@ class DslAppRepository {
         } catch (_) {}
       }
     } catch (_) {}
-    if (best != null) return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(best);
-    return BuiltinToolkitRegistry.findById(cleanId);
+    final resolved = best != null
+        ? BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(best)
+        : BuiltinToolkitRegistry.findById(cleanId);
+    _resolvedAppCache[cleanId] = resolved;
+    return resolved;
   }
 
   static Future<void> saveRawPackageJson(Map<String, dynamic> rawPkg) async {
@@ -107,7 +152,10 @@ class DslAppRepository {
   }
 
   /// 将已安装的 DeepApp 与内置能力工具包同步至微内核 ProviderRegistry
-  static Future<void> syncContributions() async {
+  static Future<void> syncContributions({
+    List<HikerRule>? changedRules,
+    bool syncAllRuleSources = true,
+  }) async {
     await CapabilityBaseRegistry.instance.ensureLoaded();
     await LocalCredentialVaultService.ensureRulesLoaded();
     final byId = <String, DeepAppPackage>{};
@@ -138,14 +186,19 @@ class DslAppRepository {
         } catch (_) {}
       }
       CapabilityBaseRegistry.instance.recordDeclaredKeys(declaredKeys);
+      _ensureResolvedCacheEpoch();
       for (final pkg in byId.values) {
-        ContributionRegistry.instance.registerDeepApp(
-          BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg),
-        );
+        final effectivePkg = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg);
+        _resolvedAppCache[effectivePkg.id] = effectivePkg;
+        ContributionRegistry.instance.registerDeepApp(effectivePkg);
       }
       DslHikerProviderInvoker.syncHikerRules(rules);
       CapabilityBaseRegistry.instance.applyCustomRolesToKernel();
-      await AppSourceManifestProber.probeAndSyncAllRules(rules);
+      if (syncAllRuleSources) {
+        await AppSourceManifestProber.probeAndSyncAllRules(rules);
+      } else if (changedRules != null && changedRules.isNotEmpty) {
+        await AppSourceManifestProber.syncRuleSourcesBatch(changedRules);
+      }
       await HostSourceProviderMaterializer.refresh();
     } catch (_) {}
   }

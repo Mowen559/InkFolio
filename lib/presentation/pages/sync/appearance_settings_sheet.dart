@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../../core/config/appearance_config_service.dart';
 import '../../../core/device/device_profile.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../theme/liquid_glass_style.dart';
+import 'appearance_wallpaper_section.dart';
 
 /// 墨海设置页中的「外观与主题」入口卡片（支持触屏与 TV 遥控器焦点）
 class AppearanceSettingsTile extends StatelessWidget {
@@ -18,56 +20,95 @@ class AppearanceSettingsTile extends StatelessWidget {
       animation: service,
       builder: (context, _) {
         final accent = service.accentColor;
+        final glass = service.liquidGlassEnabled;
+        final borderRadius = BorderRadius.circular(20);
+        final summaryPill = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: accent.withOpacity(glass ? (isDark ? 0.24 : 0.16) : 0.12),
+            borderRadius: BorderRadius.circular(999),
+            border: glass ? Border.all(color: accent.withOpacity(0.28), width: 0.7) : null,
+          ),
+          child: Text(
+            service.summaryLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            softWrap: false,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
+          ),
+        );
+
         return TvFocusable(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: borderRadius,
           onTap: () => AppearanceSettingsSheet.show(context),
-          child: Container(
+          child: LiquidGlassStyle.wrapFrosted(
+            enabled: glass,
+            borderRadius: borderRadius,
             padding: EdgeInsets.symmetric(horizontal: isTv ? 18 : 16, vertical: isTv ? 16 : 14),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.dividerColor, width: 0.8),
+            decoration: LiquidGlassStyle.surfaceDecoration(
+              brightness: theme.brightness,
+              accent: accent,
+              borderRadius: borderRadius,
+              fallbackColor: theme.cardColor,
+              fallbackBorderColor: theme.dividerColor,
+              liquidGlass: glass,
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: accent.withOpacity(isDark ? 0.22 : 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.palette_outlined, color: accent, size: 22),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('外观与主题', style: TextStyle(fontSize: isTv ? 16 : 15, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '背景模式、强调色、液态玻璃、状态栏',
-                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stackSummaryBelow = constraints.maxWidth < 460;
+                return Row(
+                  crossAxisAlignment: stackSummaryBelow ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: accent.withOpacity(isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.palette_outlined, color: accent, size: 22),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '外观与主题',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: isTv ? 16 : 15, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '背景模式、强调色、自定义背景、液态玻璃',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: theme.hintColor),
+                          ),
+                          if (stackSummaryBelow) ...[
+                            const SizedBox(height: 8),
+                            summaryPill,
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (!stackSummaryBelow) ...[
+                      const SizedBox(width: 10),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.42),
+                        child: summaryPill,
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: accent.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    service.summaryLabel,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right_rounded, color: theme.hintColor),
-              ],
+                    const SizedBox(width: 6),
+                    Padding(
+                      padding: EdgeInsets.only(top: stackSummaryBelow ? 8 : 0),
+                      child: Icon(Icons.chevron_right_rounded, color: theme.hintColor),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         );
@@ -99,20 +140,29 @@ class AppearanceSettingsSheet extends StatelessWidget {
       animation: service,
       builder: (context, _) {
         final accent = service.accentColor;
+        final glass = service.liquidGlassEnabled;
+        const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
         return Center(
           widthFactor: 1,
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
-            child: Container(
-              margin: const EdgeInsets.fromLTRB(8, 24, 8, 0),
-              padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPad),
-              decoration: BoxDecoration(
-                color: theme.scaffoldBackgroundColor,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                border: Border.all(color: theme.dividerColor, width: 0.8),
-              ),
-              child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 24, 8, 0),
+              child: LiquidGlassStyle.wrapFrosted(
+                enabled: glass,
+                borderRadius: sheetRadius,
+                padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPad),
+                decoration: LiquidGlassStyle.surfaceDecoration(
+                  brightness: theme.brightness,
+                  accent: accent,
+                  borderRadius: sheetRadius,
+                  fallbackColor: theme.scaffoldBackgroundColor,
+                  fallbackBorderColor: theme.dividerColor,
+                  liquidGlass: glass,
+                  elevated: true,
+                ),
+                child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,6 +177,8 @@ class AppearanceSettingsSheet extends StatelessWidget {
                     const SizedBox(height: 10),
                     _buildAccentGrid(theme, service),
                     const SizedBox(height: 18),
+                    AppearanceWallpaperSection(service: service),
+                    const SizedBox(height: 18),
                     _buildLiquidGlassCard(theme, accent, service),
                     const SizedBox(height: 18),
                     _buildSectionTitle(theme, '状态栏图标与显隐'),
@@ -137,7 +189,8 @@ class AppearanceSettingsSheet extends StatelessWidget {
               ),
             ),
           ),
-        );
+        ),
+      );
       },
     );
   }
@@ -270,7 +323,7 @@ class AppearanceSettingsSheet extends StatelessWidget {
                 children: [
                   const Text('液态玻璃材质', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
-                  Text('为导航栏、侧边栏启用半透明毛玻璃折射效果', style: TextStyle(fontSize: 12, color: theme.hintColor)),
+                  Text('关闭后底栏与悬浮卡片使用纯色', style: TextStyle(fontSize: 12, color: theme.hintColor)),
                 ],
               ),
             ),

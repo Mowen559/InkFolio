@@ -13,6 +13,7 @@ import '../bridge/engine_network_bridge.dart';
 import '../bridge/engine_rule_lookup_bridge.dart';
 import '../bridge/engine_system_bridge.dart';
 import '../bridge/js_code_sanitizer.dart';
+import '../bridge/quickjs_raw_fetch_ffi_bridge.dart';
 import '../hiker_ui_actions.dart';
 import '../python/hiker_python_runner.dart';
 import '../sandbox/hiker_crypto_bridge.dart';
@@ -36,6 +37,7 @@ class JsEngineChannelRegistrar {
     required Future<void> Function(String key, String? value)? persistVariable,
     required String Function(String url, Map<String, dynamic> options)? webViewFetch,
     required String Function(Map<String, dynamic> request)? httpFetchSync,
+    HikerRawHttpFetchSyncFn? httpFetchRawHandler,
     required List<String> Function(List<Map<String, dynamic>> tasks)? batchFetchHandler,
     required String Function(String url, String cleanedContent)? cacheM3u8Handler,
     required String Function(String content, String? preferred)? sharePasteHandler,
@@ -108,6 +110,7 @@ class JsEngineChannelRegistrar {
       isDisposed: isDisposed,
       webViewFetch: webViewFetch,
       httpFetchSync: httpFetchSync,
+      httpFetchRawHandler: httpFetchRawHandler,
       batchFetchHandler: batchFetchHandler,
       onCaptchaDetected: onCaptchaDetected,
     );

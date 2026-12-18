@@ -58,7 +58,9 @@ class DslSourceProjectionService {
   static const String _prefMountedKey = 'mounted_hiker_rule_ids';
   static List<HikerRule>? _ruleMetadataSnapshot;
   static int _ruleMetadataSnapshotEpoch = -1;
+  static int _ruleMetadataSnapshotDbEpoch = -1;
   static final Map<String, Future<List<Map<String, dynamic>>>> _inFlightProjections = {};
+  static final Map<String, List<Map<String, dynamic>>> _projectedCache = {};
 
   static final RegExp _nonMediaGroupRegex =
       RegExp(r'小说|漫画|听书|音频|有声|广播|工具|助手|组件|壁纸|聚合|阅读');
@@ -151,11 +153,25 @@ class DslSourceProjectionService {
     String appId, {
     String activeSourceId = '',
   }) {
-    final dedupeKey = '$appId::$activeSourceId::${AppDatabase.ruleCacheEpoch}';
+    final cacheKey =
+        '$appId::$activeSourceId::${AppDatabase.ruleCacheEpoch}::${AppDatabase.dbInstanceEpoch}::${AppDatabase.kvMutationEpoch}::${DslResourceSourceStore.changeEpoch.value}';
+    final cached = _projectedCache[cacheKey];
+    if (cached != null) {
+      return Future.value(cached.map((e) => Map<String, dynamic>.from(e)).toList());
+    }
+    final dedupeKey = cacheKey;
     final existing = _inFlightProjections[dedupeKey];
     if (existing != null) return existing;
     final fut = _loadProjectedSourcesImpl(appId, activeSourceId: activeSourceId)
-        .whenComplete(() => _inFlightProjections.remove(dedupeKey));
+        .then((list) {
+          if (_projectedCache.length >= 16) _projectedCache.clear();
+          _projectedCache[cacheKey] =
+              list.map((e) => Map<String, dynamic>.from(e)).toList(growable: false);
+          return list;
+        })
+        .whenComplete(() {
+          _inFlightProjections.remove(dedupeKey);
+        });
     _inFlightProjections[dedupeKey] = fut;
     return fut;
   }
@@ -209,17 +225,21 @@ class DslSourceProjectionService {
 
   static Future<List<HikerRule>> loadRuleMetadataSnapshot() async {
     final epoch = AppDatabase.ruleCacheEpoch;
+    final dbEpoch = AppDatabase.dbInstanceEpoch;
     final cached = _ruleMetadataSnapshot;
-    if (cached != null && _ruleMetadataSnapshotEpoch == epoch) return cached;
+    if (cached != null && _ruleMetadataSnapshotEpoch == epoch && _ruleMetadataSnapshotDbEpoch == dbEpoch) {
+      return cached;
+    }
 
     final loaded = await AppDatabase.instance.getRuleSourceProjectionMetadata();
     final compact = loaded
         .map(_compactCatalogRule)
         .whereType<HikerRule>()
         .toList(growable: false);
-    if (epoch == AppDatabase.ruleCacheEpoch) {
+    if (epoch == AppDatabase.ruleCacheEpoch && dbEpoch == AppDatabase.dbInstanceEpoch) {
       _ruleMetadataSnapshot = List.unmodifiable(compact);
       _ruleMetadataSnapshotEpoch = epoch;
+      _ruleMetadataSnapshotDbEpoch = dbEpoch;
       return _ruleMetadataSnapshot!;
     }
     return compact;

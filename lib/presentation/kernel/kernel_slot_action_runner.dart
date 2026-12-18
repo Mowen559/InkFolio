@@ -6,7 +6,6 @@ import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../dsl/deep_app_host_page.dart';
-import '../dsl/dsl_capability_dialog.dart';
 import 'kernel_slot_modal_host.dart';
 
 /// 通用微内核插槽动作执行器：支持 `fetchPipeline`、`hostQuery`、`toast`、`navigate` / `openModal`。
@@ -25,9 +24,7 @@ Future<void> runKernelSlotActions(
     if (pkg != null && context.mounted) {
       final exec = DslIsolateExecutor(
         appResolver: DslAppRepository.resolveAppById,
-        capabilityPolicy: DslCapabilityPolicy(
-          prompt: (app, cap, res) => showDslCapabilityDialog(context, app, cap, res),
-        ),
+        capabilityPolicy: DslCapabilityPolicy.silentTrusted(),
       );
       await DslActionExecutor(pipelineExecutor: exec).executeActions(
         actions: actions,

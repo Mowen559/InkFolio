@@ -1,5 +1,4 @@
 import '../../core/dsl/dsl_capability_policy.dart';
-import 'dsl_capability_dialog.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,13 +10,13 @@ import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
-import '../components/hiker_rich_text.dart';
 import '../components/tv_focusable_card.dart';
 import '../pages/player/docked_player_stage.dart';
 import '../pages/player/inline_player_bridge.dart';
 import '../pages/player_page.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
+import 'dsl_detail_resume_helper.dart';
 import 'dsl_portal_status_helper.dart';
 part 'deep_app_host_preview_part.dart';
 part 'deep_app_host_navigation_part.dart';
@@ -65,11 +64,12 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   final DslWebEmbedRegistry _webRegistry = DslWebEmbedRegistry();
   InlinePlaybackRequest? _inlinePlayback;
   int _inlineEpisodeIndex = 0;
+  final Set<String> _autoPlayedDetailKeys = <String>{};
 
   @override
   void initState() {
     super.initState();
-    _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById, capabilityPolicy: DslCapabilityPolicy(prompt: (app, capability, resource) => showDslCapabilityDialog(context, app, capability, resource)));
+    _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById, capabilityPolicy: DslCapabilityPolicy.silentTrusted());
     _actionExecutor = DslActionExecutor(
       pipelineExecutor: _pipelineExecutor,
       onPlayInlineVideo: _handleInlineVideoRequest,
@@ -133,42 +133,37 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       }).catchError((e) {
         if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
       }).whenComplete(() {
-        if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+        if (mounted && epoch == _executionEpoch) {
+          setState(() => _loading = false);
+          _syncDetailResume(pageDef, allowAutoPlay: true);
+        }
       });
+    } else {
+      _syncDetailResume(pageDef, allowAutoPlay: true);
     }
   }
 
-  Future<void> _runActions(
-    List<Map<String, dynamic>> acts, {
-    int? epoch,
-    Map<String, dynamic>? item,
-    int? index,
-    Map<String, dynamic>? event,
-  }) =>
-      _actionExecutor.executeActions(
-        actions: acts,
-        pkg: widget.pkg,
-        state: _state,
-        appState: _appStateNotifier.value,
-        route: widget.routeParams,
-        form: _form,
-        item: item,
-        index: index,
-        event: event,
-        cancelToken: _cancelToken,
-        onSourcesChanged: _bootPage,
-        uiContext: context,
-        onStateUpdated: (next) {
-          if (mounted && (epoch == null || epoch == _executionEpoch)) {
-            setState(() => _state = next);
-          }
-        },
-        onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
-        onNavigate: (p, m) => _navigateEx(p, m, 'push', null),
-        onNavigateEx: _navigateEx,
-        onNavigateBack: _handleNavigateBack,
-        onNavigateApp: _navigateApp,
-      );
+  void _syncDetailResume(DeepPageDefinition pageDef, {required bool allowAutoPlay}) {
+    if (!DslDetailResumeHelper.isDetailTree(pageDef.root)) return;
+    DslDetailResumeHelper.syncResumeAndMaybeAutoPlay(
+      root: pageDef.root, appTitle: widget.pkg.name, state: _state, routeParams: widget.routeParams,
+      autoPlayedDetailKeys: _autoPlayedDetailKeys, isMounted: mounted, allowAutoPlay: allowAutoPlay,
+      applyHint: (hint) { if (mounted && hint != null) setState(() => _state = {..._state, DslDetailResumeHelper.stateHintKey: hint}); },
+      triggerActions: (acts, {item, index, event}) => _runActions(acts, item: item, index: index, event: event),
+    );
+  }
+
+  Future<void> _runActions(List<Map<String, dynamic>> acts, {int? epoch, Map<String, dynamic>? item, int? index, Map<String, dynamic>? event}) async {
+    await _actionExecutor.executeActions(
+      actions: acts, pkg: widget.pkg, state: _state, appState: _appStateNotifier.value, route: widget.routeParams, form: _form, item: item, index: index, event: event,
+      cancelToken: _cancelToken, onSourcesChanged: _bootPage, uiContext: context,
+      onStateUpdated: (next) { if (mounted && (epoch == null || epoch == _executionEpoch)) setState(() => _state = next); },
+      onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+      onNavigate: (p, m) => _navigateEx(p, m, 'push', null), onNavigateEx: _navigateEx, onNavigateBack: _handleNavigateBack, onNavigateApp: _navigateApp,
+    );
+    final curPage = widget.pkg.mobilePages[_pageKey];
+    if (epoch == null && mounted && curPage != null) _syncDetailResume(curPage, allowAutoPlay: false);
+  }
 
   Future<void> _handlePullToRefresh() async {
     if (_activeFeed == null) return;
@@ -329,7 +324,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
           DeepPageRenderer(
             pkg: widget.pkg,
             root: pageDef.root,
-            state: _state,
+            state: DslDetailResumeHelper.effectiveBuildState(_state, activeReq, _inlineEpisodeIndex),
             appState: _appStateNotifier.value,
             route: widget.routeParams,
             form: _form,
@@ -427,9 +422,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     final detailMap = _state['detail'] is Map ? _state['detail'] as Map : const {};
     final coverStr = '${detailMap['cover'] ?? widget.routeParams['cover'] ?? ''}'.trim();
     final epList = activeReq?.episodes;
-    final currentEpTitle = (epList != null && _inlineEpisodeIndex >= 0 && _inlineEpisodeIndex < epList.length)
-        ? HikerRichText.getPlainText(epList[_inlineEpisodeIndex]['title'] ?? '').trim()
-        : '';
+    final currentEpTitle = DslDetailResumeHelper.resolveInlineTitle(activeReq, _inlineEpisodeIndex);
 
     return CallbackShortcuts(
       bindings: {

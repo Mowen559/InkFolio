@@ -102,10 +102,11 @@ class DetailBodyView extends StatelessWidget {
     final webview = _buildEmbeddedWebviewIfMatched(context);
     if (webview != null) return webview;
 
-    final activePlaybackUrl = (playingEpisodeIndex != null &&
-            playingEpisodeIndex! >= 0 &&
-            playingEpisodeIndex! < episodes.length)
-        ? episodes[playingEpisodeIndex!]['url']
+    final effectiveActiveIdx = playingEpisodeIndex ?? resumeEpisodeIndex;
+    final activePlaybackUrl = (effectiveActiveIdx != null &&
+            effectiveActiveIdx >= 0 &&
+            effectiveActiveIdx < episodes.length)
+        ? (episodes[effectiveActiveIdx]['primaryUrl'] ?? episodes[effectiveActiveIdx]['url'])
         : null;
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
@@ -153,6 +154,8 @@ class DetailBodyView extends StatelessWidget {
                 isOpeningMedia: isOpeningMedia,
                 openingEpisodeIndex: openingEpisodeIndex,
                 playingEpisodeIndex: playingEpisodeIndex,
+                resumeEpisodeIndex: resumeEpisodeIndex,
+                resumeProgressSeconds: resumeProgressSeconds,
                 onToggleReversed: onToggleReversed,
                 onOpenBatchDownload: onOpenBatchDownload,
                 onToggleMultiLineAggregation: onToggleMultiLineAggregation,

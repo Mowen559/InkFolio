@@ -96,6 +96,11 @@ class DslExpressionAndExtractors {
     if (p == 'toNumber') return double.tryParse(value?.toString() ?? '') ?? 0;
     if (p == 'urlEncode' || p == 'urlencode') return Uri.encodeComponent(value?.toString() ?? '');
     if (p == 'resolveUrl') return HikerHtmlParser.resolveUrl(value?.toString() ?? '', baseUrl);
+    final resolveMatch = RegExp(r'''^resolveUrl\(\s*['"](.+?)['"]\s*\)$''').firstMatch(p);
+    if (resolveMatch != null) {
+      final raw = value?.toString().trim() ?? '';
+      return raw.isEmpty ? '' : HikerHtmlParser.resolveUrl(raw, resolveMatch.group(1)!);
+    }
     final regMatch = RegExp(r'''^regex\(\s*['"](.+?)['"](?:\s*,\s*(\d+))?\s*\)$''').firstMatch(p);
     if (regMatch != null) {
       final grp = int.tryParse(regMatch.group(2) ?? '1') ?? 1;

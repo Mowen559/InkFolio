@@ -5,8 +5,6 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
-import '../toolkits/app_source_manifest_prober.dart';
-import '../toolkits/host_source_provider_materializer.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -229,7 +227,6 @@ class RuleImportService {
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
       for (final r in mergedRules) {
         HikerIsolateWarmPool.instance.invalidateRule(r.title);
-        await AppSourceManifestProber.syncRuleSourcesToStore(r);
         if (r.isDeepApp && (r.sourceJson?.trim().isNotEmpty ?? false)) {
           try {
             final decoded = jsonDecode(r.sourceJson!);
@@ -249,8 +246,10 @@ class RuleImportService {
       if (activateImported && allImported.isNotEmpty) {
         await AppDatabase.instance.setActiveRuleId(allImported.first.id);
       }
-      await DslAppRepository.syncContributions();
-      await HostSourceProviderMaterializer.refresh();
+      await DslAppRepository.syncContributions(
+        changedRules: mergedRules,
+        syncAllRuleSources: false,
+      );
 
       changeNotifier.notifyRuleChanged();
 

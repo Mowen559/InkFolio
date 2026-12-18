@@ -6,6 +6,7 @@ import '../rules/authoring/rule_editable.dart';
 import '../rules/authoring/rule_commit_repository.dart';
 import 'rule_batch_upsert_helper.dart';
 import 'sync_tombstone_helper.dart';
+import 'variable_dao.dart';
 
 typedef AuthoringDbRunner = Future<T> Function<T>(
     Future<T> Function(Database db) action);
@@ -117,14 +118,21 @@ class RuleAuthoringDao implements RuleCommitRepository {
             list.removeWhere(
                 (v) => v is Map && v['app'] is Map && v['app']['id'] == appId);
             list.insert(0, input.packageJson);
+            final ts = now().millisecondsSinceEpoch;
+            final storageCols = (await tx.rawQuery('PRAGMA table_info(hk_storage)'))
+                .map((r) => r['name']?.toString())
+                .whereType<String>()
+                .toSet();
             await tx.insert(
                 'hk_storage',
                 {
                   'storage_key': packagesKey,
                   'storage_value': jsonEncode(list),
-                  'update_time': now().millisecondsSinceEpoch
+                  'update_time': ts,
+                  if (storageCols.contains('updated_at')) 'updated_at': ts,
                 },
                 conflictAlgorithm: ConflictAlgorithm.replace);
+            VariableDao.invalidateReadCache(packagesKey);
           }
           await SyncTombstoneHelper.clearTombstonesForRule(
               tx, input.rule.id, input.rule.title);

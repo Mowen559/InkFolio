@@ -492,6 +492,7 @@ extension _HomeActionsPart on _HomePageState {
       detailExtra: HomeInlinePlayerHost.buildDetailExtra(topFrame, true),
       isCurrentFrameActive: () => mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == sessionId,
       onStartInline: (req) => _mutateState(() => _activeInlinePlayback = req),
+      onPlayerReturned: () => _detailResumeTracker.invalidate(sessionId, () { if (mounted) _mutateState(() {}); }),
     );
   }
 }

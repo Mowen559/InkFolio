@@ -211,10 +211,12 @@ class AudioStageMoreSheet extends StatelessWidget {
                         iconColor: DesktopLyricController.instance.isEnabled
                             ? theme.colorScheme.primary
                             : null,
-                        title: '桌面悬浮歌词',
+                        title: DesktopLyricController.isWindowsTaskbarMode ? '任务栏歌词' : '桌面悬浮歌词',
                         subtitle: DesktopLyricController.instance.isEnabled
-                            ? (DesktopLyricController.instance.isLocked ? '已开启（已锁定穿透）' : '已开启（可拖拽定位）')
-                            : '独立置顶半透明歌词条',
+                            ? (DesktopLyricController.instance.isLocked
+                                ? (DesktopLyricController.isWindowsTaskbarMode ? '已开启（已固定位置）' : '已开启（已锁定穿透）')
+                                : (DesktopLyricController.isWindowsTaskbarMode ? '已开启（可沿任务栏拖动）' : '已开启（可拖拽定位）'))
+                            : (DesktopLyricController.isWindowsTaskbarMode ? '嵌入任务栏 · 支持上一首/暂停/下一首' : '独立置顶半透明歌词条'),
                         onTap: () {
                           Navigator.of(context).pop();
                           if (hostContext.mounted) {

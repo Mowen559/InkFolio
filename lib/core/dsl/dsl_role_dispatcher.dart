@@ -5,6 +5,7 @@ import '../kernel/contribution_registry.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'dsl_isolate_executor.dart';
+import 'missing_capability_coordinator.dart';
 
 /// 基于微内核 ProviderRegistry 的跨应用角色分发与提供方查询桥接
 class DslRoleDispatcher {
@@ -130,6 +131,7 @@ class DslRoleDispatcher {
 
     if (candidates.isEmpty) {
       _lastMissingRole = role;
+      MissingCapabilityCoordinator.instance.reportMissingRole(role, callerAppId: hostAppId);
       if (hasFallback) return step['fallback'];
       throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role"${protocol.isNotEmpty ? ' (protocol=$protocol)' : ''} 导出 "$targetPipe" 的已启用工具包');
     }

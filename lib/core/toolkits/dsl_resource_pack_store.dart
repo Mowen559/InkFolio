@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../database/app_database.dart';
+import '../database/sync_tombstone_helper.dart';
 import 'dsl_resource_source_store.dart';
 import 'toolkit_models.dart';
 
@@ -151,6 +152,16 @@ class DslResourcePackStore {
     final stamped = pack.copyWith(updatedAtMs: DateTime.now().millisecondsSinceEpoch);
     current.removeWhere((p) => p.id == stamped.id);
     current.insert(0, stamped);
+    if (AppDatabase.isInitialized && AppDatabase.instance.isDatabaseOpen) {
+      try {
+        await AppDatabase.instance.runWithDb((db) => SyncTombstoneHelper.clearTombstonesForIds(
+              db,
+              'dsl_resource_packs',
+              [stamped.id],
+              titles: [stamped.title],
+            ));
+      } catch (_) {}
+    }
     await _saveList(current);
     return stamped;
   }
@@ -181,15 +192,29 @@ extension DslResourceSourcePackOps on DslResourceSourceStore {
     final current = List<ToolkitResourceEntry>.from(await DslResourceSourceStore.loadAll());
     current.removeWhere((e) => e.packId == packId);
     final now = DateTime.now().millisecondsSinceEpoch;
+    final imported = <ToolkitResourceEntry>[];
     for (final entry in nextEntries.reversed) {
       if (entry.id.isEmpty || entry.title.isEmpty) continue;
+      final stamped = entry.copyWith(packId: packId, updatedAtMs: now);
       current.removeWhere((e) => e.id == entry.id);
-      current.insert(0, entry.copyWith(packId: packId, updatedAtMs: now));
+      current.insert(0, stamped);
+      imported.add(stamped);
+    }
+    if (imported.isNotEmpty && AppDatabase.isInitialized && AppDatabase.instance.isDatabaseOpen) {
+      try {
+        await AppDatabase.instance.runWithDb((db) => SyncTombstoneHelper.clearTombstonesForIds(
+              db,
+              'dsl_resource_sources',
+              imported.map((e) => e.id),
+              titles: imported.map((e) => e.title),
+            ));
+      } catch (_) {}
     }
     await AppDatabase.instance.putVar(
       DslResourceSourceStore.storageKey,
       jsonEncode(current.map((e) => e.toJson()).toList()),
     );
+    DslResourceSourceStore.changeEpoch.value++;
     return nextEntries.length;
   }
 
@@ -202,6 +227,7 @@ extension DslResourceSourcePackOps on DslResourceSourceStore {
       DslResourceSourceStore.storageKey,
       jsonEncode(current.map((e) => e.toJson()).toList()),
     );
+    DslResourceSourceStore.changeEpoch.value++;
     for (final entry in removed) {
       await AppDatabase.instance.recordTombstone('dsl_resource_sources', entry.id, entityTitle: entry.title);
     }

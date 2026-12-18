@@ -5,6 +5,7 @@ import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/liquid_glass_style.dart';
 import 'dsl_floating_capsule_shell.dart';
 import 'dsl_floating_toolbar.dart';
 import 'dsl_icon_or_image.dart';
@@ -286,21 +287,28 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
     required Widget child,
   }) {
     final glass = AppearanceConfigService.instance.liquidGlassEnabled;
-    final isDark = theme.brightness == Brightness.dark;
     final box = Container(
       width: width,
       height: height,
       padding: padding,
       alignment: alignment,
-      decoration: BoxDecoration(
-        color: glass
-            ? (isDark ? const Color(0xFF131A2B).withOpacity(0.58) : Colors.white.withOpacity(0.68))
-            : theme.cardColor,
-        border: border,
+      decoration: LiquidGlassStyle.chromeDecoration(
+        brightness: theme.brightness,
+        accent: theme.colorScheme.primary,
+        fallbackColor: theme.cardColor,
+        fallbackBorder: border,
+        liquidGlass: glass,
       ),
       child: child,
     );
-    return glass ? ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: box)) : box;
+    return glass
+        ? ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: LiquidGlassStyle.barBlurSigma, sigmaY: LiquidGlassStyle.barBlurSigma),
+              child: box,
+            ),
+          )
+        : box;
   }
 
   @override

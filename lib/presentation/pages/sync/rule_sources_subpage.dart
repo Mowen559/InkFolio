@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/market/market_service.dart';
 import '../../../domain/models/rule_source.dart';
+import 'rule_source_edit_dialog.dart';
 
-/// 规则仓库管理子页面（无预设或示例地址，仅管理用户自主填写的仓库源）
+/// 规则仓库管理子页面（无预设或示例地址，仅管理用户自主填写的仓库源；支持全屏与侧边栏嵌入态）
 class RuleSourcesSubpage extends StatefulWidget {
   final List<RuleSource>? initialSources;
+  final bool embedded;
 
-  const RuleSourcesSubpage({super.key, this.initialSources});
+  const RuleSourcesSubpage({
+    super.key,
+    this.initialSources,
+    this.embedded = false,
+  });
 
   @override
   State<RuleSourcesSubpage> createState() => _RuleSourcesSubpageState();
@@ -128,123 +133,75 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
   }
 
   Future<void> _showAddOrEditDialog([RuleSource? existing]) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final urlCtrl = TextEditingController(text: existing?.url ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? '添加规则仓库' : '更换订阅链接'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '仓库名称',
-                      hintText: '输入仓库名称',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: urlCtrl,
-                    decoration: InputDecoration(
-                      labelText: '仓库索引地址',
-                      hintText: 'https://...',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        icon: const Icon(Icons.content_paste_rounded, size: 18),
-                        tooltip: '粘贴地址',
-                        onPressed: () async {
-                          final data = await Clipboard.getData('text/plain');
-                          final pasted = data?.text?.trim() ?? '';
-                          if (pasted.isNotEmpty) {
-                            urlCtrl.text = pasted;
-                            setDialogState(() {});
-                          }
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: descCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '备注说明（选填）',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-            FilledButton(
-              onPressed: () async {
-                final name = nameCtrl.text.trim();
-                final url = urlCtrl.text.trim();
-                if (name.isEmpty || url.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('请填写完整的仓库名称与索引地址')),
-                  );
-                  return;
-                }
-
-                final allStored = await AppDatabase.instance.getRuleSources();
-                final newSource = RuleSource(
-                  id: existing?.id ?? 'src_${DateTime.now().millisecondsSinceEpoch}',
-                  name: name,
-                  url: url,
-                  description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
-                  isActive: true,
-                  createdAt: existing?.createdAt ?? DateTime.now().millisecondsSinceEpoch,
-                );
-
-                // 严格保障单订阅仓库：清理多余历史项并确保唯一仓库处于启用态
-                for (final item in allStored) {
-                  if (item.id != newSource.id) {
-                    await AppDatabase.instance.deleteRuleSource(item.id);
-                  }
-                }
-                if (existing == null || !allStored.any((item) => item.id == newSource.id)) {
-                  await AppDatabase.instance.addRuleSource(newSource);
-                } else {
-                  await AppDatabase.instance.updateRuleSource(newSource);
-                }
-                await AppDatabase.instance.setActiveRuleSource(newSource.id);
-                await MarketService.instance.setSubscriptionUrl(url);
-
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) {
-                  if (widget.initialSources != null) {
-                    setState(() => _sources = [newSource]);
-                  } else {
-                    await _loadSources();
-                  }
-                }
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
+    final saved = await showRuleSourceEditDialog(
+      context,
+      existing: existing,
+      mockMode: widget.initialSources != null,
     );
+    if (saved == null || !mounted) return;
+    if (widget.initialSources != null) {
+      setState(() => _sources = [saved]);
+    } else {
+      await _loadSources();
+    }
+  }
+
+  Widget _buildPrimaryAction(bool hasSource) {
+    return hasSource
+        ? FilledButton.tonalIcon(
+            key: const ValueKey('rule_source_replace_btn'),
+            icon: const Icon(Icons.edit_rounded, size: 17),
+            label: const Text('更换订阅链接'),
+            onPressed: () => _showAddOrEditDialog(_sources.first),
+          )
+        : FilledButton.tonalIcon(
+            key: const ValueKey('rule_source_add_btn'),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('添加'),
+            onPressed: () => _showAddOrEditDialog(),
+          );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasSource = _sources.isNotEmpty;
+    final body = _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : _sources.isEmpty
+            ? _buildEmptyState(theme)
+            : ListView.separated(
+                padding: EdgeInsets.fromLTRB(16, widget.embedded ? 8 : 16, 16, 28),
+                itemCount: _sources.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemBuilder: (ctx, index) => Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: _buildSourceCard(theme, _sources[index]),
+                  ),
+                ),
+              );
+
+    if (widget.embedded) {
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+            child: Row(
+              children: [
+                Text(
+                  '规则仓库订阅地址',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: theme.hintColor),
+                ),
+                const Spacer(),
+                _buildPrimaryAction(hasSource),
+              ],
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -252,37 +209,11 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: hasSource
-                ? FilledButton.tonalIcon(
-                    key: const ValueKey('rule_source_replace_btn'),
-                    icon: const Icon(Icons.edit_rounded, size: 17),
-                    label: const Text('更换订阅链接'),
-                    onPressed: () => _showAddOrEditDialog(_sources.first),
-                  )
-                : FilledButton.tonalIcon(
-                    key: const ValueKey('rule_source_add_btn'),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('添加'),
-                    onPressed: () => _showAddOrEditDialog(),
-                  ),
+            child: _buildPrimaryAction(hasSource),
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _sources.isEmpty
-              ? _buildEmptyState(theme)
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-                  itemCount: _sources.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (ctx, index) => Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 720),
-                      child: _buildSourceCard(theme, _sources[index]),
-                    ),
-                  ),
-                ),
+      body: body,
     );
   }
 

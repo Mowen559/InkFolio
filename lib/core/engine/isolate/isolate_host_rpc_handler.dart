@@ -20,6 +20,7 @@ import '../bridge/native_java_host.dart';
 import '../hiker_http_executor.dart';
 import '../python/hiker_python_runner.dart';
 import 'isolate_assets_and_storage.dart';
+import 'isolate_binary_rpc_codec.dart';
 import 'isolate_sync_rpc_bridge.dart';
 typedef IsolateWebViewFetcher = Future<String> Function(
   String url,
@@ -249,6 +250,7 @@ class IsolateHostRpcHandler {
           redirect:
               spec['redirect'] != false && spec['followRedirects'] != false,
           toHex: spec['toHex'] == true,
+          toBase64: spec['toBase64'] == true,
           http2: spec['http2'] == true,
           protocols: spec['protocols'] is List
               ? (spec['protocols'] as List).map((e) => e.toString()).toList()
@@ -256,6 +258,41 @@ class IsolateHostRpcHandler {
           fallbackUa: spec['fallbackUa']?.toString(),
           ruleTitle: spec['ruleTitle']?.toString(),
           preloadedCookie: spec['preloadedCookie']?.toString(),
+        );
+
+      case 'http_fetch_raw':
+        final spec = Map<String, dynamic>.from(payload as Map);
+        final res = await HikerHttpExecutor.instance.executeFetchRaw(
+          rawUrl: spec['url']?.toString() ?? spec['rawUrl']?.toString() ?? '',
+          method: spec['method']?.toString(),
+          headers: spec['headers'] is Map
+              ? Map<String, dynamic>.from(spec['headers'] as Map)
+              : null,
+          body: HttpBodyCoercer.coerce(spec['body'], bodyBase64: spec['bodyBase64']?.toString()) ?? spec['body'],
+          timeoutMs: spec['timeout'] is num
+              ? (spec['timeout'] as num).toInt()
+              : (spec['timeoutMs'] is num
+                  ? (spec['timeoutMs'] as num).toInt()
+                  : null),
+          onlyHeaders: spec['onlyHeaders'] == true,
+          redirect:
+              spec['redirect'] != false && spec['followRedirects'] != false,
+          http2: spec['http2'] == true,
+          protocols: spec['protocols'] is List
+              ? (spec['protocols'] as List).map((e) => e.toString()).toList()
+              : null,
+          fallbackUa: spec['fallbackUa']?.toString(),
+          ruleTitle: spec['ruleTitle']?.toString(),
+          preloadedCookie: spec['preloadedCookie']?.toString(),
+        );
+        return IsolateBinaryPayload(
+          meta: {
+            'statusCode': res.statusCode,
+            'code': res.statusCode,
+            'headers': res.headers,
+            'url': res.url,
+          },
+          bytes: res.bytes,
         );
 
       case 'http_download_file':

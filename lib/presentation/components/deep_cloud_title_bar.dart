@@ -2,9 +2,11 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/window/window_service.dart';
+import '../theme/liquid_glass_style.dart';
 import 'desktop_window_controls.dart';
 import 'title_bar_media_actions.dart';
 import 'tv_focusable_card.dart';
@@ -102,6 +104,17 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     final topPadding = MediaQuery.of(context).padding.top;
     final barHeight = isTv ? 56.0 : (isCompact ? 48.0 : 42.0);
     final isTransparentHero = widget.immersiveOverlay && !widget.isScrolledOverHero;
+    final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+    final bottomHairline = Border(
+      bottom: BorderSide(
+        color: isTransparentHero
+            ? Colors.transparent
+            : (glass
+                ? (isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.75))
+                : theme.dividerColor.withOpacity(isDark ? 0.08 : 0.12)),
+        width: glass ? 0.9 : 0.8,
+      ),
+    );
 
     final barContent = AnimatedContainer(
       duration: const Duration(milliseconds: 220),
@@ -110,19 +123,15 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       padding: EdgeInsets.only(
         top: (isCompact && !isTv) ? topPadding : 0,
       ),
-      decoration: BoxDecoration(
-        color: isTransparentHero
-            ? Colors.transparent
-            : theme.colorScheme.surface.withOpacity(0.85),
-        border: Border(
-          bottom: BorderSide(
-            color: isTransparentHero
-                ? Colors.transparent
-                : theme.dividerColor.withOpacity(isDark ? 0.08 : 0.12),
-            width: 0.8,
-          ),
-        ),
-      ),
+      decoration: isTransparentHero
+          ? const BoxDecoration(color: Colors.transparent)
+          : LiquidGlassStyle.chromeDecoration(
+              brightness: theme.brightness,
+              accent: theme.colorScheme.primary,
+              fallbackColor: theme.colorScheme.surface.withOpacity(0.85),
+              fallbackBorder: bottomHairline,
+              liquidGlass: glass,
+            ),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -237,9 +246,10 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       return barContent;
     }
 
+    final sigma = glass ? LiquidGlassStyle.barBlurSigma : 16.0;
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         child: barContent,
       ),
     );

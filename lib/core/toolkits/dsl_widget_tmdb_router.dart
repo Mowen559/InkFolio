@@ -146,7 +146,7 @@ class DslWidgetTmdbRouter {
           final fallbackName = '${step['filename'] ?? step['query'] ?? step['keyword'] ?? ''}'.trim();
           if (fallbackName.isNotEmpty) baseMap['title'] = fallbackName;
         }
-        for (final k in const ['id', 'title', 'cover', 'backdrop', 'referer', 'sourceId', 'sourceType', 'detailUrl', 'year', 'rating', 'description']) {
+        for (final k in const ['id', 'title', 'cover', 'backdrop', 'referer', 'sourceId', 'sourceType', 'detailUrl', 'year', 'rating', 'description', 'actor', 'director', 'cast']) {
           final v = '${step[k] ?? ''}'.trim();
           if ('${baseMap[k] ?? ''}'.trim().isEmpty && v.isNotEmpty) {
             baseMap[k] = v;

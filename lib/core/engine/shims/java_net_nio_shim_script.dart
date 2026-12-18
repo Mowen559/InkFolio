@@ -1,10 +1,12 @@
+import 'java_http_url_conn_shim_script.dart';
+
 /// 海阔视界 JS 垫片：Java NIO (`ByteBuffer`)、IO 流 (`ByteArrayOutputStream` / `ByteArrayInputStream`)、
 /// `java.lang.String` 字节编解码与 `java.net.URL` / `HttpURLConnection` 二进制网络请求桥接
 class JavaNetNioShimScript {
   JavaNetNioShimScript._();
 
   static String build() {
-    return r'''
+    const headPart = r'''
       (function(global) {
         global.java = global.java || {};
         global.java.io = global.java.io || {};
@@ -92,12 +94,60 @@ class JavaNetNioShimScript {
           return out;
         }
 
+        var _HEX_NIBBLE = (function() {
+          var lut = new Int8Array(128);
+          lut.fill(-1);
+          for (var i = 0; i < 10; i++) lut[48 + i] = i;
+          for (var i = 0; i < 6; i++) { lut[65 + i] = 10 + i; lut[97 + i] = 10 + i; }
+          return lut;
+        })();
+
         function _hexToInt8(hexStr) {
-          var h = String(hexStr || '').replace(/\s+/g, '');
+          var h = String(hexStr || '');
+          if (h.indexOf(' ') >= 0 || h.indexOf('\n') >= 0 || h.indexOf('\r') >= 0 || h.indexOf('\t') >= 0) {
+            h = h.replace(/\s+/g, '');
+          }
           var n = Math.floor(h.length / 2);
           var out = new Int8Array(n);
-          for (var i = 0; i < n; i++) {
-            out[i] = parseInt(h.substr(i * 2, 2), 16) & 0xff;
+          var lut = _HEX_NIBBLE;
+          for (var i = 0, j = 0; i < n; i++, j += 2) {
+            var hi = lut[h.charCodeAt(j) & 127];
+            var lo = lut[h.charCodeAt(j + 1) & 127];
+            out[i] = ((hi < 0 ? 0 : hi) << 4) | (lo < 0 ? 0 : lo);
+          }
+          return out;
+        }
+
+        var _B64_DEC = (function() {
+          var lut = new Int8Array(128);
+          lut.fill(-1);
+          var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          for (var i = 0; i < 64; i++) lut[chars.charCodeAt(i)] = i;
+          lut[45] = 62; lut[95] = 63;
+          return lut;
+        })();
+
+        function _b64ToInt8(b64Str) {
+          var s = String(b64Str || '');
+          var len = s.length;
+          if (!len) return new Int8Array(0);
+          var pad = s.charCodeAt(len - 1) === 61 ? (s.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
+          var outLen = ((len >> 2) * 3) - pad;
+          if (outLen <= 0) return new Int8Array(0);
+          var out = new Int8Array(outLen);
+          var lut = _B64_DEC, limit = len - (pad ? 4 : 0), oi = 0, i = 0;
+          for (; i < limit; i += 4) {
+            var a = lut[s.charCodeAt(i) & 127], b = lut[s.charCodeAt(i + 1) & 127];
+            var c = lut[s.charCodeAt(i + 2) & 127], d = lut[s.charCodeAt(i + 3) & 127];
+            out[oi++] = (a << 2) | (b >> 4);
+            out[oi++] = (b << 4) | (c >> 2);
+            out[oi++] = (c << 6) | d;
+          }
+          if (pad && i + 3 < len) {
+            var a1 = lut[s.charCodeAt(i) & 127], b1 = lut[s.charCodeAt(i + 1) & 127];
+            var c1 = lut[s.charCodeAt(i + 2) & 127];
+            out[oi++] = (a1 << 2) | (b1 >> 4);
+            if (pad === 1 && oi < outLen) out[oi++] = (b1 << 4) | (c1 >> 2);
           }
           return out;
         }
@@ -186,25 +236,44 @@ class JavaNetNioShimScript {
         ByteBuffer.prototype.order = function() { return this; };
         global.java.nio.ByteBuffer = ByteBuffer;
 
-        // 3. java.io.ByteArrayOutputStream & ByteArrayInputStream
+        // 3. java.io.ByteArrayOutputStream & ByteArrayInputStream (块切片零逐字节循环优化)
         function ByteArrayOutputStream() {
-          this._bytes = [];
+          this._chunks = [];
+          this._len = 0;
         }
         ByteArrayOutputStream.prototype.write = function(b, off, len) {
           if (_isByteArrayLike(b)) {
             var start = (typeof off === 'number') ? Math.max(0, off) : 0;
             var count = (typeof len === 'number') ? Math.max(0, len) : (b.length - start);
-            for (var i = 0; i < count && start + i < b.length; i++) {
-              this._bytes.push((b[start + i] & 0xff));
-            }
+            var end = Math.min(b.length, start + count);
+            var actual = end - start;
+            if (actual <= 0) return;
+            var slice = (b instanceof Int8Array)
+                ? b.slice(start, end)
+                : (b instanceof Uint8Array)
+                    ? new Int8Array(b.slice(start, end))
+                    : new Int8Array(b.slice(start, end));
+            this._chunks.push(slice);
+            this._len += actual;
           } else if (typeof b === 'number') {
-            this._bytes.push(b & 0xff);
+            this._chunks.push(new Int8Array([b & 0xff]));
+            this._len += 1;
           }
         };
-        ByteArrayOutputStream.prototype.toByteArray = function() { return new Int8Array(this._bytes); };
-        ByteArrayOutputStream.prototype.size = function() { return this._bytes.length; };
-        ByteArrayOutputStream.prototype.reset = function() { this._bytes = []; };
-        ByteArrayOutputStream.prototype.toString = function() { return _bytesToUtf8(this._bytes); };
+        ByteArrayOutputStream.prototype.toByteArray = function() {
+          if (this._chunks.length === 1) return this._chunks[0].slice();
+          var out = new Int8Array(this._len);
+          var off = 0;
+          for (var i = 0; i < this._chunks.length; i++) {
+            var c = this._chunks[i];
+            out.set(c, off);
+            off += c.length;
+          }
+          return out;
+        };
+        ByteArrayOutputStream.prototype.size = function() { return this._len; };
+        ByteArrayOutputStream.prototype.reset = function() { this._chunks = []; this._len = 0; };
+        ByteArrayOutputStream.prototype.toString = function() { return _bytesToUtf8(this.toByteArray()); };
         ByteArrayOutputStream.prototype.flush = function() {};
         ByteArrayOutputStream.prototype.close = function() {};
         global.java.io.ByteArrayOutputStream = ByteArrayOutputStream;
@@ -213,8 +282,16 @@ class JavaNetNioShimScript {
           var arr = bytes || [];
           var start = (typeof off === 'number') ? Math.max(0, off) : 0;
           var end = (typeof len === 'number') ? Math.min(arr.length, start + len) : arr.length;
-          this._buf = new Int8Array(Math.max(0, end - start));
-          for (var i = 0; i < this._buf.length; i++) this._buf[i] = arr[start + i];
+          if (arr instanceof Int8Array && off === undefined && len === undefined) {
+            this._buf = arr;
+          } else {
+            this._buf = new Int8Array(Math.max(0, end - start));
+            if (arr.subarray && typeof arr.subarray === 'function') {
+              this._buf.set(arr.subarray(start, end), 0);
+            } else {
+              for (var i = 0; i < this._buf.length; i++) this._buf[i] = arr[start + i];
+            }
+          }
           this._pos = 0;
           this._mark = 0;
         }
@@ -226,6 +303,11 @@ class JavaNetNioShimScript {
           var start = (typeof off === 'number') ? Math.max(0, off) : 0;
           var maxLen = (typeof len === 'number') ? Math.max(0, len) : (buf.length - start);
           var count = Math.min(maxLen, this._buf.length - this._pos, buf.length - start);
+          if (count > 0 && typeof buf.set === 'function') {
+            buf.set(this._buf.subarray(this._pos, this._pos + count), start);
+            this._pos += count;
+            return count;
+          }
           for (var i = 0; i < count; i++) {
             buf[start + i] = this._buf[this._pos++];
           }
@@ -303,104 +385,9 @@ class JavaNetNioShimScript {
         if (global.Packages.org && !global.Packages.org.apache) {
           global.Packages.org.apache = global.org.apache;
         }
-
-        // 4. java.net.URL & HttpURLConnection
-        function HttpURLConnection(urlStr) {
-          this._url = String(urlStr || '');
-          this._method = 'GET';
-          this._headers = {};
-          this._connectTimeout = 15000;
-          this._readTimeout = 15000;
-          this._followRedirects = true;
-          this._reqStream = new ByteArrayOutputStream();
-          this._executed = false;
-          this._statusCode = 0;
-          this._respHeaders = {};
-          this._respBytes = new Int8Array(0);
-        }
-        HttpURLConnection.prototype.setRequestMethod = function(m) { this._method = String(m || 'GET').toUpperCase(); };
-        HttpURLConnection.prototype.setConnectTimeout = function(ms) { this._connectTimeout = parseInt(ms, 10) || 15000; };
-        HttpURLConnection.prototype.setReadTimeout = function(ms) { this._readTimeout = parseInt(ms, 10) || 15000; };
-        HttpURLConnection.prototype.setRequestProperty = function(k, v) { this._headers[String(k)] = String(v); };
-        HttpURLConnection.prototype.addRequestProperty = function(k, v) { this.setRequestProperty(k, v); };
-        HttpURLConnection.prototype.setDoOutput = function() {};
-        HttpURLConnection.prototype.setDoInput = function() {};
-        HttpURLConnection.prototype.setUseCaches = function() {};
-        HttpURLConnection.prototype.setInstanceFollowRedirects = function(b) { this._followRedirects = !!b; };
-        HttpURLConnection.prototype.getOutputStream = function() { return this._reqStream; };
-        HttpURLConnection.prototype.connect = function() { this._execute(); };
-        HttpURLConnection.prototype.disconnect = function() {};
-        HttpURLConnection.prototype._execute = function() {
-          if (this._executed) return;
-          this._executed = true;
-          var reqBytes = this._reqStream.toByteArray();
-          var payload = {
-            url: this._url,
-            method: this._method,
-            headers: this._headers,
-            timeout: Math.max(this._connectTimeout, this._readTimeout),
-            redirect: this._followRedirects,
-            withHeaders: true,
-            toHex: true
-          };
-          if (reqBytes.length > 0 && this._method !== 'GET' && this._method !== 'HEAD') {
-            payload.bodyBase64 = _bytesToBase64(reqBytes);
-          }
-          var raw = (typeof sendMessage === 'function')
-            ? sendMessage('__native_fetch_sync', JSON.stringify(payload))
-            : '';
-          if (raw) {
-            try {
-              var parsed = JSON.parse(raw);
-              this._statusCode = Number(parsed.statusCode || parsed.code || 0);
-              this._respHeaders = parsed.headers || {};
-              this._respBytes = parsed.body ? _hexToInt8(parsed.body) : new Int8Array(0);
-            } catch (_) {
-              this._statusCode = 0;
-            }
-          }
-        };
-        HttpURLConnection.prototype.getResponseCode = function() {
-          this._execute();
-          return this._statusCode;
-        };
-        HttpURLConnection.prototype.getInputStream = function() {
-          this._execute();
-          return new ByteArrayInputStream(this._respBytes);
-        };
-        HttpURLConnection.prototype.getErrorStream = function() {
-          this._execute();
-          return this._statusCode >= 400 ? new ByteArrayInputStream(this._respBytes) : null;
-        };
-        HttpURLConnection.prototype.getHeaderField = function(name) {
-          this._execute();
-          var target = String(name || '').toLowerCase();
-          for (var k in this._respHeaders) {
-            if (String(k).toLowerCase() === target) return String(this._respHeaders[k]);
-          }
-          return null;
-        };
-        HttpURLConnection.prototype.getHeaderFields = function() {
-          this._execute();
-          return this._respHeaders;
-        };
-        HttpURLConnection.prototype.getDate = function() {
-          var d = this.getHeaderField('date');
-          var parsed = d ? Date.parse(d) : NaN;
-          return isNaN(parsed) ? Date.now() : parsed;
-        };
-        HttpURLConnection.prototype.getContentLength = function() {
-          this._execute();
-          return this._respBytes.length;
-        };
-
-        function JavaURL(urlStr) {
-          this._url = String(urlStr || '');
-        }
-        JavaURL.prototype.toString = function() { return this._url; };
-        JavaURL.prototype.toExternalForm = function() { return this._url; };
-        JavaURL.prototype.openConnection = function() { return new HttpURLConnection(this._url); };
-        global.java.net.URL = JavaURL;
+      ''';
+    final httpConnPart = JavaHttpUrlConnShimScript.buildBody();
+    return '$headPart\n$httpConnPart\n' r'''
       })(global);
     ''';
   }

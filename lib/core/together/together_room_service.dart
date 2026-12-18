@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
+import '../sync/sync_manager.dart';
 import 'cloud_stomp_transport_adapter.dart';
 import 'syncplay_transport_adapter.dart';
 import 'together_bookmark_store.dart';
@@ -47,6 +48,9 @@ class TogetherRoomService extends ChangeNotifier {
   List<TogetherRoomBookmark> _bookmarks = const [];
   TogetherRelaySettings _relaySettings = const TogetherRelaySettings();
   bool _bookmarksLoaded = false;
+  bool _autoRestoreAttempted = false;
+  @visibleForTesting
+  bool skipAutoRestoreForTesting = false;
   String _publishedShareId = '';
 
   TogetherActiveRuleMedia? _activeRuleMedia;
@@ -67,7 +71,9 @@ class TogetherRoomService extends ChangeNotifier {
         _authProvider = null,
         _transportFactory = null,
         _syncplayFactory = null,
-        _bookmarkStore = TogetherBookmarkStore();
+        _bookmarkStore = TogetherBookmarkStore(
+          onChanged: () => SyncManager.instance.scheduleCloudAccountSync(urgent: true),
+        );
 
   @visibleForTesting
   TogetherRoomService.forTesting({
@@ -140,11 +146,48 @@ class TogetherRoomService extends ChangeNotifier {
   }
 
   Future<void> ensureBookmarksLoaded({bool force = false}) async {
-    if (_bookmarksLoaded && !force) return;
-    _bookmarksLoaded = true;
-    _bookmarks = await _bookmarkStore.loadBookmarks();
-    _relaySettings = await _bookmarkStore.loadRelaySettings();
-    notifyListeners();
+    if (!_bookmarksLoaded || force) {
+      _bookmarksLoaded = true;
+      _bookmarks = await _bookmarkStore.loadBookmarks();
+      _relaySettings = await _bookmarkStore.loadRelaySettings();
+      notifyListeners();
+    }
+    if (!_autoRestoreAttempted && !skipAutoRestoreForTesting && !isInRoom) {
+      _autoRestoreAttempted = true;
+      await _tryRestoreActiveSession();
+    }
+  }
+
+  /// 云端同步合流后刷新本地固定房书签与中继设置，若尚未进房则按远端状态恢复聚会
+  Future<void> reloadFromSync() async {
+    _bookmarksLoaded = false;
+    _autoRestoreAttempted = false;
+    await ensureBookmarksLoaded(force: true);
+  }
+
+  Future<void> _tryRestoreActiveSession() async {
+    final session = await _bookmarkStore.loadActiveSession();
+    if (session == null || !session.isActive || isInRoom) return;
+    if (session.transportMode == TogetherTransportMode.syncplay) {
+      final matched = _bookmarks
+          .where((b) =>
+              (session.bookmarkId.isNotEmpty && b.bookmarkId == session.bookmarkId) ||
+              (session.roomId.isNotEmpty && b.roomKey == session.roomId))
+          .firstOrNull;
+      if (matched != null) {
+        await _enterPersistentBookmark(matched);
+      }
+      return;
+    }
+    final auth = _auth();
+    if (auth.isLoggedIn && auth.userId.isNotEmpty && session.roomId.isNotEmpty) {
+      final entered = await joinRoom(session.roomId);
+      if (entered == null) {
+        _lastError = null;
+        await _bookmarkStore.clearActiveSession();
+        notifyListeners();
+      }
+    }
   }
 
   void clearError() {
@@ -164,6 +207,8 @@ class TogetherRoomService extends ChangeNotifier {
     _roomShares = const [];
     _bookmarks = const [];
     _bookmarksLoaded = false;
+    _autoRestoreAttempted = false;
+    skipAutoRestoreForTesting = false;
     _publishedShareId = '';
     _activeRuleMedia = null;
   }
@@ -221,6 +266,12 @@ class TogetherRoomService extends ChangeNotifier {
           factory: _syncplayFactory,
           bindAdapter: _bindAdapter,
         );
+        await _bookmarkStore.saveActiveSession(TogetherActiveSession(
+          roomId: b.roomKey,
+          bookmarkId: b.bookmarkId,
+          transportMode: TogetherTransportMode.syncplay,
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        ));
         return res.room;
       }, onErrorReset: true);
 
@@ -305,6 +356,11 @@ class TogetherRoomService extends ChangeNotifier {
         nickname: _auth().nickname,
         userId: _auth().userId,
         isHost: isHost));
+    await _bookmarkStore.saveActiveSession(TogetherActiveSession(
+      roomId: room.roomId,
+      transportMode: TogetherTransportMode.cloud,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    ));
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 2500),
         (_) => unawaited(refreshRoomState()));
@@ -321,7 +377,7 @@ class TogetherRoomService extends ChangeNotifier {
       } else if (evt is TogetherRawStompEvent) {
         handleStompEvent(evt.destination, evt.body);
       } else if (evt is TogetherTransportClosedEvent) {
-        unawaited(_resetRoomSession(closedNotice: evt.reason));
+        unawaited(_resetRoomSession(closedNotice: evt.reason, clearPersistedSession: true));
       } else if (evt is TogetherTransportNoticeEvent) {
         if (evt.isError) _lastError = evt.message;
         notifyListeners();
@@ -355,14 +411,14 @@ class TogetherRoomService extends ChangeNotifier {
   void handleStompEvent(String destination, Map<String, dynamic> msg) {
     if (_state.applyStompEvent(
         destination, msg, DateTime.now().millisecondsSinceEpoch)) {
-      unawaited(_resetRoomSession(closedNotice: _state.closedNotice));
+      unawaited(_resetRoomSession(closedNotice: _state.closedNotice, clearPersistedSession: true));
       return;
     }
     notifyListeners();
   }
 
   Future<void> _resetRoomSession(
-      {bool notify = true, String? closedNotice}) async {
+      {bool notify = true, String? closedNotice, bool clearPersistedSession = false}) async {
     _pollTimer?.cancel();
     _pollTimer = null;
     await _adapterSub?.cancel();
@@ -375,6 +431,9 @@ class TogetherRoomService extends ChangeNotifier {
     _locatorAttemptedMediaKey = '';
     _missingRuleName = '';
     _state.reset(closedReason: closedNotice);
+    if (clearPersistedSession) {
+      await _bookmarkStore.clearActiveSession();
+    }
     if (notify) notifyListeners();
   }
 

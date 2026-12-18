@@ -1,10 +1,13 @@
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/market/import/hiker_archive_import_service.dart';
 import 'package:deepcloud_mobile/core/market/import/hiker_archive_models.dart';
+import 'package:deepcloud_mobile/core/toolkits/dsl_resource_pack_store.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_resource_source_store.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_source_projection_service.dart';
+import 'package:deepcloud_mobile/core/toolkits/local_resource_import_service.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_accordion_sidebar.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/editor/web_editor_access_dialog.dart';
@@ -81,11 +84,47 @@ void main() {
         projected.any((s) => s['title'] == 'my_cinema_spider' && s['badge'] == 'TVBox/Py'),
         isTrue,
       );
+      expect(tkEntries.firstWhere((e) => e.title == 'my_cinema_spider').group, isEmpty);
+    });
+
+    test('批量导入多个 .py 与纯 .py ZIP 均逐条以文件名入库，不聚合为本地 Python 源或资源包', () async {
+      final sandboxDir = p.join(tempDir.path, 'py_sandbox');
+      final pyA = File(p.join(tempDir.path, '豆瓣影视.py'));
+      final pyB = File(p.join(tempDir.path, '极速追剧.py'));
+      await pyA.writeAsString('class Spider:\n  pass\n');
+      await pyB.writeAsString('class Spider:\n  pass\n');
+
+      final batchSummary = await LocalResourceImportService.importPaths(
+        [pyA.path, pyB.path],
+        sandboxPyDirOverride: sandboxDir,
+      );
+      expect(batchSummary.importedResources, 2);
+
+      final zipFile = File(p.join(tempDir.path, 'spiders_bundle.zip'));
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('nested/瓜子源.py', 'class Spider:\n  pass\n'))
+        ..addFile(ArchiveFile.string('nested/香蕉源.py', 'class Spider:\n  pass\n'));
+      await zipFile.writeAsBytes(ZipEncoder().encode(archive)!);
+
+      final zipSummary = await LocalResourceImportService.importZipFile(
+        zipFile.path,
+        sandboxPyDirOverride: sandboxDir,
+      );
+      expect(zipSummary.importedResources, 2);
+
+      final entries = await DslResourceSourceStore.loadAll();
+      expect(entries.length, 4);
+      expect(
+        entries.map((e) => e.title).toSet(),
+        {'豆瓣影视', '极速追剧', '瓜子源', '香蕉源'},
+      );
+      expect(entries.every((e) => e.kind == 'tvbox_py' && e.group.isEmpty && e.packId.isEmpty), isTrue);
+      expect(await DslResourcePackStore.loadAll(), isEmpty);
     });
   });
 
-  group('隐藏导入旧规则与界面零“海阔”文案测试', () {
-    testWidgets('RulesManagerPage、侧边栏、Web IDE 弹窗与源挂载弹窗均隐藏非 DeepApp 且无“海阔”文案', (tester) async {
+  group('我的程序全量展示与界面零“海阔”文案测试', () {
+    testWidgets('RulesManagerPage 与侧边栏展示全部已导入程序且隐藏接口规则、无“海阔”文案', (tester) async {
       final deepAppRule = HikerRule(
         id: 'deep_app_yingke',
         title: '影客',
@@ -100,20 +139,27 @@ void main() {
         group: '旧版分组',
         findRule: 'js:setResult([]);',
       );
+      final interfaceRule = HikerRule(
+        id: 'internal_iface',
+        title: '隐藏接口规则',
+        type: 'rule_interface',
+        url: 'hiker://empty',
+      );
 
       await tester.pumpWidget(MaterialApp(
-        home: RulesManagerPage(initialRules: [deepAppRule, importedHikerRule]),
+        home: RulesManagerPage(initialRules: [deepAppRule, importedHikerRule, interfaceRule]),
       ));
       await tester.pumpAndSettle();
 
       expect(find.text('影客'), findsOneWidget);
-      expect(find.text('旧版导入源A'), findsNothing);
+      expect(find.text('旧版导入源A'), findsOneWidget);
+      expect(find.text('隐藏接口规则'), findsNothing);
       expect(find.textContaining('海阔'), findsNothing);
 
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: HikerAccordionSidebar(
-            rules: [deepAppRule, importedHikerRule],
+            rules: [deepAppRule, importedHikerRule, interfaceRule],
             currentRule: deepAppRule,
             onSelectRule: (_) {},
             onRefreshRules: () {},
@@ -126,7 +172,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('影客'), findsOneWidget);
-      expect(find.text('旧版导入源A'), findsNothing);
+      expect(find.text('旧版导入源A'), findsOneWidget);
+      expect(find.text('隐藏接口规则'), findsNothing);
       expect(find.textContaining('海阔'), findsNothing);
 
       await tester.pumpWidget(MaterialApp(

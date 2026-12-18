@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../database/app_database.dart';
 
@@ -72,6 +73,8 @@ class AppearanceConfigService extends ChangeNotifier {
   int _accentColorValue = defaultAccentColorValue;
   bool _liquidGlassEnabled = false;
   AppStatusBarMode _statusBarMode = AppStatusBarMode.auto;
+  String _customBackgroundPath = '';
+  bool _customBackgroundBlur = false;
   bool _initialized = false;
 
   @visibleForTesting
@@ -86,6 +89,17 @@ class AppearanceConfigService extends ChangeNotifier {
   Color get accentColor => Color(_accentColorValue);
   bool get liquidGlassEnabled => _liquidGlassEnabled;
   AppStatusBarMode get statusBarMode => _statusBarMode;
+  String get customBackgroundPath => _customBackgroundPath;
+  bool get customBackgroundBlur => _customBackgroundBlur;
+  bool get hasCustomBackground {
+    final p = _customBackgroundPath.trim();
+    if (p.isEmpty) return false;
+    try {
+      return File(p).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
 
   String get surfaceLabel => _themeModePref.key;
 
@@ -100,6 +114,7 @@ class AppearanceConfigService extends ChangeNotifier {
     final parts = <String>[
       _themeModePref.label,
       accentLabel,
+      if (hasCustomBackground) '自定义背景',
       if (_liquidGlassEnabled) '液态玻璃',
       if (_statusBarMode != AppStatusBarMode.auto) _statusBarMode.label,
     ];
@@ -147,11 +162,26 @@ class AppearanceConfigService extends ChangeNotifier {
     await _persistAndNotify();
   }
 
+  Future<void> setCustomBackgroundPath(String? path) async {
+    final next = (path ?? '').trim();
+    if (_customBackgroundPath == next) return;
+    _customBackgroundPath = next;
+    await _persistAndNotify();
+  }
+
+  Future<void> setCustomBackgroundBlur(bool enabled) async {
+    if (_customBackgroundBlur == enabled) return;
+    _customBackgroundBlur = enabled;
+    await _persistAndNotify();
+  }
+
   Future<void> resetDefaults() async {
     _themeModePref = AppThemeModePref.auto;
     _accentColorValue = defaultAccentColorValue;
     _liquidGlassEnabled = false;
     _statusBarMode = AppStatusBarMode.auto;
+    _customBackgroundPath = '';
+    _customBackgroundBlur = false;
     await _persistAndNotify();
   }
 
@@ -160,6 +190,8 @@ class AppearanceConfigService extends ChangeNotifier {
         'accentColor': _accentColorValue,
         'liquidGlass': _liquidGlassEnabled,
         'statusBarMode': _statusBarMode.key,
+        'customBackgroundPath': _customBackgroundPath,
+        'customBackgroundBlur': _customBackgroundBlur,
       };
 
   void _applyMap(Map<dynamic, dynamic> raw) {
@@ -175,6 +207,8 @@ class AppearanceConfigService extends ChangeNotifier {
     }
     _liquidGlassEnabled = raw['liquidGlass'] == true;
     _statusBarMode = AppStatusBarMode.fromKey(raw['statusBarMode']?.toString());
+    _customBackgroundPath = raw['customBackgroundPath']?.toString().trim() ?? '';
+    _customBackgroundBlur = raw['customBackgroundBlur'] == true;
   }
 
   Future<void> _persistAndNotify() async {

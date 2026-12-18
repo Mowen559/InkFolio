@@ -82,10 +82,12 @@ class _MarketPageState extends State<MarketPage> {
       final activeUrl = await MarketService.instance.getSubscriptionUrl();
       final hasSource = activeUrl != null && activeUrl.trim().isNotEmpty;
       final rules = hasSource
-          ? await MarketService.instance.fetchMarketRules(subscriptionUrl: activeUrl, forceRefresh: forceRefresh)
+          ? await MarketService.instance.fetchMarketRules(
+              subscriptionUrl: activeUrl, forceRefresh: forceRefresh)
           : const <MarketRuleItem>[];
       final installed = await MarketService.instance.getInstalledRuleMap();
-      final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+      final installedInterfaces =
+          await MarketService.instance.getInstalledInterfaceVersions();
       final installedHashes = await MarketService.instance.getInstalledHashes();
       if (!mounted) return;
       setState(() {
@@ -96,7 +98,8 @@ class _MarketPageState extends State<MarketPage> {
         _installedHashes = installedHashes;
         _isLoading = false;
         if (!_appliedInitialCategory && widget.initialCategory != null) {
-          _selectedCategory = _resolveCategory(_categories, widget.initialCategory);
+          _selectedCategory =
+              _resolveCategory(_categories, widget.initialCategory);
           _appliedInitialCategory = true;
         } else if (!_categories.contains(_selectedCategory)) {
           _selectedCategory = '全部';
@@ -107,7 +110,8 @@ class _MarketPageState extends State<MarketPage> {
     }
   }
 
-  bool _hasItemUpdate(MarketRuleItem item) => MarketService.isRuleUpdateAvailable(
+  bool _hasItemUpdate(MarketRuleItem item) =>
+      MarketService.isRuleUpdateAvailable(
         item,
         installedMap: _installedMap,
         installedInterfaces: _installedInterfaces,
@@ -136,8 +140,10 @@ class _MarketPageState extends State<MarketPage> {
       },
       onComplete: () async {
         final installed = await MarketService.instance.getInstalledRuleMap();
-        final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
-        final installedHashes = await MarketService.instance.getInstalledHashes();
+        final installedInterfaces =
+            await MarketService.instance.getInstalledInterfaceVersions();
+        final installedHashes =
+            await MarketService.instance.getInstalledHashes();
         if (mounted) {
           setState(() {
             _installedMap = installed;
@@ -178,7 +184,10 @@ class _MarketPageState extends State<MarketPage> {
           icon: const Icon(Icons.source_outlined),
           tooltip: '管理规则仓库源',
           onPressed: () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
+            Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const RuleSourcesSubpage()))
                 .then((_) => _loadMarketData(forceRefresh: true));
           },
         ),
@@ -201,8 +210,14 @@ class _MarketPageState extends State<MarketPage> {
               width: double.infinity,
               child: SegmentedButton<int>(
                 segments: const [
-                  ButtonSegment(value: 0, label: Text('官方仓库'), icon: Icon(Icons.inventory_2_outlined, size: 15)),
-                  ButtonSegment(value: 1, label: Text('社区广场'), icon: Icon(Icons.forum_outlined, size: 15)),
+                  ButtonSegment(
+                      value: 0,
+                      label: Text('官方仓库'),
+                      icon: Icon(Icons.inventory_2_outlined, size: 15)),
+                  ButtonSegment(
+                      value: 1,
+                      label: Text('社区广场'),
+                      icon: Icon(Icons.forum_outlined, size: 15)),
                 ],
                 selected: {_marketTab},
                 onSelectionChanged: (v) => setState(() => _marketTab = v.first),
@@ -210,7 +225,9 @@ class _MarketPageState extends State<MarketPage> {
             ),
           ),
         if (!widget.embedded && _marketTab == 1)
-          Expanded(child: MarketPlazaTabView(embedded: widget.embedded, onOpenRule: widget.onOpenRule))
+          Expanded(
+              child: MarketPlazaTabView(
+                  embedded: widget.embedded, onOpenRule: widget.onOpenRule))
         else ...[
           MarketTopFilterBar(
             embedded: widget.embedded,
@@ -235,12 +252,18 @@ class _MarketPageState extends State<MarketPage> {
                         hasConfiguredSource: _hasConfiguredSource,
                         hasAnyRemoteRules: _allMarketRules.isNotEmpty,
                         onManageSources: () {
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
+                          Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                      builder: (_) =>
+                                          const RuleSourcesSubpage()))
                               .then((_) => _loadMarketData(forceRefresh: true));
                         },
                       )
                     : ListView.separated(
-                        padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 10 : 16, vertical: 10),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: widget.embedded ? 10 : 16,
+                            vertical: 10),
                         itemCount: _filteredRules.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 10),
                         itemBuilder: (_, idx) {
@@ -252,7 +275,8 @@ class _MarketPageState extends State<MarketPage> {
                             isInstalling: _installingId == item.id,
                             busy: _installingId != null,
                             onInstall: () => _handleInstall(item),
-                            onPickHistory: () => _pickAndInstallHistoryVersion(item),
+                            onPickHistory: () =>
+                                _pickAndInstallHistoryVersion(item),
                           );
                         },
                       ),
@@ -268,10 +292,15 @@ class _MarketPageState extends State<MarketPage> {
             padding: const EdgeInsets.fromLTRB(12, 8, 4, 2),
             child: Row(
               children: [
-                Icon(Icons.cloud_download_outlined, size: 17, color: theme.colorScheme.primary),
+                Icon(Icons.cloud_download_outlined,
+                    size: 17, color: theme.colorScheme.primary),
                 const SizedBox(width: 6),
                 const Expanded(
-                  child: Text('规则仓库', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                  child: Text('规则仓库',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13.5, fontWeight: FontWeight.w700)),
                 ),
                 ..._marketActions(context),
               ],
@@ -282,21 +311,29 @@ class _MarketPageState extends State<MarketPage> {
       );
     }
 
-    return Scaffold(appBar: AppBar(title: const Text('规则仓库'), actions: _marketActions(context)), body: body);
+    return Scaffold(
+        appBar:
+            AppBar(title: const Text('规则仓库'), actions: _marketActions(context)),
+        body: body);
   }
 
   Future<void> _pickAndInstallHistoryVersion(MarketRuleItem item) async {
-    final installedVer = _installedMap[item.title]?.version ?? _installedInterfaces[item.id];
-    final chosen = await MarketVersionHistorySheet.show(context, item: item, installedVersion: installedVer);
+    final installedVer =
+        _installedMap[item.title]?.version ?? _installedInterfaces[item.id];
+    final chosen = await MarketVersionHistorySheet.show(context,
+        item: item, installedVersion: installedVer);
     if (chosen == null || !mounted) return;
-    await _handleInstall(item.withVersionSnapshot(chosen), forceVersionInstall: true);
+    await _handleInstall(item.withVersionSnapshot(chosen),
+        forceVersionInstall: true);
   }
 
-  Future<void> _handleInstall(MarketRuleItem item, {bool forceVersionInstall = false}) async {
+  Future<void> _handleInstall(MarketRuleItem item,
+      {bool forceVersionInstall = false}) async {
     final alreadyInstalled = _isItemInstalled(item);
     final hasUpdate = _hasItemUpdate(item);
     if (alreadyInstalled && !hasUpdate && !forceVersionInstall) return;
-    final compatOk = await PreImportCompatibilityGuard.confirmMarketInstall(context, item);
+    final compatOk =
+        await PreImportCompatibilityGuard.confirmMarketInstall(context, item);
     if (!compatOk || !mounted) return;
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled && !item.isCapabilityBase) {
@@ -319,7 +356,8 @@ class _MarketPageState extends State<MarketPage> {
         useAutoGroupRecommendation: groupChoice?.useAutoRecommendation ?? false,
       );
       final installed = await MarketService.instance.getInstalledRuleMap();
-      final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+      final installedInterfaces =
+          await MarketService.instance.getInstalledInterfaceVersions();
       final installedHashes = await MarketService.instance.getInstalledHashes();
       if (mounted) {
         setState(() {
@@ -354,7 +392,9 @@ class _MarketPageState extends State<MarketPage> {
           }
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
+              SnackBar(
+                  content: Text(
+                      '已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
             );
           }
           return;

@@ -66,6 +66,7 @@ class AudioService extends ChangeNotifier {
   bool _isUserSeeking = false;
   int _liveReconnectAttempt = 0;
   bool _triedNoCleanAudioFallback = false;
+  String? _lastPlaybackError;
   Timer? _liveReconnectTimer;
   Timer? _breakpointDebounceTimer;
   DateTime _lastHistorySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -103,6 +104,8 @@ class AudioService extends ChangeNotifier {
   bool get stopAfterCurrent => SleepTimerService.instance.stopAfterCurrent;
   bool get isStageOpen => isStageOpenNotifier.value;
   set isStageOpen(bool val) => isStageOpenNotifier.value = val;
+  String? get lastPlaybackError => _lastPlaybackError;
+  void clearPlaybackError() { if (_lastPlaybackError != null) { _lastPlaybackError = null; notifyListeners(); } }
   int get sleepMinutesRemaining => SleepTimerService.instance.remainingMinutes;
   int get sleepTimerMinutes => SleepTimerService.instance.remainingMinutes;
 
@@ -153,6 +156,7 @@ class AudioService extends ChangeNotifier {
     init();
     ActiveMediaCoordinator.instance.claimAudioSlot();
     if (resetErrorBreaker) _errorBreaker.reset();
+    _lastPlaybackError = null;
     final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle);
     final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle ?? '未知歌手');
     final cleanTrack = track.copyWith(title: cleanTitle, artist: cleanArtist);
@@ -194,7 +198,12 @@ class AudioService extends ChangeNotifier {
       final resolved = await AudioQueuePreloader.instance.resolvePreferCached(
         track: cleanTrack, position: _currentIndex, cancelled: cancellation.future,
       );
-      if (request != _playRequest || resolved == null || resolved.url.isEmpty) return;
+      if (request != _playRequest) return;
+      if (resolved == null || resolved.url.isEmpty) {
+        _lastPlaybackError = '未能解析「${cleanTrack.title}」的可用音频直链';
+        notifyListeners();
+        return;
+      }
       final prepared = await AudioStreamResilienceHelper.prepareAudioTarget(resolved.url, track: cleanTrack, headers: resolved.headers);
       if (request != _playRequest) return;
       _currentTrack = cleanTrack.copyWith(url: prepared.url);
@@ -383,6 +392,7 @@ class AudioService extends ChangeNotifier {
   }
   void _handleTrackCompleted() {
     if (_currentTrack == null || _openedRequest != _playRequest) return;
+    if (_duration <= Duration.zero && _position <= Duration.zero) return;
     if (_position.inSeconds < 3 && _duration.inSeconds > 10) return;
     if (SleepTimerService.instance.consumeStopAfterCurrent()) { pause(); return; }
     if (_loopMode == AudioLoopMode.singleLoop) { seek(Duration.zero); resume(); return; }
@@ -422,8 +432,12 @@ class AudioService extends ChangeNotifier {
     AudioQueuePreloader.instance.invalidate(cur, _currentIndex);
     debugPrint('[AudioService] 播放异常: $err');
     if (_playlist.length > 1 && _errorBreaker.recordFailureAndShouldAutoAdvance()) {
+      _lastPlaybackError = '「${cur.title}」播放失败，已自动切换下一首';
+      notifyListeners();
       unawaited(next(resetErrorBreaker: false));
     } else {
+      _lastPlaybackError = _playlist.length > 1 ? '连续多首曲目无法播放，已暂停切歌' : '「${cur.title}」播放失败';
+      notifyListeners();
       unawaited(pause());
     }
   }

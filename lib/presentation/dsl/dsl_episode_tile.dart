@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
@@ -7,6 +8,8 @@ class DslEpisodeTile extends StatefulWidget {
   final String label;
   final String? tooltip;
   final bool autoFocus;
+  final bool selected;
+  final bool isPlaying;
   final VoidCallback onTap;
 
   const DslEpisodeTile({
@@ -14,6 +17,8 @@ class DslEpisodeTile extends StatefulWidget {
     required this.label,
     this.tooltip,
     required this.autoFocus,
+    this.selected = false,
+    this.isPlaying = false,
     required this.onTap,
   });
 
@@ -42,7 +47,8 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
         borderRadius: BorderRadius.circular(12),
         onTap: widget.onTap,
         builder: (_, isFocused) {
-          final active = isFocused || _hovered;
+          final isHighlighted = widget.selected || widget.isPlaying;
+          final active = isFocused || _hovered || isHighlighted;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
@@ -53,11 +59,11 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
             decoration: BoxDecoration(
               gradient: isFocused
                   ? LinearGradient(colors: [accent, accent.withOpacity(0.82)])
-                  : (_hovered
+                  : ((_hovered || isHighlighted)
                       ? LinearGradient(
                           colors: [
-                            accent.withOpacity(isDark ? 0.22 : 0.12),
-                            accent.withOpacity(isDark ? 0.12 : 0.05),
+                            accent.withOpacity(isDark ? 0.24 : 0.14),
+                            accent.withOpacity(isDark ? 0.13 : 0.06),
                           ],
                         )
                       : null),
@@ -66,10 +72,12 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
               border: Border.all(
                 color: isFocused
                     ? accent
-                    : (_hovered
-                        ? accent.withOpacity(0.55)
-                        : (isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06))),
-                width: active ? 1.1 : 0.8,
+                    : (isHighlighted
+                        ? accent.withOpacity(0.82)
+                        : (_hovered
+                            ? accent.withOpacity(0.55)
+                            : (isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06)))),
+                width: (isFocused || isHighlighted) ? 1.25 : (_hovered ? 1.1 : 0.8),
               ),
               boxShadow: isFocused
                   ? [BoxShadow(color: accent.withOpacity(0.28), blurRadius: 10, offset: const Offset(0, 3))]
@@ -90,13 +98,21 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
                       fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                       color: isFocused
                           ? Colors.white
-                          : (_hovered ? accent : theme.colorScheme.onSurface.withOpacity(0.88)),
+                          : (active ? accent : theme.colorScheme.onSurface.withOpacity(0.88)),
                     ),
                   ),
                 ),
                 if (active) ...[
                   const SizedBox(width: 4),
-                  Icon(Icons.play_arrow_rounded, size: 14, color: isFocused ? Colors.white : accent),
+                  Icon(
+                    widget.isPlaying
+                        ? Icons.equalizer_rounded
+                        : (widget.selected && !isFocused && !_hovered
+                            ? Icons.history_rounded
+                            : Icons.play_arrow_rounded),
+                    size: 14,
+                    color: isFocused ? Colors.white : accent,
+                  ),
                 ],
               ],
             ),
@@ -120,6 +136,9 @@ class DslEpisodeStillCard extends StatefulWidget {
   final String title;
   final String subtitle;
   final String imageUrl;
+  final String fallbackImageUrl;
+  final bool isPosterFallback;
+  final String referer;
   final bool selected;
   final bool autoFocus;
   final VoidCallback onTap;
@@ -129,6 +148,9 @@ class DslEpisodeStillCard extends StatefulWidget {
     required this.title,
     this.subtitle = '',
     this.imageUrl = '',
+    this.fallbackImageUrl = '',
+    this.isPosterFallback = false,
+    this.referer = '',
     this.selected = false,
     this.autoFocus = false,
     required this.onTap,
@@ -147,6 +169,52 @@ class _DslEpisodeStillCardState extends State<DslEpisodeStillCard> {
     final isDark = theme.brightness == Brightness.dark;
     final accent = theme.colorScheme.primary;
     final img = HikerImageUrl.promoteToUltraHd(widget.imageUrl);
+    final fbImg = HikerImageUrl.promoteToUltraHd(widget.fallbackImageUrl);
+    final ref = widget.referer.trim().isNotEmpty ? widget.referer.trim() : null;
+
+    Widget buildPlaceholder() => DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                accent.withOpacity(isDark ? 0.28 : 0.16),
+                isDark ? const Color(0xFF151D2F) : const Color(0xFFE2E8F0),
+              ],
+            ),
+          ),
+          child: Center(
+            child: Icon(Icons.play_circle_outline_rounded, size: 32, color: accent.withOpacity(0.75)),
+          ),
+        );
+
+    Widget buildFallbackArtwork() {
+      if (fbImg.isEmpty) return buildPlaceholder();
+      if (!widget.isPosterFallback) {
+        return HikerImage(imageUrl: fbImg, fit: BoxFit.cover, fallbackReferer: ref, errorWidget: buildPlaceholder());
+      }
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+            child: Transform.scale(
+              scale: 1.15,
+              child: HikerImage(imageUrl: fbImg, fit: BoxFit.cover, fallbackReferer: ref, errorWidget: buildPlaceholder()),
+            ),
+          ),
+          DecoratedBox(decoration: BoxDecoration(color: Colors.black.withOpacity(0.24))),
+          Center(
+            child: HikerImage(
+              imageUrl: fbImg,
+              fit: BoxFit.contain,
+              fallbackReferer: ref,
+              errorWidget: buildPlaceholder(),
+            ),
+          ),
+        ],
+      );
+    }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -187,23 +255,14 @@ class _DslEpisodeStillCardState extends State<DslEpisodeStillCard> {
                       fit: StackFit.expand,
                       children: [
                         if (img.isNotEmpty)
-                          HikerImage(imageUrl: img, fit: BoxFit.cover)
+                          HikerImage(
+                            imageUrl: img,
+                            fit: BoxFit.cover,
+                            fallbackReferer: ref,
+                            errorWidget: buildFallbackArtwork(),
+                          )
                         else
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  accent.withOpacity(isDark ? 0.28 : 0.16),
-                                  isDark ? const Color(0xFF151D2F) : const Color(0xFFE2E8F0),
-                                ],
-                              ),
-                            ),
-                            child: Center(
-                              child: Icon(Icons.play_circle_outline_rounded, size: 32, color: accent.withOpacity(0.75)),
-                            ),
-                          ),
+                          buildFallbackArtwork(),
                         Positioned(
                           right: 8,
                           bottom: 8,

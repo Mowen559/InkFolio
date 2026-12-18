@@ -21,9 +21,7 @@ class AggregationGlobalPolicyCard extends StatelessWidget {
     final aggEnabled = AppSettings.instance.enableMultiLineAggregation;
     final autoPlayEnabled = AppSettings.instance.autoPlayOnDetailEnter;
 
-    final autoPlaySubtitle = hasActiveAggregation
-        ? '进入详情页时自动续播，无记录则播第 1 集'
-        : '仅在多线路聚合开启时生效（当前未启用）';
+    const autoPlaySubtitle = '进入详情页时自动续播历史断点，无记录则从第 1 集播放（单线/聚合通用）';
 
     return Container(
       decoration: BoxDecoration(

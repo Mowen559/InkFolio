@@ -30,9 +30,13 @@ class CloudLoginGate extends StatelessWidget {
         if (auth.canBypassLoginGate) {
           return child;
         }
-        return const PopScope(
+        return PopScope(
           canPop: false,
-          child: CloudAuthSubpage(asGate: true),
+          child: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => const CloudAuthSubpage(asGate: true),
+            ),
+          ),
         );
       },
     );

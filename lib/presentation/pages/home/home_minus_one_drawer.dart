@@ -73,6 +73,7 @@ class HomeMinusOneDrawer extends StatefulWidget {
   final VoidCallback onRefreshRules;
   final VoidCallback onOpenImport;
   final VoidCallback? onOpenCloudPassport;
+  final VoidCallback? onOpenSourceManagement;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenHistory;
   final VoidCallback? onOpenDownloads;
@@ -89,6 +90,7 @@ class HomeMinusOneDrawer extends StatefulWidget {
     required this.onRefreshRules,
     required this.onOpenImport,
     this.onOpenCloudPassport,
+    this.onOpenSourceManagement,
     this.onOpenSettings,
     this.onOpenHistory,
     this.onOpenDownloads,
@@ -247,6 +249,7 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
                   widget.onClose();
                   widget.onOpenCloudPassport?.call();
                 },
+                onOpenSourceManagement: widget.onOpenSourceManagement,
                 onOpenSettings: widget.onOpenSettings,
                 onOpenHistory: widget.onOpenHistory,
                 onOpenDownloads: widget.onOpenDownloads,

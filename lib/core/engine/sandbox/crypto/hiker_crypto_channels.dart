@@ -2,12 +2,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'hiker_crypto_algorithms.dart';
+import '../../bridge/quickjs_crypto_ffi_bridge.dart';
 
 /// QuickJS 原生密码学通道注册器
 class HikerCryptoChannels {
   HikerCryptoChannels._();
 
   static void register(JavascriptRuntime jsRuntime) {
+    QuickJsCryptoFfiBridge.registerChannels(jsRuntime);
     jsRuntime.onMessage('__native_md5', (dynamic args) {
       return HikerCryptoAlgorithms.md5Hex(args?.toString() ?? '');
     });

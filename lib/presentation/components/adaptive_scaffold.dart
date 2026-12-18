@@ -1,5 +1,8 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
+import '../theme/liquid_glass_style.dart';
 import 'adaptive_scaffold_mobile_landscape.dart';
 import 'deep_cloud_title_bar.dart';
 import 'tv_focus_viewport.dart';
@@ -137,34 +140,52 @@ class AdaptiveScaffold extends StatelessWidget {
                   if (constraints.maxHeight < 50) {
                     return const SizedBox.shrink();
                   }
+                  final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+                  final isDark = Theme.of(context).brightness == Brightness.dark;
+                  final navChrome = Container(
+                    decoration: LiquidGlassStyle.chromeDecoration(
+                      brightness: Theme.of(context).brightness,
+                      accent: Theme.of(context).colorScheme.primary,
+                      fallbackColor: Colors.transparent,
+                      fallbackBorder: Border(
+                        top: BorderSide(
+                          color: glass
+                              ? (isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.78))
+                              : Theme.of(context).dividerColor.withOpacity(0.08),
+                          width: 0.8,
+                        ),
+                      ),
+                      liquidGlass: glass,
+                    ),
+                    child: NavigationBar(
+                      backgroundColor: glass ? Colors.transparent : null,
+                      selectedIndex: currentIndex,
+                      onDestinationSelected: onNavigationChanged,
+                      destinations: destinations.map((item) {
+                        return NavigationDestination(
+                          icon: Icon(item.icon),
+                          selectedIcon: Icon(item.selectedIcon),
+                          label: item.label,
+                        );
+                      }).toList(),
+                    ),
+                  );
                   return SingleChildScrollView(
                     physics: const NeverScrollableScrollPhysics(),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            border: Border(
-                              top: BorderSide(
-                                color: Theme.of(context)
-                                    .dividerColor
-                                    .withOpacity(0.08),
-                                width: 0.8,
-                              ),
-                            ),
-                          ),
-                          child: NavigationBar(
-                            selectedIndex: currentIndex,
-                            onDestinationSelected: onNavigationChanged,
-                            destinations: destinations.map((item) {
-                              return NavigationDestination(
-                                icon: Icon(item.icon),
-                                selectedIcon: Icon(item.selectedIcon),
-                                label: item.label,
-                              );
-                            }).toList(),
-                          ),
-                        ),
+                        glass
+                            ? ClipRect(
+                                child: BackdropFilter(
+                                  filter: ImageFilter.blur(
+                                    sigmaX: LiquidGlassStyle.barBlurSigma,
+                                    sigmaY: LiquidGlassStyle.barBlurSigma,
+                                  ),
+                                  child: navChrome,
+                                ),
+                              )
+                            : navChrome,
                       ],
                     ),
                   );
@@ -401,11 +422,12 @@ class AdaptiveScaffold extends StatelessWidget {
 
   /// 构建侧边 NavigationRail 导航栏
   Widget _buildNavigationRail(BuildContext context, ThemeData theme) {
-    return NavigationRail(
+    final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+    final rail = NavigationRail(
       selectedIndex: currentIndex,
       onDestinationSelected: onNavigationChanged,
       labelType: NavigationRailLabelType.all,
-      backgroundColor: theme.colorScheme.surface,
+      backgroundColor: glass ? Colors.transparent : theme.colorScheme.surface,
       leading: Padding(
         padding: const EdgeInsets.only(top: 8, bottom: 12),
         child: Tooltip(
@@ -444,6 +466,24 @@ class AdaptiveScaffold extends StatelessWidget {
           label: Text(item.label),
         );
       }).toList(),
+    );
+    if (!glass) return rail;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: LiquidGlassStyle.barBlurSigma,
+          sigmaY: LiquidGlassStyle.barBlurSigma,
+        ),
+        child: DecoratedBox(
+          decoration: LiquidGlassStyle.chromeDecoration(
+            brightness: theme.brightness,
+            accent: theme.colorScheme.primary,
+            fallbackColor: Colors.transparent,
+            liquidGlass: true,
+          ),
+          child: rail,
+        ),
+      ),
     );
   }
 }

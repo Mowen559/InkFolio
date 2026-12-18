@@ -4,15 +4,18 @@ import '../../../core/agent/agent_fuzzy_matcher.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
+import '../../../core/history/history_episode_matcher.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_page_flags.dart';
+import '../../../core/rules/comic_media_detector.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_rich_text.dart';
 import '../home/home_detail_aggregation_helper.dart';
+import '../home/home_inline_player_host.dart';
 import '../player/inline_player_bridge.dart';
 
 /// 详情页历史进度续播与首集默认直起播决策结果
@@ -102,6 +105,7 @@ class DetailAutoPlayResolver {
     required String ruleTitle,
     required String detailUrl,
     required List<Map<String, String>> episodes,
+    String? seriesTitle,
     String? explicitEpisodeTitle,
     int? explicitProgress,
     int fallbackEpisodeIndex = 0,
@@ -114,10 +118,16 @@ class DetailAutoPlayResolver {
     String histTitle = preferDbHistory ? '' : (explicitEpisodeTitle ?? '').trim();
     int histProgress = preferDbHistory ? 0 : (explicitProgress ?? 0);
 
-    if (histTitle.isEmpty && detailUrl.trim().isNotEmpty) {
+    if (histTitle.isEmpty &&
+        (detailUrl.trim().isNotEmpty || (seriesTitle?.trim().isNotEmpty ?? false))) {
       try {
-        final lookup = historyLookupOverride ?? AppDatabase.instance.getDetailHistory;
-        final row = await lookup(ruleTitle, detailUrl);
+        final row = historyLookupOverride != null
+            ? await historyLookupOverride(ruleTitle, detailUrl)
+            : await AppDatabase.instance.getDetailHistory(
+                ruleTitle,
+                detailUrl,
+                seriesTitle: seriesTitle,
+              );
         if (row != null) {
           histTitle = (row['episode_title']?.toString() ?? '').trim();
           histProgress = (row['progress'] as int?) ?? 0;
@@ -132,6 +142,9 @@ class DetailAutoPlayResolver {
 
     if (histTitle.isNotEmpty) {
       var idx = findMatchingEpisodeIndex(episodes, histTitle);
+      if (idx < 0) {
+        idx = HistoryEpisodeMatcher.findBestEpisodeIndex(episodes, episodeTitle: histTitle);
+      }
       if (idx < 0 && explicitEpisodeTitle != null && fallbackEpisodeIndex >= 0 && fallbackEpisodeIndex < episodes.length) {
         idx = fallbackEpisodeIndex;
       }
@@ -170,6 +183,7 @@ class DetailAutoPlayResolver {
   static Future<HomeFrameAutoPlayTarget?> resolveHomeFrameTarget({
     required String ruleTitle,
     required String detailUrl,
+    String? seriesTitle,
     required List<RuleItem> items,
     required bool multiLineAggregation,
     MultiLineTabPayload? multiLineData,
@@ -194,6 +208,7 @@ class DetailAutoPlayResolver {
     final resolved = await resolveDetailTarget(
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
+      seriesTitle: seriesTitle,
       episodes: episodes,
       findMatchingEpisodeIndex: _matchEpisodeByNormalizedTitle,
       historyLookupOverride: historyLookupOverride,
@@ -215,6 +230,7 @@ class DetailAutoPlayResolver {
     final url = (candidate.url ?? '').trim();
     if (url.isEmpty || url == 'hiker://empty') return false;
     if (url.startsWith('hiker://page/') || url.startsWith('hiker://search')) return false;
+    if (ComicMediaDetector.isNonVideoEpisodeUrl(url)) return false;
     if (HikerActionParser.parseRuleAction(url) != null) return false;
     final flags = HikerPageFlags.parse(url);
     if (flags.readTheme || flags.fullTheme || flags.gameTheme) return false;
@@ -270,7 +286,7 @@ class DetailAutoPlayResolver {
     );
   }
 
-  /// 一键调度首页详情帧自动起播（自动识别聚合开关与历史续播，并在 TV/宽屏之间安全分流）
+  /// 一键调度首页详情帧自动起播（解耦聚合开关：单线直推全屏播放器，聚合启用内嵌舞台）
   static Future<void> dispatchHomeFrameAutoPlay({
     required BuildContext context,
     required PageFrame topFrame,
@@ -283,16 +299,22 @@ class DetailAutoPlayResolver {
     required Map<String, dynamic>? detailExtra,
     required bool Function() isCurrentFrameActive,
     required void Function(InlinePlaybackRequest req) onStartInline,
+    VoidCallback? onPlayerReturned,
   }) async {
     final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(ruleTitle ?? topFrame.rule.title);
-    if (hasActiveInlinePlayer || !aggEnabled || AppSettings.isExplicitNonVideoRule(topFrame.rule)) return;
+    if (hasActiveInlinePlayer ||
+        ComicMediaDetector.isNonVideoDetailFrame(rule: topFrame.rule, frame: topFrame, items: items)) {
+      return;
+    }
     if (!forceManual && (!AppSettings.instance.autoPlayOnDetailEnter || autoPlayedFrameIds.contains(topFrame.sessionId))) {
       return;
     }
     if (!forceManual) autoPlayedFrameIds.add(topFrame.sessionId);
+    final series = HomeInlinePlayerHost.resolveSeriesTitle(topFrame);
     final target = await resolveHomeFrameTarget(
       ruleTitle: ruleTitle ?? '',
       detailUrl: topFrame.targetUrl,
+      seriesTitle: series.isNotEmpty ? series : null,
       items: items,
       multiLineAggregation: aggEnabled,
       multiLineData: topFrame.multiLineData,
@@ -304,11 +326,11 @@ class DetailAutoPlayResolver {
       ruleTitle: ruleTitle,
       detailExtra: detailExtra,
     );
-    if (!isTv) {
+    if (!isTv && aggEnabled) {
       onStartInline(req);
       return;
     }
-    PlayerLaunchGuard.pushNamedVideoPlayer(
+    await PlayerLaunchGuard.pushNamedVideoPlayer(
       context,
       arguments: {
         'videoUrl': req.videoUrl, 'sourceUrl': req.sourceUrl, 'title': req.title,
@@ -318,6 +340,7 @@ class DetailAutoPlayResolver {
         if (req.initialPosition != null) 'initialPosition': req.initialPosition,
       },
     );
+    onPlayerReturned?.call();
   }
 
   /// 在帧揭示前零延迟预解析首集内嵌播放请求（复用已预热聚合适配并在 500ms 内完成断点查询）
@@ -332,14 +355,22 @@ class DetailAutoPlayResolver {
   }) async {
     final rule = frame.rule;
     final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(rule.title);
-    if (isTv || hasActiveInlinePlayer || !aggEnabled || !AppSettings.instance.autoPlayOnDetailEnter) return null;
+    if (isTv ||
+        hasActiveInlinePlayer ||
+        !aggEnabled ||
+        !AppSettings.instance.autoPlayOnDetailEnter ||
+        ComicMediaDetector.isNonVideoDetailFrame(rule: rule, frame: frame, items: frame.items)) {
+      return null;
+    }
     if (autoPlayedFrameIds.contains(frame.sessionId) || !HomeDetailAggregationHelper.isAutoPlayableDetailFrame(frame, frame.items, rule.title)) {
       return null;
     }
     try {
+      final series = HomeInlinePlayerHost.resolveSeriesTitle(frame);
       final target = await resolveHomeFrameTarget(
         ruleTitle: rule.title,
         detailUrl: frame.targetUrl,
+        seriesTitle: series.isNotEmpty ? series : null,
         items: frame.items,
         multiLineAggregation: true,
         multiLineData: frame.multiLineData,

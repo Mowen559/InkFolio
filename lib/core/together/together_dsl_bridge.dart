@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../market/rule_clipboard_detector.dart';
 import 'together_models.dart';
 import 'together_playback_coordinator.dart';
 import 'together_room_service.dart';
@@ -68,7 +69,10 @@ class TogetherDslBridge {
       case 'copyBookmarkInvite':
         final token = '${step['inviteToken'] ?? ''}'.trim();
         ok = token.isNotEmpty;
-        if (ok) await Clipboard.setData(ClipboardData(text: token));
+        if (ok) {
+          RuleClipboardDetector.instance.markAsExported(token);
+          await Clipboard.setData(ClipboardData(text: token));
+        }
         break;
       case 'setRelayEndpoint':
         ok = await service.saveRelayEndpoint(
@@ -88,7 +92,10 @@ class TogetherDslBridge {
       case 'createInvite':
         final shareText = await service.buildInviteShareText();
         ok = shareText != null && shareText.isNotEmpty;
-        if (ok) await Clipboard.setData(ClipboardData(text: shareText));
+        if (ok) {
+          RuleClipboardDetector.instance.markAsExported(shareText);
+          await Clipboard.setData(ClipboardData(text: shareText));
+        }
         break;
       case 'publishShare':
         ok = await service.publishRoomShare();

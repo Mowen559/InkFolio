@@ -273,19 +273,20 @@ class AppSettings extends ChangeNotifier {
     final group = (rule.group ?? '').trim().toLowerCase();
     final type = (rule.type ?? '').trim().toLowerCase();
     final colType = rule.colType.trim().toLowerCase();
-    const excludedTypes = {'read', 'novel', 'comic', 'music', 'audio', 'tool'};
+    final title = rule.title.trim().toLowerCase();
+    const excludedTypes = {'read', 'novel', 'comic', 'cartoon', 'manga', 'manhua', 'picture', 'image', 'music', 'audio', 'tool'};
     if (excludedTypes.contains(type)) return true;
-    if (colType.contains('novel') ||
-        colType.contains('book') ||
-        colType.contains('comic') ||
-        colType.contains('music') ||
-        colType.contains('audio') ||
-        colType.startsWith('rich_text') ||
-        colType.startsWith('long_text')) {
-      return true;
-    }
-    final excludedGroupRe = RegExp(r'(?:阅读|小说|书架|漫画|听书|有声|音乐|音频|电台|工具|网盘|云盘|图片|图库|壁纸|资讯|新闻)');
-    return group.isNotEmpty && excludedGroupRe.hasMatch(group);
+    if (RegExp(r'novel|book|comic|cartoon|manga|music|audio|^rich_text|^long_text').hasMatch(colType)) return true;
+    final excludedGroupRe = RegExp(
+      r'(?:阅读|小说|书架|漫画|漫改|韩漫|日漫|国漫|漫蛙|看漫|听书|有声|音乐|音频|电台|工具|网盘|云盘|图片|图库|图集|壁纸|资讯|新闻|comic|manga|novel|book|audio|music)',
+      caseSensitive: false,
+    );
+    if (group.isNotEmpty && excludedGroupRe.hasMatch(group)) return true;
+    if (title.isNotEmpty &&
+        RegExp(r'(?:漫画|韩漫|日漫|国漫|漫蛙|看漫|comic|manga|小说|听书|有声书|图库|壁纸)', caseSensitive: false).hasMatch(title) &&
+        !RegExp(r'(?:动画|动漫|电影|电视剧|短剧|影视|影院|视频)').hasMatch(title)) return true;
+    final code = '${rule.findRule ?? ''}\n${rule.detailFindRule ?? ''}\n${rule.sdetailFindRule ?? ''}'.toLowerCase();
+    return code.contains('pics://') || code.contains('comic://') || code.contains('read://');
   }
 
   /// 基于规则自身元数据（group/type/colType/title）动态识别影视/动漫规则，零硬编码三方名称

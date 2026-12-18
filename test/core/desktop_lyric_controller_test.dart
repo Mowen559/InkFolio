@@ -85,5 +85,34 @@ void main() {
       );
       expect(ctrl.isEnabled, isFalse);
     });
+
+    test('3.2 Windows 任务栏歌词模式标识与 resetPosition / transport actions', () async {
+      final ctrl = DesktopLyricController.instance;
+      await ctrl.initAndAttach(AudioService.instance, forcePlatformSupport: true);
+      await ctrl.setEnabled(true);
+
+      final winPayload = ctrl.buildPayload(AudioService.instance, forceTaskbarMode: true);
+      expect(winPayload['taskbarMode'], isTrue);
+
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        DesktopLyricController.defaultChannel.name,
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('onBoundsChanged', {'x': 520, 'y': 1034})),
+        (_) {},
+      );
+      expect(ctrl.prefs.x, 520);
+
+      await ctrl.resetPosition();
+      expect(ctrl.prefs.x, isNull);
+      expect(ctrl.prefs.y, isNull);
+
+      for (final act in const ['prev', 'togglePlay', 'next']) {
+        final ok = await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+          DesktopLyricController.defaultChannel.name,
+          const StandardMethodCodec().encodeMethodCall(MethodCall('onAction', {'action': act})),
+          (_) {},
+        );
+        expect(ok, isNotNull);
+      }
+    });
   });
 }

@@ -10,6 +10,7 @@ import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
 import '../database/app_database.dart';
 import '../together/together_invite_clipboard_parser.dart';
+import '../together/together_party_codec.dart';
 import '../together/together_room_service.dart';
 import 'clipboard_media_link_detector.dart';
 import 'import/rule_command_classifier.dart';
@@ -173,6 +174,9 @@ class RuleClipboardDetector {
 
     final togetherInvite = TogetherInviteClipboardParser.extract(text);
     if (togetherInvite != null) {
+      if (_isCurrentTogetherInvite(togetherInvite)) {
+        return null;
+      }
       return ClipboardRuleDetection(
         rawText: text,
         title: togetherInvite.isPersistent ? '永久一起听看房间' : '一起听看房间',
@@ -300,10 +304,29 @@ class RuleClipboardDetector {
     }
   }
 
+  bool _isCurrentTogetherInvite(TogetherInviteClipboardMatch invite) {
+    final service = TogetherRoomService.instance;
+    if (!service.isInRoom) return false;
+    final room = service.currentRoom;
+    if (room == null) return false;
+    if ((room.inviteCode ?? '').isNotEmpty &&
+        room.inviteCode!.toUpperCase() == invite.inviteCode.toUpperCase()) {
+      return true;
+    }
+    if (invite.isPersistent) {
+      final parsed = parseDcPartyInvite(invite.inviteCode);
+      if (parsed != null && parsed.roomKey == room.roomId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _confirmAndJoinTogetherRoom(
     BuildContext context,
     TogetherInviteClipboardMatch invite,
   ) async {
+    if (_isCurrentTogetherInvite(invite)) return;
     _isDialogShowing = true;
     try {
       final confirmed = await showDialog<bool>(

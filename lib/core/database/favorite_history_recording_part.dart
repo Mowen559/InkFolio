@@ -122,8 +122,12 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
       );
     });
     await _persistEpisodeProgress(
+      db,
+      effectiveRuleTitle,
+      effectiveSeries,
       effectiveDetailUrl,
       effectiveEpisode,
+      effectiveMediaType,
       effectiveProgress,
       effectiveDuration,
       now,
@@ -145,8 +149,12 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
   }
 
   Future<void> _persistEpisodeProgress(
+    DatabaseExecutor db,
+    String ruleTitle,
+    String seriesTitle,
     String detail,
     String episode,
+    String mediaType,
     int progress,
     int duration,
     int now,
@@ -154,17 +162,30 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
     bool allowResetProgress,
   ) async {
     final putVar = _putVar;
-    if (!HistoryDedupeHelper.isRealDetailUrl(detail) ||
-        standaloneAudio ||
-        episode.isEmpty ||
-        putVar == null ||
-        !(progress > 3 || allowResetProgress || progress == 0)) {
-      return;
+    if (HistoryDedupeHelper.isRealDetailUrl(detail) &&
+        !standaloneAudio &&
+        episode.isNotEmpty &&
+        putVar != null &&
+        (progress > 3 || allowResetProgress || progress == 0)) {
+      final key =
+          'play_pos:$detail#${FavoriteHistoryDao._cleanTitleText(episode)}';
+      try {
+        await putVar(key, '$progress|$duration|$now');
+      } catch (_) {}
     }
-    final key =
-        'play_pos:$detail#${FavoriteHistoryDao._cleanTitleText(episode)}';
-    try {
-      await putVar(key, '$progress|$duration|$now');
-    } catch (_) {}
+    await HistoryCrossSourceService.writeSeriesProgress(
+      db,
+      putVar: putVar,
+      getVar: _getVar,
+      ruleTitle: ruleTitle,
+      seriesTitle: seriesTitle,
+      episodeTitle: episode,
+      detailUrl: detail,
+      mediaType: standaloneAudio ? 'audio' : mediaType,
+      progress: progress,
+      duration: duration,
+      updateTime: now,
+      allowResetProgress: allowResetProgress,
+    );
   }
 }

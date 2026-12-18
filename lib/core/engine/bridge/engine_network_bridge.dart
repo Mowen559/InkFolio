@@ -7,6 +7,7 @@ import '../../network/http_client.dart';
 import '../hiker_network_bridge.dart';
 import 'engine_rule_lookup_bridge.dart';
 import 'js_code_sanitizer.dart';
+import 'quickjs_raw_fetch_ffi_bridge.dart';
 import 'shield_webview_fallback.dart';
 
 /// 沙箱网络通信与代理通道桥接器
@@ -82,9 +83,24 @@ class EngineNetworkBridge {
     required bool Function() isDisposed,
     required String Function(String url, Map<String, dynamic> options)? webViewFetch,
     String Function(Map<String, dynamic> request)? httpFetchSync,
+    HikerRawHttpFetchSyncFn? httpFetchRawHandler,
     List<String> Function(List<Map<String, dynamic>> tasks)? batchFetchHandler,
     required void Function(String host, String url) onCaptchaDetected,
   }) {
+    QuickJsRawFetchFfiBridge.register(
+      jsRuntime,
+      currentRule: currentRule,
+      parsedPageList: parsedPageList,
+      ruleFilesDirectory: ruleFilesDirectory,
+      preloadedVars: preloadedVars,
+      isCancelled: isCancelled,
+      isDisposed: isDisposed,
+      webViewFetch: webViewFetch,
+      httpFetchRawHandler: httpFetchRawHandler,
+      httpFetchSync: httpFetchSync,
+      onCaptchaDetected: onCaptchaDetected,
+    );
+
     jsRuntime.onMessage('__native_fetchWebView', (dynamic args) {
       final map = JsCodeSanitizer.safeMap(args);
       final url = map?['url'];
@@ -102,6 +118,7 @@ class EngineNetworkBridge {
         if (rawUrl.isEmpty) return '';
 
         final toHex = map['toHex'] == true;
+        final toBase64 = map['toBase64'] == true;
         final withHeaders = map['withHeaders'] == true;
         final withStatusCode = map['withStatusCode'] == true;
         final onlyHeaders = map['onlyHeaders'] == true;
@@ -164,6 +181,7 @@ class EngineNetworkBridge {
             'redirect': followRedirects,
             'followRedirects': followRedirects,
             'toHex': toHex,
+            'toBase64': toBase64,
             if (map['http2'] == true) 'http2': true,
             if (map['protocols'] is List) 'protocols': map['protocols'],
             'fallbackUa': fallbackUa,
@@ -189,6 +207,7 @@ class EngineNetworkBridge {
             !Platform.isIOS &&
             followRedirects &&
             !toHex &&
+            !toBase64 &&
             !hostBlockedAfterDartFetch &&
             !dartTimedOut;
         if (resp.isEmpty && !isVirtualScheme && (httpFetchSync == null || canFallbackCurl)) {
@@ -218,7 +237,7 @@ class EngineNetworkBridge {
           requestHeaders: reqHeaders,
           rawResponse: resp,
           onlyHeaders: onlyHeaders,
-          toHex: toHex,
+          toHex: toHex || toBase64,
           withHeaders: withHeaders,
           withStatusCode: withStatusCode,
           fallbackUa: fallbackUa,
@@ -305,6 +324,7 @@ class EngineNetworkBridge {
             final withHeaders = opts['withHeaders'] == true;
             final followRedirects = opts['redirect'] != false;
             final toHex = opts['toHex'] == true;
+            final toBase64 = opts['toBase64'] == true;
 
             final withStatusCode = opts['withStatusCode'] == true;
             final onlyHeaders = opts['onlyHeaders'] == true;
@@ -325,6 +345,7 @@ class EngineNetworkBridge {
                 'redirect': followRedirects,
                 'followRedirects': followRedirects,
                 'toHex': toHex,
+                'toBase64': toBase64,
                 'fallbackUa': fallbackUa,
                 'ruleTitle': currentRule.title,
                 'preloadedCookie': preloadedCookie,

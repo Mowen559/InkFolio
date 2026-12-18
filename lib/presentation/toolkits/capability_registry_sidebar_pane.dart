@@ -8,6 +8,7 @@ import '../dsl/deep_app_host_page.dart';
 import '../pages/market/market_capability_tags.dart';
 import 'capability_base_onboarding_dialog.dart';
 import 'capability_registry_dialogs.dart';
+import 'data_bootstrap_wizard_page.dart';
 import 'platform_capability_matrix_sheet.dart';
 
 /// 侧边栏嵌入式「能力底座」动态注册与管理面板
@@ -164,6 +165,17 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          key: const ValueKey('cap_bootstrap_wizard_btn'),
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                          tooltip: '五域数据与环境初始化向导',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          padding: EdgeInsets.zero,
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const DataBootstrapWizardPage()),
+                          ),
+                        ),
                         IconButton(
                           key: const ValueKey('cap_matrix_btn'),
                           icon: const Icon(Icons.grid_view_rounded, size: 17),

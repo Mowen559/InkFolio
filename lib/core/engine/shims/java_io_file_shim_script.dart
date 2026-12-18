@@ -28,6 +28,24 @@ class HikerJavaIoFileShimScript {
         var full = isPrefetched ? String(_prefetchedStat.path || pathStr || '') : _cleanJavaFilePath(pathStr, subName);
         this.path = full;
         this._stat = isPrefetched ? _prefetchedStat : null;
+        this._rawUriPath = '';
+      };
+
+      global.java.io.File.createTempFile = function(prefix, suffix, dir) {
+        var pfx = String(prefix || 'tmp');
+        var sfx = (suffix === undefined || suffix === null) ? '.tmp' : String(suffix);
+        var base = '';
+        if (dir && typeof dir.getAbsolutePath === 'function') base = String(dir.getAbsolutePath());
+        else if (typeof dir === 'string' && dir.trim()) base = dir.trim();
+        if (!base && typeof global.getPath === 'function') {
+          try { base = String(global.getPath('hiker://files/_cache/') || ''); } catch (_) {}
+        }
+        base = base.replace(/^file:\/\//i, '').replace(/\\/g, '/').replace(/\/+$/, '');
+        if (!base) base = 'hiker://files/_cache';
+        var fullPath = base + '/' + pfx + Date.now() + '_' + Math.floor(Math.random() * 1000000) + sfx;
+        var f = new global.java.io.File(fullPath);
+        if (/^[a-zA-Z]:\//.test(f.path)) f._rawUriPath = '/' + f.path;
+        return f;
       };
 
       global.java.io.File.prototype._queryStat = function() {
@@ -59,8 +77,10 @@ class HikerJavaIoFileShimScript {
       };
 
       global.java.io.File.prototype.getAbsolutePath = function() {
-        return this.path;
+        return this._rawUriPath || this.path;
       };
+
+      global.java.io.File.prototype.deleteOnExit = function() {};
 
       global.java.io.File.prototype.getPath = function() {
         return this.path;
@@ -257,22 +277,49 @@ class HikerJavaIoFileShimScript {
 
       global.java.io.FileOutputStream = function(fileOrPath) {
         this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
-        this._chunks = [];
+        this._blocks = [];
+        this._len = 0;
       };
       global.java.io.FileOutputStream.prototype.write = function(buf, off, len) {
-        if (typeof buf === 'number') { this._chunks.push(buf & 0xff); return; }
+        if (typeof buf === 'number') { this._blocks.push(new Uint8Array([buf & 0xff])); this._len += 1; return; }
         if (!buf || typeof buf.length !== 'number') return;
         var start = Math.max(0, off || 0);
         var count = len === undefined ? (buf.length - start) : Math.min(buf.length - start, Math.max(0, len));
-        for (var i = 0; i < count; i++) this._chunks.push(buf[start + i] & 0xff);
+        if (count <= 0) return;
+        var slice = new Uint8Array(count);
+        if (typeof buf.subarray === 'function') slice.set(buf.subarray(start, start + count), 0);
+        else for (var i = 0; i < count; i++) slice[i] = buf[start + i] & 0xff;
+        this._blocks.push(slice);
+        this._len += count;
       };
       global.java.io.FileOutputStream.prototype.flush = function() {};
       global.java.io.FileOutputStream.prototype.close = function() {
-        if (!this._path || typeof global.sendMessage !== 'function') return;
-        var hex = '';
-        for (var i = 0; i < this._chunks.length; i++) hex += ('0' + (this._chunks[i] & 0xff).toString(16)).slice(-2);
-        if (hex) global.sendMessage('__native_writeHexFile', JSON.stringify({ path: this._path, hex: hex }));
-        else global.sendMessage('__native_writeFile', JSON.stringify({ path: this._path, content: '' }));
+        if (!this._path) return;
+        if (this._len <= 0) {
+          if (typeof global.__native_writeBinaryFile === 'function') {
+            var writeZeroFn = global.__native_writeBinaryFile;
+            writeZeroFn(this._path, new ArrayBuffer(0));
+          } else if (typeof global.sendMessage === 'function') {
+            global.sendMessage('__native_writeFile', JSON.stringify({ path: this._path, content: '' }));
+          }
+          return;
+        }
+        var flat = this._blocks.length === 1 ? this._blocks[0] : (function(blocks, total) {
+          var merged = new Uint8Array(total), off = 0;
+          for (var j = 0; j < blocks.length; j++) { merged.set(blocks[j], off); off += blocks[j].length; }
+          return merged;
+        })(this._blocks, this._len);
+        if (typeof global.__native_writeBinaryFile === 'function') {
+          var ab = (flat.byteOffset === 0 && flat.byteLength === flat.buffer.byteLength)
+              ? flat.buffer
+              : flat.buffer.slice(flat.byteOffset, flat.byteOffset + flat.byteLength);
+          var writeBinFn = global.__native_writeBinaryFile;
+          writeBinFn(this._path, ab);
+        } else if (typeof global.sendMessage === 'function') {
+          global.sendMessage('__native_writeBase64File', JSON.stringify({ path: this._path, base64: _zipBytesToB64(flat) }));
+        }
+        this._blocks = [];
+        this._len = 0;
       };
 
       global.java.io.FileWriter = function(fileOrPath, append) {
@@ -296,35 +343,6 @@ class HikerJavaIoFileShimScript {
       global.java.io.BufferedWriter.prototype.flush = function() {};
       global.java.io.BufferedWriter.prototype.close = function() {};
 
-      global.java.util = global.java.util || {};
-      global.java.util.zip = global.java.util.zip || {};
-      global.java.util.zip.ZipFile = function(fileOrPath) {
-        this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
-        var raw = (typeof global.sendMessage === 'function') ? global.sendMessage('__native_zipList', this._path) : '[]';
-        try { this._entries = typeof raw === 'string' ? JSON.parse(raw) : (raw || []); } catch (_) { this._entries = []; }
-      };
-      global.java.util.zip.ZipFile.prototype.getEntry = function(name) {
-        var found = null;
-        for (var i = 0; i < this._entries.length; i++) {
-          if (this._entries[i].name === String(name || '')) { found = this._entries[i]; break; }
-        }
-        return found ? { getName: function() { return found.name; }, getSize: function() { return found.size || 0; }, isDirectory: function() { return Boolean(found.isDir); } } : null;
-      };
-      global.java.util.zip.ZipFile.prototype.getInputStream = function(entry) {
-        var name = entry && typeof entry.getName === 'function' ? entry.getName() : String(entry || '');
-        var b64 = (typeof global.sendMessage === 'function') ? global.sendMessage('__native_zipReadEntry', JSON.stringify({ path: this._path, entry: name })) : '';
-        var text = '';
-        try { text = (b64 && typeof atob === 'function') ? decodeURIComponent(escape(atob(b64))) : ''; } catch (_) { try { text = atob(b64 || ''); } catch (__) {} }
-        return { _content: text, read: function() { return -1; }, close: function() {} };
-      };
-      global.java.util.zip.ZipFile.prototype.entries = function() {
-        var list = this._entries.map(function(e) { return { getName: function() { return e.name; }, getSize: function() { return e.size || 0; }, isDirectory: function() { return Boolean(e.isDir); } }; });
-        var idx = 0;
-        return { hasMoreElements: function() { return idx < list.length; }, nextElement: function() { return list[idx++]; } };
-      };
-      global.java.util.zip.ZipFile.prototype.size = function() { return this._entries.length; };
-      global.java.util.zip.ZipFile.prototype.close = function() {};
-
       global.java.nio = global.java.nio || {};
       global.java.nio.charset = global.java.nio.charset || {};
       if (!global.java.nio.charset.StandardCharsets) {
@@ -336,133 +354,43 @@ class HikerJavaIoFileShimScript {
       }
 
       var _zipB64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      var _zipB64Lut12 = null;
       function _zipBytesToB64(bytes) {
-        if (typeof global.base64Encode === 'function') {
-          var copy = new Uint8Array(bytes ? bytes.length : 0);
-          for (var i = 0; i < copy.length; i++) copy[i] = bytes[i] & 0xff;
-          return global.base64Encode(copy);
+        if (!bytes || !bytes.length) return '';
+        if (!_zipB64Lut12) {
+          _zipB64Lut12 = new Array(4096);
+          for (var x = 0; x < 4096; x++) _zipB64Lut12[x] = _zipB64Chars[x >> 6] + _zipB64Chars[x & 63];
         }
-        var out = '';
-        for (var i = 0; i < (bytes ? bytes.length : 0); i += 3) {
-          var b0 = bytes[i] & 0xff;
-          var b1 = (i + 1 < bytes.length) ? (bytes[i + 1] & 0xff) : 0;
-          var b2 = (i + 2 < bytes.length) ? (bytes[i + 2] & 0xff) : 0;
-          out += _zipB64Chars[b0 >> 2] + _zipB64Chars[((b0 & 3) << 4) | (b1 >> 4)];
-          out += (i + 1 < bytes.length) ? _zipB64Chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
-          out += (i + 2 < bytes.length) ? _zipB64Chars[b2 & 63] : '=';
+        var n = bytes.length, out = [], pairs = [], p = 0, i = 0, lut = _zipB64Lut12;
+        while (i + 2 < n) {
+          var b0 = bytes[i++] & 0xff, b1 = bytes[i++] & 0xff, b2 = bytes[i++] & 0xff;
+          pairs[p++] = lut[(b0 << 4) | (b1 >> 4)] + lut[((b1 & 15) << 8) | b2];
+          if (p >= 16384) { out.push(pairs.join('')); p = 0; pairs.length = 0; }
         }
-        return out;
+        if (p > 0) out.push(pairs.join(''));
+        var rem = n - i;
+        if (rem === 1) {
+          var v1 = bytes[i] & 0xff;
+          out.push(_zipB64Chars[v1 >> 2] + _zipB64Chars[(v1 & 3) << 4] + '==');
+        } else if (rem === 2) {
+          var v2a = bytes[i] & 0xff, v2b = bytes[i + 1] & 0xff;
+          out.push(_zipB64Chars[v2a >> 2] + _zipB64Chars[((v2a & 3) << 4) | (v2b >> 4)] + _zipB64Chars[(v2b & 15) << 2] + '=');
+        }
+        return out.join('');
       }
       function _zipB64ToInt8(b64) {
         var clean = String(b64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
         if (!clean) return new Int8Array(0);
         var pad = clean.endsWith('==') ? 2 : (clean.endsWith('=') ? 1 : 0);
-        var out = new Int8Array((clean.length * 3) / 4 - pad);
-        var p = 0;
+        var out = new Int8Array((clean.length * 3) / 4 - pad), p = 0;
         for (var i = 0; i < clean.length; i += 4) {
-          var c0 = _zipB64Chars.indexOf(clean[i]);
-          var c1 = _zipB64Chars.indexOf(clean[i + 1]);
-          var c2 = _zipB64Chars.indexOf(clean[i + 2]);
-          var c3 = _zipB64Chars.indexOf(clean[i + 3]);
+          var c0 = _zipB64Chars.indexOf(clean[i]), c1 = _zipB64Chars.indexOf(clean[i + 1]);
+          var c2 = _zipB64Chars.indexOf(clean[i + 2]), c3 = _zipB64Chars.indexOf(clean[i + 3]);
           out[p++] = ((c0 << 2) | (c1 >> 4)) & 0xff;
           if (c2 >= 0 && p < out.length) out[p++] = (((c1 & 15) << 4) | (c2 >> 2)) & 0xff;
           if (c3 >= 0 && p < out.length) out[p++] = (((c2 & 3) << 6) | c3) & 0xff;
         }
         return out;
-      }
-      function _readAllStreamBytes(stream) {
-        if (!stream) return new Int8Array(0);
-        if (stream._buf) return stream._buf.subarray ? stream._buf.subarray(stream._pos || 0) : stream._buf;
-        var out = [];
-        var tmp = new Int8Array(4096);
-        var n;
-        while (typeof stream.read === 'function' && (n = stream.read(tmp, 0, tmp.length)) > 0) {
-          for (var i = 0; i < n; i++) out.push(tmp[i]);
-        }
-        return new Int8Array(out);
-      }
-      function _NativeInflaterStream(inputStream, mode) {
-        var src = _readAllStreamBytes(inputStream);
-        var b64In = _zipBytesToB64(src);
-        var b64Out = (typeof global.sendMessage === 'function' && b64In)
-            ? global.sendMessage('__native_zlibInflate', JSON.stringify({ data: b64In, mode: mode }))
-            : '';
-        this._out = _zipB64ToInt8(b64Out);
-        this._pos = 0;
-      }
-      _NativeInflaterStream.prototype.read = function(buf, off, len) {
-        if (this._pos >= this._out.length) return -1;
-        if (!buf) return this._out[this._pos++] & 0xff;
-        var start = Math.max(0, off || 0);
-        var maxLen = Math.max(0, len === undefined ? (buf.length - start) : len);
-        var count = Math.min(maxLen, this._out.length - this._pos);
-        for (var i = 0; i < count; i++) buf[start + i] = this._out[this._pos++];
-        return count;
-      };
-      _NativeInflaterStream.prototype.close = function() {};
-      global.java.util.zip.Inflater = function(nowrap) { this._nowrap = Boolean(nowrap); };
-      global.java.util.zip.Inflater.prototype.end = function() {};
-      global.java.util.zip.InflaterInputStream = function(stream, inflater) {
-        var mode = (inflater && inflater._nowrap) ? 'nowrap' : 'zlib';
-        return new _NativeInflaterStream(stream, mode);
-      };
-      global.java.util.zip.GZIPInputStream = function(stream) {
-        return new _NativeInflaterStream(stream, 'gzip');
-      };
-
-      if (typeof global.readDir !== 'function') {
-        global.readDir = function(dirPath) {
-          if (typeof global.sendMessage !== 'function') return [];
-          var rawList = global.sendMessage('__native_listDirDetailed', JSON.stringify({ path: String(dirPath || '') }));
-          var list = [];
-          try {
-            list = typeof rawList === 'string' ? JSON.parse(rawList) : rawList;
-          } catch (_) {}
-          if (!Array.isArray(list)) return [];
-          return list.map(function(item) { return item.name; });
-        };
-      }
-
-      if (!global.java.nio) global.java.nio = {};
-      if (!global.java.nio.file) global.java.nio.file = {};
-      if (!global.java.nio.file.Paths) {
-        var _normPath = function(raw) {
-          var s = String(raw || '').replace(/\\/g, '/');
-          var prefix = '';
-          var m = /^([a-zA-Z]+:\/\/|\/)/.exec(s);
-          if (m) { prefix = m[1]; s = s.slice(prefix.length); }
-          var parts = s.split('/');
-          var out = [];
-          for (var i = 0; i < parts.length; i++) {
-            var seg = parts[i];
-            if (!seg || seg === '.') continue;
-            if (seg === '..') {
-              if (out.length > 0 && out[out.length - 1] !== '..') out.pop();
-              else if (!prefix) out.push('..');
-            } else {
-              out.push(seg);
-            }
-          }
-          return prefix + out.join('/');
-        };
-        var _makePath = function(str) {
-          return {
-            _p: String(str || ''),
-            normalize: function() { return _makePath(_normPath(this._p)); },
-            toString: function() { return this._p; },
-            getFileName: function() {
-              var idx = this._p.lastIndexOf('/');
-              return _makePath(idx >= 0 ? this._p.slice(idx + 1) : this._p);
-            }
-          };
-        };
-        global.java.nio.file.Paths = {
-          get: function() {
-            var args = Array.prototype.slice.call(arguments);
-            var joined = args.filter(function(a) { return a !== null && a !== undefined && String(a) !== ''; }).map(String).join('/');
-            return _makePath(joined);
-          }
-        };
       }
     ''';
   }

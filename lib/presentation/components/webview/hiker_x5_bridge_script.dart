@@ -267,7 +267,15 @@ class HikerX5BridgeScript {
       };
       fba.refreshX5WebView = function(url) { _callHandler('hikerBridgeX5Action', 'refreshUrl', String(url || '')); };
       fba.refreshX5Desc = function(desc) { _callHandler('hikerBridgeX5Action', 'refreshDesc', String(desc || '')); };
-      fba.showPic = function(pic) { console.log('[fy_bridge_app] showPic:', pic); };
+      fba.open = function(jsonStr) {
+        var str = (jsonStr === null || jsonStr === undefined) ? '{}' : ((typeof jsonStr === 'object') ? JSON.stringify(jsonStr) : String(jsonStr));
+        _callHandler('hikerBridgeOpenSubpage', str);
+        return true;
+      };
+      fba.showPic = function(pic) {
+        _callHandler('hikerBridgeShowPic', String(pic || ''));
+        return true;
+      };
       fba.getCookie = function() {
         var raw = String(document.cookie || '');
         var nativeCk = String(window.__dcNativeCookie || '');
@@ -278,6 +286,7 @@ class HikerX5BridgeScript {
       fba.playVideos = function(playlistJson) {
         var str = (playlistJson === null || playlistJson === undefined) ? '[]' : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
         _callHandler('hikerBridgePlayVideos', str);
+        return true;
       };
 
       var internalThemeJs = $safeThemeJson;

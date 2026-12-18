@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../database/sync_tombstone_helper.dart';
 import 'toolkit_models.dart';
 import 'unified_source_domain.dart';
 
@@ -10,35 +11,57 @@ class DslResourceSourceStore {
 
   static const String storageKey = 'dsl_toolkit_resources_v1';
   static final ValueNotifier<int> changeEpoch = ValueNotifier<int>(0);
+  static List<ToolkitResourceEntry>? _cachedEntries;
+  static int _cachedDbEpoch = -1;
+  static int _cachedKvEpoch = -1;
 
-  /// 加载全部已配置/已导入的资源条目（按 sortOrder 升序与更新时间倒序稳定排列）
+  /// 加载全部已配置/已导入的资源条目（按 sortOrder 升序与更新时间倒序稳定排列，带进程内快照缓存）
   static Future<List<ToolkitResourceEntry>> loadAll({
     String? kindFilter,
     String? domainFilter,
     bool onlyEnabled = false,
   }) async {
     try {
-      final raw = await AppDatabase.instance.getVar(storageKey);
-      if (raw == null || raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      var entries = decoded
-          .whereType<Map>()
-          .map((e) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(e)))
-          .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
-          .toList()
-        ..sort((a, b) {
-          final cmp = a.sortOrder.compareTo(b.sortOrder);
-          return cmp != 0 ? cmp : b.updatedAtMs.compareTo(a.updatedAtMs);
-        });
-      if (onlyEnabled) entries = entries.where((e) => e.enabled).toList();
+      final dbEpoch = AppDatabase.dbInstanceEpoch;
+      final kvEpoch = AppDatabase.kvMutationEpoch;
+      List<ToolkitResourceEntry> entries;
+      if (_cachedEntries != null && _cachedDbEpoch == dbEpoch && _cachedKvEpoch == kvEpoch) {
+        entries = _cachedEntries!;
+      } else {
+        final raw = await AppDatabase.instance.getVar(storageKey);
+        if (raw == null || raw.trim().isEmpty) {
+          _cachedEntries = const [];
+          _cachedDbEpoch = dbEpoch;
+          _cachedKvEpoch = kvEpoch;
+          return const [];
+        }
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) return const [];
+        final parsed = decoded
+            .whereType<Map>()
+            .map((e) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(e)))
+            .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
+            .toList()
+          ..sort((a, b) {
+            final cmp = a.sortOrder.compareTo(b.sortOrder);
+            return cmp != 0 ? cmp : b.updatedAtMs.compareTo(a.updatedAtMs);
+          });
+        entries = List<ToolkitResourceEntry>.unmodifiable(parsed);
+        _cachedEntries = entries;
+        _cachedDbEpoch = dbEpoch;
+        _cachedKvEpoch = kvEpoch;
+      }
+      var filtered = entries;
+      if (onlyEnabled) filtered = filtered.where((e) => e.enabled).toList();
       if (domainFilter != null && domainFilter.trim().isNotEmpty) {
         final dom = UnifiedSourceDomain.normalize(domainFilter);
-        entries = entries.where((e) => e.effectiveDomain == dom).toList();
+        filtered = filtered.where((e) => e.effectiveDomain == dom).toList();
       }
-      if (kindFilter == null || kindFilter.trim().isEmpty) return entries;
-      final wanted = kindFilter.trim().split(',').map((s) => s.trim()).toSet();
-      return entries.where((e) => wanted.contains(e.kind)).toList();
+      if (kindFilter != null && kindFilter.trim().isNotEmpty) {
+        final wanted = kindFilter.trim().split(',').map((s) => s.trim()).toSet();
+        filtered = filtered.where((e) => wanted.contains(e.kind)).toList();
+      }
+      return identical(filtered, entries) ? List<ToolkitResourceEntry>.from(entries) : filtered;
     } catch (_) {
       return const [];
     }
@@ -62,6 +85,7 @@ class DslResourceSourceStore {
     );
     current.removeWhere((e) => e.id == stamped.id);
     current.insert(0, stamped);
+    await _clearTombstones([stamped]);
     await _saveList(current);
     return stamped;
   }
@@ -71,13 +95,31 @@ class DslResourceSourceStore {
     if (entries.isEmpty) return 0;
     final current = List<ToolkitResourceEntry>.from(await loadAll());
     final now = DateTime.now().millisecondsSinceEpoch;
+    final imported = <ToolkitResourceEntry>[];
     for (final entry in entries.reversed) {
       if (entry.id.isEmpty || entry.title.isEmpty) continue;
+      final stamped = entry.copyWith(updatedAtMs: now);
       current.removeWhere((e) => e.id == entry.id);
-      current.insert(0, entry.copyWith(updatedAtMs: now));
+      current.insert(0, stamped);
+      imported.add(stamped);
+    }
+    if (imported.isNotEmpty) {
+      await _clearTombstones(imported);
     }
     await _saveList(current);
     return entries.length;
+  }
+
+  static Future<void> _clearTombstones(List<ToolkitResourceEntry> entries) async {
+    if (!AppDatabase.isInitialized || !AppDatabase.instance.isDatabaseOpen) return;
+    try {
+      await AppDatabase.instance.runWithDb((db) => SyncTombstoneHelper.clearTombstonesForIds(
+            db,
+            'dsl_resource_sources',
+            entries.map((e) => e.id),
+            titles: entries.map((e) => e.title),
+          ));
+    } catch (_) {}
   }
 
   /// 按 ID 删除资源条目（并写入同步墓碑）

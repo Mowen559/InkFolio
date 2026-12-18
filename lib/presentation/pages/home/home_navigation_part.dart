@@ -51,7 +51,7 @@ extension _HomeNavigationPart on _HomePageState {
             }
           });
           if (!_hasActiveInlinePlayer &&
-              HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, _pageStack.last.items, _pageStack.last.rule.title)) {
+              HomeDetailResumeHelper.canAutoPlayHomeDetail(_pageStack.last, _pageStack.last.items, _pageStack.last.rule.title)) {
             _maybeAutoPlayDetailFrame(sessionId, _pageStack.last.items);
           }
         }
@@ -234,7 +234,7 @@ extension _HomeNavigationPart on _HomePageState {
           _isLoading = false;
           if (preReq != null && !_hasActiveInlinePlayer) _activeInlinePlayback = preReq;
         });
-        if (preReq == null && HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, finalItems, nextFrame.rule.title)) {
+        if (preReq == null && HomeDetailResumeHelper.canAutoPlayHomeDetail(_pageStack.last, finalItems, nextFrame.rule.title)) {
           _maybeAutoPlayDetailFrame(targetFrame.sessionId, finalItems);
         }
         if (cachedPayload == null) _scheduleAsyncFrameTabExtract(targetFrame.sessionId);

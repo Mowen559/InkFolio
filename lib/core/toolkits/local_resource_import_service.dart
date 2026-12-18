@@ -5,12 +5,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_isolate_executor.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/catvod/catvod_ios_jsc_shim_script.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../market/import/hiker_archive_import_service.dart';
+import '../market/market_index_cache.dart';
 import '../market/rule_import_service.dart';
-import 'app_source_manifest_prober.dart';
 import 'catvod_package_importer.dart';
 import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
@@ -200,7 +201,7 @@ class LocalResourceImportService {
           kind: 'tvbox_py',
           title: p.basenameWithoutExtension(copied),
           baseUrl: copied,
-          group: '本地 Python 源',
+          group: '',
         ));
       }
     }
@@ -272,9 +273,10 @@ class LocalResourceImportService {
             continue;
           }
           if (decoded is Map && decoded['kind'] == 'DeepApp') {
-            final title = (decoded['app'] is Map ? decoded['app']['name'] : null)?.toString() ??
+            final rawMap = Map<String, dynamic>.from(decoded);
+            final title = (rawMap['app'] is Map ? rawMap['app']['name'] : null)?.toString() ??
                 p.basenameWithoutExtension(filePath);
-            final appId = (decoded['app'] is Map ? decoded['app']['id'] : null)?.toString() ??
+            final appId = (rawMap['app'] is Map ? rawMap['app']['id'] : null)?.toString() ??
                 TvBoxLiveParser.stableId('dsl', title);
             final rule = HikerRule(
               id: 'deepapp_$appId',
@@ -282,10 +284,17 @@ class LocalResourceImportService {
               url: 'deepapp://$appId',
               type: 'deep_app',
               colType: 'deep_app',
+              version: '${rawMap['app'] is Map ? (rawMap['app']['version'] ?? 1) : 1}',
               sourceJson: cleaned,
             );
             await AppDatabase.instance.insertOrUpdateRule(rule);
-            await AppSourceManifestProber.syncRuleSourcesToStore(rule);
+            await MarketIndexCache.syncDeepAppIfApplicable(rawMap);
+            DslIsolateExecutor().evictPipelineCache(rule.id);
+            await DslAppRepository.syncContributions(
+              changedRules: [rule],
+              syncAllRuleSources: false,
+            );
+            RuleImportService.changeNotifier.notifyRuleChanged();
             rulesCount++;
             continue;
           }
@@ -407,6 +416,7 @@ class LocalResourceImportService {
         toResources.addAll(parsed);
       } catch (_) {}
     }
+    final isStandalonePyZip = tvboxCandidates.isEmpty && toResources.isEmpty;
     for (final e in pyMap.entries) {
       if (!consumedPyPaths.contains(e.value)) {
         toResources.add(ToolkitResourceEntry(
@@ -414,9 +424,14 @@ class LocalResourceImportService {
           kind: 'tvbox_py',
           title: p.basenameWithoutExtension(e.key),
           baseUrl: e.value,
-          group: p.basenameWithoutExtension(zipPath),
+          group: isStandalonePyZip ? '' : p.basenameWithoutExtension(zipPath),
         ));
       }
+    }
+
+    if (isStandalonePyZip && toResources.isNotEmpty) {
+      final savedCount = await DslResourceSourceStore.upsertAll(toResources);
+      return LocalResourceImportSummary(importedResources: savedCount);
     }
 
     final savedList = await DslResourcePackSyncService.recordLocalPackImport(

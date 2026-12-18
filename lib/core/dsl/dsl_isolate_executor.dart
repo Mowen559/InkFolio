@@ -19,6 +19,7 @@ import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
 import 'dsl_isolate_compute_and_cache.dart';
 import 'dsl_role_dispatcher.dart';
+import 'missing_capability_coordinator.dart';
 import '../toolkits/app_source_manifest_prober.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
@@ -125,56 +126,41 @@ class DslIsolateExecutor {
     }
     await DslAppCapabilityBindingStore.ensureLoaded(pkg.id);
 
-    final evaluatedSteps = steps.map((s) {
-      final inputMap = s['op'] == 'mapFields'
-          ? (Map<String, dynamic>.from(s)..remove('fields'))
-          : s;
-      return Map<String, dynamic>.from(
-          DslExpressionAndExtractors.evaluate(inputMap, context) as Map);
-    }).toList();
-    final usesCtx = steps.any((s) => const {'callFunction', 'eval', 'script'}.contains(s['op']));
-    final keyPayload = usesCtx
-        ? [pkg.version, pkg.pipelineMeta, pkg.functions, context, evaluatedSteps, DslCapabilityPolicy.revision]
-        : [pkg.version, evaluatedSteps, context['params'] ?? const {}, DslCapabilityPolicy.revision];
-    final cacheKey = '${pkg.id}::$pipelineName::${sha256.convert(utf8.encode(jsonEncode(keyPayload)))}';
     final cachePolicy = pkg.pipelineCachePolicy(pipelineName);
     final configuredTtl = pkg.pipelineCacheTtlMs(pipelineName);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    const uncachedTargets = {
+      'favorites', 'history', 'tracking', 'appPrefs', 'installedRules', 'localVault',
+      'listProviders', 'capabilityStatus', 'nodeWorker', 'pythonSpider', 'androidJarBridge',
+      'bytecodeReflect', 'jsEval', 'lanRpc', 'resourceStore',
+    };
+    const uncachedToolkits = {
+      'tracker', 'netdiskAccounts', 'tmdb', 'mediaServer', 'pictureEq', 'envDetector', 'magnet', 'widget',
+    };
     final skipLocalStateCache = bypassCache ||
         cachePolicy == 'network-only' ||
         (customHttpAdapter != null && cachePolicy == null) ||
-        steps.any((s) {
-          final target = s['target']?.toString() ?? '';
-          final toolkit = s['toolkit']?.toString() ?? '';
-          final op = s['op']?.toString() ?? '';
-          return target == 'favorites' ||
-              target == 'history' ||
-              target == 'tracking' ||
-              target == 'appPrefs' ||
-              target == 'installedRules' ||
-              target == 'localVault' ||
-              target == 'listProviders' ||
-              target == 'capabilityStatus' ||
-              target == 'nodeWorker' ||
-              target == 'pythonSpider' ||
-              target == 'androidJarBridge' ||
-              target == 'bytecodeReflect' ||
-              target == 'jsEval' ||
-              target == 'lanRpc' ||
-              target == 'resourceStore' ||
-              toolkit == 'tracker' ||
-              toolkit == 'netdiskAccounts' ||
-              toolkit == 'tmdb' ||
-              toolkit == 'mediaServer' ||
-              toolkit == 'pictureEq' ||
-              toolkit == 'envDetector' ||
-              toolkit == 'magnet' ||
-              toolkit == 'widget' ||
-              op == 'callRole' ||
-              s['app'] == 'toolkit-netdisk-accounts';
-        });
+        (configuredTtl == null && cachePolicy == null && steps.any((s) => s['op']?.toString() == 'callHikerRule')) ||
+        steps.any((s) =>
+            uncachedTargets.contains(s['target']?.toString() ?? '') ||
+            uncachedToolkits.contains(s['toolkit']?.toString() ?? '') ||
+            s['op']?.toString() == 'callRole' ||
+            s['app'] == 'toolkit-netdisk-accounts');
 
+    var cacheKey = '';
     if (!skipLocalStateCache) {
+      final evaluatedSteps = steps.map((s) {
+        final inputMap = s['op'] == 'mapFields'
+            ? (Map<String, dynamic>.from(s)..remove('fields'))
+            : s;
+        return Map<String, dynamic>.from(
+            DslExpressionAndExtractors.evaluate(inputMap, context) as Map);
+      }).toList();
+      final usesCtx = steps.any((s) => const {'callFunction', 'eval', 'script'}.contains(s['op']));
+      final keyPayload = usesCtx
+          ? [pkg.version, pkg.pipelineMeta, pkg.functions, context, evaluatedSteps, DslCapabilityPolicy.revision]
+          : [pkg.version, evaluatedSteps, context['params'] ?? const {}, DslCapabilityPolicy.revision];
+      cacheKey = '${pkg.id}::$pipelineName::${sha256.convert(utf8.encode(jsonEncode(keyPayload)))}';
       final hit = _sharedCache[cacheKey];
       final effectiveTtlMs = configuredTtl ??
           (pkg.isV2Contract && cachePolicy == null ? 0 : 90000);
@@ -397,6 +383,11 @@ class DslIsolateExecutor {
               ? await appResolver!(targetAppId)
               : null;
           if (targetPkg == null) {
+            MissingCapabilityCoordinator.instance.reportMissingApp(
+              targetAppId,
+              callerAppId: pkg.id,
+              disabled: isDepDisabled,
+            );
             currentData = step['fallback'];
           } else {
             final sub = await execute(

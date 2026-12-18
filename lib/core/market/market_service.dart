@@ -5,8 +5,10 @@ import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
 import '../toolkits/capability_base_registry.dart';
+import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import 'market_index_cache.dart';
+import 'market_mirror_fetcher.dart';
 import 'market_rule_item.dart';
 import 'rule_import_service.dart';
 import 'rule_subcommand_importer.dart';
@@ -24,8 +26,8 @@ class MarketService {
 
   Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 7),
-      receiveTimeout: const Duration(seconds: 12),
+      connectTimeout: const Duration(seconds: 5),
+      receiveTimeout: const Duration(seconds: 10),
       responseType: ResponseType.plain,
     ),
   );
@@ -35,8 +37,8 @@ class MarketService {
     _dio = dio ??
         Dio(
           BaseOptions(
-            connectTimeout: const Duration(seconds: 7),
-            receiveTimeout: const Duration(seconds: 12),
+            connectTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 10),
             responseType: ResponseType.plain,
           ),
         );
@@ -111,23 +113,8 @@ class MarketService {
   List<String> _buildMirrorUrls(String rawUrl, {bool preferFreshOrigin = false}) =>
       buildMirrorUrls(rawUrl, preferFreshOrigin: preferFreshOrigin);
 
-  Future<dynamic> _fetchJsonWithFallback(List<String> urls) async {
-    final ts = DateTime.now().millisecondsSinceEpoch;
-    for (final base in urls) {
-      final sep = base.contains('?') ? '&' : '?';
-      final url = '$base${sep}_t=$ts';
-      try {
-        final resp = await _dio.get<String>(url);
-        if (resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 300 && resp.data != null) {
-          final parsed = jsonDecode(resp.data!);
-          if (parsed != null) return parsed;
-        }
-      } catch (e) {
-        debugPrint('[MarketService] 镜像节点请求失败 ($base): $e');
-      }
-    }
-    return null;
-  }
+  Future<dynamic> _fetchJsonWithFallback(List<String> urls) =>
+      MarketMirrorFetcher.fetchJsonWithHedge(_dio, urls);
 
   /// 预置高品质生态规则精选集（离线兜底，纯净空列表，遵循用户设置零内置原则）
   static const List<MarketRuleItem> defaultPresetRules = <MarketRuleItem>[];
@@ -209,11 +196,19 @@ class MarketService {
     return <String, String>{};
   }
 
-  Future<void> _markInterfaceInstalled(String itemId, String version) async {
-    if (itemId.trim().isEmpty) return;
+  Future<void> _markInterfacesBatch(Map<String, String> updates) async {
+    if (updates.isEmpty) return;
     final current = await getInstalledInterfaceVersions();
-    current[itemId] = version;
-    await AppDatabase.instance.putVar(_installedInterfacesVarKey, jsonEncode(current));
+    var changed = false;
+    updates.forEach((k, v) {
+      if (k.trim().isNotEmpty && current[k] != v) {
+        current[k] = v;
+        changed = true;
+      }
+    });
+    if (changed) {
+      await AppDatabase.instance.putVar(_installedInterfacesVarKey, jsonEncode(current));
+    }
   }
 
   Future<Map<String, String>> getInstalledHashes() => MarketIndexCache.getInstalledHashes();
@@ -247,20 +242,46 @@ class MarketService {
     return false;
   }
 
-  /// 批量并发限流升级所有可更新规则
+  /// 批量并发限流升级所有可更新规则（滑动并发下载 + 单事务批入库 + 单次增量贡献同步）
   Future<({int updated, int failed})> batchUpdateRules(
     List<MarketRuleItem> items, {
-    int concurrency = 3,
+    int concurrency = 5,
     void Function(int done, int total)? onProgress,
   }) async {
+    if (items.isEmpty) return (updated: 0, failed: 0);
+    final installedMap = await getInstalledRuleMap();
+    final availableGroups = await AppDatabase.instance.getAllRuleGroups();
+    var nextIndex = 0;
     var done = 0;
     var updated = 0;
     var failed = 0;
-    for (var i = 0; i < items.length; i += concurrency) {
-      final chunk = items.sublist(i, (i + concurrency) > items.length ? items.length : i + concurrency);
-      await Future.wait(chunk.map((item) async {
+
+    final preparedRules = <HikerRule>[];
+    final capabilityItems = <(MarketRuleItem item, HikerRule rule)>[];
+    final deepAppPayloads = <Map<String, dynamic>>[];
+    final hashUpdates = <String, String>{};
+    final interfaceUpdates = <String, String>{};
+
+    final workerCount = concurrency < 1 ? 1 : (items.length < concurrency ? items.length : concurrency);
+    Future<void> runWorker() async {
+      while (true) {
+        if (nextIndex >= items.length) return;
+        final item = items[nextIndex++];
         try {
-          await installOrUpdateRule(item);
+          final outcome = await _prepareRuleForInstall(
+            item,
+            installedMap: installedMap,
+            availableGroups: availableGroups,
+          );
+          if (outcome.isInterface) {
+            interfaceUpdates[item.id] = item.version;
+            if (item.contentHash.isNotEmpty) hashUpdates[item.id] = item.contentHash;
+          } else {
+            preparedRules.add(outcome.rule!);
+            if (outcome.deepAppPayload != null) deepAppPayloads.add(outcome.deepAppPayload!);
+            if (item.isCapabilityBase) capabilityItems.add((item, outcome.rule!));
+            if (item.contentHash.isNotEmpty) hashUpdates[item.id] = item.contentHash;
+          }
           updated++;
         } catch (_) {
           failed++;
@@ -268,25 +289,55 @@ class MarketService {
           done++;
           onProgress?.call(done, items.length);
         }
-      }));
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => runWorker()));
+
+    if (deepAppPayloads.isNotEmpty) {
+      await MarketIndexCache.syncDeepAppsBatchIfApplicable(deepAppPayloads);
+    }
+    if (preparedRules.isNotEmpty) {
+      await AppDatabase.instance.insertOrUpdateRulesBatch(preparedRules);
+      for (final (item, rule) in capabilityItems) {
+        await CapabilityBaseRegistry.instance.registerRule(
+          rule,
+          extraRoles: item.roles,
+          description: item.description,
+          source: 'market',
+        );
+      }
+      for (final rule in preparedRules) {
+        HikerIsolateWarmPool.instance.invalidateRule(rule.title);
+        if (rule.isDeepApp) DslIsolateExecutor().evictPipelineCache(rule.id);
+      }
+    }
+    await _markInterfacesBatch(interfaceUpdates);
+    await MarketIndexCache.markInstalledHashes(hashUpdates);
+    if (preparedRules.isNotEmpty) {
+      await DslAppRepository.syncContributions(
+        changedRules: preparedRules,
+        syncAllRuleSources: false,
+      );
+    }
+    if (updated > 0) {
+      invalidateCache();
+      RuleImportService.changeNotifier.notifyRuleChanged();
     }
     return (updated: updated, failed: failed);
   }
 
-  /// 一键下载并安装/升级规则至本地 SQLite（默认不自动切换激活规则）
-  Future<HikerRule> installOrUpdateRule(
+  Future<({bool isInterface, HikerRule? rule, Map<String, dynamic>? deepAppPayload})> _prepareRuleForInstall(
     MarketRuleItem item, {
-    bool setActive = false,
+    required Map<String, HikerRule> installedMap,
+    required List<String> availableGroups,
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
   }) async {
-    // 查找本地已安装规则（优先按稳定 ruleId/slug 匹配，再回退同名规则）
-    final installedMap = await getInstalledRuleMap();
     final existing = findInstalledRule(item, installedMap);
-
     HikerRule finalRule;
+    Map<String, dynamic>? deepAppPayload;
 
-    // 如果是远程 ruleUrl（如 rules-index.json 指向的 rule.json），下载完整规则包
     if (item.ruleUrl.startsWith('http://') || item.ruleUrl.startsWith('https://')) {
       final mirrorUrls = _buildMirrorUrls(item.ruleUrl, preferFreshOrigin: true);
       final rawData = await _fetchJsonWithFallback(mirrorUrls);
@@ -295,8 +346,6 @@ class MarketService {
       }
 
       final jsonMap = Map<String, dynamic>.from(rawData);
-
-      // 特殊拦截：若为子接口扩展口令 (@import= 规则接口，如云简搜索引擎等)，转交子命令导入器绑定到母体，绝不作为独立规则插入 hk_rules
       final isInterface = jsonMap['type'] == 'rule_interface' ||
           jsonMap.containsKey('targetRule') ||
           (jsonMap['fullText'] != null && jsonMap['fullText'].toString().contains('@import='));
@@ -307,26 +356,23 @@ class MarketService {
         }
         final outcome = await RuleSubcommandImporter.importRuleInterfaceCommand(fullText);
         if (outcome.success && outcome.affectedMother != null) {
-          await _markInterfaceInstalled(item.id, item.version);
-          await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
-          RuleImportService.changeNotifier.notifyRuleChanged();
-          return outcome.affectedMother!;
+          return (isInterface: true, rule: outcome.affectedMother!, deepAppPayload: null);
         }
         throw Exception(outcome.message.isNotEmpty ? outcome.message : '子规则扩展导入失败');
       }
 
-      await MarketIndexCache.syncDeepAppIfApplicable(rawData is Map<String, dynamic> ? rawData : jsonMap);
+      final candidateDeep = rawData is Map<String, dynamic> ? rawData : jsonMap;
+      if (DeepAppPackage.isValidJson(candidateDeep)) {
+        deepAppPayload = candidateDeep;
+      }
 
-      // 补全/对齐元信息
       jsonMap['title'] ??= item.title;
       jsonMap['author'] ??= item.author;
       jsonMap['version'] ??= item.version;
-      if ((jsonMap['type'] == null || jsonMap['type'].toString().isEmpty) &&
-          item.rawCategory.isNotEmpty) {
+      if ((jsonMap['type'] == null || jsonMap['type'].toString().isEmpty) && item.rawCategory.isNotEmpty) {
         jsonMap['type'] = item.rawCategory;
       }
-      if ((jsonMap['icon'] == null || jsonMap['icon'].toString().isEmpty) &&
-          item.icon.isNotEmpty) {
+      if ((jsonMap['icon'] == null || jsonMap['icon'].toString().isEmpty) && item.icon.isNotEmpty) {
         jsonMap['icon'] = item.icon;
       }
       jsonMap['source_json'] = jsonEncode(rawData);
@@ -364,13 +410,41 @@ class MarketService {
       existing: existing,
       targetGroup: targetGroup,
       useAutoGroupRecommendation: useAutoGroupRecommendation,
-      availableGroups: (targetGroup != null || useAutoGroupRecommendation)
-          ? await AppDatabase.instance.getAllRuleGroups()
-          : const <String>[],
+      availableGroups: availableGroups,
       existingRules: installedMap.values.toList(),
     );
     finalRule = finalRule.copyWith(group: resolvedGroup);
+    return (isInterface: false, rule: finalRule, deepAppPayload: deepAppPayload);
+  }
 
+  /// 一键下载并安装/升级规则至本地 SQLite（默认不自动切换激活规则）
+  Future<HikerRule> installOrUpdateRule(
+    MarketRuleItem item, {
+    bool setActive = false,
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+  }) async {
+    final installedMap = await getInstalledRuleMap();
+    final availableGroups = (targetGroup != null || useAutoGroupRecommendation)
+        ? await AppDatabase.instance.getAllRuleGroups()
+        : const <String>[];
+    final outcome = await _prepareRuleForInstall(
+      item,
+      installedMap: installedMap,
+      availableGroups: availableGroups,
+      targetGroup: targetGroup,
+      useAutoGroupRecommendation: useAutoGroupRecommendation,
+    );
+    if (outcome.isInterface) {
+      await _markInterfacesBatch({item.id: item.version});
+      await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
+      RuleImportService.changeNotifier.notifyRuleChanged();
+      return outcome.rule!;
+    }
+    final finalRule = outcome.rule!;
+    if (outcome.deepAppPayload != null) {
+      await MarketIndexCache.syncDeepAppIfApplicable(outcome.deepAppPayload!);
+    }
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
     if (item.isCapabilityBase) {
       await CapabilityBaseRegistry.instance.registerRule(
@@ -384,7 +458,10 @@ class MarketService {
     if (finalRule.isDeepApp) {
       DslIsolateExecutor().evictPipelineCache(finalRule.id);
     }
-    await DslAppRepository.syncContributions();
+    await DslAppRepository.syncContributions(
+      changedRules: [finalRule],
+      syncAllRuleSources: false,
+    );
     invalidateCache();
     await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
     if (setActive) {

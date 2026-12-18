@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'isolate_binary_rpc_codec.dart';
 
 typedef SyncRpcSessionHandler = Future<Object?> Function(
   String op,
@@ -108,6 +109,7 @@ class IsolateSyncRpcBridge {
       final payload = req['payload'];
       final handler = _sessions[token];
 
+      Object? rawData;
       Object? respObj;
       if (handler == null) {
         respObj = {'ok': false, 'error': 'SESSION_CLOSED'};
@@ -119,9 +121,15 @@ class IsolateSyncRpcBridge {
           final data = await handler(op, payload).timeout(
             const Duration(seconds: 45),
           );
-          respObj = _sessions.containsKey(token)
-              ? {'ok': true, 'data': data}
-              : {'ok': false, 'error': 'SESSION_CLOSED'};
+          if (_sessions.containsKey(token)) {
+            if (data is IsolateBinaryPayload) {
+              rawData = data;
+            } else {
+              respObj = {'ok': true, 'data': data};
+            }
+          } else {
+            respObj = {'ok': false, 'error': 'SESSION_CLOSED'};
+          }
         } on TimeoutException {
           respObj = {'ok': false, 'error': 'HOST_RPC_TIMEOUT'};
         } catch (err) {
@@ -131,9 +139,18 @@ class IsolateSyncRpcBridge {
       if (token.isNotEmpty && !_sessions.containsKey(token) && handler != null) {
         return;
       }
-      final respBytes = utf8.encode(jsonEncode(respObj));
-      socket.add(_encodeLength(respBytes.length));
-      socket.add(respBytes);
+      if (rawData is IsolateBinaryPayload) {
+        final parts = IsolateBinaryRpcCodec.encodeParts(rawData.meta, rawData.bytes);
+        socket.add(_encodeLength(parts.totalLength));
+        socket.add(parts.headerAndMeta);
+        if (parts.body.isNotEmpty) {
+          socket.add(parts.body);
+        }
+      } else {
+        final respBytes = utf8.encode(jsonEncode(respObj));
+        socket.add(_encodeLength(respBytes.length));
+        socket.add(respBytes);
+      }
       await socket.flush().timeout(
         const Duration(seconds: 2),
         onTimeout: () {},
@@ -184,6 +201,41 @@ class IsolateSyncRpcBridge {
     required String token,
     required String op,
     required Object? payload,
+  }) =>
+      _callSyncInternal(
+        port: port,
+        token: token,
+        op: op,
+        payload: payload,
+        maxResponseBytes: maxJsonRpcFrameBytes,
+      );
+
+  /// Worker Isolate 同步阻塞调用宿主并返回原生二进制帧（零 Base64/JSON 二次拷贝）
+  static ({bool handled, IsolateBinaryPayload? data}) callSyncBinary({
+    required int port,
+    required String token,
+    required String op,
+    required Object? payload,
+  }) {
+    final res = _callSyncInternal(
+      port: port,
+      token: token,
+      op: op,
+      payload: payload,
+      maxResponseBytes: maxBinaryRpcFrameBytes,
+    );
+    return (
+      handled: res.handled,
+      data: res.data is IsolateBinaryPayload ? res.data as IsolateBinaryPayload : null,
+    );
+  }
+
+  static ({bool handled, Object? data}) _callSyncInternal({
+    required int port,
+    required String token,
+    required String op,
+    required Object? payload,
+    required int maxResponseBytes,
   }) {
     if (port <= 0 || token.isEmpty) {
       return (handled: false, data: null);
@@ -202,12 +254,16 @@ class IsolateSyncRpcBridge {
       final lenBuf = _readExactSync(socket, 4);
       if (lenBuf == null) return (handled: false, data: null);
       final respLen = ByteData.sublistView(lenBuf, 0, 4).getUint32(0, Endian.big);
-      if (respLen <= 0 || respLen > 32 * 1024 * 1024) {
+      if (respLen <= 0 || respLen > maxResponseBytes) {
         return (handled: false, data: null);
       }
       final bodyBuf = _readExactSync(socket, respLen);
       if (bodyBuf == null) return (handled: false, data: null);
 
+      final binary = IsolateBinaryRpcCodec.tryDecode(bodyBuf);
+      if (binary != null) {
+        return (handled: true, data: binary);
+      }
       final decoded = jsonDecode(utf8.decode(bodyBuf));
       if (decoded is Map && decoded['ok'] == true) {
         return (handled: true, data: decoded['data']);

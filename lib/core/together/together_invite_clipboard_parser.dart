@@ -13,6 +13,8 @@ class TogetherInviteClipboardMatch {
 class TogetherInviteClipboardParser {
   static final _persistentCode = RegExp(r'DCPARTY1\.[A-Za-z0-9_-]+');
   static final _shortCode = RegExp(r'[A-Za-z0-9]{6}');
+  static final _strictBareShortCode =
+      RegExp(r'^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{6}$');
   static final _inviteContext = RegExp(
     r'一起听看|一起听|一起看|房间口令|邀请码|口令加房|加入码|SyncPlay',
     caseSensitive: false,
@@ -50,7 +52,8 @@ class TogetherInviteClipboardParser {
 
     final match = matches.single;
     final code = match.group(0)!;
-    if (text == code) {
+    // 无上下文时仅放行“大写字母+数字混排”的 6 位口令，屏蔽验证码（123456）和英文单词（GitHub/Python）
+    if (text == code && _strictBareShortCode.hasMatch(code)) {
       return TogetherInviteClipboardMatch(
           inviteCode: code, isPersistent: false);
     }

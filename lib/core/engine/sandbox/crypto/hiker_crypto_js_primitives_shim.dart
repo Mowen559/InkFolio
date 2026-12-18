@@ -93,6 +93,10 @@ class HikerCryptoJsPrimitivesShim {
 
       // 1. Arraycopy & copyOfRange & Array.newInstance 增强
       global.java.lang.System = global.java.lang.System || {};
+      global.java.lang.System.getProperties = global.java.lang.System.getProperties || function() {
+        if (!global.__javaSysProps) global.__javaSysProps = {};
+        return global.__javaSysProps;
+      };
       global.java.lang.System.arraycopy = function(src, srcPos, dest, destPos, length) {
         if (!src || !dest) return;
         for (var i = 0; i < length; i++) {
@@ -136,60 +140,69 @@ class HikerCryptoJsPrimitivesShim {
         }
       };
 
-      // 1.5 java.math.BigInteger 支持 (signum, byte[]) 构造与 Hex 输出
+      // 1.5 java.math.BigInteger 兜底（若 HikerCoreShim 已挂载完整高精度实现则保留，禁止覆写降级）
       if (!global.java.math) global.java.math = {};
-      function MyBigInteger(arg1, arg2) {
-        if (typeof arg2 !== 'undefined' && (Array.isArray(arg2) || arg2 instanceof Int8Array || arg2 instanceof Uint8Array)) {
-          var hex = '';
-          for (var i = 0; i < arg2.length; i++) {
-            hex += ('0' + (arg2[i] & 0xff).toString(16)).slice(-2);
-          }
-          this._hex = hex || '0';
-          this._sign = arg1 >= 0 ? 1 : -1;
-        } else if (typeof arg1 === 'string') {
-          if (typeof arg2 === 'number') {
-            this._hex = parseInt(arg1, arg2).toString(16);
+      var _existingBI = global.java.math.BigInteger || global.BigInteger;
+      if (_existingBI && _existingBI.prototype && typeof _existingBI.prototype.modInverse === 'function' && typeof _existingBI.prototype.bitLength === 'function') {
+        global.java.math.BigInteger = _existingBI;
+        global.BigInteger = _existingBI;
+      } else {
+        function MyBigInteger(arg1, arg2) {
+          if (typeof arg2 !== 'undefined' && (Array.isArray(arg2) || arg2 instanceof Int8Array || arg2 instanceof Uint8Array)) {
+            var hex = '';
+            for (var i = 0; i < arg2.length; i++) {
+              hex += ('0' + (arg2[i] & 0xff).toString(16)).slice(-2);
+            }
+            this._hex = hex || '0';
+            this._sign = arg1 >= 0 ? 1 : -1;
+          } else if (typeof arg1 === 'string') {
+            var trimmed = arg1.trim();
+            if (arg2 === 16 || /^0x/i.test(trimmed)) {
+              this._hex = trimmed.replace(/^0x/i, '');
+            } else if (typeof arg2 === 'number') {
+              this._hex = parseInt(trimmed, arg2).toString(16);
+            } else {
+              this._hex = trimmed.replace(/^0x/i, '');
+            }
+            this._sign = 1;
+          } else if (typeof arg1 === 'number') {
+            this._hex = Math.abs(arg1).toString(16);
+            this._sign = arg1 >= 0 ? 1 : -1;
+          } else if (Array.isArray(arg1) || arg1 instanceof Int8Array || arg1 instanceof Uint8Array) {
+            var hex = '';
+            for (var i = 0; i < arg1.length; i++) {
+              hex += ('0' + (arg1[i] & 0xff).toString(16)).slice(-2);
+            }
+            this._hex = hex || '0';
+            this._sign = 1;
           } else {
-            this._hex = arg1.replace(/^0x/i, '');
+            this._hex = '0';
+            this._sign = 1;
           }
-          this._sign = 1;
-        } else if (typeof arg1 === 'number') {
-          this._hex = Math.abs(arg1).toString(16);
-          this._sign = arg1 >= 0 ? 1 : -1;
-        } else if (Array.isArray(arg1) || arg1 instanceof Int8Array || arg1 instanceof Uint8Array) {
-          var hex = '';
-          for (var i = 0; i < arg1.length; i++) {
-            hex += ('0' + (arg1[i] & 0xff).toString(16)).slice(-2);
-          }
-          this._hex = hex || '0';
-          this._sign = 1;
-        } else {
-          this._hex = '0';
-          this._sign = 1;
         }
+        MyBigInteger.prototype.toString = function(radix) {
+          if (!radix || radix === 16) return this._hex;
+          try {
+            if (typeof BigInt === 'function' && typeof BigInt(1) === 'bigint') {
+              var bi = BigInt('0x' + this._hex);
+              return (this._sign < 0 ? '-' : '') + bi.toString(radix);
+            }
+          } catch (_) {}
+          return this._hex;
+        };
+        MyBigInteger.prototype.toByteArray = function() {
+          var hex = this._hex;
+          if (hex.length % 2 !== 0) hex = '0' + hex;
+          var out = new Int8Array(hex.length / 2);
+          for (var i = 0; i < hex.length; i += 2) {
+            var b = parseInt(hex.substr(i, 2), 16);
+            out[i / 2] = b > 127 ? b - 256 : b;
+          }
+          return out;
+        };
+        global.java.math.BigInteger = MyBigInteger;
+        global.BigInteger = MyBigInteger;
       }
-      MyBigInteger.prototype.toString = function(radix) {
-        if (!radix || radix === 16) return this._hex;
-        try {
-          if (typeof BigInt !== 'undefined') {
-            var bi = BigInt('0x' + this._hex);
-            return (this._sign < 0 ? '-' : '') + bi.toString(radix);
-          }
-        } catch (_) {}
-        return this._hex;
-      };
-      MyBigInteger.prototype.toByteArray = function() {
-        var hex = this._hex;
-        if (hex.length % 2 !== 0) hex = '0' + hex;
-        var out = new Int8Array(hex.length / 2);
-        for (var i = 0; i < hex.length; i += 2) {
-          var b = parseInt(hex.substr(i, 2), 16);
-          out[i / 2] = b > 127 ? b - 256 : b;
-        }
-        return out;
-      };
-      global.java.math.BigInteger = MyBigInteger;
-      global.BigInteger = MyBigInteger;
 
       // 2. 纯二进制字节流 Base64 编解码器 (杜绝 UTF-8 字符扩张与乱码)
       var _b64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
@@ -276,6 +289,16 @@ class HikerCryptoJsPrimitivesShim {
       function _bytesToB64(bytes) {
         return _rawBytesToBase64(bytes);
       }
+
+      // 5. Rhino Synchronizer 同步锁垫片
+      global.org = global.org || {};
+      global.org.mozilla = global.org.mozilla || {};
+      global.org.mozilla.javascript = global.org.mozilla.javascript || {};
+      global.org.mozilla.javascript.Synchronizer = function(fn, lockObj) {
+        return (typeof fn === 'function') ? fn : function() {};
+      };
+      global.Packages.org = global.Packages.org || global.org;
+      global.Packages.org.mozilla = global.org.mozilla;
     ''';
   }
 }

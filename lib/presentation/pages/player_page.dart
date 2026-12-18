@@ -287,7 +287,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _fastForwardFocusNode = FocusNode(),
       _topBackFocusNode = FocusNode(debugLabel: 'topBack'),
       _topPipFocusNode = FocusNode(debugLabel: 'topPip'),
-      _topCastFocusNode = FocusNode(debugLabel: 'topCast');
+      _topCastFocusNode = FocusNode(debugLabel: 'topCast'), _fullscreenFocusNode = FocusNode(debugLabel: 'fullscreen');
   final GlobalKey _qualityButtonKey = GlobalKey();
 
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
@@ -529,7 +529,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _fastForwardFocusNode,
       _topBackFocusNode,
       _topPipFocusNode,
-      _topCastFocusNode,
+      _topCastFocusNode, _fullscreenFocusNode,
     ]) {
       node.dispose();
     }

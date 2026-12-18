@@ -14,13 +14,15 @@ import 'dsl_resource_edit_dialog.dart';
 import 'dsl_resource_manage_rows.dart';
 import 'dsl_resource_pack_widgets.dart';
 
-/// 影客 / 自由壳「资源批量管理」弹窗抽屉（支持遥控器 D-Pad 多选、批量改分组、批量测速与删除）
+/// 影客 / 自由壳「资源批量管理」视图（支持弹窗抽屉与侧边栏嵌入态、遥控器 D-Pad 多选、批量改分组、测速与删除）
 class DslResourceManageSheet extends StatefulWidget {
   final Dio? dio;
   final String? initialPackKind;
   final String? initialPackId;
   final String? initialDomain;
   final String? titleOverride;
+  final bool embedded;
+  final VoidCallback? onOpenRuleRepo;
 
   const DslResourceManageSheet({
     super.key,
@@ -29,6 +31,8 @@ class DslResourceManageSheet extends StatefulWidget {
     this.initialPackId,
     this.initialDomain,
     this.titleOverride,
+    this.embedded = false,
+    this.onOpenRuleRepo,
   });
 
   static Future<bool> show(
@@ -306,6 +310,144 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
 
     final screenW = MediaQuery.sizeOf(context).width;
     final isNarrow = screenW < 520;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!widget.embedded)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.titleOverride?.trim().isNotEmpty == true ? widget.titleOverride! : '批量管理资源',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).pop(_mutated),
+                ),
+              ],
+            ),
+          ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(widget.embedded ? 12 : 16, widget.embedded ? 6 : 0, widget.embedded ? 12 : 16, 10),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              DslManageActionPill(
+                label: '添加源',
+                icon: Icons.add_rounded,
+                onTap: () async {
+                  if (await DslHostBridge.handleOpenHost(context, 'toolkitAddResourceSheet')) {
+                    _mutated = true;
+                    await _reload();
+                  }
+                },
+              ),
+              DslManageActionPill(
+                label: '源策略',
+                icon: Icons.tune_rounded,
+                onTap: () async {
+                  final changed = await DslHostBridge.handleOpenHost(context, 'toolkitSourceScope');
+                  _mutated = _mutated || changed;
+                },
+              ),
+              DslManageActionPill(
+                label: '环境检测',
+                icon: Icons.memory_rounded,
+                onTap: () => DslHostBridge.handleOpenHost(context, 'toolkitEnvDetector'),
+              ),
+              DslManageActionPill(
+                label: '规则仓库',
+                icon: Icons.storefront_rounded,
+                onTap: () {
+                  if (widget.onOpenRuleRepo != null) {
+                    widget.onOpenRuleRepo!.call();
+                    return;
+                  }
+                  if (!widget.embedded) Navigator.of(context).pop(_mutated);
+                  DslHostBridge.handleOpenHost(context, 'ruleManager');
+                },
+              ),
+              DslManageActionPill(
+                label: allVisibleSelected ? '取消全选' : '全选',
+                icon: Icons.select_all_rounded,
+                onTap: visible.isEmpty ? null : _toggleSelectAll,
+              ),
+              DslManageActionPill(
+                label: hasSel ? '改分组 (${_selectedIds.length})' : '改分组',
+                icon: Icons.folder_open_rounded,
+                onTap: hasSel ? _batchMoveGroup : null,
+              ),
+              DslManageActionPill(
+                label: _probing ? '测速中...' : (hasSel ? '测速 (${_selectedIds.length})' : '全部测速'),
+                icon: Icons.speed_rounded,
+                onTap: (!_probing && _entries.isNotEmpty) ? _batchProbe : null,
+              ),
+              DslManageActionPill(
+                label: hasSel ? '删除 (${_selectedIds.length})' : '删除',
+                icon: Icons.delete_outline_rounded,
+                danger: true,
+                onTap: hasSel ? _batchDelete : null,
+              ),
+            ],
+          ),
+        ),
+        if (!_loading && _packs.isNotEmpty)
+          DslResourcePackStrip(
+            packs: _packs,
+            entries: _entries,
+            onChanged: () async {
+              _mutated = true;
+              await _reload();
+            },
+          ),
+        if (!_loading && _entries.isNotEmpty)
+          DslResourceDomainBar(
+            entries: _entries,
+            activeDomain: _activeDomain,
+            onSelectDomain: (dom) => setState(() => _activeDomain = dom),
+          ),
+        if (!_loading && _entries.isNotEmpty) _buildGroupChips(theme),
+        const Divider(height: 1),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              : visible.isEmpty
+                  ? const Center(child: Text('暂无已导入资源，可点击上方「添加源」添加', style: TextStyle(color: Colors.grey)))
+                  : ListView.separated(
+                      padding: EdgeInsets.fromLTRB(widget.embedded ? 12 : 18, 12, widget.embedded ? 12 : 18, 20),
+                      itemCount: visible.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, idx) => DslManagedSourceRow(
+                        entry: visible[idx],
+                        index: idx,
+                        totalCount: visible.length,
+                        checked: _selectedIds.contains(visible[idx].id),
+                        probeNote: _probeNotes[visible[idx].id],
+                        cardBg: cardBg,
+                        onToggleSelect: () => _toggleSelect(visible[idx].id),
+                        onToggleEnabled: (v) => _toggleEnabled(visible[idx], v),
+                        onMoveUp: () => _movePriority(idx, -1),
+                        onMoveDown: () => _movePriority(idx, 1),
+                        onOpenEdit: () async {
+                          final saved = await DslResourceEditDialog.show(ctx, visible[idx]);
+                          if (saved != null) {
+                            _mutated = true;
+                            await _reload();
+                          }
+                        },
+                      ),
+                    ),
+        ),
+      ],
+    );
+    if (widget.embedded) return body;
     return FocusScope(
       autofocus: true,
       onKeyEvent: (node, evt) {
@@ -328,128 +470,7 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
             color: sheetBg,
             borderRadius: BorderRadius.circular(24),
             clipBehavior: Clip.antiAlias,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.titleOverride?.trim().isNotEmpty == true ? widget.titleOverride! : '批量管理资源',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.of(context).pop(_mutated),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      DslManageActionPill(
-                        label: '源策略',
-                        icon: Icons.tune_rounded,
-                        onTap: () async {
-                          final changed = await DslHostBridge.handleOpenHost(context, 'toolkitSourceScope');
-                          _mutated = _mutated || changed;
-                        },
-                      ),
-                      DslManageActionPill(
-                        label: '环境检测',
-                        icon: Icons.memory_rounded,
-                        onTap: () => DslHostBridge.handleOpenHost(context, 'toolkitEnvDetector'),
-                      ),
-                      DslManageActionPill(
-                        label: '规则仓库',
-                        icon: Icons.storefront_rounded,
-                        onTap: () {
-                          Navigator.of(context).pop(_mutated);
-                          DslHostBridge.handleOpenHost(context, 'ruleManager');
-                        },
-                      ),
-                      DslManageActionPill(
-                        label: allVisibleSelected ? '取消全选' : '全选',
-                        icon: Icons.select_all_rounded,
-                        onTap: visible.isEmpty ? null : _toggleSelectAll,
-                      ),
-                      DslManageActionPill(
-                        label: hasSel ? '改分组 (${_selectedIds.length})' : '改分组',
-                        icon: Icons.folder_open_rounded,
-                        onTap: hasSel ? _batchMoveGroup : null,
-                      ),
-                      DslManageActionPill(
-                        label: _probing ? '测速中...' : (hasSel ? '测速 (${_selectedIds.length})' : '全部测速'),
-                        icon: Icons.speed_rounded,
-                        onTap: (!_probing && _entries.isNotEmpty) ? _batchProbe : null,
-                      ),
-                      DslManageActionPill(
-                        label: hasSel ? '删除 (${_selectedIds.length})' : '删除',
-                        icon: Icons.delete_outline_rounded,
-                        danger: true,
-                        onTap: hasSel ? _batchDelete : null,
-                      ),
-                    ],
-                  ),
-                ),
-                if (!_loading && _packs.isNotEmpty)
-                  DslResourcePackStrip(
-                    packs: _packs,
-                    entries: _entries,
-                    onChanged: () async {
-                      _mutated = true;
-                      await _reload();
-                    },
-                  ),
-                if (!_loading && _entries.isNotEmpty)
-                  DslResourceDomainBar(
-                    entries: _entries,
-                    activeDomain: _activeDomain,
-                    onSelectDomain: (dom) => setState(() => _activeDomain = dom),
-                  ),
-                if (!_loading && _entries.isNotEmpty) _buildGroupChips(theme),
-                const Divider(height: 1),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                      : visible.isEmpty
-                          ? const Center(child: Text('暂无已导入资源，可点击右上角 + 添加', style: TextStyle(color: Colors.grey)))
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
-                              itemCount: visible.length,
-                              separatorBuilder: (_, __) => const SizedBox(height: 8),
-                              itemBuilder: (ctx, idx) => DslManagedSourceRow(
-                                entry: visible[idx],
-                                index: idx,
-                                totalCount: visible.length,
-                                checked: _selectedIds.contains(visible[idx].id),
-                                probeNote: _probeNotes[visible[idx].id],
-                                cardBg: cardBg,
-                                onToggleSelect: () => _toggleSelect(visible[idx].id),
-                                onToggleEnabled: (v) => _toggleEnabled(visible[idx], v),
-                                onMoveUp: () => _movePriority(idx, -1),
-                                onMoveDown: () => _movePriority(idx, 1),
-                                onOpenEdit: () async {
-                                  final saved = await DslResourceEditDialog.show(ctx, visible[idx]);
-                                  if (saved != null) {
-                                    _mutated = true;
-                                    await _reload();
-                                  }
-                                },
-                              ),
-                            ),
-                ),
-              ],
-            ),
+            child: body,
           ),
         ),
       ),

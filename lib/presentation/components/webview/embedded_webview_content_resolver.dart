@@ -4,18 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/auth/oidc_webview_bridge.dart';
-import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/hiker_debug_console.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/hiker_x5_event_bus.dart';
 import '../../../core/market/import/rule_click_import_handler.dart';
-import '../../../core/player/audio_service.dart';
-import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/router/hiker_action_parser.dart';
-import '../../../core/router/hiker_media_router.dart';
 import '../../../domain/models/rule.dart';
+import 'embedded_webview_actions_helper.dart';
 
 /// 内嵌 WebView 内容源解析、LazyRule 求值与播放列表路由辅助器
 class EmbeddedWebviewContentResolver {
@@ -117,7 +114,7 @@ class EmbeddedWebviewContentResolver {
             data: localHtml,
             mimeType: 'text/html',
             encoding: 'utf-8',
-            baseUrl: WebUri('about:blank'),
+            baseUrl: trimmed.startsWith('file://') ? WebUri(trimmed) : WebUri('about:blank'),
           ),
           initialUrlRequest: null,
           shouldRender: true,
@@ -188,7 +185,7 @@ class EmbeddedWebviewContentResolver {
           title: ruleTitle ?? 'x5',
           url: currentUrl,
         );
-    final runner = HikerIsolateRunner(rule: activeRule, timeout: const Duration(seconds: 25));
+    final runner = HikerIsolateRunner(rule: activeRule, timeout: const Duration(seconds: 60));
     if (onBackRequested != null) runner.onBack = onBackRequested;
     if (onRefreshRequested != null) runner.onRefresh = onRefreshRequested;
     try {
@@ -220,56 +217,14 @@ class EmbeddedWebviewContentResolver {
     String? ruleTitle,
     bool isMounted = true,
     void Function(String)? onPlayVideos,
-  }) {
-    if (onPlayVideos != null) {
-      onPlayVideos(rawJson);
-      return;
-    }
-    try {
-      final decoded = jsonDecode(rawJson);
-      if (decoded is List && decoded.isNotEmpty) {
-        AudioTrack? currentTrack;
-        final List<AudioTrack> playlist = [];
-        for (final item in decoded) {
-          if (item is Map) {
-            final rawTitle = item['title']?.toString() ?? '未知音频';
-            final rawUrl = item['url']?.toString() ?? '';
-            final cleanUrl = HikerActionParser.extractUrlAndHeaders(rawUrl).url.trim();
-            final isUse = item['use'] == true;
-            if (cleanUrl.isNotEmpty) {
-              final rawArtist = item['artist']?.toString() ?? item['author']?.toString();
-              final splitMeta = AudioQueueCluster.splitTitleAndArtist(
-                rawTitle,
-                desc: rawArtist,
-                fallbackRuleTitle: ruleTitle,
-                defaultArtist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '音频'),
-              );
-              final cover = (item['pic'] ?? item['pic_url'] ?? item['img'] ?? item['cover'])?.toString();
-              final lyric = (item['lyric'] ?? item['lrc'])?.toString();
-              final track = AudioTrack(
-                id: rawUrl,
-                title: splitMeta.title,
-                artist: splitMeta.artist,
-                url: rawUrl,
-                coverUrl: (cover != null && cover.trim().isNotEmpty) ? cover.trim() : null,
-                lyric: (lyric != null && lyric.trim().isNotEmpty) ? lyric : null,
-                ruleTitle: ruleTitle,
-                sourceUrl: rawUrl,
-              );
-              playlist.add(track);
-              if (isUse) currentTrack = track;
-            }
-          }
-        }
-        currentTrack ??= playlist.isNotEmpty ? playlist.first : null;
-        if (currentTrack != null && isMounted) {
-          HikerMediaRouter.openAudio(context, currentTrack, playlist: playlist);
-        }
-      }
-    } catch (e) {
-      debugPrint('[HikerEmbeddedWebview] playVideos parse error: $e');
-    }
-  }
+  }) =>
+      EmbeddedWebviewActionsHelper.handleBridgePlayVideos(
+        context,
+        rawJson,
+        ruleTitle: ruleTitle,
+        isMounted: isMounted,
+        onPlayVideos: onPlayVideos,
+      );
 
   static bool shouldIgnoreMainFrameError(String description) {
     final desc = description.toLowerCase();
@@ -399,6 +354,30 @@ class EmbeddedWebviewContentResolver {
           ruleTitle: ruleTitle,
           isMounted: isMounted(),
           onPlayVideos: onPlayVideos,
+        );
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeOpenSubpage',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args[0].toString() : '{}';
+        EmbeddedWebviewActionsHelper.handleBridgeOpenSubpage(
+          contextProvider(),
+          raw,
+          fallbackRuleTitle: ruleTitle,
+          isMounted: isMounted(),
+        );
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeShowPic',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args[0].toString() : '';
+        EmbeddedWebviewActionsHelper.handleBridgeShowPic(
+          contextProvider(),
+          raw,
+          ruleTitle: ruleTitle,
+          isMounted: isMounted(),
         );
       },
     );

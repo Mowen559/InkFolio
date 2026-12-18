@@ -476,13 +476,15 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                     fontWeight: FontWeight.bold)),
           ),
         ),
-        if (!isTv) ...[
+        if (PlayerBottomControlsLayout.shouldShowLargeFullscreenButton(
+          isTv: isTv, embeddedMode: widget.embeddedMode, isDesktop: isDesktop,
+        )) ...[
           const SizedBox(width: 8),
-          IconButton(
-            icon: Icon(_isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                color: Colors.white, size: 24),
-            tooltip: _isFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F / F11)',
-            onPressed: () => _setFullscreen(!_isFullscreen),
+          PlayerBottomControlsLayout.buildTvFullscreenButton(
+            focusNode: _fullscreenFocusNode,
+            onCustomKeyEvent: _handleControlBarKeyEvent,
+            isFullscreen: _isFullscreen,
+            onToggle: () => _setFullscreen(!_isFullscreen),
           ),
         ],
       ],

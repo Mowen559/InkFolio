@@ -6,6 +6,7 @@ import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/action/page_title_resolver.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_page_flags.dart';
+import '../../../core/rules/comic_media_detector.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule_item.dart';
@@ -120,7 +121,9 @@ class HomeInlinePlayerHost extends StatelessWidget {
     if (isFullscreenWebviewFrame(frame, items) || _hasEmbeddedRuleX5Player(items)) return false;
     final aggEnabled = aggregationEnabledOverride ??
         AppSettings.instance.isAggregationEnabledForRule(frame.rule.title);
-    if (!aggEnabled || AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
+    if (!aggEnabled ||
+        ComicMediaDetector.isNonVideoDetailFrame(
+            rule: frame.rule, frame: frame, items: items)) return false;
     if (items.any((it) => it.colType == ArticleColType.input)) {
       final hasEpisodes = (frame.multiLineData?.isValid ?? false) ||
           MultiLineAggregator.countPotentialLines(items, multiLineData: frame.multiLineData) >= 2 ||
@@ -272,6 +275,7 @@ class HomeInlinePlayerHost extends StatelessWidget {
     final url = (candidate.url ?? '').trim();
     if (url.isEmpty || url == 'hiker://empty') return false;
     if (url.startsWith('hiker://page/') || url.startsWith('hiker://search')) return false;
+    if (ComicMediaDetector.isNonVideoEpisodeUrl(url)) return false;
     if (HikerActionParser.parseRuleAction(url) != null) return false;
     final flags = HikerPageFlags.parse(url);
     if (flags.readTheme || flags.gameTheme) return false;

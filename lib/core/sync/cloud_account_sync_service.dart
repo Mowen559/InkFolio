@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
+import '../database/sync_timestamp_helper.dart';
 import 'sync_models.dart';
 import 'webdav_domain_merger.dart';
 import 'webdav_domain_snapshot_builder.dart';
@@ -210,7 +211,9 @@ class CloudAccountSyncService {
           'id': id,
           'entity': 'media_favorite',
           'payload': payload,
-          'updatedAt': (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? now,
+          'updatedAt': SyncTimestampHelper.maxTimestamp(f, const ['updated_at', 'create_time']) > 0
+              ? SyncTimestampHelper.maxTimestamp(f, const ['updated_at', 'create_time'])
+              : now,
           'deleted': false,
         });
         nextHashes[recKey] = hash;

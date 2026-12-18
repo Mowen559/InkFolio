@@ -28,7 +28,8 @@ class AppTheme {
   static ThemeData get lightTheme => buildLightTheme();
 
   /// 构建指定强调色的浅色主题
-  static ThemeData buildLightTheme([Color accent = primaryColor]) {
+  static ThemeData buildLightTheme([Color accent = primaryColor, bool liquidGlass = false, bool hasWallpaper = false]) {
+    final transparentBg = hasWallpaper;
     final colorScheme = ColorScheme.fromSeed(
       seedColor: accent,
       brightness: Brightness.light,
@@ -44,7 +45,7 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: lightScaffoldBg,
+      scaffoldBackgroundColor: transparentBg ? Colors.transparent : lightScaffoldBg,
       fontFamilyFallback: const [
         'Microsoft YaHei',
         'PingFang SC',
@@ -54,28 +55,31 @@ class AppTheme {
       ],
       
       // 顶部导航栏主题
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: true,
-        backgroundColor: lightScaffoldBg,
+        backgroundColor: transparentBg ? Colors.transparent : lightScaffoldBg,
         surfaceTintColor: Colors.transparent,
-        titleTextStyle: TextStyle(
+        titleTextStyle: const TextStyle(
           color: Color(0xFF0F172A),
           fontSize: 18,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
-        iconTheme: IconThemeData(color: Color(0xFF334155)),
+        iconTheme: const IconThemeData(color: Color(0xFF334155)),
       ),
 
-      // 现代化卡片主题 (圆角 16dp + 极轻柔边框)
+      // 现代化卡片主题 (圆角 20dp + 极轻柔边框 / 液态玻璃通透表面)
       cardTheme: CardTheme(
-        color: lightCardBg,
+        color: (liquidGlass || hasWallpaper) ? Colors.white.withOpacity(liquidGlass ? 0.64 : 0.78) : lightCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: lightBorder, width: 0.8),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: (liquidGlass || hasWallpaper) ? Colors.white.withOpacity(0.86) : lightBorder,
+            width: 0.9,
+          ),
         ),
         margin: EdgeInsets.zero,
       ),
@@ -83,10 +87,10 @@ class AppTheme {
       // 底部导航栏主题
       navigationBarTheme: NavigationBarThemeData(
         height: 64,
-        backgroundColor: Colors.white,
+        backgroundColor: liquidGlass ? Colors.white.withOpacity(0.54) : Colors.white,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: accent.withOpacity(0.12),
+        indicatorColor: accent.withOpacity(liquidGlass ? 0.18 : 0.12),
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
@@ -159,11 +163,14 @@ class AppTheme {
 
       // 对话框主题
       dialogTheme: DialogTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: liquidGlass ? Colors.white.withOpacity(0.76) : Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: lightBorder, width: 0.8),
+          side: BorderSide(
+            color: liquidGlass ? Colors.white.withOpacity(0.86) : lightBorder,
+            width: liquidGlass ? 1.0 : 0.8,
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -182,7 +189,8 @@ class AppTheme {
   static ThemeData get darkTheme => buildDarkTheme();
 
   /// 构建指定强调色的深色主题
-  static ThemeData buildDarkTheme([Color accent = primaryLight]) {
+  static ThemeData buildDarkTheme([Color accent = primaryLight, bool liquidGlass = false, bool hasWallpaper = false]) {
+    final transparentBg = hasWallpaper;
     final colorScheme = ColorScheme.fromSeed(
       seedColor: accent,
       brightness: Brightness.dark,
@@ -198,7 +206,7 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: darkScaffoldBg,
+      scaffoldBackgroundColor: transparentBg ? Colors.transparent : darkScaffoldBg,
       fontFamilyFallback: const [
         'Microsoft YaHei',
         'PingFang SC',
@@ -208,28 +216,31 @@ class AppTheme {
       ],
 
       // 顶部导航栏主题
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: true,
-        backgroundColor: darkScaffoldBg,
+        backgroundColor: transparentBg ? Colors.transparent : darkScaffoldBg,
         surfaceTintColor: Colors.transparent,
-        titleTextStyle: TextStyle(
+        titleTextStyle: const TextStyle(
           color: Color(0xFFF1F5F9),
           fontSize: 18,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
-        iconTheme: IconThemeData(color: Color(0xFFCBD5E1)),
+        iconTheme: const IconThemeData(color: Color(0xFFCBD5E1)),
       ),
 
       // 现代化卡片主题
       cardTheme: CardTheme(
-        color: darkCardBg,
+        color: (liquidGlass || hasWallpaper) ? darkCardBg.withOpacity(liquidGlass ? 0.56 : 0.72) : darkCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: darkBorder, width: 0.8),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: (liquidGlass || hasWallpaper) ? Colors.white.withOpacity(0.16) : darkBorder,
+            width: 0.9,
+          ),
         ),
         margin: EdgeInsets.zero,
       ),
@@ -237,10 +248,10 @@ class AppTheme {
       // 底部导航栏主题
       navigationBarTheme: NavigationBarThemeData(
         height: 64,
-        backgroundColor: darkSurface,
+        backgroundColor: liquidGlass ? darkSurface.withOpacity(0.48) : darkSurface,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: accent.withOpacity(0.24),
+        indicatorColor: accent.withOpacity(liquidGlass ? 0.30 : 0.24),
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
@@ -313,11 +324,14 @@ class AppTheme {
 
       // 对话框主题
       dialogTheme: DialogTheme(
-        backgroundColor: darkSurface,
+        backgroundColor: liquidGlass ? darkSurface.withOpacity(0.72) : darkSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: darkBorder, width: 0.8),
+          side: BorderSide(
+            color: liquidGlass ? Colors.white.withOpacity(0.22) : darkBorder,
+            width: liquidGlass ? 1.0 : 0.8,
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(

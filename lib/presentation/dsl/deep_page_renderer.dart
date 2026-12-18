@@ -13,6 +13,8 @@ import '../toolkits/dsl_capability_providers_panel.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_cinema_sidebar.dart';
 import 'dsl_controls_and_host.dart';
+import 'dsl_detail_credits_and_reviews.dart';
+import 'dsl_detail_resume_helper.dart';
 import 'dsl_floating_toolbar.dart';
 import 'dsl_form_widgets.dart';
 import 'dsl_freeform_widgets.dart';
@@ -153,24 +155,21 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       buildDslSectionHeaderWidget(context, props, trailingWidget: trailingWidget, onTrailingTap: onTrailingTap);
 
   VoidCallback? _resolveQuickPlayFirst(DeepNodeDefinition tree) {
-    DeepNodeDefinition? epNode;
-    void walk(DeepNodeDefinition n) {
-      if (n.type == 'EpisodeMatrix') epNode = n;
-      for (final c in n.children) {
-        walk(c);
-      }
-    }
-
-    walk(tree);
-    if (epNode == null || epNode!.onClick.isEmpty) return null;
-    final epProps = _resolveProps(epNode!);
-    final rawBound = _resolveBind(epNode!);
-    final bound = (rawBound is List && rawBound.isNotEmpty) ? rawBound : epProps['fallbackPlaylists'];
-    if (bound is! List || bound.isEmpty || bound.first is! Map) return null;
-    final eps = (bound.first as Map)['episodes'];
-    if (eps is! List || eps.isEmpty || eps.first is! Map) return null;
-    final firstEp = Map<String, dynamic>.from(eps.first as Map);
-    return () => widget.onTriggerActions(epNode!.onClick, item: firstEp, index: 0);
+    final target = DslDetailResumeHelper.findQuickPlayTarget(
+      root: tree,
+      state: widget.state,
+      resolvePlaylists: (n) {
+        final rawBound = _resolveBind(n);
+        return (rawBound is List && rawBound.isNotEmpty) ? rawBound : _resolveProps(n)['fallbackPlaylists'];
+      },
+    );
+    if (target == null) return null;
+    return () => widget.onTriggerActions(
+          target.epNode.onClick,
+          item: target.episode,
+          index: target.episodeIndex,
+          event: {if (target.progressSeconds > 0) 'initialProgress': target.progressSeconds},
+        );
   }
 
   int _renderNodeCount = 0;
@@ -315,6 +314,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           stageFocusNode: stageFocusNode,
           onJumpLeftSidebar: onJumpLeftSidebar,
           onQuickPlayFirst: onQuickPlayFirst,
+          resumeHint: DslDetailResumeHelper.readHintFromState(widget.state),
           item: item,
           index: index,
           onTrigger: scopedTrigger,
@@ -337,7 +337,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         child: DslEditorialThemeScope(
         surfaceMode: widget.pkg.styleRecipe.surfaceMode,
         enabled: !isCinema,
-        child: Builder(
+        child: DslDetailContextScope.fromState(state: widget.state, route: widget.route, child: Builder(
           builder: (innerCtx) {
             if (mobileTree.type == 'SidebarShell') {
               Widget shellView = _buildBoxWidget(innerCtx, mobileTree, stageFocusNode: _heroStageFocus);
@@ -491,7 +491,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           },
         ),
       ),
-    ),
-    );
+      ),
+    ));
   }
 }

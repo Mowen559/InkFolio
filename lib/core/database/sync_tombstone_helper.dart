@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import 'sync_timestamp_helper.dart';
 
 /// 跨全量快照 / 增量变更 / 备份导入复用的统一墓碑同步辅助器
 class SyncTombstoneHelper {
@@ -37,23 +38,37 @@ class SyncTombstoneHelper {
     DatabaseExecutor db,
     String ruleId,
     String title,
-  ) async {
-    final cleanId = ruleId.trim();
-    final cleanTitle = title.trim();
-    if (cleanId.isEmpty && cleanTitle.isEmpty) return;
+  ) =>
+      clearTombstonesForIds(
+        db,
+        'hk_rules',
+        [if (ruleId.trim().isNotEmpty) ruleId.trim()],
+        titles: [if (title.trim().isNotEmpty) title.trim()],
+      );
+
+  /// 清理指定表实体在重导入/重建时残余的同步墓碑，防止后台同步误删新导入记录
+  static Future<void> clearTombstonesForIds(
+    DatabaseExecutor db,
+    String tableName,
+    Iterable<String> entityIds, {
+    Iterable<String> titles = const [],
+  }) async {
+    final ids = entityIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    final titleSet = titles.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    if (ids.isEmpty && titleSet.isEmpty) return;
     try {
-      if (cleanId.isNotEmpty && cleanTitle.isNotEmpty) {
+      for (final id in ids) {
         await db.delete(
           'hk_sync_tombstones',
-          where: "table_name = 'hk_rules' AND (entity_id = ? OR entity_title = ?)",
-          whereArgs: [cleanId, cleanTitle],
+          where: 'table_name = ? AND (entity_id = ? OR entity_title = ?)',
+          whereArgs: [tableName, id, id],
         );
-      } else {
-        final key = cleanId.isNotEmpty ? cleanId : cleanTitle;
+      }
+      for (final t in titleSet) {
         await db.delete(
           'hk_sync_tombstones',
-          where: "table_name = 'hk_rules' AND (entity_id = ? OR entity_title = ?)",
-          whereArgs: [key, key],
+          where: 'table_name = ? AND (entity_id = ? OR entity_title = ?)',
+          whereArgs: [tableName, t, t],
         );
       }
     } catch (_) {}
@@ -130,8 +145,8 @@ class SyncTombstoneHelper {
       if (table == 'hk_rules' && checkLocalTimestamp) {
         final existing = await _findMatchingRules(txn, entityId, entityTitle);
         for (final row in existing) {
-          final localUpdated = (row['updated_at'] as num?)?.toInt() ?? (row['create_time'] as num?)?.toInt() ?? 0;
-          if (localUpdated > deletedAt && deletedAt > 0) continue;
+          final localUpdated = SyncTimestampHelper.pickTimestamp(row, const ['updated_at', 'create_time']);
+          if (localUpdated > 0 && (deletedAt <= 0 || localUpdated > deletedAt)) continue;
           merged += await txn.delete('hk_rules', where: 'id = ?', whereArgs: [row['id']]);
         }
       } else {

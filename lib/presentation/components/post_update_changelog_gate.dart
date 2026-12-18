@@ -24,14 +24,38 @@ class PostUpdateChangelogGate extends StatefulWidget {
     this.enableInTests = false,
   });
 
+  /// 等待当前正在展示或待展示的版本更新日志门禁关闭，避免与首页冷启动新手引导抢占焦点
+  static Future<void> waitUntilIdle() async {
+    final c = _PostUpdateChangelogGateState._activeIdleCompleter;
+    if (c != null && !c.isCompleted) {
+      await c.future;
+    }
+  }
+
   @override
   State<PostUpdateChangelogGate> createState() =>
       _PostUpdateChangelogGateState();
 }
 
 class _PostUpdateChangelogGateState extends State<PostUpdateChangelogGate> {
+  static Completer<void>? _activeIdleCompleter;
   bool _checked = false;
   bool _showing = false;
+  bool _scheduled = false;
+
+  static void _beginActiveGate() {
+    if (_activeIdleCompleter == null || _activeIdleCompleter!.isCompleted) {
+      _activeIdleCompleter = Completer<void>();
+    }
+  }
+
+  static void _finishActiveGate() {
+    final c = _activeIdleCompleter;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+    _activeIdleCompleter = null;
+  }
 
   bool get _skipInTestEnv {
     if (widget.enableInTests) return false;
@@ -53,15 +77,32 @@ class _PostUpdateChangelogGateState extends State<PostUpdateChangelogGate> {
     }
   }
 
+  @override
+  void dispose() {
+    _finishActiveGate();
+    super.dispose();
+  }
+
   void _scheduleCheck() {
-    if (_checked || _showing || _skipInTestEnv) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowChangelog());
+    if (_checked || _showing || _scheduled || _skipInTestEnv) return;
+    _scheduled = true;
+    _beginActiveGate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      _maybeShowChangelog();
+    });
   }
 
   Future<void> _maybeShowChangelog() async {
-    if (!mounted || _checked || _showing || _skipInTestEnv) return;
+    if (!mounted || _checked || _showing || _skipInTestEnv) {
+      if (!_showing && !_checked) _finishActiveGate();
+      return;
+    }
     final settings = AppSettings.instance;
-    if (!settings.isInitialized || !settings.hasAcceptedUserAgreement) return;
+    if (!settings.isInitialized || !settings.hasAcceptedUserAgreement) {
+      _finishActiveGate();
+      return;
+    }
 
     _checked = true;
     try {
@@ -97,6 +138,7 @@ class _PostUpdateChangelogGateState extends State<PostUpdateChangelogGate> {
       // 更新日志非关键阻塞路径，加载失败静默降级
     } finally {
       _showing = false;
+      _finishActiveGate();
     }
   }
 

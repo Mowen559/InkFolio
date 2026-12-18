@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
+import '../history/history_cross_source_service.dart';
 import '../history/history_dedupe_helper.dart';
 import 'resilient_table_loader.dart';
 
@@ -78,21 +79,44 @@ class FavoriteHistoryDao {
               '$saved|$duration|$now')
           .catchError((_) {});
     }
+    await HistoryCrossSourceService.writeSeriesProgress(
+      db,
+      putVar: putVar,
+      getVar: _getVar,
+      ruleTitle: effectiveRule,
+      seriesTitle: series,
+      episodeTitle: ep,
+      detailUrl: effectiveDetail,
+      mediaType: hasDetail ? 'video' : 'audio',
+      progress: saved,
+      duration: duration,
+      updateTime: now,
+    );
   }
 
-  /// 获取整部剧的最后观看历史足迹
+  /// 获取整部剧的最后观看历史足迹（支持同 detail_url → 同源同剧名 → 跨源同剧名三级回退）
   Future<Map<String, dynamic>?> getDetailHistory(
-      String ruleTitle, String detailUrl) async {
-    if (detailUrl.isEmpty) return null;
+    String ruleTitle,
+    String detailUrl, {
+    String? seriesTitle,
+  }) async {
+    if (detailUrl.isEmpty && (seriesTitle == null || seriesTitle.trim().isEmpty)) {
+      return null;
+    }
     final db = await _getDb();
-    final res = await db.query(
-      'hk_history',
-      where: 'detail_url = ? OR detail_url LIKE ?',
-      whereArgs: [detailUrl, '${detailUrl.split("@rule=")[0]}%'],
-      orderBy: 'update_time DESC',
-      limit: 1,
+    return HistoryCrossSourceService.resolveSeriesResume(
+      db,
+      getVar: _getVar,
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      seriesTitle: seriesTitle,
     );
-    return res.isNotEmpty ? res.first : null;
+  }
+
+  Future<Map<String, Map<String, dynamic>>> loadLatestBySeries(
+      List<Map<String, dynamic>> rows) async {
+    final db = await _getDb();
+    return HistoryCrossSourceService.loadLatestBySeries(db, rows);
   }
 
   /// 兼容别名方法
@@ -179,9 +203,28 @@ class FavoriteHistoryDao {
     (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
-  Future<void> removeHistoryEntry(
-      {int? rowId, String? detailUrl, String? title}) async {
+  Future<void> removeHistoryEntry({
+    int? rowId,
+    String? detailUrl,
+    String? title,
+    String? seriesKey,
+  }) async {
     final db = await _getDb();
+    final cleanSeriesKey = (seriesKey ?? '').trim();
+    if (cleanSeriesKey.isNotEmpty) {
+      final rows = await HistoryCrossSourceService.findRowsBySeriesKey(
+          db, cleanSeriesKey);
+      final ids = rows.map((r) => r['id']).whereType<int>().toList();
+      if (ids.isNotEmpty) {
+        final ph = List.filled(ids.length, '?').join(',');
+        await db.delete('hk_history', where: 'id IN ($ph)', whereArgs: ids);
+        await _recordTombstones(db, 'hk_history', rows,
+            (r) => '${r['detail_url'] ?? ''}', (r) => '${r['rule_title'] ?? ''}');
+      }
+      await HistoryCrossSourceService.clearSeriesStorageKeys(db, cleanSeriesKey);
+      (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
+      return;
+    }
     final cleanDetail = (detailUrl ?? '').trim();
     final cleanTitle = (title ?? '').trim();
     final where = (rowId != null && rowId > 0)
@@ -290,11 +333,13 @@ class FavoriteHistoryDao {
     String videoUrl, {
     String? detailUrl,
     String? episodeTitle,
+    String? seriesTitle,
   }) async {
     final db = await _getDb();
 
-    // 0. 优先从单集独立断点缓存获取
+    // 0. 优先对比本地 detailUrl 单集缓存与跨源同剧同集进度，取更新时间最新者
     final getVar = _getVar;
+    ({int progress, int updateTime})? localCached;
     if (detailUrl != null &&
         detailUrl.isNotEmpty &&
         episodeTitle != null &&
@@ -304,12 +349,32 @@ class FavoriteHistoryDao {
       try {
         final cached = await getVar(epKey);
         if (cached != null && cached.isNotEmpty) {
-          final pos = int.tryParse(cached.split('|')[0]);
-          if (pos != null) {
-            return pos > 3 ? pos : null;
-          }
+          final parts = cached.split('|');
+          final pos = int.tryParse(parts[0]);
+          final ts = parts.length >= 3 ? (int.tryParse(parts[2]) ?? 0) : 0;
+          if (pos != null) localCached = (progress: pos, updateTime: ts);
         }
       } catch (_) {}
+    }
+
+    ({int progress, int updateTime})? crossCached;
+    if (seriesTitle != null &&
+        seriesTitle.trim().isNotEmpty &&
+        episodeTitle != null &&
+        episodeTitle.trim().isNotEmpty) {
+      crossCached = await HistoryCrossSourceService.readCrossSourceEpisodePos(
+        db,
+        getVar: getVar,
+        seriesTitle: seriesTitle,
+        episodeTitle: episodeTitle,
+      );
+    }
+
+    if (localCached != null || crossCached != null) {
+      final pickCross = crossCached != null &&
+          (localCached == null || crossCached.updateTime > localCached.updateTime);
+      final chosen = pickCross ? crossCached : localCached!;
+      return chosen.progress > 3 ? chosen.progress : null;
     }
 
     if (videoUrl.isNotEmpty) {

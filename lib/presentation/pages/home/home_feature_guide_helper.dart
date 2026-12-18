@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/bootstrap/data_bootstrap_coordinator.dart';
+import '../../../core/bootstrap/data_bootstrap_manifest_client.dart';
 import '../../../core/config/app_settings.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../../core/guide/feature_guide_models.dart';
 import '../../../core/guide/feature_guide_scripts.dart';
@@ -10,6 +13,8 @@ import '../../../domain/models/rule.dart';
 import '../../components/guide/feature_guide_hub_dialog.dart';
 import '../../components/guide/feature_spotlight_overlay.dart';
 import '../../components/market_onboarding_dialog.dart';
+import '../../components/post_update_changelog_gate.dart';
+import '../../toolkits/data_bootstrap_wizard_page.dart';
 import '../market_page.dart';
 import '../sync/agent_bridge_subpage.dart';
 import '../rules/hiker_file_import_helper.dart';
@@ -55,14 +60,33 @@ class _GuideDemoSession {
 class HomeFeatureGuideHelper {
   HomeFeatureGuideHelper._();
 
+  static const String keyBootstrapPrompted = 'sys_data_bootstrap_prompted_v1';
   static bool _isPrompting = false;
 
-  /// 冷启动顺序执行：先完成仓库推荐安装引导，再按需展示首次功能引导中心
+  /// 冷启动顺序执行：先等待更新日志门禁关闭，再串联仓库推荐安装、五域初始化向导与首次功能引导中心
   static Future<void> runColdStartSequence(
-      BuildContext context, HomeGuideActions actions) async {
+    BuildContext context,
+    HomeGuideActions actions, {
+    Future<void> Function()? waitChangelogOverride,
+    Future<void> Function(BuildContext ctx)? marketOnboardingOverride,
+    Future<String> Function()? repoUrlResolverOverride,
+    Future<void> Function(BuildContext ctx)? bootstrapWizardOpenerOverride,
+  }) async {
     if (!AppSettings.instance.hasAcceptedUserAgreement) return;
-    await MarketOnboardingDialog.runIfNeeded(context,
-        onInstalled: () => unawaited(actions.onReloadRules()));
+    await (waitChangelogOverride ?? PostUpdateChangelogGate.waitUntilIdle)();
+    if (!context.mounted) return;
+    if (marketOnboardingOverride != null) {
+      await marketOnboardingOverride(context);
+    } else {
+      await MarketOnboardingDialog.runIfNeeded(context,
+          onInstalled: () => unawaited(actions.onReloadRules()));
+    }
+    if (!context.mounted) return;
+    await _maybeRunDataBootstrapWizard(
+      context,
+      repoUrlResolverOverride: repoUrlResolverOverride,
+      bootstrapWizardOpenerOverride: bootstrapWizardOpenerOverride,
+    );
     if (!context.mounted ||
         AppSettings.instance.hasCompletedFeatureGuide ||
         _isPrompting) return;
@@ -79,6 +103,36 @@ class HomeFeatureGuideHelper {
       await openGuideHub(context, actions);
     } finally {
       _isPrompting = false;
+    }
+  }
+
+  static Future<void> _maybeRunDataBootstrapWizard(
+    BuildContext context, {
+    Future<String> Function()? repoUrlResolverOverride,
+    Future<void> Function(BuildContext ctx)? bootstrapWizardOpenerOverride,
+  }) async {
+    if (DataBootstrapCoordinator.instance.hasCompletedArtifacts) return;
+    try {
+      if (AppDatabase.instance.isDatabaseOpen &&
+          (await AppDatabase.instance.getVar(keyBootstrapPrompted)) == '1') {
+        return;
+      }
+    } catch (_) {}
+    final repoUrl = await (repoUrlResolverOverride ?? DataBootstrapManifestClient.resolveConfiguredRepoUrl)();
+    if (repoUrl.trim().isEmpty || !context.mounted) return;
+    if (FeatureSpotlightOverlay.isShowing || ModalRoute.of(context)?.isCurrent == false) return;
+    try {
+      if (AppDatabase.instance.isDatabaseOpen) {
+        await AppDatabase.instance.putVar(keyBootstrapPrompted, '1');
+      }
+    } catch (_) {}
+    if (!context.mounted) return;
+    if (bootstrapWizardOpenerOverride != null) {
+      await bootstrapWizardOpenerOverride(context);
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const DataBootstrapWizardPage(isOnboardingFlow: true)),
+      );
     }
   }
 
@@ -101,7 +155,7 @@ class HomeFeatureGuideHelper {
     });
   }
 
-  /// 打开「新手功能引导中心」弹窗，允许开启全程引导或单篇专题引导
+  /// 打开「新手功能引导中心」弹窗，允许开启全程引导、单篇专题引导或五域数据初始化向导
   static Future<void> openGuideHub(
       BuildContext context, HomeGuideActions actions) {
     return FeatureGuideHubDialog.show(
@@ -110,6 +164,11 @@ class HomeFeatureGuideHelper {
       onStartFullTour: () => startTour(context, actions),
       onStartChapter: (chapter) =>
           startTour(context, actions, chapter: chapter),
+      onOpenBootstrapWizard: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const DataBootstrapWizardPage()),
+        );
+      },
       onDismiss: () =>
           unawaited(AppSettings.instance.markFeatureGuideCompleted()),
     );

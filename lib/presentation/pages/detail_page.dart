@@ -128,9 +128,13 @@ class _DetailPageState extends State<DetailPage> {
     _registerDetailAgentHandle();
   }
 
+  String get _effectiveSeriesTitle =>
+      HikerRichText.getPlainText(_loader.pageTitle ?? widget.item.title).trim();
+
   Future<void> _refreshHistoryResume({bool preferDb = false}) async {
     final target = await DetailAutoPlayResolver.resolveDetailTarget(
       ruleTitle: widget.rule.title, detailUrl: _cleanTargetUrl, episodes: _loader.episodes,
+      seriesTitle: _effectiveSeriesTitle,
       explicitEpisodeTitle: widget.autoPlayEpisodeTitle, explicitProgress: widget.initialProgress,
       fallbackEpisodeIndex: widget.fallbackEpisodeIndex, findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
       preferDbHistory: preferDb,
@@ -141,12 +145,10 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _loadAndMaybeAutoStart() async {
     await _loader.loadDetail();
     await _refreshHistoryResume();
-    final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
     if (!mounted ||
         _hasTriggeredAutoEnterPlay ||
         _loader.hasAutoPlayedFromHistory ||
         _inlinePlayback != null ||
-        !aggForRule ||
         !AppSettings.instance.autoPlayOnDetailEnter ||
         AppSettings.isExplicitNonVideoRule(widget.rule) ||
         _loader.isNovel ||
@@ -166,6 +168,7 @@ class _DetailPageState extends State<DetailPage> {
       ruleTitle: widget.rule.title,
       detailUrl: _cleanTargetUrl,
       episodes: _loader.episodes,
+      seriesTitle: _effectiveSeriesTitle,
       explicitEpisodeTitle: widget.autoPlayEpisodeTitle,
       explicitProgress: widget.initialProgress,
       fallbackEpisodeIndex: widget.fallbackEpisodeIndex,

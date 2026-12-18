@@ -156,7 +156,7 @@ void main() {
         ),
       );
 
-      expect(find.text('继续播放 02'), findsOneWidget);
+      expect(find.text('继续播放 02 · 03:05'), findsOneWidget);
       expect(find.text('立即播放 第一集'), findsNothing);
       expect(errors, isEmpty);
     });

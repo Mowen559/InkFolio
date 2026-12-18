@@ -171,7 +171,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               reverse: true,
-                              child: _buildTopBarActions(isSmallScreen, screenWidth),
+                              child: _buildTopBarActions(isSmallScreen, topBarBox.maxWidth),
                             ),
                           ),
                         ),
@@ -228,8 +228,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         videoHeight: _player.state.height,
       );
 
-  Widget _buildTopBarActions(bool isSmallScreen, double screenWidth) {
-    final isCompactTopBar = screenWidth < 460;
+  Widget _buildTopBarActions(bool isSmallScreen, double effectiveWidth) {
+    final isCompactTopBar = effectiveWidth < 460 || (widget.embeddedMode && effectiveWidth < 760);
     final hasQualityOrTracks =
         _m3u8Tracks.isNotEmpty || (_player.state.width ?? 0) > 0 || (_player.state.height ?? 0) > 0;
     return Row(
@@ -359,7 +359,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           icon: const Icon(Icons.manage_search_rounded, color: Colors.white, size: 20),
           onPressed: _showDanmakuSettingsSheet,
         ),
-        if (!isCompactTopBar || screenWidth >= 340) ...[
+        if (!isCompactTopBar || effectiveWidth >= 340) ...[
           const SizedBox(width: 4),
           if (!isCompactTopBar) ...[
             TvFocusable(

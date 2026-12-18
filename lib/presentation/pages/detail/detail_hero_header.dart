@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/history/history_episode_matcher.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_image.dart';
@@ -147,7 +148,12 @@ class DetailHeroHeader extends StatelessWidget {
                       actionLabel = hasResume ? '正在解析续播...' : '正在解析起播...';
                     } else if (hasResume) {
                       final verb = isNovel ? '继续阅读' : (isComic ? '继续阅览' : (isAudio ? '继续收听' : '继续播放'));
-                      actionLabel = cleanResumeTitle.isNotEmpty ? '$verb $cleanResumeTitle' : verb;
+                      final timeSuffix = (resumeProgressSeconds != null && resumeProgressSeconds! > 3)
+                          ? ' · ${HistoryEpisodeMatcher.formatDurationShort(resumeProgressSeconds!)}'
+                          : '';
+                      actionLabel = cleanResumeTitle.isNotEmpty
+                          ? '$verb $cleanResumeTitle$timeSuffix'
+                          : '$verb$timeSuffix';
                     } else if (isNovel) {
                       actionLabel = episodes.isNotEmpty ? '立即阅读 第一章' : '立即开始阅读';
                     } else if (isComic) {

@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 import '../database/resilient_table_loader.dart';
+import '../database/sync_timestamp_helper.dart';
 import 'history_display_formatter.dart';
 
 /// 播放与阅读历史同剧集规范化归并去重助手（纯逻辑 + SQLite 事务内复用）
@@ -419,10 +420,10 @@ class HistoryDedupeHelper {
     );
 
     if (matched.isNotEmpty) {
-      final newTs = (row['updated_at'] as num?)?.toInt() ?? (row['update_time'] as num?)?.toInt() ?? 0;
+      final newTs = SyncTimestampHelper.maxTimestamp(row, const ['updated_at', 'update_time']);
       if (skipIfOlder) {
         final maxOldTs = matched.fold<int>(0, (m, r) {
-          final t = (r['update_time'] as num?)?.toInt() ?? 0;
+          final t = SyncTimestampHelper.maxTimestamp(r, const ['updated_at', 'update_time']);
           return t > m ? t : m;
         });
         if (maxOldTs > newTs && newTs > 0) return false;
@@ -431,7 +432,7 @@ class HistoryDedupeHelper {
         final remoteProgress = (row['progress'] as num?)?.toInt() ?? 0;
         for (final ex in matched) {
           final localProgress = (ex['progress'] as num?)?.toInt() ?? 0;
-          final localUpdated = (ex['updated_at'] as num?)?.toInt() ?? (ex['update_time'] as num?)?.toInt() ?? 0;
+          final localUpdated = SyncTimestampHelper.maxTimestamp(ex, const ['updated_at', 'update_time']);
           if (localProgress > remoteProgress && (newTs - localUpdated).abs() < 12 * 3600 * 1000) {
             row['progress'] = localProgress;
           }

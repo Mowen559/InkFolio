@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
@@ -130,9 +131,12 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
 
     final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist);
     final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle);
-    final subtext = audio.currentLyricLine.isNotEmpty
-        ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
-        : cleanArtist;
+    final playbackErr = audio.lastPlaybackError;
+    final subtext = (playbackErr != null && playbackErr.isNotEmpty)
+        ? playbackErr
+        : (audio.currentLyricLine.isNotEmpty
+            ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
+            : cleanArtist);
 
     final bridge = FloatingOverlayFocusBridge.instance;
     final isOverlayFocused = bridge.isAudioFocused || bridge.audioScopeNode.hasFocus;
@@ -229,9 +233,11 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                                       key: ValueKey(subtext),
                                       style: TextStyle(
                                         fontSize: 11.5,
-                                        color: audio.currentLyricLine.isNotEmpty
-                                            ? theme.colorScheme.primary
-                                            : theme.textTheme.bodySmall?.color?.withOpacity(0.7),
+                                        color: (playbackErr != null && playbackErr.isNotEmpty)
+                                            ? theme.colorScheme.error
+                                            : (audio.currentLyricLine.isNotEmpty
+                                                ? theme.colorScheme.primary
+                                                : theme.textTheme.bodySmall?.color?.withOpacity(0.7)),
                                       ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -283,15 +289,18 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                       listenable: DesktopLyricController.instance,
                       builder: (ctx, _) {
                         final dlc = DesktopLyricController.instance;
-                        return InkWell(
-                          key: const Key('mini_audio_desktop_lyric'),
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => dlc.isLocked ? dlc.setLocked(false) : dlc.toggleEnabled(),
-                          onLongPress: () => DesktopLyricSettingsSheet.show(ctx),
-                          child: Tooltip(
-                            message: dlc.isLocked
-                                ? '点击解锁桌面歌词'
-                                : (dlc.isEnabled ? '关闭桌面歌词（长按设置）' : '开启桌面歌词（长按设置）'),
+                        final name = DesktopLyricController.isWindowsTaskbarMode ? '任务栏歌词' : '桌面歌词';
+                        final lyricLabel = dlc.isLocked
+                            ? '点击解锁$name'
+                            : (dlc.isEnabled ? '关闭$name（长按设置）' : '开启$name（长按设置）');
+                        return Semantics(
+                          label: lyricLabel,
+                          button: true,
+                          child: InkWell(
+                            key: const Key('mini_audio_desktop_lyric'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => dlc.isLocked ? dlc.setLocked(false) : dlc.toggleEnabled(),
+                            onLongPress: () => DesktopLyricSettingsSheet.show(widget.navigatorKey?.currentContext ?? ctx),
                             child: Padding(
                               padding: const EdgeInsets.all(4),
                               child: Icon(
@@ -361,6 +370,7 @@ class _GlobalFloatingAudioOverlayState extends State<GlobalFloatingAudioOverlay>
     return ListenableBuilder(
       listenable: Listenable.merge([
         DeviceProfile.playerFullscreenNotifier,
+        DeviceProfile.overrideModeNotifier,
         GlobalAudioService.instance.isStageOpenNotifier,
         GlobalAudioService.instance,
       ]),
@@ -374,9 +384,13 @@ class _GlobalFloatingAudioOverlayState extends State<GlobalFloatingAudioOverlay>
 
         final media = MediaQuery.of(context);
         final isCompact = DeviceProfile.isCompact(context);
+        final hasDebugPcBadge = kDebugMode &&
+            DesktopLyricController.isDesktopSupported &&
+            !DeviceProfile.isTv(context) &&
+            DeviceProfile.overrideModeNotifier.value == FormFactorOverride.auto;
         final baseBottom = isCompact
             ? (media.padding.bottom + 88.0)
-            : (media.padding.bottom + 16.0);
+            : (media.padding.bottom + (hasDebugPcBadge ? 60.0 : 16.0));
 
         final maxDragUp = (media.size.height - baseBottom - 100.0).clamp(0.0, 500.0);
         final effectiveBottom = (baseBottom + _userDragOffsetY).clamp(

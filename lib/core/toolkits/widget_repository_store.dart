@@ -8,18 +8,35 @@ class WidgetRepositoryStore {
 
   static const String _widgetsStorageKey = 'dsl_forward_widgets_v1';
   static const String _customPagesStorageKey = 'dsl_custom_pages_v1';
+  static List<ForwardWidgetEntry>? _widgetsCache;
+  static int _widgetsDbEpoch = -1;
+  static int _widgetsKvEpoch = -1;
+  static List<CustomPageDef>? _pagesCache;
+  static int _pagesDbEpoch = -1;
+  static int _pagesKvEpoch = -1;
 
   static Future<List<ForwardWidgetEntry>> loadWidgets() async {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_widgetsCache != null && _widgetsDbEpoch == de && _widgetsKvEpoch == ke) {
+      return _widgetsCache!;
+    }
     try {
       final raw = await AppDatabase.instance.getVar(_widgetsStorageKey);
-      if (raw == null || raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map>()
-          .map((e) => ForwardWidgetEntry.fromMap(Map<String, dynamic>.from(e)))
-          .where((w) => w.id.isNotEmpty)
-          .toList();
+      final parsed = (raw == null || raw.trim().isEmpty) ? null : jsonDecode(raw);
+      final list = parsed is List
+          ? parsed
+              .whereType<Map>()
+              .map((e) => ForwardWidgetEntry.fromMap(Map<String, dynamic>.from(e)))
+              .where((w) => w.id.isNotEmpty)
+              .toList(growable: false)
+          : const <ForwardWidgetEntry>[];
+      if (de == AppDatabase.dbInstanceEpoch && ke == AppDatabase.kvMutationEpoch) {
+        _widgetsCache = list;
+        _widgetsDbEpoch = de;
+        _widgetsKvEpoch = ke;
+      }
+      return list;
     } catch (_) {
       return const [];
     }
@@ -58,16 +75,27 @@ class WidgetRepositoryStore {
   }
 
   static Future<List<CustomPageDef>> loadCustomPages() async {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_pagesCache != null && _pagesDbEpoch == de && _pagesKvEpoch == ke) {
+      return _pagesCache!;
+    }
     try {
       final raw = await AppDatabase.instance.getVar(_customPagesStorageKey);
-      if (raw == null || raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map>()
-          .map((e) => CustomPageDef.fromMap(Map<String, dynamic>.from(e)))
-          .where((p) => p.id.isNotEmpty)
-          .toList();
+      final parsed = (raw == null || raw.trim().isEmpty) ? null : jsonDecode(raw);
+      final list = parsed is List
+          ? parsed
+              .whereType<Map>()
+              .map((e) => CustomPageDef.fromMap(Map<String, dynamic>.from(e)))
+              .where((p) => p.id.isNotEmpty)
+              .toList(growable: false)
+          : const <CustomPageDef>[];
+      if (de == AppDatabase.dbInstanceEpoch && ke == AppDatabase.kvMutationEpoch) {
+        _pagesCache = list;
+        _pagesDbEpoch = de;
+        _pagesKvEpoch = ke;
+      }
+      return list;
     } catch (_) {
       return const [];
     }

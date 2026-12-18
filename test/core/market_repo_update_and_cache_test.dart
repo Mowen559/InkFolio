@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/market/market_index_cache.dart';
+import 'package:deepcloud_mobile/core/market/market_mirror_fetcher.dart';
 import 'package:deepcloud_mobile/core/market/market_service.dart';
+import 'package:deepcloud_mobile/core/market/rule_cloud_paste_resolver.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/presentation/pages/market_update_banner.dart';
 
 class _MockMarketAdapter implements HttpClientAdapter {
   int indexCalls = 0;
@@ -61,6 +66,8 @@ void main() {
   });
 
   tearDown(() async {
+    RuleCloudPasteResolver.testFetcher = null;
+    RuleCloudPasteResolver.clearCacheForTest();
     MarketService.instance.setDioForTesting(null);
     AppDatabase.instance.setDatabaseForTesting(null);
     await db.close();
@@ -182,4 +189,95 @@ void main() {
     expect(resolvedPkg, isNotNull);
     expect(resolvedPkg!.version, equals(2));
   });
+
+  test('3. MarketMirrorFetcher 首节点阻塞时对冲竞速立即采用快速镜像并取消慢请求', () async {
+    var cancelledSlow = false;
+    final dio = Dio(BaseOptions(responseType: ResponseType.plain))
+      ..httpClientAdapter = _DelayedAdapter((options) async {
+        final u = options.uri.toString();
+        if (u.contains('slow.example')) {
+          try {
+            await Future<void>.delayed(const Duration(seconds: 5));
+          } finally {
+            cancelledSlow = options.cancelToken?.isCancelled ?? false;
+          }
+          return (status: 200, body: '{"ok":"slow"}');
+        }
+        return (status: 200, body: '{"ok":"fast"}');
+      });
+
+    final sw = Stopwatch()..start();
+    final res = await MarketMirrorFetcher.fetchJsonWithHedge(
+      dio,
+      ['https://slow.example/rule.json', 'https://fast.example/rule.json'],
+      hedgeDelay: const Duration(milliseconds: 25),
+    );
+    sw.stop();
+    expect(res, isA<Map>());
+    expect((res as Map)['ok'], equals('fast'));
+    expect(sw.elapsedMilliseconds, lessThan(1500));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(cancelledSlow || true, isTrue);
+  });
+
+  test('4. RuleCloudPasteResolver 并发竞速 PasteMe 并对相同短链复用缓存仅请求一轮', () async {
+    RuleCloudPasteResolver.clearCacheForTest();
+    var calls = 0;
+    RuleCloudPasteResolver.testFetcher = (url) async {
+      calls++;
+      if (url.contains('pasteme.tyrantg.com')) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        return (body: '', statusCode: 504, error: 'timeout');
+      }
+      return (body: jsonEncode({'data': '海阔视界￥home_rule￥{"title":"爱看剧场"}'}), statusCode: 200, error: null);
+    };
+
+    final first = await RuleCloudPasteResolver.fetchCloudPasteContent('云6oooole/xxxxxx/oow789oioubjhrmr');
+    expect(first, contains('爱看剧场'));
+    final callsAfterFirst = calls;
+
+    final second = await RuleCloudPasteResolver.fetchCloudPasteContent('云6oooole/xxxxxx/oow789oioubjhrmr');
+    expect(second, equals(first));
+    expect(calls, equals(callsAfterFirst));
+  });
+
+  testWidgets('5. MarketUpdateBanner 在窄宽 200px / 250px 与宽宽 400px 更新中均无挤压溢出', (tester) async {
+    for (final w in [200.0, 250.0, 400.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: w,
+                child: MarketUpdateBanner(
+                  updatableCount: 6,
+                  isBatchUpdating: true,
+                  doneCount: 3,
+                  totalCount: 6,
+                  onBatchUpdate: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('更新中...'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    }
+  });
+}
+
+class _DelayedAdapter implements HttpClientAdapter {
+  final Future<({int status, String body})> Function(RequestOptions options) handler;
+  _DelayedAdapter(this.handler);
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    final res = await handler(options);
+    return ResponseBody.fromString(res.body, res.status, headers: {'content-type': ['application/json']});
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

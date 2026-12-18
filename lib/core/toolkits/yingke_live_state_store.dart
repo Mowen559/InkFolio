@@ -9,6 +9,19 @@ class YingkeLiveStateStore {
   static const int version = 1;
   static const String prefKey = 'yingkeLiveStateV1';
   static String storageKey(String appId) => 'dsl_app_pref:${appId.trim()}';
+  static final Map<String, Map<String, dynamic>> _stateCache = {};
+  static int _stateDbEpoch = -1;
+  static int _stateKvEpoch = -1;
+
+  static void _syncStateCacheEpoch() {
+    final de = AppDatabase.dbInstanceEpoch;
+    final ke = AppDatabase.kvMutationEpoch;
+    if (_stateDbEpoch != de || _stateKvEpoch != ke) {
+      _stateCache.clear();
+      _stateDbEpoch = de;
+      _stateKvEpoch = ke;
+    }
+  }
 
   static Map<String, dynamic> emptyState() => {
         'version': version,
@@ -22,15 +35,22 @@ class YingkeLiveStateStore {
 
   static Future<Map<String, dynamic>> load(String appId) async {
     _requireAppId(appId);
+    _syncStateCacheEpoch();
+    final cached = _stateCache[appId];
+    if (cached != null) return _normalize(cached);
     final raw = await AppDatabase.instance.getVar(storageKey(appId));
-    if (raw == null || raw.trim().isEmpty) return emptyState();
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map && decoded[prefKey] is Map) {
-        return _normalize(Map<String, dynamic>.from(decoded[prefKey] as Map));
-      }
-    } catch (_) {}
-    return emptyState();
+    var out = emptyState();
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded[prefKey] is Map) {
+          out = _normalize(Map<String, dynamic>.from(decoded[prefKey] as Map));
+        }
+      } catch (_) {}
+    }
+    _syncStateCacheEpoch();
+    _stateCache[appId] = _normalize(out);
+    return out;
   }
 
   static Future<Map<String, dynamic>> save(
@@ -42,6 +62,8 @@ class YingkeLiveStateStore {
     final prefs = await _loadPrefs(appId);
     prefs[prefKey] = normalized;
     await AppDatabase.instance.putVar(storageKey(appId), jsonEncode(prefs));
+    _syncStateCacheEpoch();
+    _stateCache[appId] = _normalize(normalized);
     return normalized;
   }
 

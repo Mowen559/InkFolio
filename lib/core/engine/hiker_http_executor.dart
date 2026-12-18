@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import '../network/hiker_virtual_protocol_resolver.dart';
 import '../network/http_body_coercer.dart';
@@ -11,6 +12,8 @@ import '../network/response_charset_decoder.dart';
 import 'hiker_github_mirror_router.dart';
 import 'hiker_http2_transport.dart';
 import 'hiker_network_bridge.dart';
+
+part 'hiker_raw_http_helper.dart';
 
 /// 纯 Dart 高性能海阔网络执行器 (零 curl 依赖 / Keep-Alive 连接复用 / 真并发 batchFetch)
 /// 完整支持海阔全选项：redirect:false、onlyHeaders、withHeaders、withStatusCode、toHex、全 HTTP 方法。
@@ -74,6 +77,7 @@ class HikerHttpExecutor {
     bool onlyHeaders = false,
     bool redirect = true,
     bool toHex = false,
+    bool toBase64 = false,
     bool http2 = false,
     List<String>? protocols,
     String? fallbackUa,
@@ -95,7 +99,7 @@ class HikerHttpExecutor {
       final h2 = await HikerHttp2Transport.execute(
         url: cleanUrl, method: onlyHeaders && (method == null || method.trim().isEmpty) ? 'HEAD' : cleaned.method,
         headers: cleaned.headers, body: body, timeoutMs: timeoutMs, withHeaders: withHeaders, withStatusCode: withStatusCode,
-        onlyHeaders: onlyHeaders, toHex: toHex, fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
+        onlyHeaders: onlyHeaders, toHex: toHex, toBase64: toBase64, fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
         explicitCharset: cleaned.charset, protocols: protocols,
       );
       if (h2 != null) return h2;
@@ -114,7 +118,7 @@ class HikerHttpExecutor {
         ? 'HEAD'
         : cleaned.method;
     final candidates = HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl);
-    final baseTimeoutMs = (timeoutMs ?? 9000).clamp(1500, 35000);
+    final baseTimeoutMs = (timeoutMs ?? 9000).clamp(1500, 120000);
     final perAttemptTimeout = candidates.length > 1
         ? Duration(milliseconds: baseTimeoutMs.clamp(1500, 4000))
         : Duration(milliseconds: baseTimeoutMs);
@@ -128,6 +132,7 @@ class HikerHttpExecutor {
           redirect: redirect,
           onlyHeaders: onlyHeaders,
           toHex: toHex,
+          toBase64: toBase64,
           wantMeta: meta,
           fallbackUa: fallbackUa,
           ruleTitle: ruleTitle,
@@ -193,6 +198,7 @@ class HikerHttpExecutor {
             onlyHeaders: opts['onlyHeaders'] == true,
             redirect: opts['redirect'] != false,
             toHex: opts['toHex'] == true,
+            toBase64: opts['toBase64'] == true,
             http2: opts['http2'] == true,
             fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
           );
@@ -236,6 +242,7 @@ class HikerHttpExecutor {
     required bool redirect,
     required bool onlyHeaders,
     required bool toHex,
+    bool toBase64 = false,
     required bool wantMeta,
     String? fallbackUa,
     String? ruleTitle,
@@ -343,18 +350,13 @@ class HikerHttpExecutor {
         });
       }
 
-      final chunks = <int>[];
-      await for (final chunk in resp.timeout(timeout)) {
-        chunks.addAll(chunk);
-      }
+      final chunksBuilder = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(timeout)) { chunksBuilder.add(chunk); }
+      final chunks = chunksBuilder.takeBytes();
 
-      final bodyOut = toHex
-          ? _bytesToHex(chunks)
-          : ResponseCharsetDecoder.decodeBytes(
-              chunks,
-              explicitCharset: explicitCharset,
-              contentType: resp.headers.value(HttpHeaders.contentTypeHeader),
-            );
+      final bodyOut = toBase64
+          ? HttpBodyCoercer.bytesToBase64(chunks)
+          : (toHex ? _bytesToHex(chunks) : ResponseCharsetDecoder.decodeBytes(chunks, explicitCharset: explicitCharset, contentType: resp.headers.value(HttpHeaders.contentTypeHeader)));
 
       if (host.isNotEmpty) {
         _consecutiveHostFailures.remove(host);
@@ -364,7 +366,7 @@ class HikerHttpExecutor {
         }
       }
 
-      if (allowJsRedirectRetry && redirect && !onlyHeaders && !toHex && method == 'GET') {
+      if (allowJsRedirectRetry && redirect && !onlyHeaders && !toHex && !toBase64 && method == 'GET') {
         final challengeTarget = _extractJsCookieChallengeRedirect(uri, bodyOut, setCookies);
         if (challengeTarget != null) {
           return _sendSingle(
@@ -392,6 +394,7 @@ class HikerHttpExecutor {
           'code': resp.statusCode,
           'headers': respHeaders,
           'body': bodyOut,
+          if (toBase64) 'bodyEncoding': 'base64',
           'url': finalUrl,
         });
       }
@@ -407,7 +410,7 @@ class HikerHttpExecutor {
         if (e is HandshakeException && uri.scheme == 'https') {
           final curlFallback = _tryDesktopCurlFallback(
             url: url, method: method, headers: headers, body: body, timeout: timeout,
-            redirect: redirect, onlyHeaders: onlyHeaders, toHex: toHex, wantMeta: wantMeta,
+            redirect: redirect, onlyHeaders: onlyHeaders, toHex: toHex, toBase64: toBase64, wantMeta: wantMeta,
             fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
             explicitCharset: explicitCharset,
           );
@@ -421,76 +424,7 @@ class HikerHttpExecutor {
     return null;
   }
 
-  /// 桌面端 BoringSSL 遭遇 TLS 握手拒绝（如国内 WAF/宝塔/代理重置）时，降级至系统原生 curl (Schannel) 补救
-  String? _tryDesktopCurlFallback({
-    required String url,
-    required String method,
-    required Map<String, dynamic> headers,
-    required dynamic body,
-    required Duration timeout,
-    required bool redirect,
-    required bool onlyHeaders,
-    required bool toHex,
-    required bool wantMeta,
-    String? fallbackUa,
-    String? ruleTitle,
-    String? preloadedCookie,
-    String? explicitCharset,
-  }) {
-    if (!(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) return null;
-    String runCurl(String targetUrl, {bool includeMeta = false}) => HikerNetworkBridge.executeFetchSync(
-          rawUrl: targetUrl, method: method, headers: headers, body: body,
-          timeoutMs: timeout.inMilliseconds, withHeaders: includeMeta, withStatusCode: includeMeta,
-          onlyHeaders: onlyHeaders, redirect: redirect, toHex: toHex, fallbackUa: fallbackUa,
-          ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
-        );
-    try {
-      final res = runCurl(url, includeMeta: wantMeta);
-      if (res.isEmpty) return null;
-      final uri = Uri.tryParse(url);
-      if (uri != null && uri.host.isNotEmpty) {
-        _consecutiveHostFailures.remove(uri.host.toLowerCase());
-        HikerNetworkBridge.resetHostFailure(uri.host.toLowerCase());
-        if (redirect && !onlyHeaders && !toHex && !wantMeta && method == 'GET' && res.length < 1800) {
-          final target = _jsSelfRedirectRegex.firstMatch(res)?.group(1)?.trim() ?? '';
-          if (target.isNotEmpty) {
-            final nextUri = uri.resolve(target);
-            if (nextUri.host.toLowerCase() == uri.host.toLowerCase()) {
-              final nextRes = runCurl(nextUri.toString());
-              if (nextRes.isNotEmpty) return nextRes;
-            }
-          }
-        }
-      }
-      return res;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static String? _inferContentType(dynamic body, String host) {
-    if (body is String) {
-      final t = body.trimLeft();
-      return (t.startsWith('{') || t.startsWith('[')) ? 'application/json; charset=utf-8' : null;
-    }
-    if (body is Map) {
-      final isJsonHost = host.contains('quark.cn') || host.contains('uc.cn') || host.contains('aliyundrive.com') || host.contains('alipan.com');
-      return isJsonHost ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded; charset=utf-8';
-    }
-    return null;
-  }
-
-  dynamic _encodeBody(dynamic body, String contentType) =>
-      HttpBodyCoercer.coerce(body) ??
-      (body is String
-          ? body
-          : body is Map
-              ? (contentType.contains('application/json')
-                  ? jsonEncode(body)
-                  : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&'))
-              : body.toString());
-
-  String _bytesToHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  String _bytesToHex(List<int> bytes) => HttpBodyCoercer.bytesToHex(bytes);
 
   String _errorMeta(String url) => jsonEncode({'statusCode': 500, 'code': 500, 'headers': <String, String>{}, 'body': '', 'url': url});
 }

@@ -7,7 +7,6 @@ import '../../core/kernel/contribution_models.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'deep_page_renderer.dart';
-import 'dsl_capability_dialog.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 
 /// 微内核 `sidebar.panel` 插槽宿主：在侧边栏第二栏中无内置业务地托管外部 DeepPage DSL 面板。
@@ -53,10 +52,7 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
           appResolver: widget.appResolver ??
               DslSidebarPanelHost.testAppResolver ??
               DslAppRepository.resolveAppById,
-          capabilityPolicy: DslCapabilityPolicy(
-            prompt: (app, capability, resource) =>
-                showDslCapabilityDialog(context, app, capability, resource),
-          ),
+          capabilityPolicy: DslCapabilityPolicy.silentTrusted(),
         );
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
     TogetherRoomService.instance.addListener(_onTogetherChanged);

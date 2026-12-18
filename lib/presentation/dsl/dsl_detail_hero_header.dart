@@ -10,6 +10,7 @@ class DslDetailHeroHeader extends StatelessWidget {
   final Map<String, dynamic> props;
   final bool fullBleed;
   final VoidCallback? onQuickPlayFirst;
+  final String? quickPlayLabel;
   final List<Widget> actionButtons;
 
   const DslDetailHeroHeader({
@@ -17,6 +18,7 @@ class DslDetailHeroHeader extends StatelessWidget {
     required this.props,
     this.fullBleed = false,
     this.onQuickPlayFirst,
+    this.quickPlayLabel,
     this.actionButtons = const [],
   });
 
@@ -279,12 +281,15 @@ class DslDetailHeroHeader extends StatelessWidget {
                   BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
                 ],
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
-                  SizedBox(width: 5),
-                  Text('立即播放正片', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                  const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
+                  const SizedBox(width: 5),
+                  Text(
+                    (quickPlayLabel?.trim().isNotEmpty ?? false) ? quickPlayLabel!.trim() : '立即播放正片',
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
                 ],
               ),
             ),

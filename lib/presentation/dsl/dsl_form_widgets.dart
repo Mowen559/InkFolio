@@ -236,29 +236,46 @@ class DslFormInput extends StatefulWidget {
 
 class _DslFormInputState extends State<DslFormInput> {
   late final TextEditingController _ctrl;
+  final FocusNode _focusNode = FocusNode();
+  String _lastEmitted = '';
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController(text: widget.initialValue);
+    _lastEmitted = widget.initialValue;
   }
 
   @override
   void didUpdateWidget(covariant DslFormInput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.controlledValue != null &&
-        widget.controlledValue != oldWidget.controlledValue &&
-        widget.controlledValue != _ctrl.text) {
-      _ctrl.text = widget.controlledValue!;
-    } else if (widget.controlledValue == null &&
+    final composingActive = _ctrl.value.composing.isValid && !_ctrl.value.composing.isCollapsed;
+    if (composingActive) return;
+
+    if (widget.controlledValue != null) {
+      final next = widget.controlledValue!;
+      if (next != oldWidget.controlledValue && next != _ctrl.text && (!_focusNode.hasFocus || next != _lastEmitted)) {
+        _ctrl.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: next.length),
+        );
+        _lastEmitted = next;
+      }
+    } else if (!_focusNode.hasFocus &&
         widget.initialValue != oldWidget.initialValue &&
         widget.initialValue != _ctrl.text) {
-      _ctrl.text = widget.initialValue;
+      final next = widget.initialValue;
+      _ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+      _lastEmitted = next;
     }
   }
 
   @override
   void dispose() {
+    _focusNode.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -276,12 +293,18 @@ class _DslFormInputState extends State<DslFormInput> {
         ],
         TextField(
           controller: _ctrl,
+          focusNode: _focusNode,
           obscureText: widget.obscureText,
           maxLines: widget.obscureText ? 1 : widget.maxLines,
           minLines: widget.obscureText ? 1 : widget.minLines,
           keyboardType: widget.maxLines > 1 ? TextInputType.multiline : TextInputType.text,
           textInputAction: widget.maxLines > 1 ? TextInputAction.newline : TextInputAction.go,
-          onChanged: widget.field.isEmpty ? null : (v) => widget.onFormChanged?.call(widget.field, v),
+          onChanged: widget.field.isEmpty
+              ? null
+              : (v) {
+                  _lastEmitted = v;
+                  widget.onFormChanged?.call(widget.field, v);
+                },
           onSubmitted: widget.onSubmitted,
           decoration: buildDslFieldDecoration(theme, placeholder: widget.placeholder),
         ),

@@ -87,12 +87,19 @@ void main() {
           var diff = b.subtract(a).toString();
           var modVal = a.mod(new BigInteger('1000')).toString();
           var shiftVal = (new BigInteger('1')).shiftLeft(10).toString(); // 1024
+          var BI = Packages.java.math.BigInteger;
+          var p = new BI('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff', 16);
+          var gx = new BI('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296', 16);
+          var invOk = gx.multiply(gx.modInverse(p)).mod(p).equals(BI.ONE);
+          var bitOk = p.bitLength() === 256 && p.testBit(0) === true && p.signum() === 1;
 
           return JSON.stringify({
             sum: sum,
             diff: diff,
             modVal: modVal,
-            shiftVal: shiftVal
+            shiftVal: shiftVal,
+            invOk: invOk,
+            bitOk: bitOk
           });
         })()
       ''');
@@ -107,6 +114,8 @@ void main() {
       expect(jsonMap['diff'], equals('86419753208641975320'));
       expect(jsonMap['modVal'], equals('890'));
       expect(jsonMap['shiftVal'], equals('1024'));
+      expect(jsonMap['invOk'], isTrue);
+      expect(jsonMap['bitOk'], isTrue);
 
       engine.dispose();
     });

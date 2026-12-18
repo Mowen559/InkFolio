@@ -71,6 +71,7 @@ class DesktopLyricController extends ChangeNotifier {
   DesktopLyricPrefs _prefs = const DesktopLyricPrefs();
   bool _loaded = false;
   bool _attached = false;
+  bool _pendingResetBounds = false;
   String _lastSyncFingerprint = '';
   AudioService? _audio;
 
@@ -83,6 +84,7 @@ class DesktopLyricController extends ChangeNotifier {
   bool get isLocked => _prefs.locked;
 
   static bool get isDesktopSupported => !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+  static bool get isWindowsTaskbarMode => !kIsWeb && Platform.isWindows;
 
   @visibleForTesting
   void bindForTesting({
@@ -163,6 +165,20 @@ class DesktopLyricController extends ChangeNotifier {
 
   Future<void> toggleLocked() => setLocked(!_prefs.locked);
 
+  Future<void> resetPosition() async {
+    await ensureLoaded();
+    _prefs = DesktopLyricPrefs(
+      enabled: _prefs.enabled,
+      locked: _prefs.locked,
+      opacity: _prefs.opacity,
+      fontSize: _prefs.fontSize,
+    );
+    _pendingResetBounds = true;
+    notifyListeners();
+    await _persist();
+    await syncNow(force: true);
+  }
+
   Future<void> updateAppearance({double? opacity, double? fontSize}) async {
     await ensureLoaded();
     _prefs = _prefs.copyWith(opacity: opacity, fontSize: fontSize);
@@ -173,9 +189,10 @@ class DesktopLyricController extends ChangeNotifier {
 
   void _onAudioChanged() => unawaited(syncNow());
 
-  Map<String, dynamic> buildPayload(AudioService? audio) {
+  Map<String, dynamic> buildPayload(AudioService? audio, {bool? forceTaskbarMode}) {
     final track = audio?.currentTrack;
     final hasTrack = track != null;
+    final taskbarMode = forceTaskbarMode ?? isWindowsTaskbarMode;
     final primary = !hasTrack
         ? ''
         : (audio!.currentLyricLine.trim().isNotEmpty
@@ -192,16 +209,20 @@ class DesktopLyricController extends ChangeNotifier {
       'secondary': secondary,
       'trackTitle': track?.title ?? '',
       'isPlaying': audio?.isPlaying ?? false,
+      'taskbarMode': taskbarMode,
       'locked': _prefs.locked,
       'opacity': _prefs.opacity,
       'fontSize': _prefs.fontSize,
-      if (_prefs.x != null) 'x': _prefs.x,
-      if (_prefs.y != null) 'y': _prefs.y,
+      if (_pendingResetBounds) ...{'x': -1, 'y': -1} else ...{
+        if (_prefs.x != null) 'x': _prefs.x,
+        if (_prefs.y != null) 'y': _prefs.y,
+      },
     };
   }
 
   Future<void> syncNow({bool force = false}) async {
     final payload = buildPayload(_audio);
+    _pendingResetBounds = false;
     final fp = jsonEncode(payload);
     if (!force && fp == _lastSyncFingerprint) return;
     _lastSyncFingerprint = fp;
@@ -227,6 +248,15 @@ class DesktopLyricController extends ChangeNotifier {
           await setLocked(false);
         } else if (action == 'lock') {
           await setLocked(true);
+        } else if (action == 'resetPosition') {
+          _prefs = DesktopLyricPrefs(
+            enabled: _prefs.enabled,
+            locked: _prefs.locked,
+            opacity: _prefs.opacity,
+            fontSize: _prefs.fontSize,
+          );
+          notifyListeners();
+          unawaited(_persist());
         } else if (action == 'togglePlay') {
           await _audio?.togglePlayPause();
         } else if (action == 'next') {

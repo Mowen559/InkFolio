@@ -11,6 +11,7 @@ import 'package:deepcloud_mobile/presentation/dsl/dsl_floating_capsule_shell.dar
 import 'package:deepcloud_mobile/presentation/dsl/dsl_immersive_hero_banner.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_shell_widgets.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_v3_widgets.dart';
+import 'package:deepcloud_mobile/presentation/pages/player/player_bottom_controls_layout.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -333,5 +334,121 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('直播频道'), findsOneWidget);
+  });
+
+  testWidgets('DslImmersiveHeroBanner shows sharp right portrait poster on wide screen without dedicated backdrop',
+      (tester) async {
+    expect(
+      DslImmersiveHeroBanner.hasDedicatedWideBackdrop(const {
+        'cover': 'https://img.example.com/poster.jpg',
+        'banner': 'https://img.example.com/poster.jpg',
+      }),
+      isFalse,
+    );
+    expect(
+      DslImmersiveHeroBanner.hasDedicatedWideBackdrop(const {
+        'cover': 'https://img.example.com/poster.jpg',
+        'backdrop': 'https://img.example.com/landscape.jpg',
+      }),
+      isTrue,
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1280, 720)),
+        child: MaterialApp(
+          home: Scaffold(
+            body: DslImmersiveHeroBanner(
+              node: DeepNodeDefinition.fromJson(const {'id': 'hero_wide', 'type': 'HeroBanner'}),
+              slides: const [
+                {
+                  'id': 's1',
+                  'title': '第二个信号',
+                  'badge': '(5/8)',
+                  'cover': 'https://img.example.com/poster1.jpg',
+                  'banner': 'https://img.example.com/poster1.jpg',
+                },
+                {
+                  'id': 's2',
+                  'title': '鬼灭之刃',
+                  'badge': '全26话',
+                  'cover': 'https://img.example.com/poster2.jpg',
+                  'banner': 'https://img.example.com/poster2.jpg',
+                },
+                {
+                  'id': 's3',
+                  'title': '间谍过家家',
+                  'badge': '全12话',
+                  'cover': 'https://img.example.com/poster3.jpg',
+                  'banner': 'https://img.example.com/poster3.jpg',
+                },
+              ],
+              onTrigger: (_, {item, index, event}) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('immersive_hero_wide_poster_card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('immersive_hero_peek_poster_1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('immersive_hero_peek_poster_2')), findsOneWidget);
+    expect(find.text('立即观看'), findsOneWidget);
+    expect(find.text('第二个信号'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('immersive_hero_peek_poster_1')));
+    await tester.pumpAndSettle();
+    expect(find.text('鬼灭之刃'), findsOneWidget);
+  });
+
+  testWidgets('TV mode embedded or desktop player keeps focusable fullscreen maximize button', (tester) async {
+    expect(
+      PlayerBottomControlsLayout.shouldShowLargeFullscreenButton(
+        isTv: true,
+        embeddedMode: true,
+        isDesktop: false,
+      ),
+      isTrue,
+    );
+    expect(
+      PlayerBottomControlsLayout.shouldShowLargeFullscreenButton(
+        isTv: true,
+        embeddedMode: false,
+        isDesktop: true,
+      ),
+      isTrue,
+    );
+    expect(
+      PlayerBottomControlsLayout.shouldShowLargeFullscreenButton(
+        isTv: true,
+        embeddedMode: false,
+        isDesktop: false,
+      ),
+      isFalse,
+    );
+
+    var toggled = 0;
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          backgroundColor: Colors.black,
+          body: PlayerBottomControlsLayout.buildTvFullscreenButton(
+            focusNode: focusNode,
+            onCustomKeyEvent: (_, __) => KeyEventResult.ignored,
+            isFullscreen: false,
+            onToggle: () => toggled++,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pump();
+    expect(toggled, 1);
   });
 }

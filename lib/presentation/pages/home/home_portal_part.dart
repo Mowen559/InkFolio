@@ -350,7 +350,11 @@ extension _HomePortalPart on _HomePageState {
                         onLongPress: _showItemContextMenu,
                         activePlaybackUrl: hasActiveInlinePlayer
                             ? (_activeInlinePlayback?.sourceUrl ?? _activeInlinePlayback?.videoUrl)
-                            : null,
+                            : _detailResumeTracker.resolveOrLoad(
+                                _pageStack.isNotEmpty ? _pageStack.last : null,
+                                gridItems,
+                                () { if (mounted) _mutateState(() {}); },
+                              ),
                         immersiveHero: useImmersiveHero
                             ? HikerBannerCarousel(
                                 item: heroExtraction.heroItem!,

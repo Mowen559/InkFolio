@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
@@ -217,6 +218,16 @@ class RuleDaoResilientLoader {
             "THEN '' ELSE '__present__' END AS detail_find_rule",
     ];
     if (selectLight.isEmpty) return const [];
+    final orderClause =
+        availableCols.contains('create_time') ? 'create_time DESC' : null;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      final rows = await db.query('hk_rules',
+          columns: selectLight, orderBy: orderClause);
+      return rows
+          .map(HikerRule.fromMap)
+          .where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty)
+          .toList();
+    }
     final sizeCols = <String>[
       if (selectLight.contains('icon')) 'icon',
       if (selectLight.contains('url')) 'url',
@@ -229,8 +240,7 @@ class RuleDaoResilientLoader {
         sizeColumns: sizeCols,
         isTooBigError: isCursorWindowOrTooBigError,
         columns: selectLight,
-        orderBy:
-            availableCols.contains('create_time') ? 'create_time DESC' : null,
+        orderBy: orderClause,
       );
       return rows
           .map(HikerRule.fromMap)
@@ -279,6 +289,20 @@ class RuleDaoResilientLoader {
       if (availableCols.contains('rule_group')) 'rule_group',
       'source_json',
     ];
+    final orderClause =
+        availableCols.contains('create_time') ? 'create_time DESC' : null;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      final rows = await db.query(
+        'hk_rules',
+        columns: columns,
+        where: conditions.join(' OR '),
+        orderBy: orderClause,
+      );
+      return rows
+          .map(HikerRule.fromMap)
+          .where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty)
+          .toList();
+    }
     return SqliteBatchQueryHelper.queryTableBatched(
       db,
       table: 'hk_rules',
@@ -287,8 +311,7 @@ class RuleDaoResilientLoader {
       isTooBigError: isCursorWindowOrTooBigError,
       where: conditions.join(' OR '),
       columns: columns,
-      orderBy:
-          availableCols.contains('create_time') ? 'create_time DESC' : null,
+      orderBy: orderClause,
       maxBatchBytes: 256 * 1024,
       maxBatchRows: 8,
       onBatchTooBig: (ids) async {

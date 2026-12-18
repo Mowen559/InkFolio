@@ -360,12 +360,17 @@ class DslActionIconButton extends StatelessWidget {
                   if (!iconOnly) ...[
                     if (hasCustomNetIcon || iconData != null)
                       const SizedBox(width: 6),
-                    Text(
-                      label.isNotEmpty ? label : '执行',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: fg,
+                    Flexible(
+                      child: Text(
+                        label.isNotEmpty ? label : '执行',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                        ),
                       ),
                     ),
                   ],

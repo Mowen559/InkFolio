@@ -140,6 +140,9 @@ class DatabaseSchemaMigrator {
       await db.execute('PRAGMA journal_mode = WAL;');
       await db.execute('PRAGMA busy_timeout = 5000;');
       await db.execute('PRAGMA synchronous = NORMAL;');
+      await db.execute('PRAGMA temp_store = MEMORY;');
+      await db.execute('PRAGMA cache_size = -16384;');
+      await db.execute('PRAGMA mmap_size = 67108864;');
     } catch (_) {}
     await ensureTableColumns(db);
     await createAuxiliaryTables(db);
@@ -151,6 +154,7 @@ class DatabaseSchemaMigrator {
     const indexSqls = <String>[
       'CREATE INDEX IF NOT EXISTS idx_hk_rules_create_time ON hk_rules(create_time DESC)',
       'CREATE INDEX IF NOT EXISTS idx_hk_rules_group ON hk_rules(rule_group)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_rules_type ON hk_rules(type)',
       'CREATE INDEX IF NOT EXISTS idx_hk_rules_sync_state ON hk_rules(is_deleted, updated_at)',
       'CREATE INDEX IF NOT EXISTS idx_hk_rule_cache_title ON hk_rule_cache(rule_title)',
       'CREATE INDEX IF NOT EXISTS idx_hk_history_rule_time ON hk_history(rule_title, update_time DESC)',

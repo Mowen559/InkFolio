@@ -19,13 +19,13 @@ class DslListGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return DslGlassSurface(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (var i = 0; i < children.length; i++) ...[
             if (i > 0)
-              Divider(height: 1, indent: 58, color: theme.dividerColor),
+              Divider(height: 1, indent: 60, color: theme.dividerColor.withOpacity(0.32)),
             children[i],
           ],
         ],

@@ -1,6 +1,10 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/device/device_profile.dart';
 import 'package:deepcloud_mobile/core/player/audio_service.dart';
 import 'package:deepcloud_mobile/core/audio/audio_service.dart' show GlobalAudioService;
@@ -13,6 +17,26 @@ import 'package:deepcloud_mobile/presentation/components/deep_cloud_title_bar.da
 import 'package:deepcloud_mobile/presentation/pages/audio_stage_page.dart';
 
 void main() {
+  late Database testDb;
+
+  setUpAll(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    testDb = await databaseFactoryFfiNoIsolate.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 9,
+        onCreate: DatabaseSchemaMigrator.createDB,
+      ),
+    );
+    AppDatabase.instance.setDatabaseForTesting(testDb);
+  });
+
+  tearDownAll(() async {
+    AppDatabase.instance.setDatabaseForTesting(null);
+    await testDb.close();
+  });
+
   group('音频播放器 UI 组件测试', () {
     testWidgets('VinylTurntable 正常渲染唱片与唱针', (tester) async {
       await tester.pumpWidget(
@@ -260,6 +284,50 @@ void main() {
       await tester.tap(backFocusable.first);
       await tester.pumpAndSettle();
       expect(backTapped, isTrue);
+    });
+
+    testWidgets('桌面端悬浮音频条无祖先 Overlay 悬停不触发 No Overlay 99958px 溢出，且异常状态可读展示', (tester) async {
+      final audio = GlobalAudioService.instance;
+      audio.isStageOpen = false;
+      await audio.playTrack(const AudioTrack(
+        id: 'desktop_hover_guard',
+        title: '晴天',
+        artist: '周杰伦',
+        url: 'https://example.com/qingtian.mp3',
+      ));
+
+      final rootNavKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootNavKey,
+          builder: (context, child) => Stack(
+            fit: StackFit.expand,
+            children: [
+              child ?? const SizedBox.shrink(),
+              GlobalFloatingAudioOverlay(navigatorKey: rootNavKey),
+            ],
+          ),
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byType(GlobalAudioBar), matching: find.byType(Tooltip)), findsNothing);
+      expect(find.byType(ErrorWidget), findsNothing);
+
+      final desktopLyricBtn = find.byKey(const Key('mini_audio_desktop_lyric'));
+      if (desktopLyricBtn.evaluate().isNotEmpty) {
+        final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(gesture.removePointer);
+        await gesture.addPointer(location: Offset.zero);
+        await tester.pump();
+        await gesture.moveTo(tester.getCenter(desktopLyricBtn));
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(tester.renderObject<RenderBox>(find.byType(GlobalAudioBar)).size.height, lessThanOrEqualTo(84.0));
     });
   });
 }

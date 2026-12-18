@@ -120,6 +120,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     cookieSessionCache: cookieSessionCache,
     getKnownRuleTitles: () => knownInstalledRuleTitles,
     askHost: askHost,
+    syncRpcPort: syncRpcPort,
   );
 
   engine.jsRuntime.evaluate('Object.defineProperty(globalThis, "__hikerJavaEnhanced", {value: $nativeJavaEnhanced}); null;');
@@ -260,6 +261,7 @@ HikerJsEngine _buildWorkerEngine({
   required Map<String, String> cookieSessionCache,
   required Set<String>? Function() getKnownRuleTitles,
   required Object? Function(String operation, Object payload, Duration timeout) askHost,
+  required int syncRpcPort,
 }) {
   return HikerJsEngine(
     rule: rule,
@@ -292,6 +294,36 @@ HikerJsEngine _buildWorkerEngine({
       );
       return res?.toString() ?? '';
     },
+    httpFetchRawHandler: syncRpcPort > 0
+        ? (spec) {
+            if (_isReplySessionClosed(replyPath)) {
+              throw StateError('HikerIsolateRunner session cancelled');
+            }
+            final res = IsolateSyncRpcBridge.callSyncBinary(
+              port: syncRpcPort,
+              token: replyPath,
+              op: 'http_fetch_raw',
+              payload: spec,
+            );
+            if (_isReplySessionClosed(replyPath)) {
+              throw StateError('HikerIsolateRunner session cancelled');
+            }
+            if (!res.handled || res.data == null) return null;
+            final meta = res.data!.meta;
+            final hdrs = <String, String>{};
+            if (meta['headers'] is Map) {
+              (meta['headers'] as Map).forEach((k, v) {
+                if (k != null && v != null) hdrs[k.toString()] = v.toString();
+              });
+            }
+            return (
+              statusCode: (meta['statusCode'] is num) ? (meta['statusCode'] as num).toInt() : 200,
+              headers: hdrs,
+              url: meta['url']?.toString() ?? (spec['url']?.toString() ?? ''),
+              bytes: res.data!.bytes,
+            );
+          }
+        : null,
     downloadFileHandler: (url, targetPath, headers) =>
         askHost('http_download_file', {'url': url, 'targetPath': targetPath, 'headers': headers}, const Duration(seconds: 30)) == true,
     batchFetchHandler: (tasks) {

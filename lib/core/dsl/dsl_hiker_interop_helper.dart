@@ -161,14 +161,19 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
     }
   }
 
+  static List<Map<String, dynamic>> normalizeRuleItems(List<RuleItem> items, HikerRule rule) =>
+      _normalizeRuleItems(items, rule);
+
   static List<Map<String, dynamic>> _normalizeRuleItems(List<RuleItem> items, HikerRule rule) {
     return items
         .where((it) => it.title.trim().isNotEmpty)
         .map((it) {
           final u = (it.url ?? '').trim();
           final extraBadge = '${it.extra['badge'] ?? it.extra['source'] ?? ''}'.trim();
+          final extraName = '${it.extra['name'] ?? ''}'.trim();
           return {
             'id': u.isNotEmpty ? u : it.title.trim(),
+            if (extraName.isNotEmpty) 'name': extraName,
             'title': it.title.trim(),
             'subtitle': (it.desc ?? '').trim(),
             'badge': extraBadge.isNotEmpty ? extraBadge : rule.title,

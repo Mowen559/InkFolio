@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/cloud_auth_service.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/appearance_config_service.dart';
 import '../../core/config/download_preferences.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/sync/lan_sync_service.dart';
 import '../../core/sync/sync_manager.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/liquid_glass_style.dart';
 import 'sync/cloud_auth_subpage.dart';
 import 'sync/lan_sync_subpage.dart';
 import 'sync/sync_domain_status_card.dart';
@@ -18,6 +20,7 @@ import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/app_update_tile.dart';
 import 'sync/contact_us_tile.dart';
+import 'sync/data_bootstrap_tile.dart';
 import 'sync/developer_workbench_tile.dart';
 import 'sync/sponsor_author_tile.dart';
 import 'sync/storage_cache_section.dart';
@@ -64,17 +67,9 @@ class _SyncPageState extends State<SyncPage> {
     super.dispose();
   }
 
-  void _onAuthChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _onSyncManagerChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _onSettingsChanged() {
-    if (mounted) setState(() {});
-  }
+  void _onAuthChanged() { if (mounted) setState(() {}); }
+  void _onSyncManagerChanged() { if (mounted) setState(() {}); }
+  void _onSettingsChanged() { if (mounted) setState(() {}); }
 
   Future<void> _refreshState() async {
     try {
@@ -197,6 +192,8 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 14 : 12),
         _buildFeatureGuideTile(),
         SizedBox(height: isTv ? 14 : 12),
+        DataBootstrapTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
         AppUpdateTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         ContactUsTile(isDark: isDark),
@@ -300,17 +297,31 @@ class _SyncPageState extends State<SyncPage> {
         }
       },
       builder: (context, isFocused) {
+        final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+        final hasWallpaper = AppearanceConfigService.instance.hasCustomBackground;
+        final radius = BorderRadius.circular(20);
         final cardBg = isFocused
             ? (isDark
                 ? theme.colorScheme.primary.withAlpha(55)
                 : theme.colorScheme.primaryContainer.withAlpha(160))
             : (isDark ? theme.colorScheme.surface : Colors.white);
-        final cardBorder = isFocused
-            ? Border.all(
-                color: theme.colorScheme.primary, width: isTv ? 2.5 : 2.0)
-            : Border.all(
-                color: isDark ? Colors.white12 : Colors.grey.withAlpha(50),
-                width: 1.0);
+        final decoration = isFocused
+            ? BoxDecoration(
+                color: cardBg,
+                borderRadius: radius,
+                border: Border.all(
+                  color: theme.colorScheme.primary,
+                  width: isTv ? 2.5 : 2.0,
+                ),
+              )
+            : LiquidGlassStyle.surfaceDecoration(
+                brightness: theme.brightness,
+                accent: theme.colorScheme.primary,
+                borderRadius: radius,
+                fallbackColor: cardBg,
+                fallbackBorderColor: isDark ? Colors.white12 : Colors.grey.withAlpha(40),
+                liquidGlass: glass || hasWallpaper,
+              );
         final titleColor = isFocused
             ? (isDark ? Colors.white : theme.colorScheme.primary)
             : theme.colorScheme.onSurface;
@@ -318,22 +329,27 @@ class _SyncPageState extends State<SyncPage> {
             ? theme.colorScheme.primary
             : theme.colorScheme.onSurface.withAlpha(100);
 
-        return Container(
+        return LiquidGlassStyle.wrapFrosted(
+          enabled: !isFocused && (glass || hasWallpaper),
+          borderRadius: radius,
           padding: EdgeInsets.symmetric(
               horizontal: isTv ? 20 : 16, vertical: isTv ? 16 : 14),
-          decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(14),
-              border: cardBorder),
+          decoration: decoration,
           child: Row(
             children: [
               Container(
-                padding: EdgeInsets.all(isTv ? 12 : 10),
+                width: isTv ? 44 : 36,
+                height: isTv ? 44 : 36,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: iconColor.withAlpha(isFocused ? 50 : 25),
-                  borderRadius: BorderRadius.circular(isTv ? 12 : 10),
+                  color: iconColor.withOpacity(glass ? 0.90 : 0.14),
+                  shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: iconColor, size: isTv ? 28 : 24),
+                child: Icon(
+                  icon,
+                  color: glass ? Colors.white : iconColor,
+                  size: isTv ? 24 : 19,
+                ),
               ),
               SizedBox(width: isTv ? 16 : 14),
               Expanded(

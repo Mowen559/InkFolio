@@ -16,6 +16,8 @@ class DetailEpisodeGrid extends StatelessWidget {
   final bool isOpeningMedia;
   final int? openingEpisodeIndex;
   final int? playingEpisodeIndex;
+  final int? resumeEpisodeIndex;
+  final int? resumeProgressSeconds;
   final VoidCallback onToggleReversed;
   final VoidCallback onOpenBatchDownload;
   final VoidCallback? onToggleMultiLineAggregation;
@@ -33,6 +35,8 @@ class DetailEpisodeGrid extends StatelessWidget {
     required this.isOpeningMedia,
     required this.openingEpisodeIndex,
     this.playingEpisodeIndex,
+    this.resumeEpisodeIndex,
+    this.resumeProgressSeconds,
     required this.onToggleReversed,
     required this.onOpenBatchDownload,
     this.onToggleMultiLineAggregation,
@@ -208,9 +212,12 @@ class DetailEpisodeGrid extends StatelessWidget {
     final epTitle = ep['title'] ?? '${realIndex + 1}';
     final cleanTitle = HikerRichText.getPlainText(epTitle);
     final isPlaying = playingEpisodeIndex == realIndex;
-    final isHighlighted = HikerRichText.isHighlighted(epTitle) || isPlaying;
+    final isResumed = !isPlaying && playingEpisodeIndex == null && resumeEpisodeIndex == realIndex;
+    final isSelected = isPlaying || isResumed;
+    final isHighlighted = HikerRichText.isHighlighted(epTitle) || isSelected;
     final isOpening = isOpeningMedia && openingEpisodeIndex == realIndex;
-    final shouldAutoFocus = isTv && (playingEpisodeIndex != null ? isPlaying : realIndex == 0);
+    final activeIdx = playingEpisodeIndex ?? resumeEpisodeIndex;
+    final shouldAutoFocus = isTv && (activeIdx != null ? activeIdx == realIndex : realIndex == 0);
 
     return Semantics(
       label: '播放$cleanTitle',
@@ -232,9 +239,9 @@ class DetailEpisodeGrid extends StatelessWidget {
             color: (isOpening || isHighlighted)
                 ? theme.colorScheme.primary
                 : theme.colorScheme.primary.withOpacity(0.2),
-            width: (isOpening || isPlaying) ? 1.5 : 1.0,
+            width: (isOpening || isSelected) ? 1.5 : 1.0,
           ),
-          boxShadow: (isOpening || isPlaying)
+          boxShadow: (isOpening || isSelected)
               ? [BoxShadow(color: theme.colorScheme.primary.withOpacity(0.35), blurRadius: 8)]
               : null,
         ),
@@ -259,12 +266,16 @@ class DetailEpisodeGrid extends StatelessWidget {
                   ),
                 ],
               )
-            : isPlaying
+            : isSelected
                 ? Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.equalizer_rounded, size: 14, color: Colors.white),
+                      Icon(
+                        isPlaying ? Icons.equalizer_rounded : Icons.history_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/models/rule_source.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
+import 'market_index_cache.dart';
 import 'market_service.dart';
 
 /// 服务端下发的用户级统一仓库绑定响应
@@ -169,6 +170,38 @@ class UserRuleRepoBootstrapService {
     Map<String, dynamic> installedMap,
   ) {
     return candidates.where((c) => !installedMap.containsKey(c.title)).toList();
+  }
+
+  static Future<void> clearCloudBoundRepoBindings() async {
+    if (!AppDatabase.instance.isDatabaseOpen) return;
+    try {
+      final boundUrl = (await AppDatabase.instance.getVar(_boundUrlKey))?.trim() ?? '';
+      final sources = await AppDatabase.instance.getRuleSources();
+      final hasBoundSource = sources.any((s) =>
+          s.id.startsWith('bound_') ||
+          (boundUrl.isNotEmpty && s.url.trim() == boundUrl && s.name == '墨海官方规则库'));
+      if (boundUrl.isEmpty && !hasBoundSource) return;
+
+      for (final s in sources) {
+        if (s.id.startsWith('bound_') ||
+            (boundUrl.isNotEmpty && s.url.trim() == boundUrl && s.name == '墨海官方规则库')) {
+          await AppDatabase.instance.deleteRuleSource(s.id);
+        }
+      }
+      if (boundUrl.isNotEmpty) {
+        await AppDatabase.instance.clearVar(_boundUrlKey);
+        await MarketIndexCache.removeSnapshot(boundUrl);
+      }
+      final customSub = (await AppDatabase.instance.getVar('market_custom_subscription_url'))?.trim() ?? '';
+      final remaining = await AppDatabase.instance.getRuleSources();
+      if (customSub.isNotEmpty && (remaining.isEmpty || (boundUrl.isNotEmpty && customSub == boundUrl))) {
+        await MarketService.instance.setSubscriptionUrl(null);
+      } else {
+        MarketService.instance.invalidateCache();
+      }
+    } catch (e) {
+      debugPrint('[RepoBootstrap] 清理云端绑定仓库失败: $e');
+    }
   }
 
   static String encodeBindingForTest(UserRuleRepoBinding b) => jsonEncode({

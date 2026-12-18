@@ -48,6 +48,8 @@ class SubpagePage extends StatefulWidget {
   final String? inlineRule;
   final RuleItem? parentItem;
   final String? parentHtml;
+  @visibleForTesting
+  final List<RuleItem>? initialItemsForTesting;
 
   const SubpagePage({
     super.key,
@@ -58,6 +60,7 @@ class SubpagePage extends StatefulWidget {
     this.inlineRule,
     this.parentItem,
     this.parentHtml,
+    this.initialItemsForTesting,
   });
 
   @override
@@ -86,6 +89,12 @@ class _SubpagePageState extends State<SubpagePage> {
       fallback: widget.initialTitle ?? widget.subpagePath,
       defaultLabel: '子页面',
     );
+    final testItems = widget.initialItemsForTesting;
+    if (testItems != null) {
+      _items = testItems;
+      _isLoading = false;
+      return;
+    }
     _initSubpage();
   }
 
@@ -303,11 +312,20 @@ class _SubpagePageState extends State<SubpagePage> {
   @override
   Widget build(BuildContext context) {
     final flags = HikerPageFlags.parse(_activeUrl);
-    final isStandaloneWebview = !_isLoading &&
-        _errorMessage == null &&
-        _items.length == 1 &&
-        _items.first.colType == ArticleColType.x5WebviewSingle;
-    final body = _buildBody(context);
+    final webItem = (!_isLoading && _errorMessage == null)
+        ? HomeInlinePlayerHost.resolveStandaloneWebviewItem(
+            _items,
+            isImmersiveSubpage: true,
+          )
+        : null;
+    final isStandaloneWebview = webItem != null;
+    final showDesktopStandaloneBackBar = flags.hideAppBar &&
+        isStandaloneWebview &&
+        DeviceProfile.isDesktop(context);
+    final body = _buildBody(
+      context,
+      showEmbeddedFloatingBack: flags.hideAppBar && !showDesktopStandaloneBackBar,
+    );
     return Scaffold(
       appBar: flags.hideAppBar
           ? null
@@ -327,16 +345,26 @@ class _SubpagePageState extends State<SubpagePage> {
                 const SizedBox(width: 6),
               ],
             ),
-      body: ImmersiveBackButton.wrapWithFloatingBack(
-        enabled: flags.hideAppBar && !isStandaloneWebview,
-        protectBodySafeArea: true,
-        onTap: () => Navigator.of(context).maybePop(),
-        child: body,
-      ),
+      body: showDesktopStandaloneBackBar
+          ? Column(
+              children: [
+                _buildDesktopStandaloneBackBar(context, showRefresh: !flags.noRefresh),
+                Expanded(child: body),
+              ],
+            )
+          : ImmersiveBackButton.wrapWithFloatingBack(
+              enabled: flags.hideAppBar && !isStandaloneWebview,
+              protectBodySafeArea: true,
+              onTap: () => Navigator.of(context).maybePop(),
+              child: body,
+            ),
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(
+    BuildContext context, {
+    bool showEmbeddedFloatingBack = false,
+  }) {
     if (_isLoading) {
       final theme = Theme.of(context);
       return Center(
@@ -394,11 +422,17 @@ class _SubpagePageState extends State<SubpagePage> {
       isImmersiveSubpage: true,
     );
     if (webItem != null) {
+      final ownerTitle = (_effectiveRule?.title.isNotEmpty == true)
+          ? _effectiveRule!.title
+          : widget.rule.title;
       return HikerEmbeddedWebview(
         url: (webItem.url ?? '').trim(),
-        ruleTitle: _pageTitle,
+        ruleTitle: ownerTitle,
         extra: webItem.extra,
         onMediaDetected: _playDetectedMedia,
+        onBack: showEmbeddedFloatingBack
+            ? () => Navigator.of(context).maybePop()
+            : null,
         onBackWithRefresh: (refresh) => Navigator.of(context).maybePop(refresh),
       );
     }

@@ -7,6 +7,7 @@ import '../../../core/player/line_aggregator_helpers.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_page_flags.dart';
+import '../../../core/rules/comic_media_detector.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule.dart';
@@ -45,7 +46,9 @@ class HomeDetailAggregationHelper {
     required bool isFullscreenWebview,
   }) {
     if (!canPopStack || frame == null || isFullscreenWebview || items.isEmpty) return false;
-    if (AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
+    if (ComicMediaDetector.isNonVideoDetailFrame(rule: frame.rule, frame: frame, items: items)) {
+      return false;
+    }
     final flags = HikerPageFlags.parse(frame.targetUrl);
     if (flags.readTheme || flags.gameTheme) return false;
     if (items.any((it) => it.colType == ArticleColType.input)) {
@@ -63,7 +66,10 @@ class HomeDetailAggregationHelper {
     List<RuleItem> items,
     String? ruleTitle,
   ) {
-    if (frame == null || AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
+    if (frame == null ||
+        ComicMediaDetector.isNonVideoDetailFrame(rule: frame.rule, frame: frame, items: items)) {
+      return false;
+    }
     if (!AppSettings.instance.isAggregationEnabledForRule(ruleTitle ?? frame.rule.title)) return false;
     return HomeInlinePlayerHost.isCinemaDetailFrame(
       frame: frame,
@@ -81,7 +87,9 @@ class HomeDetailAggregationHelper {
     required bool isFullscreenWebview,
   }) {
     if (rule == null || frame == null || isFullscreenWebview) return false;
-    if (AppSettings.isExplicitNonVideoRule(rule)) return false;
+    if (ComicMediaDetector.isNonVideoDetailFrame(rule: rule, frame: frame, items: frame.items)) {
+      return false;
+    }
     if (!AppSettings.instance.isAggregationEnabledForRule(rule.title)) return false;
     final flags = HikerPageFlags.parse(frame.targetUrl);
     if (flags.readTheme || flags.gameTheme) return false;

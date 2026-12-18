@@ -9,6 +9,7 @@ class FeatureGuideHubDialog extends StatelessWidget {
   final VoidCallback onStartFullTour;
   final ValueChanged<GuideChapter> onStartChapter;
   final VoidCallback onDismiss;
+  final VoidCallback? onOpenBootstrapWizard;
 
   const FeatureGuideHubDialog({
     super.key,
@@ -16,6 +17,7 @@ class FeatureGuideHubDialog extends StatelessWidget {
     required this.onStartFullTour,
     required this.onStartChapter,
     required this.onDismiss,
+    this.onOpenBootstrapWizard,
   });
 
   static Future<void> show(
@@ -24,6 +26,7 @@ class FeatureGuideHubDialog extends StatelessWidget {
     required VoidCallback onStartFullTour,
     required ValueChanged<GuideChapter> onStartChapter,
     VoidCallback? onDismiss,
+    VoidCallback? onOpenBootstrapWizard,
   }) {
     return showDialog<void>(
       context: context,
@@ -42,6 +45,12 @@ class FeatureGuideHubDialog extends StatelessWidget {
           Navigator.of(dialogCtx).pop();
           onDismiss?.call();
         },
+        onOpenBootstrapWizard: onOpenBootstrapWizard == null
+            ? null
+            : () {
+                Navigator.of(dialogCtx).pop();
+                onOpenBootstrapWizard();
+              },
       ),
     );
   }
@@ -77,6 +86,15 @@ class FeatureGuideHubDialog extends StatelessWidget {
                 SizedBox(height: isCompact ? 8 : 10),
               ],
               SizedBox(height: isCompact ? 4 : 6),
+              if (onOpenBootstrapWizard != null) ...[
+                OutlinedButton.icon(
+                  key: const ValueKey('guide_hub_bootstrap_btn'),
+                  onPressed: onOpenBootstrapWizard,
+                  icon: const Icon(Icons.layers_outlined, size: 17),
+                  label: const Text('五域数据与环境初始化向导'),
+                ),
+                const SizedBox(height: 8),
+              ],
               _buildPrimaryButton(colors, isTv),
               const SizedBox(height: 6),
               TvFocusable(

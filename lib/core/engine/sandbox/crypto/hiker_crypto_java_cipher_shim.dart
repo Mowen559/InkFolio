@@ -1,9 +1,11 @@
+import 'hiker_crypto_aes_ctr_shim.dart';
+
 /// JS 层 ECDH、MessageDigest、Mac、Cipher 与 BouncyCastle 密码学垫片脚本
 class HikerCryptoJavaCipherShim {
   HikerCryptoJavaCipherShim._();
 
   static String build() {
-    return r'''
+    return HikerCryptoAesCtrShim.build() + r'''
       // 5. ECDH + X.509/PKCS8 (保留原有 spec 构造器)
       var realSpec = {
         X509EncodedKeySpec: function(encoded) {
@@ -239,6 +241,9 @@ class HikerCryptoJavaCipherShim {
                 return (typeof Buffer !== 'undefined') ? Buffer.from(String(plainStr || ''), 'utf8') : [];
               }
             };
+          }
+          if (normAlgo.indexOf('AES/CTR') === 0 || normAlgo === 'CTR') {
+            return _createAesCtrCipher();
           }
           if (normAlgo.indexOf('GCM') !== -1) {
             var _gMode = 2, _gKey = null, _gIv = null, _gAad = null;

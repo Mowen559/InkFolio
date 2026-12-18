@@ -5,6 +5,7 @@ import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_clean_poster_card.dart';
 import 'dsl_detail_and_episodes.dart';
+import 'dsl_detail_resume_helper.dart';
 import 'dsl_floating_capsule_shell.dart';
 import 'dsl_floating_toolbar.dart';
 import 'dsl_freeform_widgets.dart';
@@ -275,6 +276,7 @@ class DslAtomicAndCards {
     FocusNode? stageFocusNode,
     VoidCallback? onJumpLeftSidebar,
     VoidCallback? onQuickPlayFirst,
+    DslDetailResumeHint? resumeHint,
     Map<String, dynamic>? item,
     int? index,
     required DslActionCallback onTrigger,
@@ -481,13 +483,14 @@ class DslAtomicAndCards {
         );
 
       case 'DetailHeader':
-        return DslDetailHeroHeader(props: props, fullBleed: fullBleedHero, onQuickPlayFirst: onQuickPlayFirst, actionButtons: node.children.map((c) => buildChild(c, item: item, index: index)).toList());
+        final qpLabel = resumeHint != null && resumeHint.hasEpisode ? DslDetailResumeHelper.formatQuickPlayLabel(resumeEpisodeTitle: resumeHint.episodeTitle, resumeProgressSeconds: resumeHint.progressSeconds) : null;
+        return DslDetailHeroHeader(props: props, fullBleed: fullBleedHero, onQuickPlayFirst: onQuickPlayFirst, quickPlayLabel: qpLabel, actionButtons: node.children.map((c) => buildChild(c, item: item, index: index)).toList());
 
       case 'EpisodeMatrix':
         final rawList = boundData is List && boundData.isNotEmpty ? boundData : (props['fallbackPlaylists'] is List ? props['fallbackPlaylists'] : null);
         final playlists = rawList is List ? rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
         final rawPls = props['rawPlaylists'] is List ? (props['rawPlaylists'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
-        return DslEpisodeMatrixCard(node: node, playlists: playlists, rawPlaylists: rawPls, hideSourceTabs: props['hideSourceTabs'] == true, isLoading: loading, onTrigger: onTrigger);
+        return DslEpisodeMatrixCard(node: node, playlists: playlists, rawPlaylists: rawPls, hideSourceTabs: props['hideSourceTabs'] == true, isLoading: loading, resumeEpisodeTitle: resumeHint?.episodeTitle, isPlayingActive: resumeHint?.isPlaying == true, onTrigger: onTrigger);
 
       default:
         return const SizedBox.shrink();

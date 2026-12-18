@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'dsl_action_executor.dart';
 import 'dsl_expression_and_extractors.dart';
-import 'dsl_host_bridge.dart';
-import 'dsl_isolate_executor.dart';
 import 'dsl_role_dispatcher.dart';
+import 'dsl_isolate_executor.dart';
+import 'missing_capability_coordinator.dart';
 
 /// 显式分页契约描述
 class DslPaginationSpec {
@@ -196,9 +197,11 @@ class DslV2ActionHelper {
         sync(DslActionExecutor.writeStatePath(nextState, assignTo, nextVal));
       }
       if (!isSubmit && uiContext != null && uiContext.mounted) {
-        DslRoleDispatcher.maybeNotifyMissingRole(uiContext, pipeName, onOpenMarket: () {
-          if (uiContext.mounted) DslHostBridge.handleOpenHost(uiContext, 'market', params: const {'category': 'tool'});
-        });
+        unawaited(MissingCapabilityCoordinator.instance.maybePromptMissing(
+          uiContext,
+          pipelineName: pipeName,
+          hostAppId: pkg.id,
+        ));
       }
       return nextState;
     } catch (e) {

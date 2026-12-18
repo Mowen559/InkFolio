@@ -1,9 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
-import '../history/history_dedupe_helper.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_storage_filter.dart';
 import '../sync/webdav_restore_helper.dart';
+import 'delta_sync_merge_helper.dart';
 import 'resilient_table_loader.dart';
 import 'rule_dao_resilient_loader.dart';
 import 'sync_rule_payload_optimizer.dart';
@@ -131,114 +131,53 @@ class DeltaSyncDao {
   /// 导入数据快照并执行鲁棒合并 (具备字段别名清洗、多余列剥离、墓碑过滤与播放历史智能合并)
   Future<void> importSnapshot(Map<String, dynamic> snapshot, {bool respectTombstones = true}) async {
     final db = await _getDb();
-    final ruleCols = await WebDavRestoreHelper.getTableColumns(db, 'hk_rules');
-    final storageCols = await WebDavRestoreHelper.getTableColumns(db, 'hk_storage');
-    final favCols = await WebDavRestoreHelper.getTableColumns(db, 'hk_favorites');
-    final historyCols = await WebDavRestoreHelper.getTableColumns(db, 'hk_history');
-
     await db.transaction((txn) async {
       if (respectTombstones && snapshot['tombstones'] is List) {
         await SyncTombstoneHelper.applySnapshotTombstones(txn, snapshot['tombstones'] as List);
       }
-
       if (snapshot['rules'] is List) {
-        for (final r in snapshot['rules']) {
-          if (r is Map) {
-            final clean = WebDavRestoreHelper.cleanRuleItem(r, ruleCols);
-            if (clean != null) {
-              try {
-                final rId = clean['id']?.toString() ?? '';
-                final rTitle = clean['title']?.toString() ?? '';
-                final remoteUpdated = (r['updated_at'] as num?)?.toInt() ?? (r['create_time'] as num?)?.toInt() ?? 0;
-                if (respectTombstones && await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_rules', rId, remoteUpdated, entityTitle: rTitle)) {
-                  continue;
-                }
-                final queryCols = <String>[
-                  'id',
-                  if (ruleCols.contains('updated_at')) 'updated_at',
-                  if (ruleCols.contains('create_time')) 'create_time',
-                ];
-                final local = await txn.query('hk_rules', columns: queryCols, where: 'id = ? OR title = ?', whereArgs: [rId, rTitle], limit: 1);
-                if (local.isNotEmpty) {
-                  final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['create_time'] as num?)?.toInt() ?? 0;
-                  if (localUpdated > remoteUpdated && remoteUpdated > 0) continue;
-                  clean['id'] = local.first['id'];
-                }
-                await txn.insert('hk_rules', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-              } catch (_) {}
-            }
-          }
-        }
+        await DeltaSyncMergeHelper.upsertRules(
+          txn,
+          snapshot['rules'] as List,
+          respectTombstones: respectTombstones,
+          rejectOnTie: false,
+          ignoreRowErrors: true,
+        );
       }
-
       if (snapshot['storage'] is List) {
-        for (final s in snapshot['storage']) {
-          if (s is Map) {
-            final clean = WebDavRestoreHelper.cleanStorageItem(s, storageCols);
-            if (clean != null) {
-              try {
-                await txn.insert('hk_storage', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-              } catch (_) {}
-            }
-          }
-        }
+        await DeltaSyncMergeHelper.upsertStorage(
+          txn,
+          snapshot['storage'] as List,
+          ignoreRowErrors: true,
+        );
       }
-
       if (snapshot['favorites'] is List) {
-        for (final f in snapshot['favorites']) {
-          if (f is Map) {
-            final clean = WebDavRestoreHelper.cleanFavoriteItem(f, favCols);
-            if (clean != null) {
-              try {
-                final fId = clean['id']?.toString() ?? '';
-                final detailUrl = clean['detail_url']?.toString() ?? '';
-                final remoteUpdated = (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? 0;
-                if (respectTombstones &&
-                    await SyncTombstoneHelper.isSupersededByTombstone(
-                      txn,
-                      'hk_favorites',
-                      fId,
-                      remoteUpdated,
-                      entityTitle: detailUrl,
-                    )) {
-                  continue;
-                }
-                await txn.insert('hk_favorites', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-              } catch (_) {}
-            }
-          }
-        }
+        await DeltaSyncMergeHelper.upsertFavorites(
+          txn,
+          snapshot['favorites'] as List,
+          respectTombstones: respectTombstones,
+          checkLocalUpdatedAt: false,
+          ignoreRowErrors: true,
+        );
       }
-
       final rawSources = snapshot['rule_sources'] ?? snapshot['ruleSources'];
       if (rawSources is List) {
-        await _upsertRuleSources(
+        await DeltaSyncMergeHelper.upsertRuleSources(
           txn,
           rawSources.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
           checkUpdatedAt: false,
           respectTombstones: respectTombstones,
         );
       }
-
       if (snapshot['history'] is List) {
-        for (final h in snapshot['history']) {
-          if (h is Map) {
-            final clean = WebDavRestoreHelper.cleanHistoryItem(h, historyCols);
-            if (clean != null) {
-              try {
-                final rTitle = clean['rule_title']?.toString() ?? '';
-                final dUrl = clean['detail_url']?.toString() ?? '';
-                final remoteUpdated = (clean['updated_at'] as num?)?.toInt() ?? (clean['update_time'] as num?)?.toInt() ?? 0;
-                if (respectTombstones &&
-                    dUrl.isNotEmpty &&
-                    await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_history', dUrl, remoteUpdated, entityTitle: rTitle)) {
-                  continue;
-                }
-                await HistoryDedupeHelper.upsertDeduplicatedHistory(txn, clean, skipIfOlder: true);
-              } catch (_) {}
-            }
-          }
-        }
+        await DeltaSyncMergeHelper.upsertHistory(
+          txn,
+          snapshot['history'] as List,
+          respectTombstones: respectTombstones,
+          skipIfOlder: true,
+          preserveForwardProgressWithin12h: false,
+          ignoreRowErrors: true,
+        );
       }
     });
   }
@@ -341,152 +280,28 @@ class DeltaSyncDao {
       mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_rule_sources', delta.ruleSources.deletes, delta.deviceId, now, recordTomb: true);
       mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_favorites', delta.favorites.deletes, delta.deviceId, now, recordTomb: true);
       mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_history', delta.history.deletes, delta.deviceId, now, recordTomb: true);
-      mergedCount += await _upsertRules(txn, delta.rules.upserts);
-      mergedCount += await _upsertRuleSources(txn, delta.ruleSources.upserts);
-      mergedCount += await _upsertFavorites(txn, delta.favorites.upserts);
-      mergedCount += await _upsertHistory(txn, delta.history.upserts);
-      mergedCount += await _upsertStorage(txn, delta.storage.upserts);
+      mergedCount += await DeltaSyncMergeHelper.upsertRules(
+        txn,
+        delta.rules.upserts,
+        respectTombstones: true,
+        rejectOnTie: true,
+      );
+      mergedCount += await DeltaSyncMergeHelper.upsertRuleSources(txn, delta.ruleSources.upserts);
+      mergedCount += await DeltaSyncMergeHelper.upsertFavorites(
+        txn,
+        delta.favorites.upserts,
+        respectTombstones: true,
+        checkLocalUpdatedAt: true,
+      );
+      mergedCount += await DeltaSyncMergeHelper.upsertHistory(
+        txn,
+        delta.history.upserts,
+        respectTombstones: false,
+        skipIfOlder: false,
+        preserveForwardProgressWithin12h: true,
+      );
+      mergedCount += await DeltaSyncMergeHelper.upsertStorage(txn, delta.storage.upserts);
     });
     return mergedCount;
-  }
-
-  Future<int> _upsertRules(Transaction txn, List<Map<String, dynamic>> upserts) async {
-    int merged = 0;
-    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_rules');
-    for (final r in upserts) {
-      final clean = WebDavRestoreHelper.cleanRuleItem(r, validCols);
-      if (clean == null) continue;
-      final ruleId = clean['id']!.toString();
-      final title = clean['title']!.toString();
-      final remoteUpdated = (r['updated_at'] as num?)?.toInt() ?? (r['create_time'] as num?)?.toInt() ?? 0;
-      if (await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_rules', ruleId, remoteUpdated, entityTitle: title)) continue;
-
-      final local = await txn.query(
-        'hk_rules',
-        columns: ['id', 'updated_at', 'create_time'],
-        where: 'id = ? OR title = ?',
-        whereArgs: [ruleId, title],
-        limit: 1,
-      );
-      if (local.isNotEmpty) {
-        final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['create_time'] as num?)?.toInt() ?? 0;
-        if (localUpdated >= remoteUpdated && remoteUpdated > 0) continue;
-        clean['id'] = local.first['id'];
-      }
-
-      await txn.insert('hk_rules', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-      merged++;
-    }
-    return merged;
-  }
-
-  Future<int> _upsertFavorites(Transaction txn, List<Map<String, dynamic>> upserts) async {
-    int merged = 0;
-    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_favorites');
-    for (final f in upserts) {
-      final clean = WebDavRestoreHelper.cleanFavoriteItem(f, validCols);
-      if (clean == null) continue;
-      final favId = clean['id']!.toString();
-      final detailUrl = clean['detail_url']?.toString() ?? '';
-      final remoteUpdated = (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? 0;
-      if (await SyncTombstoneHelper.isSupersededByTombstone(
-        txn,
-        'hk_favorites',
-        favId,
-        remoteUpdated,
-        entityTitle: detailUrl,
-      )) continue;
-
-      final local = await txn.query(
-        'hk_favorites',
-        columns: ['id', 'updated_at', 'create_time'],
-        where: 'id = ? OR detail_url = ?',
-        whereArgs: [favId, detailUrl],
-        limit: 1,
-      );
-      if (local.isNotEmpty) {
-        final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['create_time'] as num?)?.toInt() ?? 0;
-        if (localUpdated >= remoteUpdated && remoteUpdated > 0) continue;
-        clean['id'] = local.first['id'];
-      }
-
-      await txn.insert('hk_favorites', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-      merged++;
-    }
-    return merged;
-  }
-
-  Future<int> _upsertHistory(Transaction txn, List<Map<String, dynamic>> upserts) async {
-    int merged = 0;
-    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_history');
-    for (final h in upserts) {
-      final clean = WebDavRestoreHelper.cleanHistoryItem(h, validCols);
-      if (clean == null) continue;
-      final ruleTitle = clean['rule_title']?.toString() ?? '';
-      final detailUrl = clean['detail_url']?.toString() ?? '';
-      final seriesTitle = clean['series_title']?.toString() ?? '';
-      if (ruleTitle.isEmpty && detailUrl.isEmpty && seriesTitle.isEmpty) continue;
-      if (await HistoryDedupeHelper.upsertDeduplicatedHistory(txn, clean, preserveForwardProgressWithin12h: true)) {
-        merged++;
-      }
-    }
-    return merged;
-  }
-
-  Future<int> _upsertStorage(Transaction txn, List<Map<String, dynamic>> upserts) async {
-    int merged = 0;
-    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_storage');
-    for (final s in upserts) {
-      final clean = WebDavRestoreHelper.cleanStorageItem(s, validCols);
-      if (clean == null) continue;
-      await txn.insert('hk_storage', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-      merged++;
-    }
-    return merged;
-  }
-
-  Future<int> _upsertRuleSources(
-    Transaction txn,
-    List<Map<String, dynamic>> upserts, {
-    bool checkUpdatedAt = true,
-    bool respectTombstones = true,
-  }) async {
-    if (upserts.isEmpty) return 0;
-    int merged = 0;
-    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_rule_sources');
-    final activeRows = await txn.query('hk_rule_sources', columns: ['id'], where: 'is_active = 1', limit: 1);
-    bool hasLocalActive = activeRows.isNotEmpty;
-    for (final s in upserts) {
-      final clean = WebDavRestoreHelper.cleanRuleSourceItem(s, validCols);
-      if (clean == null) continue;
-      final sourceId = clean['id']!.toString();
-      final url = clean['url']!.toString();
-      final remoteUpdated = (s['updated_at'] as num?)?.toInt() ?? (s['created_at'] as num?)?.toInt() ?? 0;
-      if (respectTombstones &&
-          await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_rule_sources', sourceId, remoteUpdated)) {
-        continue;
-      }
-
-      final local = await txn.query(
-        'hk_rule_sources',
-        columns: ['id', 'is_active', 'updated_at', 'created_at'],
-        where: 'id = ? OR url = ?',
-        whereArgs: [sourceId, url],
-        limit: 1,
-      );
-      if (local.isNotEmpty) {
-        final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['created_at'] as num?)?.toInt() ?? 0;
-        if (checkUpdatedAt && localUpdated >= remoteUpdated && remoteUpdated > 0) continue;
-        clean['id'] = local.first['id'];
-        if (local.first['is_active'] == 1) clean['is_active'] = 1;
-      } else if (hasLocalActive) {
-        clean['is_active'] = 0;
-      } else if (clean['is_active'] == 1) {
-        hasLocalActive = true;
-      }
-      await txn.insert('hk_rule_sources', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-      merged++;
-    }
-    return merged;
   }
 }

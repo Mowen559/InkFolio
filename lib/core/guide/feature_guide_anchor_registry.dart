@@ -23,6 +23,7 @@ class FeatureGuideAnchors {
   static const String sidebarSecondaryPane = 'sidebar.secondary_pane';
 
   static const String sidebarNavApps = 'sidebar.nav.apps';
+  static const String sidebarNavSources = 'sidebar.nav.sources';
   static const String sidebarNavHistory = 'sidebar.nav.history';
   static const String sidebarNavDownloads = 'sidebar.nav.downloads';
   static const String sidebarNavRepo = 'sidebar.nav.repo';

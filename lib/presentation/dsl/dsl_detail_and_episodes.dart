@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/history/history_episode_matcher.dart';
 import '../../core/toolkits/netdisk_account_store.dart';
 import '../../core/toolkits/netdisk_tvbox_extend_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
+import 'dsl_detail_credits_and_reviews.dart';
+import 'dsl_detail_resume_helper.dart';
 import 'dsl_editorial_theme_scope.dart';
 import 'dsl_episode_tile.dart';
 
@@ -17,6 +20,8 @@ class DslEpisodeMatrixCard extends StatefulWidget {
   final List<Map<String, dynamic>> rawPlaylists;
   final bool hideSourceTabs;
   final bool isLoading;
+  final String? resumeEpisodeTitle;
+  final bool isPlayingActive;
   final DslActionCallback onTrigger;
 
   const DslEpisodeMatrixCard({
@@ -26,69 +31,14 @@ class DslEpisodeMatrixCard extends StatefulWidget {
     this.rawPlaylists = const [],
     this.hideSourceTabs = false,
     this.isLoading = false,
+    this.resumeEpisodeTitle,
+    this.isPlayingActive = false,
     required this.onTrigger,
   });
 
   /// 清洗单集名称（去文件扩展名与网盘分享冗余前缀）并剥离多集重复片名前缀
-  static List<String> stripSharedEpisodePrefix(List<String> names) {
-    final normalized = [
-      for (final raw in names)
-        raw
-            .trim()
-            .replaceFirst(RegExp(r'^F\^'), '')
-            .replaceFirst(RegExp(r'\.(?:mp4|mkv|avi|ts|flv|mov|wmv|rmvb|webm)$', caseSensitive: false), '')
-            .trim(),
-    ];
-    if (normalized.length < 2) return normalized;
-    final minMatches = (normalized.length * 0.6).ceil().clamp(2, normalized.length);
-    String? sharedPrefix;
-    final bracketRe = RegExp(r'^([《【\[（(][^》】\]）)]+[》】\]）)]\s*[-:|：_—·]*\s*)');
-    final bracketCounts = <String, int>{};
-    for (final name in normalized) {
-      final match = bracketRe.firstMatch(name);
-      if (match != null) {
-        final candidate = match.group(1)!;
-        if (name.length > candidate.length) {
-          bracketCounts[candidate] = (bracketCounts[candidate] ?? 0) + 1;
-        }
-      }
-    }
-    for (final entry in bracketCounts.entries) {
-      if (entry.value >= minMatches) {
-        sharedPrefix = entry.key;
-        break;
-      }
-    }
-    if (sharedPrefix == null) {
-      final sepRe = RegExp(r'^(.{2,}?(?:\s+|[-:|：_—·]\s*))');
-      final sepCounts = <String, int>{};
-      for (final name in normalized) {
-        final match = sepRe.firstMatch(name);
-        if (match != null) {
-          final candidate = match.group(1)!;
-          if (name.length > candidate.length) {
-            sepCounts[candidate] = (sepCounts[candidate] ?? 0) + 1;
-          }
-        }
-      }
-      for (final entry in sepCounts.entries) {
-        if (entry.value >= minMatches && (sharedPrefix == null || entry.key.length > sharedPrefix.length)) {
-          sharedPrefix = entry.key;
-        }
-      }
-    }
-    if (sharedPrefix == null) return normalized;
-    final digitsOnly = RegExp(r'^\d{1,4}$');
-    return [
-      for (final name in normalized)
-        () {
-          if (!name.startsWith(sharedPrefix!)) return name;
-          final stripped = name.substring(sharedPrefix.length).trim();
-          if (stripped.isEmpty) return name;
-          return digitsOnly.hasMatch(stripped) ? '第$stripped集' : stripped;
-        }(),
-    ];
-  }
+  static List<String> stripSharedEpisodePrefix(List<String> names) =>
+      DslDetailResumeHelper.stripSharedEpisodePrefix(names);
 
   @override
   State<DslEpisodeMatrixCard> createState() => _DslEpisodeMatrixCardState();
@@ -101,6 +51,41 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
   bool _reversed = false;
   bool _showRawLines = false;
   bool? _stillCardMode;
+  bool _didSyncResumeTarget = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncResumeTarget();
+  }
+
+  @override
+  void didUpdateWidget(covariant DslEpisodeMatrixCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resumeEpisodeTitle != widget.resumeEpisodeTitle) {
+      _syncResumeTarget(force: true);
+    } else if (!_didSyncResumeTarget && widget.playlists.isNotEmpty) {
+      _syncResumeTarget();
+    }
+  }
+
+  void _syncResumeTarget({bool force = false}) {
+    if (!force && _didSyncResumeTarget) return;
+    final target = (widget.resumeEpisodeTitle ?? '').trim();
+    final src = (_showRawLines && widget.rawPlaylists.isNotEmpty) ? widget.rawPlaylists : widget.playlists;
+    if (target.isEmpty || src.isEmpty) return;
+    final hit = DslDetailResumeHelper.locateEpisodeInPlaylists(playlists: src, episodeTitle: target, pageSize: _pageSize);
+    if (hit == null) return;
+    _lineIdx = hit.lineIndex;
+    _chunkIdx = hit.chunkIndex;
+    _reversed = false;
+    _didSyncResumeTarget = true;
+  }
+
+  bool _isEpSelected(String title) {
+    final target = (widget.resumeEpisodeTitle ?? '').trim();
+    return target.isNotEmpty && HistoryEpisodeMatcher.isSameEpisode(title, target);
+  }
 
   Widget _buildPillAction({
     required ThemeData theme,
@@ -404,31 +389,45 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
             ),
           ],
           const SizedBox(height: 14),
-          if (useStillCards)
-            SizedBox(
-              height: 174,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: episodes.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (_, idx) {
-                  final ep = episodes[idx];
-                  final globalIdx = safeChunk * _pageSize + idx;
-                  final realIdx = _reversed ? (rawEps.length - 1 - globalIdx) : globalIdx;
-                  final img = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
-                  final sub = '${ep['subtitle'] ?? ep['overview'] ?? ep['runtime'] ?? ep['tmdbName'] ?? ''}'.trim();
-                  return DslEpisodeStillCard(
-                    title: cleanedEpNames[idx],
-                    subtitle: sub,
-                    imageUrl: img,
-                    selected: idx == 0,
-                    autoFocus: isTv && idx == 0,
-                    onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: realIdx),
-                  );
-                },
-              ),
-            )
-          else
+          if (useStillCards) ...[
+            Builder(
+              builder: (ctx) {
+                final scope = DslDetailContextScope.maybeOf(ctx);
+                final fbBackdrop = scope?.backdrop ?? '';
+                final fbCover = scope?.cover ?? '';
+                final fbReferer = scope?.referer ?? '';
+                final fbUrl = fbBackdrop.isNotEmpty ? fbBackdrop : fbCover;
+                final isPosterFb = fbBackdrop.isEmpty && fbCover.isNotEmpty;
+                return SizedBox(
+                  height: 174,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: episodes.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (_, idx) {
+                      final ep = episodes[idx];
+                      final globalIdx = safeChunk * _pageSize + idx;
+                      final realIdx = _reversed ? (rawEps.length - 1 - globalIdx) : globalIdx;
+                      final img = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
+                      final sub = '${ep['subtitle'] ?? ep['overview'] ?? ep['runtime'] ?? ep['tmdbName'] ?? ''}'.trim();
+                      final isSel = _isEpSelected(rawEpNames[idx]);
+                      return DslEpisodeStillCard(
+                        title: cleanedEpNames[idx],
+                        subtitle: sub,
+                        imageUrl: img,
+                        fallbackImageUrl: fbUrl,
+                        isPosterFallback: isPosterFb,
+                        referer: fbReferer,
+                        selected: isSel,
+                        autoFocus: isTv && (isSel || ((widget.resumeEpisodeTitle ?? '').trim().isEmpty && idx == 0)),
+                        onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: realIdx),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+          ] else
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -443,10 +442,13 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                 final ep = episodes[idx];
                 final globalIdx = safeChunk * _pageSize + idx;
                 final realIdx = _reversed ? (rawEps.length - 1 - globalIdx) : globalIdx;
+                final isSel = _isEpSelected(rawEpNames[idx]);
                 return DslEpisodeTile(
                   label: cleanedEpNames[idx],
                   tooltip: rawEpNames[idx],
-                  autoFocus: isTv && idx == 0,
+                  selected: isSel,
+                  isPlaying: isSel && widget.isPlayingActive,
+                  autoFocus: isTv && (isSel || ((widget.resumeEpisodeTitle ?? '').trim().isEmpty && idx == 0)),
                   onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: realIdx),
                 );
               },

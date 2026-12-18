@@ -294,5 +294,59 @@ lx.on(lx.EVENT_NAMES.request, ({ source, action, info }) => {
       expect(find.textContaining('来自 · zhenyin-music'), findsOneWidget);
       expect(find.byType(Switch), findsWidgets);
     });
+
+    test('6. 枕音歌单广场等无 kwRid 曲目执行 resolveSongUrl 时自动检索酷我换链并在空时平滑降级', () async {
+      final zhenyinFile = File(p.join('..', 'deepcloud-rules', 'rules', 'audio', 'zhenyin-music', 'rule.json'));
+      final raw = jsonDecode(await zhenyinFile.readAsString()) as Map<String, dynamic>;
+      final pkg = DeepAppPackage.fromJson(raw);
+      final requestedUrls = <String>[];
+
+      final outcome = await DslIsolateExecutor().execute(
+        pkg,
+        'resolveSongUrl',
+        {
+          'params': {
+            'directSource': 'auto',
+            'id': '750328',
+            'title': '海阔天空',
+            'artist': 'Beyond',
+            'quality': '320kmp3',
+          },
+        },
+        bypassCache: true,
+        customHttpAdapter: (req) async {
+          final url = '${req['url'] ?? ''}';
+          requestedUrls.add(url);
+          if (url.contains('search.kuwo.cn/r.s')) {
+            return (
+              status: 200,
+              body: jsonEncode({
+                'abslist': [
+                  {'MUSICRID': 'MUSIC_998877', 'SONGNAME': '海阔天空'},
+                ],
+              }),
+              finalUrl: url,
+            );
+          }
+          if (url.contains('nmobi.kuwo.cn/mobi.s') && url.contains('rid=998877')) {
+            return (
+              status: 200,
+              body: jsonEncode({
+                'code': 200,
+                'data': {'url': 'https://cdn.example.com/beyond_320k.mp3'},
+              }),
+              finalUrl: url,
+            );
+          }
+          return (status: 500, body: '{"code":-2}', finalUrl: url);
+        },
+      );
+
+      expect(outcome.data, isA<Map>());
+      expect(outcome.data['url'], 'https://cdn.example.com/beyond_320k.mp3');
+      expect(requestedUrls.any((u) => u.contains('search.kuwo.cn/r.s')), isTrue);
+      expect(requestedUrls.any((u) => u.contains('rid=998877')), isTrue);
+      expect(requestedUrls.any((u) => u.contains('oiapi.net')), isFalse);
+    });
   });
 }

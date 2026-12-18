@@ -81,7 +81,6 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     final mainRules = SecretSpaceService.instance.filterVisibleRules(
       widget.initialRules!
           .where((r) =>
-              r.isDeepApp &&
               r.type != 'rule_interface' &&
               r.type != 'sub_rule' &&
               !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
@@ -111,7 +110,6 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
       final mainRules = SecretSpaceService.instance.filterVisibleRules(
         rules
             .where((r) =>
-                r.isDeepApp &&
                 r.type != 'rule_interface' &&
                 r.type != 'sub_rule' &&
                 !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))

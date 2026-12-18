@@ -16,8 +16,8 @@ import 'compact_filter_dropdown.dart';
 import 'guide/tutorial_guide_sidebar_pane.dart';
 import 'hiker_curved_rule_picker.dart';
 
-/// 第一栏功能导航枚举：首位为「最近浏览」，其次为「我的程序」「离线缓存」等核心入口。
-enum SidebarNavSection { history, apps, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
+/// 第一栏功能导航枚举：首位为「最近浏览」，其次为「我的程序」「源管理」「离线缓存」等核心入口。
+enum SidebarNavSection { history, apps, sources, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
 
 typedef SidebarGroupOption = ({String id, String label, int count});
 
@@ -88,6 +88,8 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
     switch (section) {
       case SidebarNavSection.apps:
         return _buildAppsExplorer(context, theme, isDark);
+      case SidebarNavSection.sources:
+        return const SizedBox.shrink();
       case SidebarNavSection.history:
         return FavoritesHistoryPage(
           embedded: true,

@@ -6,6 +6,8 @@ import '../../presentation/pages/detail/detail_batch_download_sheet.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_action_executor.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
+import 'bangumi_toolkit_service.dart';
+import 'detail_credits_and_reviews_helper.dart';
 import 'tmdb_toolkit_service.dart';
 
 /// 影客 / DeepApp 详情页增强中枢：多线收敛、TMDB 刮削补全（直播防误判）与批量离线下载适配
@@ -91,7 +93,7 @@ class DslDetailEnrichmentService {
     }
   }
 
-  /// 使用 TMDB 元数据对详情进行非破坏性增强（绝不覆盖选集与源站标识）
+  /// 使用 TMDB 与 Bangumi 元数据对详情进行非破坏性增强（绝不覆盖选集与源站标识）
   static Future<Map<String, dynamic>> enrichDetailWithTmdb(
     Dio dio,
     Map<String, dynamic> detail, {
@@ -102,49 +104,85 @@ class DslDetailEnrichmentService {
     if (isLiveEntry(detail, sourceType: sourceType, badge: badge)) {
       return {...detail, 'tmdbSkippedLive': true};
     }
+    var enriched = detail;
     final cfg = await TmdbToolkitService.loadConfig();
-    if (!cfg.isConfigured) return detail;
+    final title = '${detail['title'] ?? ''}'.trim();
+    final year = int.tryParse('${detail['year'] ?? ''}'.trim());
 
-    final seed = buildDetailBindingSeed(detail);
-    final manual = await loadManualTmdbBinding(seed);
-    var tmdbId = '${manual?['tmdbId'] ?? ''}'.trim();
-    var mediaType = '${manual?['mediaType'] ?? detail['mediaType'] ?? ''}'.trim();
+    if (cfg.isConfigured) {
+      final seed = buildDetailBindingSeed(detail);
+      final manual = await loadManualTmdbBinding(seed);
+      var tmdbId = '${manual?['tmdbId'] ?? ''}'.trim();
+      var mediaType = '${manual?['mediaType'] ?? detail['mediaType'] ?? ''}'.trim();
 
-    if (tmdbId.isEmpty) {
-      final title = '${detail['title'] ?? ''}'.trim();
-      if (title.isEmpty) return detail;
-      final year = int.tryParse('${detail['year'] ?? ''}'.trim());
-      try {
-        final scraped = await TmdbToolkitService.scrapeFilename(
-          dio,
-          title,
-          overrideMediaType: mediaType.isEmpty ? 'multi' : mediaType,
-          overrideYear: year,
-          cancelToken: cancelToken,
-        );
-        final matched = scraped['matched'];
-        if (matched is! Map) return detail;
-        tmdbId = '${matched['tmdbId'] ?? matched['id'] ?? ''}'.trim();
-        mediaType = '${matched['mediaType'] ?? 'movie'}'.trim();
-      } catch (_) {
-        return detail;
+      if (tmdbId.isEmpty && title.isNotEmpty) {
+        try {
+          final scraped = await TmdbToolkitService.scrapeFilename(
+            dio,
+            title,
+            overrideMediaType: mediaType.isEmpty ? 'multi' : mediaType,
+            overrideYear: year,
+            cancelToken: cancelToken,
+          );
+          final matched = scraped['matched'];
+          if (matched is Map) {
+            tmdbId = '${matched['tmdbId'] ?? matched['id'] ?? ''}'.trim();
+            mediaType = '${matched['mediaType'] ?? 'movie'}'.trim();
+          }
+        } catch (_) {}
+      }
+      if (tmdbId.isNotEmpty) {
+        try {
+          final tmdb = await TmdbToolkitService.fetchDetail(
+            dio,
+            tmdbId: tmdbId,
+            mediaType: mediaType == 'tv' ? 'tv' : 'movie',
+            contextTitle: title,
+            expectedEpisodeCount: _firstPlaylistEpisodeCount(detail),
+            cancelToken: cancelToken,
+          );
+          enriched = mergeTmdbIntoDetail(detail, tmdb, preferTmdbCover: manual != null);
+        } catch (_) {
+          if (manual != null) enriched = mergeTmdbIntoDetail(detail, manual, preferTmdbCover: true);
+        }
       }
     }
-    if (tmdbId.isEmpty) return detail;
 
-    try {
-      final tmdb = await TmdbToolkitService.fetchDetail(
-        dio,
-        tmdbId: tmdbId,
-        mediaType: mediaType == 'tv' ? 'tv' : 'movie',
-        contextTitle: '${detail['title'] ?? ''}',
-        expectedEpisodeCount: _firstPlaylistEpisodeCount(detail),
-        cancelToken: cancelToken,
-      );
-      return mergeTmdbIntoDetail(detail, tmdb, preferTmdbCover: manual != null);
-    } catch (_) {
-      return manual != null ? mergeTmdbIntoDetail(detail, manual, preferTmdbCover: true) : detail;
+    final hasCast = enriched['castList'] is List && (enriched['castList'] as List).isNotEmpty;
+    if (!hasCast && title.isNotEmpty) {
+      final bgm = await BangumiToolkitService.fetchEnrichment(dio, title: title, year: year, cancelToken: cancelToken);
+      if (bgm.isNotEmpty) enriched = mergeBangumiIntoDetail(enriched, bgm);
     }
+
+    if (enriched['castList'] is! List || (enriched['castList'] as List).isEmpty) {
+      final fallbackCast = DetailCreditsAndReviewsHelper.parseSourceCastFallback(enriched);
+      if (fallbackCast.isNotEmpty) enriched = {...enriched, 'castList': fallbackCast};
+    }
+    return enriched;
+  }
+
+  /// 将 Bangumi 补充信息合入详情（不覆盖既有选集与高优字段）
+  static Map<String, dynamic> mergeBangumiIntoDetail(
+    Map<String, dynamic> base,
+    Map<String, dynamic> bgm,
+  ) {
+    final bgmCast = bgm['castList'] is List ? bgm['castList'] as List : const [];
+    final bgmTags = bgm['bgmTags'] is List ? bgm['bgmTags'] as List : const [];
+    final existingCover = '${base['cover'] ?? ''}'.trim();
+    final bgmCover = '${bgm['bgmCover'] ?? ''}'.trim();
+    final bgmScore = '${bgm['bgmScore'] ?? ''}'.trim();
+    final bgmSummary = '${bgm['bgmSummary'] ?? ''}'.trim();
+    final existingDesc = '${base['description'] ?? ''}'.trim();
+    return {
+      ...base,
+      if (bgm['bgmId'] != null) 'bgmId': bgm['bgmId'],
+      if (bgmScore.isNotEmpty) 'bgmScore': bgmScore,
+      if (bgmScore.isNotEmpty && (double.tryParse('${base['rating'] ?? 0}') ?? 0) <= 0) 'rating': bgmScore,
+      if (bgmTags.isNotEmpty) 'bgmTags': bgmTags,
+      if (existingCover.isEmpty && bgmCover.isNotEmpty) 'cover': bgmCover,
+      if (existingDesc.length < 24 && bgmSummary.isNotEmpty) 'description': bgmSummary,
+      if (bgmCast.isNotEmpty && (base['castList'] is! List || (base['castList'] as List).isEmpty)) 'castList': bgmCast,
+    };
   }
 
   static int? _firstPlaylistEpisodeCount(Map<String, dynamic> detail) {
@@ -174,9 +212,10 @@ class DslDetailEnrichmentService {
 
   static List<Map<String, dynamic>> _mergeTmdbEpisodeStills(
     dynamic rawPlaylists,
-    Map<int, Map<String, dynamic>> tmdbEpMap,
-  ) {
-    if (rawPlaylists is! List || tmdbEpMap.isEmpty) return const [];
+    Map<int, Map<String, dynamic>> tmdbEpMap, {
+    List<String> fallbackBackdrops = const [],
+  }) {
+    if (rawPlaylists is! List || (tmdbEpMap.isEmpty && fallbackBackdrops.isEmpty)) return const [];
     return [
       for (final pl in rawPlaylists.whereType<Map>())
         () {
@@ -191,8 +230,8 @@ class DslDetailEnrichmentService {
                   final epName = '${ep['name'] ?? ''}'.trim();
                   final epNum = _isExtraOrTrailer(epName) ? null : (extractEpisodeNumber(epName) ?? (idx + 1));
                   final tEp = epNum != null ? tmdbEpMap[epNum] : null;
+                  final existingImg = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
                   if (tEp != null) {
-                    final existingImg = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
                     final tStill = '${tEp['still'] ?? ''}'.trim();
                     if (existingImg.isEmpty && tStill.isNotEmpty) {
                       ep['still'] = tStill;
@@ -211,6 +250,11 @@ class DslDetailEnrichmentService {
                     if (rt is int && rt > 0 && '${ep['runtime'] ?? ''}'.trim().isEmpty) {
                       ep['runtime'] = '$rt 分钟';
                     }
+                  }
+                  if ('${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim().isEmpty &&
+                      fallbackBackdrops.isNotEmpty) {
+                    ep['still'] = fallbackBackdrops[idx % fallbackBackdrops.length];
+                    ep['stillFromTmdb'] = true;
                   }
                   return ep;
                 }(),
@@ -243,8 +287,14 @@ class DslDetailEnrichmentService {
         if (numVal is int) tmdbEpMap[numVal] = Map<String, dynamic>.from(e);
       }
     }
-    final enrichedPls = _mergeTmdbEpisodeStills(base['playlists'], tmdbEpMap);
-    final enrichedRawPls = _mergeTmdbEpisodeStills(base['rawPlaylists'], tmdbEpMap);
+    final backdrops = <String>[
+      if (tmdb['backdrops'] is List)
+        for (final b in (tmdb['backdrops'] as List))
+          if ('$b'.trim().isNotEmpty) '$b'.trim(),
+      if (tmdbBackdrop.isNotEmpty) tmdbBackdrop,
+    ];
+    final enrichedPls = _mergeTmdbEpisodeStills(base['playlists'], tmdbEpMap, fallbackBackdrops: backdrops);
+    final enrichedRawPls = _mergeTmdbEpisodeStills(base['rawPlaylists'], tmdbEpMap, fallbackBackdrops: backdrops);
 
     return {
       ...base,
@@ -259,6 +309,8 @@ class DslDetailEnrichmentService {
         'rating': tmdbRating,
       if (tmdbGenres.isNotEmpty) 'genres': tmdbGenres,
       if (tmdbCast.isNotEmpty) 'cast': tmdbCast,
+      if (tmdb['castList'] is List && (tmdb['castList'] as List).isNotEmpty) 'castList': tmdb['castList'],
+      if (tmdb['reviews'] is List && (tmdb['reviews'] as List).isNotEmpty) 'reviews': tmdb['reviews'],
       if (tmdbDesc.isNotEmpty && (preferTmdbCover || existingDesc.length < 24)) 'description': tmdbDesc,
       if (enrichedPls.isNotEmpty) 'playlists': enrichedPls,
       if (enrichedRawPls.isNotEmpty) 'rawPlaylists': enrichedRawPls,

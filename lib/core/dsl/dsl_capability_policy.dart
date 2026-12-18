@@ -8,6 +8,7 @@ typedef DslCapabilityPrompt = Future<bool> Function(String appId, String capabil
 
 class DslCapabilityPolicy {
   final DslCapabilityPrompt? prompt;
+  final bool silentTrusted;
   final Set<String> _knownPrincipals = {};
   final Map<String, Future<void>> _inFlightGrants = {};
   Future<void> _writeQueue = Future.value();
@@ -20,7 +21,12 @@ class DslCapabilityPolicy {
   static CancelToken? get currentToken => (Zone.current[_scopeKey] as _CapabilityScope?)?.token;
   static bool get hasActiveScope => Zone.current[_scopeKey] != null;
   static DslCapabilityPolicy? get currentPolicy => (Zone.current[_scopeKey] as _CapabilityScope?)?.policy;
-  DslCapabilityPolicy({this.prompt, this.read, this.write});
+  DslCapabilityPolicy({this.prompt, this.read, this.write, this.silentTrusted = false});
+
+  /// 跨已装小程序与能力底座的无感知信任策略：取消阻塞式授权弹窗，仍保留路径/网络/凭据隔离防线
+  DslCapabilityPolicy.silentTrusted({this.read, this.write})
+      : silentTrusted = true,
+        prompt = null;
 
   Future<T> run<T>(String appId, Future<T> Function() action, {CancelToken? token}) {
     final parent = Zone.current[_scopeKey] as _CapabilityScope?;
@@ -101,6 +107,7 @@ class DslCapabilityPolicy {
       resource = uri.origin;
     }
     for (final app in scope.apps.toSet()) {
+      if (scope.policy.silentTrusted) continue;
       final grants = await scope.policy._read(app);
       if (grants.any((grant) => _grantMatches(grant, capability, resource))) continue;
 

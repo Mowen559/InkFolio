@@ -103,9 +103,16 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
   @override
   void didUpdateWidget(covariant InteractiveInputWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldDefaultVal = oldWidget.item.extra['defaultValue']?.toString() ?? oldWidget.item.input ?? '';
     final newDefaultVal = widget.item.extra['defaultValue']?.toString() ?? widget.item.input ?? '';
-    if (newDefaultVal != _controller.text && newDefaultVal.isNotEmpty) {
-      _controller.text = newDefaultVal;
+    if (newDefaultVal != oldDefaultVal &&
+        !_focusNode.hasFocus &&
+        newDefaultVal != _controller.text &&
+        newDefaultVal.isNotEmpty) {
+      _controller.value = TextEditingValue(
+        text: newDefaultVal,
+        selection: TextSelection.collapsed(offset: newDefaultVal.length),
+      );
     }
   }
 

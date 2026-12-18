@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/audio_queue_cluster.dart';
 import 'package:deepcloud_mobile/core/player/audio_error_breaker.dart';
+import 'package:deepcloud_mobile/core/player/audio_service.dart' hide AudioTrack;
 import 'package:deepcloud_mobile/core/player/models/music_track.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
@@ -157,6 +158,20 @@ void main() {
       expect(built.current.album, '龙王传说');
       expect(built.current.chapterIndex, 1);
       expect(built.playlist.every((t) => t.isAudiobook && t.bookId == detailUrl && t.album == '龙王传说'), isTrue);
+    });
+
+    test('AudioService 应维护 lastPlaybackError 与 clearPlaybackError 状态生命周期', () {
+      final svc = AudioService();
+      svc.seedStateForTest(
+        track: const AudioTrack(id: 't1', title: '曲目一', artist: '歌手', url: 'https://example.com/1.mp3'),
+        playlist: const [
+          AudioTrack(id: 't1', title: '曲目一', artist: '歌手', url: 'https://example.com/1.mp3'),
+          AudioTrack(id: 't2', title: '曲目二', artist: '歌手', url: 'https://example.com/2.mp3'),
+        ],
+        currentIndex: 0,
+      );
+      svc.clearPlaybackError();
+      expect(svc.lastPlaybackError, isNull);
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../market/user_rule_repo_bootstrap_service.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
 import 'cloud_auth_email_helper.dart';
@@ -471,6 +472,7 @@ class CloudAuthService extends ChangeNotifier {
       await AppDatabase.instance.putVar('cloud_offline_mode', '1');
     } catch (_) {}
     await CloudAuthVaultStore.instance.writeEntries({'cloud_offline_mode': '1'});
+    await UserRuleRepoBootstrapService.clearCloudBoundRepoBindings();
   }
 
   /// 退出云端登录 (同步清除本机登录态、一次登录与离线标志，保留本地脱机规则与足迹)
@@ -482,6 +484,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_user_info', '');
     await AppDatabase.instance.putVar('cloud_ever_logged_in', '');
     await AppDatabase.instance.putVar('cloud_offline_mode', '');
+    await UserRuleRepoBootstrapService.clearCloudBoundRepoBindings();
     await CloudAuthVaultStore.instance.clearSessionEntries();
     await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();

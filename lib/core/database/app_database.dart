@@ -27,6 +27,8 @@ class AppDatabase {
   static Database? _database;
   static bool _ffiInitialized = false;
   static String? lastInitError;
+  static int dbInstanceEpoch = 0;
+  static int kvMutationEpoch = 0;
 
   /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
   static bool get isInitialized => _database != null;
@@ -80,6 +82,8 @@ class AppDatabase {
 
   void _emitUrgentUserDataChanged() => _emitUserDataChanged(urgent: true);
   void notifyRuleAuthoringCommit() {
+    kvMutationEpoch++;
+    VariableDao.invalidateReadCache();
     RuleDao.clearMemoryRuleCache();
     _emitUrgentUserDataChanged();
   }
@@ -145,6 +149,9 @@ class AppDatabase {
     DeltaSyncDao.clearCachedDeviceId();
     DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
+    dbInstanceEpoch++;
+    kvMutationEpoch++;
+    VariableDao.syncCacheEpoch(dbInstanceEpoch);
   }
 
   /// 桌面平台 (Windows / Linux) 确保装配 FFI 数据库驱动引擎
@@ -165,6 +172,9 @@ class AppDatabase {
   static Future<void> invalidateAndResetDatabase() async {
     final oldDb = _database;
     _database = null;
+    dbInstanceEpoch++;
+    kvMutationEpoch++;
+    VariableDao.syncCacheEpoch(dbInstanceEpoch);
     DeltaSyncDao.clearCachedDeviceId();
     DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
@@ -277,16 +287,16 @@ class AppDatabase {
   static const List<String> builtinStandardGroups =
       RuleDao.builtinStandardGroups;
 
-  Future<List<HikerRule>> getAllRules() =>
-      runWithDb((_) => _ruleDao.getAllRules());
-  Future<List<HikerRule>> getAllRuleMetadata() =>
-      runWithDb((_) => _ruleDao.getAllRuleMetadata());
-  Future<List<HikerRule>> getRuleSourceProjectionMetadata() =>
-      runWithDb((_) => _ruleDao.getRuleSourceProjectionMetadata());
-  Future<HikerRule?> getRuleByTitle(String title) =>
-      runWithDb((_) => _ruleDao.getRuleByTitle(title));
-  Future<HikerRule?> getRuleById(String id) =>
-      runWithDb((_) => _ruleDao.getRuleById(id));
+  Future<List<HikerRule>> getAllRules() async =>
+      RuleDao.fastAllRules(dbInstanceEpoch) ?? await runWithDb((_) => _ruleDao.getAllRules(dbEpoch: dbInstanceEpoch));
+  Future<List<HikerRule>> getAllRuleMetadata() async =>
+      RuleDao.fastAllMetadata(dbInstanceEpoch) ?? await runWithDb((_) => _ruleDao.getAllRuleMetadata(dbEpoch: dbInstanceEpoch));
+  Future<List<HikerRule>> getRuleSourceProjectionMetadata() async =>
+      RuleDao.fastProjectionMetadata(dbInstanceEpoch) ?? await runWithDb((_) => _ruleDao.getRuleSourceProjectionMetadata(dbEpoch: dbInstanceEpoch));
+  Future<HikerRule?> getRuleByTitle(String title) async =>
+      RuleDao.fastByTitle(title) ?? await runWithDb((_) => _ruleDao.getRuleByTitle(title));
+  Future<HikerRule?> getRuleById(String id) async =>
+      RuleDao.fastById(dbInstanceEpoch, id) ?? await runWithDb((_) => _ruleDao.getRuleById(id, dbEpoch: dbInstanceEpoch));
   Future<int> insertOrUpdateRule(HikerRule rule) =>
       runWithDb((_) => _ruleDao.insertOrUpdateRule(rule));
   Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) =>
@@ -302,9 +312,8 @@ class AppDatabase {
   Future<int> deleteRules(Iterable<String> ids) =>
       runWithDb((_) => _ruleDao.deleteRules(ids));
   Future<void> setActiveRuleId(String ruleId) =>
-      runWithDb((_) => _ruleDao.setActiveRuleId(ruleId));
-  Future<String?> getActiveRuleId() =>
-      runWithDb((_) => _ruleDao.getActiveRuleId());
+      _ruleDao.setActiveRuleId(ruleId);
+  Future<String?> getActiveRuleId() => _ruleDao.getActiveRuleId();
   Future<int> updateRuleGroup(String ruleId, String newGroup) =>
       runWithDb((_) => _ruleDao.updateRuleGroup(ruleId, newGroup));
   Future<List<String>> getCustomRuleGroups() =>
@@ -319,10 +328,16 @@ class AppDatabase {
       runWithDb((_) => _ruleDao.getAllRuleGroups());
 
   // --- 2. 变量隔离存储 (委托 VariableDao) ---
-  Future<void> putVar(String key, String value) =>
-      runWithDb((_) => _variableDao.putVar(key, value));
-  Future<String?> getVar(String key) =>
-      runWithDb((_) => _variableDao.getVar(key));
+  Future<void> putVar(String key, String value) {
+    kvMutationEpoch++;
+    return runWithDb((_) => _variableDao.putVar(key, value));
+  }
+  Future<String?> getVar(String key) {
+    String? hit;
+    return VariableDao.tryGetCachedVar(key, dbInstanceEpoch, (v) => hit = v)
+        ? Future.value(hit)
+        : runWithDb((_) => _variableDao.getVar(key));
+  }
   Future<void> deleteVar(String key) => clearVar(key);
   Future<void> clearMyVar(String key) => clearVar(key);
   Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) =>
@@ -350,16 +365,24 @@ class AppDatabase {
       runWithDb((_) => _variableDao.getLastPlayedAudiobookChapter(bookId));
   Future<Map<String, String>> getAllVars() =>
       runWithDb((_) => _variableDao.getAllVars());
-  Future<void> clearVar(String key) =>
-      runWithDb((_) => _variableDao.clearVar(key));
-  Future<void> clearVarsByPrefix(String prefix) =>
-      runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
-  Future<int> clearTransientSearchVars([String? ruleTitle]) =>
-      runWithDb((_) => _variableDao.clearTransientSearchVars(ruleTitle));
+  Future<void> clearVar(String key) {
+    kvMutationEpoch++;
+    return runWithDb((_) => _variableDao.clearVar(key));
+  }
+  Future<void> clearVarsByPrefix(String prefix) {
+    kvMutationEpoch++;
+    return runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
+  }
+  Future<int> clearTransientSearchVars([String? ruleTitle]) {
+    kvMutationEpoch++;
+    return runWithDb((_) => _variableDao.clearTransientSearchVars(ruleTitle));
+  }
   Future<int> clearRulePlayCachesForUrl(
-          String ruleTitle, Iterable<String> failedUrls) =>
-      runWithDb(
-          (_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
+          String ruleTitle, Iterable<String> failedUrls) {
+    kvMutationEpoch++;
+    return runWithDb(
+        (_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
+  }
 
   // --- 3. 播放足迹与收藏夹 (委托 FavoriteHistoryDao) ---
   Future<void> recordHistory({
@@ -411,9 +434,14 @@ class AppDatabase {
           ));
 
   Future<Map<String, dynamic>?> getDetailHistory(
-          String ruleTitle, String detailUrl) =>
-      runWithDb(
-          (_) => _favoriteHistoryDao.getDetailHistory(ruleTitle, detailUrl));
+          String ruleTitle, String detailUrl,
+          {String? seriesTitle}) =>
+      runWithDb((_) => _favoriteHistoryDao.getDetailHistory(
+          ruleTitle, detailUrl,
+          seriesTitle: seriesTitle));
+  Future<Map<String, Map<String, dynamic>>> loadLatestBySeries(
+          List<Map<String, dynamic>> rows) =>
+      runWithDb((_) => _favoriteHistoryDao.loadLatestBySeries(rows));
 
   Future<void> addHistory({
     required String ruleTitle,
@@ -442,75 +470,42 @@ class AppDatabase {
         duration: duration,
       );
 
-  Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) =>
-      _historyDedupeMaintenance.load(limit: limit);
+  Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) => _historyDedupeMaintenance.load(limit: limit);
   Future<HistoryPage> getHistoryPage({int limit = 50, HistoryCursor? before}) =>
-      runWithDb(
-          (db) => HistoryPageLoader.load(db, limit: limit, before: before));
-  Future<void> clearAllHistory() =>
-      runWithDb((_) => _favoriteHistoryDao.clearAllHistory());
-  Future<void> deleteHistoryByRule(String ruleTitle) =>
-      runWithDb((_) => _favoriteHistoryDao.deleteHistoryByRule(ruleTitle));
-  Future<void> removeHistoryEntry(
-          {int? rowId, String? detailUrl, String? title}) =>
-      runWithDb((_) => _favoriteHistoryDao.removeHistoryEntry(
-          rowId: rowId, detailUrl: detailUrl, title: title));
-  Future<int> clearZeroProgressHistory() =>
-      runWithDb((_) => _favoriteHistoryDao.clearZeroProgressHistory());
+      runWithDb((db) => HistoryPageLoader.load(db, limit: limit, before: before));
+  Future<void> clearAllHistory() => runWithDb((_) => _favoriteHistoryDao.clearAllHistory());
+  Future<void> deleteHistoryByRule(String ruleTitle) => runWithDb((_) => _favoriteHistoryDao.deleteHistoryByRule(ruleTitle));
+  Future<void> removeHistoryEntry({int? rowId, String? detailUrl, String? title, String? seriesKey}) =>
+      runWithDb((_) => _favoriteHistoryDao.removeHistoryEntry(rowId: rowId, detailUrl: detailUrl, title: title, seriesKey: seriesKey));
+  Future<int> clearZeroProgressHistory() => runWithDb((_) => _favoriteHistoryDao.clearZeroProgressHistory());
 
-  Future<void> addFavorite({
-    required String id,
-    required String ruleTitle,
-    required String title,
-    required String detailUrl,
-    String? picUrl,
-  }) =>
-      runWithDb(
-        (_) => _favoriteHistoryDao.addFavorite(
-          id: id,
-          ruleTitle: ruleTitle,
-          title: title,
-          detailUrl: detailUrl,
-          picUrl: picUrl,
-        ),
-      );
+  Future<void> addFavorite({required String id, required String ruleTitle, required String title, required String detailUrl, String? picUrl}) =>
+      runWithDb((_) => _favoriteHistoryDao.addFavorite(id: id, ruleTitle: ruleTitle, title: title, detailUrl: detailUrl, picUrl: picUrl));
 
-  Future<bool> isFavorite(String id) =>
-      runWithDb((_) => _favoriteHistoryDao.isFavorite(id));
-  Future<void> removeFavorite(String id) =>
-      runWithDb((_) => _favoriteHistoryDao.removeFavorite(id));
-  Future<void> clearAllFavorites() =>
-      runWithDb((_) => _favoriteHistoryDao.clearAllFavorites());
-  Future<List<Map<String, dynamic>>> getAllFavorites() =>
-      runWithDb((_) => _favoriteHistoryDao.getAllFavorites());
-  Future<int?> getPlaybackProgress(String videoUrl,
-          {String? detailUrl, String? episodeTitle}) =>
-      runWithDb((_) => _favoriteHistoryDao.getPlaybackProgress(videoUrl,
-          detailUrl: detailUrl, episodeTitle: episodeTitle));
+  Future<bool> isFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.isFavorite(id));
+  Future<void> removeFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.removeFavorite(id));
+  Future<void> clearAllFavorites() => runWithDb((_) => _favoriteHistoryDao.clearAllFavorites());
+  Future<List<Map<String, dynamic>>> getAllFavorites() => runWithDb((_) => _favoriteHistoryDao.getAllFavorites());
+  Future<int?> getPlaybackProgress(String videoUrl, {String? detailUrl, String? episodeTitle, String? seriesTitle}) =>
+      runWithDb((_) => _favoriteHistoryDao.getPlaybackProgress(videoUrl, detailUrl: detailUrl, episodeTitle: episodeTitle, seriesTitle: seriesTitle));
 
   // --- 4. 全端快照与多端增量同步 (委托 DeltaSyncDao) ---
-  Future<Map<String, dynamic>> exportSnapshot() =>
-      runWithDb((_) => _deltaSyncDao.exportSnapshot());
-  Future<void> importSnapshot(Map<String, dynamic> snapshot,
-          {bool respectTombstones = true}) =>
+  Future<Map<String, dynamic>> exportSnapshot() => runWithDb((_) => _deltaSyncDao.exportSnapshot());
+  Future<void> importSnapshot(Map<String, dynamic> snapshot, {bool respectTombstones = true}) =>
       runWithoutChangeNotification(() async {
         await runWithDb((db) async {
-          await _deltaSyncDao.importSnapshot(snapshot,
-              respectTombstones: respectTombstones);
+          await _deltaSyncDao.importSnapshot(snapshot, respectTombstones: respectTombstones);
           await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
         });
+        dbInstanceEpoch++;
+        kvMutationEpoch++;
+        VariableDao.syncCacheEpoch(dbInstanceEpoch);
         RuleDao.clearMemoryRuleCache();
       });
   Future<String> getDeviceId() => _deltaSyncDao.getDeviceId();
-  Future<void> recordTombstone(String tableName, String entityId,
-          {String entityTitle = '',
-          DatabaseExecutor? executor,
-          String? deviceId}) =>
-      _deltaSyncDao.recordTombstone(tableName, entityId,
-          entityTitle: entityTitle, executor: executor, deviceId: deviceId);
-  Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) =>
-      runWithDb(
-          (_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
+  Future<void> recordTombstone(String tableName, String entityId, {String entityTitle = '', DatabaseExecutor? executor, String? deviceId}) =>
+      _deltaSyncDao.recordTombstone(tableName, entityId, entityTitle: entityTitle, executor: executor, deviceId: deviceId);
+  Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) => runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
   Future<List<Map<String, dynamic>>> exportAllTombstones() =>
       runWithDb((db) => SyncTombstoneHelper.exportAllTombstones(db));
   Future<int> applySnapshotTombstones(List<dynamic> tombstones) =>
@@ -529,7 +524,11 @@ class AppDatabase {
           }
           return n;
         });
-        if (count > 0) RuleDao.clearMemoryRuleCache();
+        if (count > 0) {
+          kvMutationEpoch++;
+          VariableDao.invalidateReadCache();
+          RuleDao.clearMemoryRuleCache();
+        }
         return count;
       });
 

@@ -203,8 +203,18 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
           }
         }
       } else {
-        slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildBoxWidget(context, node), bottomGap: 10)));
+        slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildBoxWidget(context, node, onQuickPlayFirst: node.type == 'DetailHeader' ? quickPlayFirst : null), bottomGap: 10)));
       }
+    }
+
+    if (rawNodes.any((n) => n.type == 'DetailHeader')) {
+      final rawDetail = widget.state['detail'];
+      final effectiveDetail = rawDetail is Map && rawDetail.isNotEmpty
+          ? Map<String, dynamic>.from(rawDetail)
+          : widget.route;
+      slivers.add(SliverToBoxAdapter(
+        child: _constrainWidth(context, DslDetailCreditsAndReviews(detail: effectiveDetail), bottomGap: 0),
+      ));
     }
 
     if (widget.autoInfiniteScroll) {

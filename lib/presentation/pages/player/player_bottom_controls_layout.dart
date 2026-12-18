@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
+import '../../components/tv_focusable_card.dart';
 
 /// 播放器底部播控栏布局排版器与「居中 / 偏左」实时切换控件
 ///
@@ -9,6 +10,40 @@ import '../../../core/config/app_settings.dart';
 /// 3. 提供绑定 [AppSettings.instance] 的开关组件供播放器设置浮层复用，修改后底栏即时生效并持久化。
 class PlayerBottomControlsLayout {
   const PlayerBottomControlsLayout._();
+
+  /// 判定大屏/桌面/TV 底部控制栏是否应显示「全屏 / 最大化」切换按钮
+  static bool shouldShowLargeFullscreenButton({
+    required bool isTv,
+    required bool embeddedMode,
+    required bool isDesktop,
+  }) =>
+      !isTv || embeddedMode || isDesktop;
+
+  /// 构建支持 TV 遥控器焦点与鼠标点击的全屏/最大化按钮
+  static Widget buildTvFullscreenButton({
+    required FocusNode focusNode,
+    required FocusOnKeyEventCallback onCustomKeyEvent,
+    required bool isFullscreen,
+    required VoidCallback onToggle,
+  }) {
+    return TvFocusable(
+      focusNode: focusNode,
+      onCustomKeyEvent: onCustomKeyEvent,
+      borderRadius: BorderRadius.circular(8),
+      onTap: onToggle,
+      child: Tooltip(
+        message: isFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F / F11)',
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(
+            isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            color: Colors.white,
+            size: 22,
+          ),
+        ),
+      ),
+    );
+  }
 
   /// 根据全局偏好或显式覆盖值构建响应式底部播控栏
   static Widget buildRowWithSettings({

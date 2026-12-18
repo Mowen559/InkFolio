@@ -190,45 +190,56 @@ class AppSourceManifestProber {
   }
 
   /// 将单条规则贡献/探测出的源增量同步到宿主统一源仓库（保留用户已有开关与优先级）
-  static Future<int> syncRuleSourcesToStore(HikerRule rule) async {
-    final pkg = _tryParseDeepApp(rule.sourceJson);
-    final ownerId = pkg?.id ?? rule.id;
-    final discovered = extractEntriesForRule(rule);
+  static Future<int> syncRuleSourcesToStore(HikerRule rule) =>
+      syncRuleSourcesBatch([rule]);
+
+  /// 批量将多条规则贡献/探测出的源同步到宿主统一源仓库（仅读写一次存储）
+  static Future<int> syncRuleSourcesBatch(List<HikerRule> rules) async {
+    if (rules.isEmpty) return 0;
     final current = List<ToolkitResourceEntry>.from(await DslResourceSourceStore.loadAll());
     final existingById = <String, ToolkitResourceEntry>{for (final e in current) e.id: e};
+    final obsoleteIds = <String>{};
+    final toUpsert = <ToolkitResourceEntry>[];
+    final seenUpsertIds = <String>{};
 
-    final nextOwnedIds = discovered.map((e) => e.id).toSet();
-    final obsoleteIds = current
-        .where((e) => e.ownerAppId == ownerId && !nextOwnedIds.contains(e.id))
-        .map((e) => e.id)
-        .toSet();
+    for (final rule in rules) {
+      final pkg = _tryParseDeepApp(rule.sourceJson);
+      final ownerId = pkg?.id ?? rule.id;
+      final discovered = extractEntriesForRule(rule);
+      final nextOwnedIds = discovered.map((e) => e.id).toSet();
+      for (final e in current) {
+        if (e.ownerAppId == ownerId &&
+            e.originType != UnifiedSourceDomain.originUserImported &&
+            !nextOwnedIds.contains(e.id)) {
+          obsoleteIds.add(e.id);
+        }
+      }
+      for (final inc in discovered) {
+        if (!seenUpsertIds.add(inc.id)) continue;
+        final prev = existingById[inc.id];
+        if (prev == null) {
+          toUpsert.add(inc);
+        } else {
+          toUpsert.add(inc.copyWith(
+            enabled: prev.enabled,
+            sortOrder: prev.sortOrder,
+            group: prev.group.isNotEmpty ? prev.group : inc.group,
+            secret: prev.secret.isNotEmpty ? prev.secret : inc.secret,
+          ));
+        }
+      }
+    }
+
     if (obsoleteIds.isNotEmpty) {
       await DslResourceSourceStore.removeMany(obsoleteIds);
     }
-
-    if (discovered.isEmpty) return 0;
-    final merged = discovered.map((inc) {
-      final prev = existingById[inc.id];
-      if (prev == null) return inc;
-      return inc.copyWith(
-        enabled: prev.enabled,
-        sortOrder: prev.sortOrder,
-        group: prev.group.isNotEmpty ? prev.group : inc.group,
-        secret: prev.secret.isNotEmpty ? prev.secret : inc.secret,
-      );
-    }).toList();
-
-    return DslResourceSourceStore.upsertAll(merged);
+    if (toUpsert.isEmpty) return 0;
+    return DslResourceSourceStore.upsertAll(toUpsert);
   }
 
   /// 扫描全部已安装规则（用于首次升级或启动同步存量规则源）
-  static Future<int> probeAndSyncAllRules(List<HikerRule> rules) async {
-    var synced = 0;
-    for (final rule in rules) {
-      synced += await syncRuleSourcesToStore(rule);
-    }
-    return synced;
-  }
+  static Future<int> probeAndSyncAllRules(List<HikerRule> rules) =>
+      syncRuleSourcesBatch(rules);
 
   /// 返回规则在宿主中枢被用户禁用的子源短 ID (`ext`) 与生效优先序
   static Future<({Set<String> disabledSubIds, List<String> orderedSubIds})> resolveRuntimePolicy(

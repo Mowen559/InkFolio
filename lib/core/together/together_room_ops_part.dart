@@ -141,7 +141,7 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
             {'roomId': room.roomId, 'userId': auth.userId});
       } catch (_) {}
     }
-    await _resetRoomSession();
+    await _resetRoomSession(clearPersistedSession: true);
     if (_transportMode == TogetherTransportMode.cloud ||
         oldShareId.isNotEmpty) {
       await listRooms();
@@ -159,6 +159,7 @@ extension TogetherRoomOpsExtension on TogetherRoomService {
       }
       await _activeAdapter?.closeRoom();
       await _resetRoomSession(
+        clearPersistedSession: true,
         closedNotice: _transportMode == TogetherTransportMode.syncplay
             ? '已结束本次聚会（固定书签仍保留）'
             : '房间已解散',

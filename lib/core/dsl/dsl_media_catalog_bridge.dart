@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/dsl/deep_page_models.dart';
-import '../../domain/models/deepcloud_spec.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
@@ -13,7 +12,7 @@ import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_widget_tmdb_router.dart';
 import '../toolkits/netdisk_share_resolver.dart';
-import '../util/hiker_url_resolver.dart';
+import 'dsl_catalog_category_helper.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_home_sections_loader.dart';
@@ -322,13 +321,13 @@ class DslMediaCatalogBridge {
     CancelToken? cancelToken,
   }) async {
     if (src.kind == 'deep-app' && src.pkg != null) {
-      final opts =
-          _extractFilterOptions(src.pkg!.mobilePages[src.pkg!.entryPage]?.root);
-      if (opts.isNotEmpty) return opts;
+      return DslCatalogCategoryHelper.extractDynamicDeepAppCategories(
+        src.pkg!,
+        dio,
+        cancelToken: cancelToken,
+      );
     } else if (src.kind == 'hiker-rule' && src.rule != null) {
-      return HikerToDeepAdapter.extractCategories(src.rule!)
-          .map((e) => e.toJson())
-          .toList();
+      return DslCatalogCategoryHelper.extractDynamicHikerCategories(src.rule!);
     } else if (src.kind == 'cms-json') {
       try {
         final sep = src.apiUrl.contains('?') ? '&' : '?';
@@ -356,23 +355,6 @@ class DslMediaCatalogBridge {
       {'label': '综艺', 'value': '3'},
       {'label': '动漫', 'value': '4'},
     ];
-  }
-
-  static List<Map<String, dynamic>> _extractFilterOptions(
-      DeepNodeDefinition? node) {
-    if (node == null) return const [];
-    if (node.type == 'FilterBar' && node.props['options'] is List) {
-      return (node.props['options'] as List)
-          .whereType<Map>()
-          .map((e) =>
-              {'label': '${e['label'] ?? ''}', 'value': '${e['value'] ?? ''}'})
-          .toList();
-    }
-    for (final c in node.children) {
-      final found = _extractFilterOptions(c);
-      if (found.isNotEmpty) return found;
-    }
-    return const [];
   }
 
   static Future<List<Map<String, dynamic>>> _fetchList(
@@ -409,26 +391,34 @@ class DslMediaCatalogBridge {
           DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
       final effectiveCate =
           category.trim().isNotEmpty ? category.trim() : defaultCat;
-      final rawUrl = HikerUrlResolver.resolveHikerUrl(
+      final target = DslCatalogCategoryHelper.resolveHikerListTarget(
         rule.url,
+        effectiveCate,
         page: page,
-        category: effectiveCate,
         defaultCategory: defaultCat,
       );
-      final items = await HikerIsolateRunner.execute(
-        rule: rule,
-        currentUrl: rawUrl,
-        page: page,
-        myCate: effectiveCate,
-        myType: 'home',
-        initialPageParams: {
-          if (effectiveCate.isNotEmpty) 'fyAll': effectiveCate,
-          if (effectiveCate.isNotEmpty) 'fyclass': effectiveCate,
-        },
-        timeout: const Duration(seconds: 15),
-      );
+      final cachedFuture = (page == 1 &&
+              effectiveCate.isEmpty &&
+              target.codeToExecute.isEmpty)
+          ? DslCatalogCategoryHelper.tryTakeCachedHomeItems(
+              rule, target.currentUrl)
+          : null;
+      final items = await (cachedFuture ??
+          HikerIsolateRunner.execute(
+            rule: rule,
+            currentUrl: target.currentUrl,
+            page: page,
+            myCate: effectiveCate,
+            myType: 'home',
+            codeToExecute: target.codeToExecute,
+            initialPageParams: {
+              if (effectiveCate.isNotEmpty) 'fyAll': effectiveCate,
+              if (effectiveCate.isNotEmpty) 'fyclass': effectiveCate,
+            },
+            timeout: const Duration(seconds: 15),
+          ));
       return DslHikerCatalogNormalizer.normalizeHikerItems(items, rule.id,
-          sourceUrl: rawUrl);
+          sourceUrl: target.currentUrl);
     }
 
     if (src.kind == 'cms-json') {
