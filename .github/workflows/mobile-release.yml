@@ -11,7 +11,7 @@ on:
         required: false
         default: ''
       publish_release:
-        description: '是否发布/追加到 Mowen559/seacloud Releases（保留已有其他平台包，同名覆盖更新）'
+        description: '是否发布/追加到当前仓库 Releases（保留已有其他平台包，同名覆盖更新）'
         type: boolean
         default: true
       build_android:
@@ -565,10 +565,12 @@ jobs:
           if-no-files-found: error
 
   # =========================================================================
-  # 6. 汇总并跨仓库发布到 Mowen559/seacloud Releases（Android 直接发布裸 APK）
+  # 6. 汇总并发布到当前仓库 Releases（Android 直接发布裸 APK）
   # =========================================================================
   publish:
-    name: Publish 墨海云笈 to Mowen559/seacloud
+    name: Publish 墨海云笈 Release
+    permissions:
+      contents: write
     needs: [prepare, build-android, build-ios, build-windows, build-macos, build-macos-fallback, build-ohos]
     if: >-
       always() &&
@@ -585,15 +587,6 @@ jobs:
     steps:
       - name: Checkout Source History
         uses: actions/checkout@v4
-
-      - name: Validate Cross-Repo Token
-        env:
-          TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
-        run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error::缺少跨仓库发布密钥 SEACLOUD_RELEASE_TOKEN。请在 Mowen559/deepcloud-client 的 Settings -> Secrets and variables -> Actions 中配置具备 Mowen559/seacloud Contents 读写权限的 PAT。"
-            exit 1
-          fi
 
       - name: Download All Platform Artifacts
         uses: actions/download-artifact@v4
@@ -684,24 +677,26 @@ jobs:
 
           cat release-body.md
 
-      - name: Publish or Append Assets to seacloud Release
+      - name: Publish or Append Assets to Release
         env:
-          GH_TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           IS_PRE: ${{ needs.prepare.outputs.prerelease }}
         shell: bash
         run: |
-          if gh release view "${TAG}" --repo Mowen559/seacloud >/dev/null 2>&1; then
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             echo "Release ${TAG} 已存在，追加/同名覆盖本次产物..."
-            gh release upload "${TAG}" release-assets/* --repo Mowen559/seacloud --clobber
+            gh release upload "${TAG}" release-assets/* --repo "${REPO}" --clobber
           else
-            echo "创建新 Release ${TAG}..."
+            echo "在 ${REPO} 创建新 Release ${TAG}..."
             PRE_FLAG=""
             if [ "${IS_PRE}" = "true" ]; then
               PRE_FLAG="--prerelease"
             fi
             gh release create "${TAG}" release-assets/* \
-              --repo Mowen559/seacloud \
+              --repo "${REPO}" \
+              --target "${GITHUB_SHA}" \
               --title "墨海云笈 ${TAG}" \
               --notes-file release-body.md \
               ${PRE_FLAG}

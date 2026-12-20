@@ -11,7 +11,7 @@ on:
         required: false
         default: ''
       publish_release:
-        description: '是否上传到 Mowen559/seacloud 对应 Tag Release（不覆盖已有文件）'
+        description: '是否上传到当前仓库对应 Tag Release（不覆盖已有文件）'
         type: boolean
         default: true
       flutter_version:
@@ -24,6 +24,8 @@ jobs:
     name: Build iOS IPA (Unsigned)
     runs-on: macos-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -97,29 +99,27 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Append IPA to seacloud Release Tag
+      - name: Publish or Append IPA to Release
         if: ${{ github.event_name == 'push' || github.event.inputs.publish_release != 'false' }}
         env:
-          GH_TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
           IS_PRE: ${{ steps.meta.outputs.prerelease }}
         shell: bash
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "未配置 SEACLOUD_RELEASE_TOKEN，跳过发布到 Mowen559/seacloud"
-            exit 0
-          fi
-          if gh release view "${TAG}" --repo Mowen559/seacloud >/dev/null 2>&1; then
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             echo "Release ${TAG} 已存在，追加/覆盖 iOS IPA..."
-            gh release upload "${TAG}" dist-ios/*.ipa --repo Mowen559/seacloud --clobber
+            gh release upload "${TAG}" dist-ios/*.ipa --repo "${REPO}" --clobber
           else
-            echo "创建新 Release ${TAG}..."
+            echo "在 ${REPO} 创建新 Release ${TAG}..."
             PRE_FLAG=""
             if [ "${IS_PRE}" = "true" ]; then
               PRE_FLAG="--prerelease"
             fi
             gh release create "${TAG}" dist-ios/*.ipa \
-              --repo Mowen559/seacloud \
+              --repo "${REPO}" \
+              --target "${GITHUB_SHA}" \
               --title "墨海云笈 ${TAG}" \
               --notes "墨海云笈（InkFolio）${TAG} iOS IPA" \
               ${PRE_FLAG}
