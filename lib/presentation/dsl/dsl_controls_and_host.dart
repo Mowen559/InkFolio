@@ -56,14 +56,16 @@ class DslModernFilterStrip extends StatelessWidget {
                     color: active
                         ? null
                         : (isFocused
-                            ? theme.colorScheme.primary.withOpacity(isDark ? 0.24 : 0.12)
-                            : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9))),
-                    borderRadius: BorderRadius.circular(20),
+                            ? theme.colorScheme.primary
+                                .withOpacity(isDark ? 0.24 : 0.14)
+                            : theme.colorScheme.primary
+                                .withOpacity(isDark ? 0.12 : 0.08)),
+                    borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: isFocused
                           ? (active ? Colors.white : theme.colorScheme.primary)
-                          : (active ? Colors.transparent : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0))),
-                      width: isFocused ? 1.8 : 0.8,
+                          : Colors.transparent,
+                      width: isFocused ? 1.8 : 0.0,
                     ),
                     boxShadow: (active || isFocused)
                         ? [

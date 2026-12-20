@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../kernel/contribution_registry.dart';
@@ -105,6 +106,7 @@ class DslContributedImporter {
     final exec = DslIsolateExecutor(
       dio: AppHttpClient.instance.directDio,
       appResolver: DslAppRepository.resolveAppById,
+      capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
     );
     final out = (await exec.execute(
       pkg,

@@ -97,7 +97,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
 
   Future<void> _recoverStateOnAppResumed() async {
     final realPip = await VideoPipManager.instance.syncSystemPipState();
-    if (!mounted || _handedOffToPip) return;
+    if (!mounted || !_ownsVideo || _handedOffToPip) return;
     if (_inSystemPip != realPip) {
       _mutateState(() => _inSystemPip = realPip);
     }
@@ -133,7 +133,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
     var attempts = 0;
     _pipRestoreVerifyTimer = Timer.periodic(const Duration(milliseconds: 350), (timer) {
       attempts++;
-      if (!mounted || !_pipRestoreGuard.isArmed || attempts > 8) {
+      if (!mounted || !_ownsVideo || !_pipRestoreGuard.isArmed || attempts > 8) {
         timer.cancel();
         return;
       }

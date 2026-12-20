@@ -6,11 +6,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../../config/app_directory_resolver.dart';
+import '../bridge/engine_filesystem_bridge.dart';
 import '../../workbench/code_environment_config.dart';
 import 'catvod_android_node_bridge.dart';
 import 'catvod_credential_sync_helper.dart';
 import 'catvod_host_source.dart';
 import 'catvod_ios_jsc_runner.dart';
+
+part 'catvod_node_host_rpc_part.dart';
 
 class CatVodHostEvent {
   final String sourceId;
@@ -54,8 +57,38 @@ class CatVodNodeHostClient {
   Stream<CatVodHostEvent> get hostEvents => _hostEventsCtrl.stream;
   int? get messagePort => _msgPort;
 
+  /// 将跨设备同步过来的旧路径（如 Windows `D:\...\rules\CatVodHub\xxx`）重映射到当前设备沙箱目录
+  static String resolveLocalDirPath(String rawDirPath, {String? sandboxRootOverride}) {
+    final trimmed = rawDirPath.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final direct = Directory(trimmed);
+    if (direct.existsSync() && File(p.join(direct.path, 'index.js')).existsSync()) {
+      return direct.path;
+    }
+    final normalizedSlash = trimmed.replaceAll('\\', '/');
+    const marker = 'CatVodHub/';
+    final idx = normalizedSlash.indexOf(marker);
+    if (idx >= 0) {
+      final rel = normalizedSlash.substring(idx).replaceAll(RegExp(r'/+$'), '');
+      if (rel.length > marker.length) {
+        if (sandboxRootOverride != null && sandboxRootOverride.isNotEmpty) {
+          return p.joinAll([sandboxRootOverride, 'rules', ...rel.split('/')]);
+        }
+        final localCandidate = EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/$rel');
+        if (localCandidate != null) {
+          return localCandidate.path;
+        }
+        final root = EngineFileSystemBridge.persistentRootDirectory;
+        if (root != null && root.isNotEmpty) {
+          return p.joinAll([root, 'rules', ...rel.split('/')]);
+        }
+      }
+    }
+    return trimmed;
+  }
+
   String? workerBaseUrl(String dirPath) {
-    final clean = dirPath.trim();
+    final clean = resolveLocalDirPath(dirPath).trim();
     if (clean.isEmpty) return null;
     if (useIosJscHost) return CatVodIosJscRunner.instance.workerBaseUrl(clean);
     final port = _loadedPorts[p.normalize(clean)];
@@ -227,6 +260,7 @@ class CatVodNodeHostClient {
         );
         if (started['ok'] != true) {
           _lastStartError = CatVodAndroidNodeBridge.formatLoadFailure(started);
+          debugPrint('[CatVodNodeHost] Android startHost failed: $_lastStartError');
           await msgServer.close(force: true);
           _msgServer = null;
           _msgPort = null;
@@ -236,6 +270,7 @@ class CatVodNodeHostClient {
         final ok = await _waitForHttpPing(ctrlPort, tok);
         if (!ok) {
           _lastStartError = 'Android libnode.so 启动控制端口超时 ($ctrlPort)';
+          debugPrint('[CatVodNodeHost] $_lastStartError');
           await msgServer.close(force: true);
           _msgServer = null;
           _msgPort = null;
@@ -291,10 +326,11 @@ class CatVodNodeHostClient {
 
   /// 加载指定猫源目录并缓存其 HTTP Worker 端口（按目录复用同一 Worker）
   Future<({int? port, String? error})> loadSource(String sourceId, String dirPath, Dio dio) async {
-    final dirKey = p.normalize(dirPath);
-    final dir = Directory(dirPath);
+    final resolvedDir = resolveLocalDirPath(dirPath);
+    final dirKey = p.normalize(resolvedDir);
+    final dir = Directory(resolvedDir);
     if (!await dir.exists() || !await File(p.join(dir.path, 'index.js')).exists()) {
-      return (port: null, error: '猫源目录缺少 index.js: $dirPath');
+      return (port: null, error: '当前设备缺少猫源源码 (${p.basename(resolvedDir)})，请同步订阅或重新导入');
     }
     if (useIosJscHost) {
       final iosRes = await CatVodIosJscRunner.instance.loadSource(sourceId, dir.path, onHostEvent: _emitHostEvent);
@@ -332,161 +368,8 @@ class CatVodNodeHostClient {
       }
       return (port: null, error: '${map is Map ? (map['error'] ?? '加载失败') : '加载失败'}');
     } catch (e) {
+      debugPrint('[CatVodNodeHost] loadSource error ($dirPath): $e');
       return (port: null, error: 'CatVod 通信异常: $e');
     }
-  }
-
-  /// 中立透明 HTTP/JSON RPC 调用，直接向已加载的 Worker 环回端口转发路径与载荷
-  Future<dynamic> callRpc(
-    String sourceId,
-    String dirPath, {
-    required String path,
-    String method = 'POST',
-    dynamic body,
-    required Dio dio,
-    CancelToken? cancelToken,
-  }) async {
-    final loaded = await loadSource(sourceId, dirPath, dio);
-    if (loaded.port == null) {
-      return {
-        '__err': loaded.error ?? 'Node Worker 加载失败',
-        if (useIosJscHost && CatVodIosJscRunner.instance.lastLoadRequiresLanRelay(dirPath)) '__requiresLanRelay': true,
-      };
-    }
-    final cleanPath = path.startsWith('/') ? path : '/$path';
-    final url = 'http://127.0.0.1:${loaded.port}$cleanPath';
-    final resp = await dio.request<dynamic>(
-      url,
-      data: body,
-      cancelToken: cancelToken,
-      options: Options(
-        method: method.toUpperCase(),
-        validateStatus: (_) => true,
-        receiveTimeout: const Duration(seconds: 12),
-      ),
-    );
-    final parsed = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
-    if ((resp.statusCode ?? 200) == 404 && parsed is Map && parsed['statusCode'] == null) {
-      return {...parsed, 'statusCode': 404};
-    }
-    return parsed;
-  }
-
-  /// 调用 CatVod HTTP Worker 标准路由（兼容 OpenVod / CatVod HTTP POST/GET 契约）
-  Future<dynamic> callStage(
-    String sourceId,
-    String dirPath, {
-    required String stage,
-    String category = '',
-    String keyword = '',
-    int page = 1,
-    String id = '',
-    String flag = '',
-    Map<String, dynamic> filters = const {},
-    required Dio dio,
-    CancelToken? cancelToken,
-  }) async {
-    final loaded = await loadSource(sourceId, dirPath, dio);
-    if (loaded.port == null) {
-      return {
-        '__err': loaded.error ?? 'CatVod 加载失败',
-        if (useIosJscHost && CatVodIosJscRunner.instance.lastLoadRequiresLanRelay(dirPath)) '__requiresLanRelay': true,
-      };
-    }
-    final base = 'http://127.0.0.1:${loaded.port}';
-    Future<dynamic> req(String path, Map<String, dynamic> body) async {
-      final resp = await dio.post<dynamic>(
-        '$base$path',
-        data: body,
-        cancelToken: cancelToken,
-        options: Options(validateStatus: (_) => true, receiveTimeout: const Duration(seconds: 12)),
-      );
-      return resp.data is String ? jsonDecode(resp.data as String) : resp.data;
-    }
-
-    switch (stage) {
-      case 'categories':
-      case 'home':
-        return req('/home', const {});
-      case 'list':
-        if (category.isEmpty) return req('/home', const {});
-        return req('/category', {'id': category, 'page': page, 'filter': filters.isNotEmpty, 'filters': filters});
-      case 'search':
-        return req('/search', {'wd': keyword, 'page': page});
-      case 'detail':
-        return req('/detail', {'id': id});
-      case 'play':
-        return req('/play', {'flag': flag, 'id': id, 'flags': const []});
-      default:
-        return const {};
-    }
-  }
-
-  Future<Map<String, dynamic>> probeSource(String sourceId, String dirPath, Dio dio) async {
-    final sw = Stopwatch()..start();
-    final res = await callStage(sourceId, dirPath, stage: 'home', dio: dio);
-    sw.stop();
-    if (res is Map && res['__err'] != null) {
-      return {
-        'ok': false,
-        'note': '${res['__err']}',
-        if (res['__requiresLanRelay'] == true) 'requiresLanRelay': true,
-        'ms': sw.elapsedMilliseconds,
-      };
-    }
-    if (res is Map) {
-      final cls = (res['class'] is List) ? (res['class'] as List).length : 0;
-      final list = (res['list'] is List) ? (res['list'] as List).length : 0;
-      final suffix = useIosJscHost ? ' · iOS JSC 兼容' : '';
-      return {'ok': cls > 0 || list > 0, 'note': '$cls 分类 · $list 条目$suffix', 'ms': sw.elapsedMilliseconds};
-    }
-    return {'ok': false, 'note': '无响应数据', 'ms': sw.elapsedMilliseconds};
-  }
-
-  Future<void> _unloadWorker(String dirKey, Dio dio) async {
-    _loadedPorts.remove(dirKey);
-    final ctrlPort = _controlPort;
-    final tok = _token;
-    if (ctrlPort == null || tok == null) return;
-    try {
-      await dio.post<dynamic>(
-        'http://127.0.0.1:$ctrlPort/unload',
-        data: {'id': dirKey},
-        options: Options(headers: {'x-token': tok}, receiveTimeout: const Duration(seconds: 3), validateStatus: (_) => true),
-      );
-    } catch (_) {}
-  }
-
-  void _teardown() {
-    _loadedPorts.clear();
-    _lastCredDigestByDir.clear();
-    _proc = null;
-    _controlPort = null;
-    _msgPort = null;
-    _token = null;
-    final srv = _msgServer;
-    _msgServer = null;
-    if (srv != null) unawaited(srv.close(force: true));
-  }
-
-  Future<void> dispose() async {
-    await CatVodIosJscRunner.instance.dispose();
-    if (_isAndroidNativeHost) {
-      // nodejs-mobile 单进程内仅允许初始化一次 node_start，回收时仅卸载各猫源 worker 并保留控制端口复用
-      final dirs = _loadedPorts.keys.toList();
-      if (dirs.isNotEmpty) {
-        final dio = Dio();
-        for (final dirKey in dirs) { await _unloadWorker(dirKey, dio); }
-        dio.close(force: true);
-      }
-      _loadedPorts.clear();
-      _lastCredDigestByDir.clear();
-      return;
-    }
-    final p = _proc;
-    _teardown();
-    if (p == null) return;
-    try { await p.stdin.close(); } catch (_) {}
-    try { p.kill(); await p.exitCode.timeout(const Duration(seconds: 2), onTimeout: () => -1); } catch (_) {}
   }
 }

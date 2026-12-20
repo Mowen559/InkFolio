@@ -88,7 +88,8 @@ class DslMediaCatalogBridge {
       if (virtualOut != null) return virtualOut;
     }
 
-    Future<dynamic> routeTk(dynamic entry) => DslToolkitCatalogRouter.handleCatalogStage(
+    Future<dynamic> routeTk(dynamic entry) =>
+        DslToolkitCatalogRouter.handleCatalogStage(
           entry,
           stage: stage,
           step: effectiveStep,
@@ -97,20 +98,28 @@ class DslMediaCatalogBridge {
           cancelToken: cancelToken,
         );
 
-    if (effectiveSourceId.isNotEmpty && effectiveSourceId != 'auto' && effectiveSourceId != 'custom-cms') {
+    if (effectiveSourceId.isNotEmpty &&
+        effectiveSourceId != 'auto' &&
+        effectiveSourceId != 'custom-cms') {
       final tkEntry = await DslResourceSourceStore.findById(effectiveSourceId);
       if (tkEntry != null) return routeTk(tkEntry);
     }
 
     final resolved =
         await _resolveSource(hostAppId, effectiveSourceId, rawApiBase) ??
-            (effectiveSourceId.isNotEmpty && effectiveSourceId != 'auto' ? await _resolveSource(hostAppId, '', rawApiBase) : null);
+            (effectiveSourceId.isNotEmpty && effectiveSourceId != 'auto'
+                ? await _resolveSource(hostAppId, '', rawApiBase)
+                : null);
     if (resolved == null) {
       if (effectiveSourceId.isEmpty || effectiveSourceId == 'auto') {
         final tkAll = await DslResourceSourceStore.loadAll();
         if (tkAll.isNotEmpty) return routeTk(tkAll.first);
       }
-      if (stage == 'categories') return const [{'label': '全部频道', 'value': ''}];
+      if (stage == 'categories') {
+        return const [
+          {'label': '全部频道', 'value': ''}
+        ];
+      }
       if (stage == 'detail') return const <String, dynamic>{'playlists': []};
       if (stage == 'play') return {'url': '${step['url'] ?? step['id'] ?? ''}'};
       return const <Map<String, dynamic>>[];
@@ -124,11 +133,12 @@ class DslMediaCatalogBridge {
           resolved,
           dio,
           category: '${step['category'] ?? ''}',
+          categoryLabel: '${step['categoryLabel'] ?? ''}',
           page: int.tryParse('${step['page'] ?? 1}') ?? 1,
           cancelToken: cancelToken,
         );
       case 'search':
-        return _fetchSearch(
+        return DslMediaCatalogDetailHelper.fetchSearch(
           resolved,
           dio,
           keyword: '${step['keyword'] ?? ''}'.trim(),
@@ -136,7 +146,8 @@ class DslMediaCatalogBridge {
           cancelToken: cancelToken,
         );
       case 'detail':
-        return _fetchDetail(resolved, effectiveStep, dio,
+        return DslMediaCatalogDetailHelper.fetchDetail(
+            resolved, effectiveStep, dio,
             cancelToken: cancelToken);
       case 'play':
         return NetdiskShareResolver.resolveCatalogPlay(
@@ -333,7 +344,9 @@ class DslMediaCatalogBridge {
         final sep = src.apiUrl.contains('?') ? '&' : '?';
         final res = await dio.get<String>(
           '${src.apiUrl}${sep}ac=list',
-          options: Options(connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 8)),
+          options: Options(
+              connectTimeout: const Duration(seconds: 5),
+              receiveTimeout: const Duration(seconds: 8)),
           cancelToken: cancelToken,
         );
         final decoded = jsonDecode(res.data ?? '{}');
@@ -367,6 +380,7 @@ class DslMediaCatalogBridge {
     }) src,
     Dio dio, {
     required String category,
+    String categoryLabel = '',
     required int page,
     CancelToken? cancelToken,
   }) async {
@@ -397,12 +411,11 @@ class DslMediaCatalogBridge {
         page: page,
         defaultCategory: defaultCat,
       );
-      final cachedFuture = (page == 1 &&
-              effectiveCate.isEmpty &&
-              target.codeToExecute.isEmpty)
-          ? DslCatalogCategoryHelper.tryTakeCachedHomeItems(
-              rule, target.currentUrl)
-          : null;
+      final cachedFuture =
+          (page == 1 && effectiveCate.isEmpty && target.codeToExecute.isEmpty)
+              ? DslCatalogCategoryHelper.tryTakeCachedHomeItems(
+                  rule, target.currentUrl)
+              : null;
       final items = await (cachedFuture ??
           HikerIsolateRunner.execute(
             rule: rule,
@@ -418,14 +431,16 @@ class DslMediaCatalogBridge {
             timeout: const Duration(seconds: 15),
           ));
       return DslHikerCatalogNormalizer.normalizeHikerItems(items, rule.id,
-          sourceUrl: target.currentUrl);
+          sourceUrl: target.currentUrl, categoryLabel: categoryLabel);
     }
 
     if (src.kind == 'cms-json') {
       final sep = src.apiUrl.contains('?') ? '&' : '?';
       final res = await dio.get<String>(
         '${src.apiUrl}${sep}ac=detail&pg=$page&t=$category',
-        options: Options(connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 8)),
+        options: Options(
+            connectTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 8)),
         cancelToken: cancelToken,
       );
       final extracted = DslExpressionAndExtractors.runJsonExtract(
@@ -452,19 +467,6 @@ class DslMediaCatalogBridge {
     }
     return const [];
   }
-
-  static Future<List<Map<String, dynamic>>> _fetchSearch(
-    ({String kind, String id, String apiUrl, HikerRule? rule, DeepAppPackage? pkg}) src,
-    Dio dio, {required String keyword, required int page, CancelToken? cancelToken,}
-  ) =>
-      DslMediaCatalogDetailHelper.fetchSearch(src, dio, keyword: keyword, page: page, cancelToken: cancelToken);
-
-  static Future<Map<String, dynamic>> _fetchDetail(
-    ({String kind, String id, String apiUrl, HikerRule? rule, DeepAppPackage? pkg}) src,
-    Map<String, dynamic> step,
-    Dio dio, {CancelToken? cancelToken,}
-  ) =>
-      DslMediaCatalogDetailHelper.fetchDetail(src, step, dio, cancelToken: cancelToken);
 
   @visibleForTesting
   static String debugExtractDefaultCategory(HikerRule rule) =>

@@ -37,6 +37,7 @@ class PlayerStallWatchdog {
   bool _isLiveStream = false;
   DateTime? _bufferingStartedAt;
   DateTime? _startupStallStartedAt;
+  Duration _positionAtThrashStart = Duration.zero;
   Duration _positionAtBufferStart = Duration.zero;
   Duration _positionAtStartupStart = Duration.zero;
   final List<DateTime> _recentStallOnsets = [];
@@ -175,6 +176,13 @@ class PlayerStallWatchdog {
     _recoveryExhausted = false;
   }
 
+  void clearBufferingEvidence() {
+    _bufferingStartedAt = null;
+    _startupStallStartedAt = null;
+    _recentStallOnsets.clear();
+    _wasBuffering = false;
+  }
+
   void markRecoveryExhausted() => _recoveryExhausted = true;
   void resetRecoveryExhausted() => _recoveryExhausted = false;
 
@@ -239,11 +247,13 @@ class PlayerStallWatchdog {
     }
 
     if (!isInitialized || !isPlaying || isResolving || isRecovering || isSeeking) {
-      _bufferingStartedAt = null;
-      _wasBuffering = false;
+      clearBufferingEvidence();
       return StallRecoveryAction.none;
     }
 
+    if (_recentStallOnsets.isNotEmpty && position != _positionAtThrashStart) {
+      _recentStallOnsets.clear();
+    }
     if (!isBuffering) {
       _bufferingStartedAt = null;
       _wasBuffering = false;
@@ -260,8 +270,10 @@ class PlayerStallWatchdog {
       if (hasRenderedFirstFrame && ts.difference(firstFrameAnchor) >= const Duration(seconds: 3)) {
         final window = _effectiveThrashWindow;
         _recentStallOnsets.removeWhere((t) => ts.difference(t) > window);
+        if (_recentStallOnsets.isEmpty) _positionAtThrashStart = position;
         _recentStallOnsets.add(ts);
-        if (_recentStallOnsets.length >= _effectiveThrashCountThreshold) {
+        if (_recentStallOnsets.length >= _effectiveThrashCountThreshold &&
+            ts.difference(_recentStallOnsets.first) >= _effectiveHardStallThreshold) {
           return StallRecoveryAction.thrashFailover;
         }
       }

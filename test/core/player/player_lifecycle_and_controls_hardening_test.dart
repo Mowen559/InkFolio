@@ -88,10 +88,12 @@ void main() {
       ActiveMediaCoordinator.instance.claimAudioSlot();
       expect(videoPaused, equals(1));
       expect(pipClosed, equals(0));
-      expect(ActiveMediaCoordinator.instance.isSlotActive(pipToken), isTrue);
+      expect(ActiveMediaCoordinator.instance.isSlotActive(pipToken), isFalse);
 
       // 小窗恢复播放：通知协调器后暂停活跃音频
-      ActiveMediaCoordinator.instance.notifyVideoResumed(pipToken);
+      expect(ActiveMediaCoordinator.instance.notifyVideoResumed(pipToken), isFalse);
+      expect(audioPaused, 1);
+      ActiveMediaCoordinator.instance.claimVideoSlot(onPause: () => videoPaused++);
       expect(audioPaused, equals(2));
 
       // 仅显式 closePip: true 时才执行关闭清理回调

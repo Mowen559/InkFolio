@@ -1,9 +1,11 @@
 import 'package:dio/dio.dart';
+import 'package:path/path.dart' as p;
 import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import 'dsl_extended_toolkit_router.dart';
+import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
@@ -15,6 +17,7 @@ import 'netdisk_share_resolver.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
+import 'tvbox_live_parser.dart';
 import 'tvbox_parse_resolver.dart';
 import 'tvbox_py_cms_catalog_helper.dart';
 
@@ -391,6 +394,29 @@ class DslToolkitCatalogRouter {
     return const [];
   }
 
+  /// 若条目 `spiderUrl` 为未展开的相对路径（如 `./jar/spider.jar`），尝试依据所属订阅包地址补全
+  static Future<ToolkitResourceEntry> hydrateEntryRelativePaths(ToolkitResourceEntry entry) async {
+    final rawSpider = entry.spiderUrl.trim();
+    if (rawSpider.isEmpty || entry.packId.trim().isEmpty) return entry;
+    final lower = rawSpider.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        rawSpider.startsWith('/') ||
+        RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(rawSpider)) {
+      return entry;
+    }
+    final pack = await DslResourcePackStore.findById(entry.packId);
+    final subUrl = pack?.subscriptionUrl.trim() ?? '';
+    if (subUrl.isEmpty) return entry;
+    final isRemote = subUrl.startsWith('http://') || subUrl.startsWith('https://');
+    final resolved = TvBoxLiveParser.resolveTvBoxResourcePath(
+      rawSpider,
+      sourceUrl: isRemote ? subUrl : null,
+      baseDir: isRemote ? null : p.dirname(subUrl),
+    );
+    return resolved != rawSpider ? entry.copyWith(spiderUrl: resolved) : entry;
+  }
+
   static Future<dynamic> _delegateToDslCatalogProvider(
     ToolkitResourceEntry entry, {
     required String stage,
@@ -400,12 +426,13 @@ class DslToolkitCatalogRouter {
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
+    final effectiveEntry = await hydrateEntryRelativePaths(entry);
     final exec = DslIsolateExecutor(
       dio: dio,
       appResolver: DslAppRepository.resolveAppById,
-      capabilityPolicy: DslCapabilityPolicy.currentPolicy,
+      capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
     );
-    final params = {'entry': entry.toJson(), 'stage': stage, 'step': step};
+    final params = {'entry': effectiveEntry.toJson(), 'stage': stage, 'step': step};
     dynamic roleOut;
     try {
       roleOut = await DslRoleDispatcher.executeCallRole(

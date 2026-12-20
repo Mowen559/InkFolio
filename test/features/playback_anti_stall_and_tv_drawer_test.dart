@@ -36,7 +36,7 @@ void main() {
         StallRecoveryAction.hardStallFailover,
       );
 
-      // 冷却后重置测试 25s 内连续抽搐 3 次 -> thrashFailover
+      // 多次短缓冲间持续前进，应保留当前线路
       watchdog.markRecoveryTriggered(t0.add(const Duration(seconds: 8)));
       final t1 = t0.add(const Duration(seconds: 20));
       for (var i = 0; i < 3; i++) {
@@ -45,7 +45,7 @@ void main() {
           hasRenderedFirstFrame: true, isResolving: false, isRecovering: false, isSeeking: false,
           position: Duration(seconds: 15 + i * 3), now: t1.add(Duration(seconds: i * 4)),
         );
-        expect(act, i == 2 ? StallRecoveryAction.thrashFailover : StallRecoveryAction.none);
+        expect(act, StallRecoveryAction.none);
         watchdog.evaluate(
           isBuffering: false, isPlaying: true, isInitialized: true,
           hasRenderedFirstFrame: true, isResolving: false, isRecovering: false, isSeeking: false,

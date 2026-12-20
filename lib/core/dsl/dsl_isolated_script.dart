@@ -121,11 +121,11 @@ class DslIsolatedScript {
   }
 
   static Future<dynamic> execute(String code, Map<String, dynamic> params, dynamic input,
-      {int timeoutMs = 3000, CancelToken? cancelToken}) async {
+      {int timeoutMs = 3000, CancelToken? cancelToken, int maxBudgetBytes = maxBytes}) async {
     final paramsJson = jsonEncode(params);
     final inputJson = jsonEncode(input);
     _checkUtf8Budget(code);
-    if (utf8.encode(code).length + utf8.encode(paramsJson).length + utf8.encode(inputJson).length + 64 > maxBytes) {
+    if (utf8.encode(code).length + utf8.encode(paramsJson).length + utf8.encode(inputJson).length + 64 > maxBudgetBytes) {
       throw StateError('SCRIPT_BUDGET_EXCEEDED');
     }
     if (!supported) {

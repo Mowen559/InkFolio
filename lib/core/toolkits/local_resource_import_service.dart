@@ -21,6 +21,8 @@ import 'tvbox_config_decryptor.dart';
 import 'tvbox_live_parser.dart';
 import 'unified_source_ingestor.dart';
 
+part 'local_resource_zip_import_part.dart';
+
 class LocalResourceImportSummary {
   final int importedResources;
   final int importedRules;
@@ -48,7 +50,7 @@ class LocalResourceImportService {
   LocalResourceImportService._();
 
   static const Set<String> _liveExts = {'.m3u', '.m3u8', '.txt'};
-  static const Set<String> _allSupportedExts = {'.py', '.js', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
+  static const Set<String> _allSupportedExts = {'.py', '.jar', '.js', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
 
   static Future<LocalResourceImportSummary?> pickAndImportFiles({
     bool liveOnly = false,
@@ -187,12 +189,21 @@ class LocalResourceImportService {
     var rulesCount = 0;
     final notes = <String>[];
     final localPyMap = <String, String>{};
+    final localJarMap = <String, String>{};
     final standalonePyEntries = <ToolkitResourceEntry>[];
     final consumedPyPaths = <String>{};
 
-    // 先处理并拷入 .py 文件，便于同批次 TVBox JSON 相对路径直接绑定，未被引用的再独立入库
+    // 先处理并拷入 .py / .jar 文件，便于同批次 TVBox JSON 相对路径直接绑定，未被引用的 .py 再独立入库
     for (final filePath in paths) {
-      if (p.extension(filePath).toLowerCase() != '.py') continue;
+      final ext = p.extension(filePath).toLowerCase();
+      if (ext == '.jar') {
+        final copiedJar = await _copyAssetIntoSandbox(filePath, subDir: 'jar', sandboxPyDirOverride: sandboxPyDirOverride);
+        if (copiedJar != null) {
+          localJarMap[p.basename(filePath)] = copiedJar;
+        }
+        continue;
+      }
+      if (ext != '.py') continue;
       final copied = await _copyPyIntoSandbox(filePath, sandboxPyDirOverride: sandboxPyDirOverride);
       if (copied != null) {
         localPyMap[p.basename(filePath)] = copied;
@@ -210,7 +221,7 @@ class LocalResourceImportService {
       final file = File(filePath);
       if (!await file.exists()) continue;
       final ext = p.extension(filePath).toLowerCase();
-      if (ext == '.py') continue;
+      if (ext == '.py' || ext == '.jar') continue;
       if (ext == '.zip' || ext == '.hkzip' || ext == '.hkpkg' || ext == '.dcbackup') {
         final zipRes = await importZipFile(filePath, sandboxPyDirOverride: sandboxPyDirOverride);
         rulesCount += zipRes.importedRules;
@@ -263,11 +274,18 @@ class LocalResourceImportService {
               raw,
               sourceLabel: p.basenameWithoutExtension(filePath),
               localPyFilesByName: localPyMap,
+              localJarFilesByName: localJarMap,
               baseDir: p.dirname(filePath),
               rawBytes: rawBytes,
             );
             for (final r in parsed) {
               if (r.kind == 'tvbox_py') consumedPyPaths.add(r.baseUrl);
+            }
+            if (filePath.contains('/cache/file_picker/') &&
+                parsed.any((r) => (r.kind == 'tvbox_jar' || r.kind == 'tvbox_py') &&
+                    ((r.spiderUrl.contains('/cache/file_picker/') && !File(r.spiderUrl.split(';md5;').first).existsSync()) ||
+                        (r.baseUrl.contains('/cache/file_picker/') && !File(r.baseUrl.split('?').first).existsSync())))) {
+              notes.add('检测到引用了同级 jar/py 相对路径，单文件导入无法携带附属目录，请改用「导入文件夹 / ZIP」');
             }
             toResources.addAll(parsed);
             continue;
@@ -331,160 +349,22 @@ class LocalResourceImportService {
   static Future<LocalResourceImportSummary> importZipFile(
     String zipPath, {
     String? sandboxPyDirOverride,
-  }) async {
-    final file = File(zipPath);
-    if (!await file.exists()) return const LocalResourceImportSummary(notes: ['ZIP 文件不存在']);
-    final bytes = await file.readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
-
-    final isHikerPkg = archive.files.any((f) {
-      final n = f.name.toLowerCase();
-      return n == 'manifest.json' || n.endsWith('.hiker') || n.contains('hiker_backup');
-    });
-    if (isHikerPkg) {
-      final res = await HikerArchiveImportService.instance.importFile(zipPath);
-      return LocalResourceImportSummary(importedRules: res.ruleCount, notes: res.warnings);
-    }
-
-    final sandboxBase = sandboxPyDirOverride?.trim().isNotEmpty == true
-        ? p.dirname(sandboxPyDirOverride!.trim())
-        : null;
-    final catEntry = await CatVodPackageImporter.tryImportZip(
-      zipPath,
-      archive,
-      sandboxBaseOverride: sandboxBase,
-    );
-    if (catEntry != null) {
-      await DslResourcePackSyncService.recordLocalPackImport(
-        kind: 'catvod',
-        title: catEntry.title,
-        sourcePath: zipPath,
-        entries: [catEntry],
-      );
-      return LocalResourceImportSummary(
-        importedResources: 1,
-        notes: await _buildCatVodImportNotes(catEntry.baseUrl, defaultNote: '已解包 CatVod 猫源资源包'),
-      );
-    }
-
-    final pyMap = <String, String>{};
-    final toResources = <ToolkitResourceEntry>[];
-    final tvboxCandidates = <({String name, String text, List<int> bytes})>[];
-
-    for (final entry in archive.files) {
-      if (!entry.isFile) continue;
-      final lower = entry.name.toLowerCase();
-      final data = entry.content as List<int>;
-      if (lower.endsWith('.py')) {
-        final copied = await _writePyBytesToSandbox(
-          p.basename(entry.name),
-          data,
-          sandboxPyDirOverride: sandboxPyDirOverride,
-        );
-        if (copied != null) {
-          pyMap[p.basename(entry.name)] = copied;
-        }
-      } else if (lower.endsWith('.json')) {
-        tvboxCandidates.add((name: p.basenameWithoutExtension(entry.name), text: utf8.decode(data, allowMalformed: true), bytes: data));
-      } else if (lower.endsWith('.m3u') || lower.endsWith('.m3u8') || lower.endsWith('.txt')) {
-        final raw = utf8.decode(data, allowMalformed: true);
-        final channels = TvBoxLiveParser.parseLivePlaylistText(raw);
-        if (channels.isNotEmpty) {
-          toResources.add(ToolkitResourceEntry(
-            id: TvBoxLiveParser.stableId('live', '$zipPath|${entry.name}'),
-            kind: 'live_playlist',
-            title: p.basenameWithoutExtension(entry.name),
-            group: p.basenameWithoutExtension(zipPath),
-            cachedChannels: channels,
-          ));
-        }
-      }
-    }
-
-    var consumedPyPaths = <String>{};
-    for (final cfg in tvboxCandidates) {
-      try {
-        final parsed = TvBoxLiveParser.parseTvBoxConfigText(
-          cfg.text,
-          sourceLabel: cfg.name,
-          localPyFilesByName: pyMap,
-          rawBytes: cfg.bytes,
-        );
-        for (final r in parsed) {
-          if (r.kind == 'tvbox_py') consumedPyPaths.add(r.baseUrl);
-        }
-        toResources.addAll(parsed);
-      } catch (_) {}
-    }
-    final isStandalonePyZip = tvboxCandidates.isEmpty && toResources.isEmpty;
-    for (final e in pyMap.entries) {
-      if (!consumedPyPaths.contains(e.value)) {
-        toResources.add(ToolkitResourceEntry(
-          id: TvBoxLiveParser.stableId('tvbox_py', e.value),
-          kind: 'tvbox_py',
-          title: p.basenameWithoutExtension(e.key),
-          baseUrl: e.value,
-          group: isStandalonePyZip ? '' : p.basenameWithoutExtension(zipPath),
-        ));
-      }
-    }
-
-    if (isStandalonePyZip && toResources.isNotEmpty) {
-      final savedCount = await DslResourceSourceStore.upsertAll(toResources);
-      return LocalResourceImportSummary(importedResources: savedCount);
-    }
-
-    final savedList = await DslResourcePackSyncService.recordLocalPackImport(
-      kind: toResources.isNotEmpty && toResources.every((e) => e.kind == 'live_playlist') ? 'live' : 'tvbox',
-      title: p.basenameWithoutExtension(zipPath),
-      sourcePath: zipPath,
-      entries: toResources,
-    );
-    return LocalResourceImportSummary(importedResources: savedList.length);
-  }
+  }) =>
+      _importZipFileImpl(zipPath, sandboxPyDirOverride: sandboxPyDirOverride);
 
   static Future<List<String>> _buildCatVodImportNotes(
     String dirPath, {
     required String defaultNote,
-  }) async {
-    final isIos = Platform.isIOS || CatVodNodeHostClient.instance.useIosJscHost;
-    if (!isIos) return [defaultNote];
-    try {
-      final entryFile = File(p.join(dirPath, 'index.js'));
-      if (await entryFile.exists()) {
-        final unsupported = CatVodIosJscShimScript.detectUnsupportedModuleInSource(await entryFile.readAsString());
-        if (unsupported != null) {
-          return ['$defaultNote（检测到 Node 原生扩展 $unsupported，iOS 需配对局域网协同节点运行）'];
-        }
-      }
-    } catch (_) {}
-    return ['$defaultNote（iOS 已启用纯 JS 本地兼容引擎；原生扩展可配合局域网协同节点运行）'];
-  }
+  }) =>
+      _buildCatVodImportNotesImpl(dirPath, defaultNote: defaultNote);
 
-  static Future<String?> _copyPyIntoSandbox(String sourcePath, {String? sandboxPyDirOverride}) async {
-    final src = File(sourcePath);
-    if (!await src.exists()) return null;
-    final bytes = await src.readAsBytes();
-    return _writePyBytesToSandbox(p.basename(sourcePath), bytes, sandboxPyDirOverride: sandboxPyDirOverride);
-  }
+  static Future<String?> _copyPyIntoSandbox(String sourcePath, {String? sandboxPyDirOverride}) =>
+      _copyAssetIntoSandboxImpl(sourcePath, subDir: 'py', sandboxPyDirOverride: sandboxPyDirOverride);
 
-  static Future<String?> _writePyBytesToSandbox(
-    String fileName,
-    List<int> bytes, {
+  static Future<String?> _copyAssetIntoSandbox(
+    String sourcePath, {
+    required String subDir,
     String? sandboxPyDirOverride,
-  }) async {
-    final cleanName = p.basename(fileName).trim();
-    if (cleanName.isEmpty) return null;
-    final fallbackDir = EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/PyHub/py/$cleanName')?.parent ??
-        Directory(p.join(EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path, 'rules', 'PyHub', 'py'));
-    final targetDir = sandboxPyDirOverride?.trim().isNotEmpty == true
-        ? Directory(sandboxPyDirOverride!.trim())
-        : fallbackDir;
-    if (!await targetDir.exists()) {
-      await targetDir.create(recursive: true);
-    }
-    final targetFile = File(p.join(targetDir.path, cleanName));
-    await targetFile.writeAsBytes(bytes, flush: true);
-    return targetFile.path;
-  }
+  }) =>
+      _copyAssetIntoSandboxImpl(sourcePath, subDir: subDir, sandboxPyDirOverride: sandboxPyDirOverride);
 }

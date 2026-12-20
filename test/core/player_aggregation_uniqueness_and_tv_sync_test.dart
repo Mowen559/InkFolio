@@ -49,7 +49,8 @@ void main() {
       expect(audioPaused, 3);
 
       coord.claimAudioSlot();
-      expect(pipClosed, 1);
+      expect(pipClosed, 0);
+      expect(coord.isSlotActive(token3), isFalse);
 
       coord.releaseVideoSlot(token1);
       coord.releaseVideoSlot(token2);

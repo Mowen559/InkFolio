@@ -148,6 +148,7 @@ class TvBoxLiveParser {
     String rawText, {
     String sourceLabel = 'TVBox配置',
     Map<String, String> localPyFilesByName = const {},
+    Map<String, String> localJarFilesByName = const {},
     String? baseDir,
     String? sourceUrl,
     List<int>? rawBytes,
@@ -159,11 +160,25 @@ class TvBoxLiveParser {
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map) return const [];
     final out = <ToolkitResourceEntry>[];
-    final globalSpider = resolveTvBoxResourcePath(
-      '${decoded['spider'] ?? ''}'.trim(),
-      baseDir: baseDir,
-      sourceUrl: sourceUrl,
-    );
+    String resolveJar(String rawJar) {
+      final trimmed = rawJar.trim();
+      if (trimmed.isEmpty) return '';
+      final md5Match = RegExp(r'(;md5;[a-fA-F0-9]+)$').firstMatch(trimmed);
+      final md5Suffix = md5Match?.group(1) ?? '';
+      final mainPart = md5Suffix.isNotEmpty
+          ? trimmed.substring(0, trimmed.length - md5Suffix.length).trim()
+          : trimmed;
+      if (!mainPart.startsWith('http://') && !mainPart.startsWith('https://')) {
+        final jarName = p.basename(mainPart.split('?').first);
+        final localHit = localJarFilesByName[jarName];
+        if (localHit != null && localHit.isNotEmpty) {
+          return '$localHit$md5Suffix';
+        }
+      }
+      return resolveTvBoxResourcePath(trimmed, baseDir: baseDir, sourceUrl: sourceUrl);
+    }
+
+    final globalSpider = resolveJar('${decoded['spider'] ?? ''}');
 
     final sites = decoded['sites'];
     if (sites is List) {
@@ -189,10 +204,7 @@ class TvBoxLiveParser {
               baseDir: baseDir, sourceUrl: sourceUrl);
         }
         final rawSiteJar = '${rawSite['jar'] ?? ''}'.trim();
-        final siteJar = rawSiteJar.isNotEmpty
-            ? resolveTvBoxResourcePath(rawSiteJar,
-                baseDir: baseDir, sourceUrl: sourceUrl)
-            : globalSpider;
+        final siteJar = rawSiteJar.isNotEmpty ? resolveJar(rawSiteJar) : globalSpider;
 
         if (api.toLowerCase().endsWith('.py') ||
             api.toLowerCase().contains('.py?') ||

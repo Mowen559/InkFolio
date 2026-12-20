@@ -8,6 +8,7 @@ import '../../presentation/toolkits/dsl_shell_source_mount_sheet.dart';
 import '../../presentation/toolkits/netdisk_account_login_sheet.dart';
 import '../../presentation/toolkits/tmdb_match_and_settings_sheet.dart';
 import '../../presentation/toolkits/widget_repo_hub_page.dart';
+import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
@@ -242,7 +243,11 @@ class DslToolkitHostActions {
     try {
       final pkg = await DslAppRepository.resolveAppById('toolkit-tvbox-live-hub');
       if (pkg != null && pkg.pipelines.containsKey('importSubscription')) {
-        final exec = DslIsolateExecutor(dio: AppHttpClient.instance.directDio, appResolver: DslAppRepository.resolveAppById);
+        final exec = DslIsolateExecutor(
+          dio: AppHttpClient.instance.directDio,
+          appResolver: DslAppRepository.resolveAppById,
+          capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
+        );
         final out = (await exec.execute(
           pkg,
           'importSubscription',

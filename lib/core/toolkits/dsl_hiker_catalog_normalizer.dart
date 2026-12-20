@@ -17,12 +17,22 @@ class DslHikerCatalogNormalizer {
   static String deriveSourceReferer(String? sourceUrl) {
     final raw = (sourceUrl ?? '').trim();
     if (raw.isEmpty) return '';
-    final clean = HikerImageUrl.splitHeaderSuffix(raw).url.split(';').first.split('#').first.trim();
+    final clean = HikerImageUrl.splitHeaderSuffix(raw)
+        .url
+        .split(';')
+        .first
+        .split('#')
+        .first
+        .trim();
     final uri = Uri.tryParse(clean);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
       return '';
     }
-    return uri.hasPort && ((uri.scheme == 'http' && uri.port != 80) || (uri.scheme == 'https' && uri.port != 443))
+    return uri.hasPort &&
+            ((uri.scheme == 'http' && uri.port != 80) ||
+                (uri.scheme == 'https' && uri.port != 443))
         ? '${uri.scheme}://${uri.host}:${uri.port}/'
         : '${uri.scheme}://${uri.host}/';
   }
@@ -53,25 +63,43 @@ class DslHikerCatalogNormalizer {
         !imgUrl.startsWith('hiker://') &&
         !imgUrl.startsWith('file://') &&
         !imgUrl.startsWith('data:image/')) {
-      final base = HikerImageUrl.splitHeaderSuffix((baseUrl ?? '').trim()).url.split(';').first.trim();
+      final base = HikerImageUrl.splitHeaderSuffix((baseUrl ?? '').trim())
+          .url
+          .split(';')
+          .first
+          .trim();
       final baseUri = Uri.tryParse(base);
-      if (baseUri != null && (baseUri.scheme == 'http' || baseUri.scheme == 'https') && baseUri.host.isNotEmpty) {
+      if (baseUri != null &&
+          (baseUri.scheme == 'http' || baseUri.scheme == 'https') &&
+          baseUri.host.isNotEmpty) {
         try {
           imgUrl = baseUri.resolve(imgUrl).toString();
         } catch (_) {}
       }
     }
-    if (split.suffix.isEmpty || RegExp(r'^(?:@Referer=\s*)+$', caseSensitive: false).hasMatch(split.suffix)) {
+    if (split.suffix.isEmpty ||
+        RegExp(r'^(?:@Referer=\s*)+$', caseSensitive: false)
+            .hasMatch(split.suffix)) {
       return imgUrl;
     }
     return '$imgUrl${split.suffix}';
   }
 
-  static List<Map<String, dynamic>> normalizeHikerItems(List<RuleItem> raw, String ruleId, {String? sourceUrl}) {
+  static String _cleanText(String? raw) => (raw ?? '')
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  static List<Map<String, dynamic>> normalizeHikerItems(
+    List<RuleItem> raw,
+    String ruleId, {
+    String? sourceUrl,
+    String categoryLabel = '',
+  }) {
     final out = <Map<String, dynamic>>[];
     final fallbackReferer = deriveSourceReferer(sourceUrl);
     for (final it in raw) {
-      final rawTitle = it.title.trim();
+      final rawTitle = _cleanText(it.title);
       if (rawTitle.isEmpty) continue;
       if (const {
         ArticleColType.blankBlock,
@@ -85,7 +113,10 @@ class DslHikerCatalogNormalizer {
         continue;
       }
       final rawUrl = (it.url ?? '').trim();
+      final detailUrl =
+          '${it.extra['url'] ?? it.extra['detailUrl'] ?? rawUrl}'.trim();
       if ((rawUrl.startsWith('toast://') || rawUrl == 'hiker://empty') &&
+          detailUrl == rawUrl &&
           !rawTitle.contains('失败') &&
           !rawTitle.contains('异常')) {
         continue;
@@ -94,17 +125,20 @@ class DslHikerCatalogNormalizer {
       final cleanCover = cleanCoverUrl(mapped.cover, baseUrl: sourceUrl);
       final hasImg = cleanCover.isNotEmpty;
       final hasUrl = rawUrl.isNotEmpty && rawUrl != 'hiker://empty';
-      if (!hasImg && !hasUrl) continue;
+      if (!hasImg && !hasUrl && detailUrl.isEmpty) continue;
       out.add({
-        'id': mapped.id,
-        'title': mapped.title,
+        'id': detailUrl.isNotEmpty ? detailUrl : mapped.id,
+        'title': _cleanText(mapped.title),
         'cover': cleanCover,
         'banner': cleanCover,
         if (fallbackReferer.isNotEmpty) 'referer': fallbackReferer,
-        'badge': mapped.badge ?? '',
-        'subtitle': mapped.description ?? '',
-        'description': mapped.description ?? '',
-        'url': it.url ?? '',
+        'badge': _cleanText(mapped.badge),
+        'subtitle': _cleanText(mapped.description),
+        'description': _cleanText(mapped.description),
+        'url': detailUrl,
+        'detailUrl': detailUrl,
+        'sourceUrl': rawUrl,
+        if (categoryLabel.isNotEmpty) 'channel': categoryLabel,
         'sourceId': ruleId,
         'sourceType': 'hiker-rule',
       });
@@ -112,11 +146,16 @@ class DslHikerCatalogNormalizer {
     return out;
   }
 
-  static List<Map<String, dynamic>> tagRecords(dynamic data, String sourceId, String sourceType) {
+  static List<Map<String, dynamic>> tagRecords(
+      dynamic data, String sourceId, String sourceType) {
     if (data is! List) return const [];
     return data.whereType<Map>().map((e) {
       final m = Map<String, dynamic>.from(e);
-      return {...m, 'sourceId': m['sourceId'] ?? sourceId, 'sourceType': m['sourceType'] ?? sourceType};
+      return {
+        ...m,
+        'sourceId': m['sourceId'] ?? sourceId,
+        'sourceType': m['sourceType'] ?? sourceType
+      };
     }).toList();
   }
 }

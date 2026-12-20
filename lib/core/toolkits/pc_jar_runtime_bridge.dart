@@ -272,12 +272,22 @@ class PcJarRuntimeBridge {
     };
   }
 
+  @visibleForTesting
+  static Future<File> ensureJarCachedForTest(Dio dio, String rawJar, Directory cacheRoot) =>
+      _ensureJarCached(dio, rawJar, cacheRoot);
+
   static Future<File> _ensureJarCached(Dio dio, String rawJar, Directory cacheRoot) async {
     final parts = rawJar.split(RegExp(r';md5;', caseSensitive: false));
     final location = parts.first.trim();
     final expectedMd5 = parts.length > 1 ? parts[1].trim().toLowerCase() : '';
     if (!location.startsWith('http://') && !location.startsWith('https://')) {
-      return File(location);
+      final localFile = File(location);
+      if (!await localFile.exists()) {
+        throw StateError(
+          '未找到本地 Spider Jar 文件 ($location)：该源使用了相对路径，若来自在线订阅请重新同步订阅，若为本地导入请确认同级目录存在该 Jar 文件',
+        );
+      }
+      return localFile;
     }
     final jarsDir = Directory(p.join(cacheRoot.path, 'jars'))..createSync(recursive: true);
     final hash = sha256.convert(utf8.encode(location)).toString();

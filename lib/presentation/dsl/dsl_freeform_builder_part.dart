@@ -116,8 +116,8 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
         final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
         final isSourceGrid = node.itemTemplate?.type == 'SourceCard';
-        final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ??
-            (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : 0.64);
+        final isCleanPosterGrid = node.itemTemplate?.type == 'MediaCard' && node.itemTemplate?.variant == 'clean-poster';
+        final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ?? (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : isCleanPosterGrid ? 0.58 : 0.64);
         if (recs.isEmpty) {
           final emptyText = '${props['emptyText'] ?? '暂无数据 · 可在右上角切换或添加数据源'}';
           final accent = theme.colorScheme.primary;

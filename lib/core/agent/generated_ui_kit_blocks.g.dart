@@ -17,10 +17,46 @@ const List<String> kGeneratedEcosystemRoles = [
   'catalog-provider',
   'search-discovery',
   'trending-provider',
+  'audio-discover',
+  'audio-search',
+  'audio-resolver',
+  'audiobook-source',
   'system-utility',
 ];
 
 const List<Map<String, String>> kGeneratedUiKitBlocks = [
+  {
+    'id': 'split-poster-hero',
+    'title': '分栏海报 Hero',
+    'category': 'ui',
+    'summary': '左侧标题与状态、右侧竖版封面的分栏 Hero，可绑定影片数组并跳转详情。',
+    'snippet': r'''{
+  "id": "blk_split_poster_hero",
+  "type": "Section",
+  "props": {
+    "title": "精选片单"
+  },
+  "children": [
+    {
+      "id": "blk_split_poster_banner",
+      "type": "HeroBanner",
+      "variant": "split-poster-card",
+      "bind": "${state.items}",
+      "onClick": [
+        {
+          "type": "navigate",
+          "page": "detail",
+          "params": {
+            "id": "${item.id}",
+            "title": "${item.title}",
+            "cover": "${item.cover}"
+          }
+        }
+      ]
+    }
+  ]
+}''',
+  },
   {
     'id': 'poster-grid',
     'title': '海报网格',
@@ -467,6 +503,52 @@ const List<Map<String, String>> kGeneratedUiKitBlocks = [
 }''',
   },
   {
+    'id': 'landscape-poster-rail',
+    'title': '横版剧照轨道',
+    'category': 'ui',
+    'summary': '横向滚动的 16:9 剧照卡片轨道，绑定影片数组并跳转详情。',
+    'snippet': r'''{
+  "id": "blk_landscape_poster_sec",
+  "type": "Section",
+  "props": {
+    "title": "横版剧照"
+  },
+  "children": [
+    {
+      "id": "blk_landscape_poster_rail",
+      "type": "Rail",
+      "props": {
+        "cardWidth": 196,
+        "ratio": "16:9",
+        "gap": 12
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "blk_landscape_poster_card",
+        "type": "MediaCard",
+        "variant": "landscape",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "badge": "${item.badge}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}",
+              "title": "${item.title}",
+              "cover": "${item.cover}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
     'id': 'floating-capsule-dock',
     'title': '悬浮胶囊工具栏',
     'category': 'ui',
@@ -518,6 +600,1168 @@ const List<Map<String, String>> kGeneratedUiKitBlocks = [
         {
           "type": "toast",
           "message": "打开搜索"
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-discovery-home',
+    'title': '沉浸发现首页',
+    'category': 'ui',
+    'summary': '海报氛围背景、关键词搜索、分类切换与精选媒体卡片组成的移动端发现页。',
+    'snippet': r'''{
+  "id": "media_home_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_home_atmosphere",
+      "type": "PosterMarquee",
+      "bind": "${state.items}",
+      "props": {
+        "rows": 3,
+        "maxItems": 18,
+        "cycleSeconds": 52
+      }
+    },
+    {
+      "id": "media_home_search",
+      "type": "SearchBar",
+      "props": {
+        "placeholder": "搜索作品、演员或关键词",
+        "showHistory": true
+      },
+      "onSubmit": [
+        {
+          "type": "navigate",
+          "page": "search",
+          "params": {
+            "keyword": "${event.keyword}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "media_home_categories",
+      "type": "FilterBar",
+      "variant": "pill",
+      "props": {
+        "options": "${state.categories}",
+        "activeValue": "${state.category}"
+      },
+      "onChange": [
+        {
+          "type": "setState",
+          "patch": {
+            "category": "${event.value}",
+            "page": 1
+          }
+        },
+        {
+          "type": "fetchPipeline",
+          "pipeline": "fetchHome",
+          "params": {
+            "category": "${event.value}"
+          },
+          "assignTo": "state.items"
+        }
+      ]
+    },
+    {
+      "id": "media_home_featured",
+      "type": "Section",
+      "props": {
+        "title": "为你精选",
+        "subtitle": "根据当前片单持续更新"
+      },
+      "children": [
+        {
+          "id": "media_home_grid",
+          "type": "Grid",
+          "props": {
+            "columns": {
+              "mobile": 2,
+              "tablet": 4,
+              "desktop": 5
+            },
+            "gap": 14
+          },
+          "bind": "${state.items}",
+          "itemTemplate": {
+            "id": "media_home_card",
+            "type": "MediaCard",
+            "variant": "glass-reflective",
+            "props": {
+              "title": "${item.title}",
+              "cover": "${item.cover}",
+              "badge": "${item.badge}",
+              "subtitle": "${item.subtitle}"
+            },
+            "onClick": [
+              {
+                "type": "navigate",
+                "page": "detail",
+                "params": {
+                  "id": "${item.id}"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-search',
+    'title': '搜索与结果',
+    'category': 'ui',
+    'summary': '搜索框、历史建议、分类筛选、结果网格和空态重试组成的搜索页。',
+    'snippet': r'''{
+  "id": "media_search_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_search_input",
+      "type": "SearchBar",
+      "props": {
+        "placeholder": "搜索作品、演员或关键词",
+        "showHistory": true,
+        "showSuggestions": true
+      },
+      "onSubmit": [
+        {
+          "type": "setState",
+          "patch": {
+            "keyword": "${event.keyword}",
+            "page": 1
+          }
+        },
+        {
+          "type": "fetchPipeline",
+          "pipeline": "search",
+          "params": {
+            "keyword": "${event.keyword}"
+          },
+          "assignTo": "state.results"
+        }
+      ]
+    },
+    {
+      "id": "media_search_filters",
+      "type": "FacetFilterSheet",
+      "bind": "${state.filterGroups}",
+      "props": {
+        "title": "筛选",
+        "selected": "${state.filters}",
+        "defaults": "${state.defaultFilters}"
+      },
+      "onChange": [
+        {
+          "type": "setState",
+          "patch": {
+            "filters": "${event.selected}",
+            "page": 1
+          }
+        },
+        {
+          "type": "fetchPipeline",
+          "pipeline": "search",
+          "params": {
+            "keyword": "${state.keyword}",
+            "filters": "${event.selected}"
+          },
+          "assignTo": "state.results"
+        }
+      ]
+    },
+    {
+      "id": "media_search_results",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 2,
+          "tablet": 4,
+          "desktop": 5
+        },
+        "gap": 14
+      },
+      "bind": "${state.results}",
+      "itemTemplate": {
+        "id": "media_search_card",
+        "type": "MediaCard",
+        "variant": "glass-reflective",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "subtitle": "${item.subtitle}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-detail-seasons',
+    'title': '详情与分季选集',
+    'category': 'ui',
+    'summary': '作品简介、收藏/追更入口、分季选择和稳定 ID 选集组成的详情页。',
+    'snippet': r'''{
+  "id": "media_detail_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_detail_header",
+      "type": "DetailHeader",
+      "props": {
+        "title": "${state.detail.title}",
+        "cover": "${state.detail.cover}",
+        "description": "${state.detail.description}",
+        "year": "${state.detail.year}",
+        "region": "${state.detail.region}",
+        "rating": "${state.detail.rating}"
+      }
+    },
+    {
+      "id": "media_detail_seasons",
+      "type": "SeasonEpisodePicker",
+      "bind": "${state.detail.seasons}",
+      "props": {
+        "seasonLayout": "tabs",
+        "episodeLayout": "grid",
+        "preserveEpisodeById": true
+      },
+      "onClick": [
+        {
+          "type": "playMedia",
+          "mediaType": "video",
+          "url": "${item.url}",
+          "urls": "${item.urls}",
+          "title": "${state.detail.title}",
+          "episodeTitle": "${item.name}"
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-library',
+    'title': '收藏与观看记录',
+    'category': 'ui',
+    'summary': '收藏、观看记录页签及按稳定作品 ID 绑定的媒体海报列表。',
+    'snippet': r'''{
+  "id": "media_library_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_library_tabs",
+      "type": "FilterBar",
+      "variant": "pill",
+      "props": {
+        "options": [
+          {
+            "label": "收藏",
+            "value": "favorites"
+          },
+          {
+            "label": "观看记录",
+            "value": "history"
+          }
+        ],
+        "activeValue": "${state.libraryTab}"
+      },
+      "onChange": [
+        {
+          "type": "setState",
+          "patch": {
+            "libraryTab": "${event.value}"
+          }
+        },
+        {
+          "type": "fetchPipeline",
+          "pipeline": "loadLibrary",
+          "params": {
+            "tab": "${event.value}"
+          },
+          "assignTo": "state.libraryItems"
+        }
+      ]
+    },
+    {
+      "id": "media_library_grid",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 2,
+          "tablet": 4,
+          "desktop": 5
+        },
+        "gap": 14
+      },
+      "bind": "${state.libraryItems}",
+      "itemTemplate": {
+        "id": "media_library_card",
+        "type": "MediaCard",
+        "variant": "glass-reflective",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "subtitle": "${item.subtitle}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-preferences',
+    'title': '播放与显示偏好',
+    'category': 'ui',
+    'summary': '播放连续性、画质、字幕、减少动态效果和海报样式等偏好控制。',
+    'snippet': r'''{
+  "id": "media_preferences_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_preferences_playback",
+      "type": "Section",
+      "props": {
+        "title": "播放偏好"
+      },
+      "children": [
+        {
+          "id": "media_preferences_continue",
+          "type": "Switch",
+          "props": {
+            "label": "连续播放下一集",
+            "value": "${state.preferences.autoNext}"
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "preferences.autoNext": "${event.value}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_preferences_quality",
+          "type": "Select",
+          "props": {
+            "label": "默认画质",
+            "value": "${state.preferences.quality}",
+            "options": [
+              {
+                "label": "自动",
+                "value": "auto"
+              },
+              {
+                "label": "高清",
+                "value": "high"
+              }
+            ]
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "preferences.quality": "${event.value}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "media_preferences_accessibility",
+      "type": "Section",
+      "props": {
+        "title": "显示与辅助"
+      },
+      "children": [
+        {
+          "id": "media_preferences_motion",
+          "type": "Switch",
+          "props": {
+            "label": "减少动态效果",
+            "value": "${state.preferences.reduceMotion}"
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "preferences.reduceMotion": "${event.value}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_preferences_captions",
+          "type": "Switch",
+          "props": {
+            "label": "优先显示字幕",
+            "value": "${state.preferences.captions}"
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "preferences.captions": "${event.value}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-short-drama-home',
+    'title': '沉浸海报发现首页',
+    'category': 'ui',
+    'summary': '搜索入口、精选主视觉、动态频道、海报片单和图标底栏组成的移动端首页。',
+    'snippet': r'''{
+  "id": "media_short_home_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_short_home_search",
+      "type": "SearchBar",
+      "props": {
+        "placeholder": "搜索作品、演员或关键词",
+        "showHistory": true
+      },
+      "onSubmit": [
+        {
+          "type": "setState",
+          "patch": {
+            "keyword": "${event.keyword}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "media_short_home_showcase",
+      "type": "Row",
+      "props": {
+        "gap": 8,
+        "align": "stretch"
+      },
+      "children": [
+        {
+          "id": "media_short_home_feature",
+          "type": "MediaCard",
+          "variant": "immersive-poster",
+          "style": {
+            "flex": 13
+          },
+          "props": {
+            "title": "${state.items.0.title}",
+            "cover": "${state.items.0.cover}",
+            "badge": "${state.items.0.badge}"
+          },
+          "onClick": [
+            {
+              "type": "navigate",
+              "page": "detail",
+              "params": {
+                "id": "${state.items.0.id}",
+                "detailUrl": "${state.items.0.detailUrl}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_short_home_side",
+          "type": "Column",
+          "style": {
+            "flex": 10
+          },
+          "props": {
+            "gap": 8
+          },
+          "children": [
+            {
+              "id": "media_short_home_resume",
+              "type": "Box",
+              "style": {
+                "flex": 3
+              },
+              "children": [
+                {
+                  "id": "media_short_home_resume_title",
+                  "type": "Text",
+                  "props": {
+                    "text": "继续观看",
+                    "size": "sm",
+                    "weight": "bold"
+                  }
+                },
+                {
+                  "id": "media_short_home_resume_item",
+                  "type": "Text",
+                  "props": {
+                    "text": "${state.history.0.title || '暂无观看记录'}",
+                    "size": "md",
+                    "weight": "bold"
+                  }
+                },
+                {
+                  "id": "media_short_home_resume_meta",
+                  "type": "Text",
+                  "props": {
+                    "text": "${state.history.0.episodeTitle || '打开片库查看记录'}",
+                    "size": "xs",
+                    "tone": "muted"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "media_short_home_library",
+              "type": "Box",
+              "style": {
+                "flex": 5
+              },
+              "children": [
+                {
+                  "id": "media_short_home_favorites",
+                  "type": "ActionButton",
+                  "variant": "ghost",
+                  "props": {
+                    "label": "我的视频 · ${state.favorites.length} 部"
+                  },
+                  "onClick": [
+                    {
+                      "type": "navigate",
+                      "page": "library",
+                      "params": {
+                        "tab": "favorites"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "media_short_home_history",
+                  "type": "ActionButton",
+                  "variant": "ghost",
+                  "props": {
+                    "label": "历史记录 · ${state.history.length} 条"
+                  },
+                  "onClick": [
+                    {
+                      "type": "navigate",
+                      "page": "library",
+                      "params": {
+                        "tab": "history"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "media_short_home_channels",
+      "type": "FilterBar",
+      "variant": "pill",
+      "props": {
+        "options": "${state.categories}",
+        "activeValue": "${state.category}"
+      },
+      "onChange": [
+        {
+          "type": "setState",
+          "patch": {
+            "category": "${event.value}",
+            "channel": "${event.label}"
+          }
+        },
+        {
+          "type": "fetchPipeline",
+          "pipeline": "fetchHome",
+          "params": {
+            "page": 1
+          },
+          "assignTo": "state.items"
+        }
+      ]
+    },
+    {
+      "id": "media_short_home_grid",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 3,
+          "tablet": 5,
+          "desktop": 6
+        },
+        "gap": 12,
+        "aspectRatio": 0.58
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "media_short_home_card",
+        "type": "MediaCard",
+        "variant": "clean-poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "badge": "${item.badge}",
+          "subtitle": "${item.subtitle}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}",
+              "detailUrl": "${item.detailUrl}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "media_short_home_nav",
+      "type": "BottomNav",
+      "bind": "${state.activeTab}",
+      "props": {
+        "presentation": "icon-label",
+        "activeValue": "${state.activeTab}",
+        "anchor": "bottomOverlay",
+        "items": [
+          {
+            "key": "home",
+            "label": "首页",
+            "icon": "home",
+            "page": "home"
+          },
+          {
+            "key": "search",
+            "label": "搜索",
+            "icon": "search",
+            "page": "search"
+          },
+          {
+            "key": "library",
+            "label": "片库",
+            "icon": "library",
+            "page": "library"
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-ranking-grid',
+    'title': '三列榜单海报网格',
+    'category': 'ui',
+    'summary': '移动端三列竖版海报、作品标题和榜单分页提示，使用规则绑定的条目。',
+    'snippet': r'''{
+  "id": "media_ranking_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_ranking_heading",
+      "type": "Row",
+      "props": {
+        "justify": "between"
+      },
+      "children": [
+        {
+          "id": "media_ranking_title",
+          "type": "Text",
+          "props": {
+            "text": "${state.rankingTitle}",
+            "size": "xl",
+            "weight": "bold"
+          }
+        },
+        {
+          "id": "media_ranking_page",
+          "type": "Badge",
+          "props": {
+            "text": "第 ${state.page} 页"
+          }
+        }
+      ]
+    },
+    {
+      "id": "media_ranking_grid",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 3,
+          "tablet": 5,
+          "desktop": 6
+        },
+        "gap": 12,
+        "aspectRatio": 0.58
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "media_ranking_card",
+        "type": "MediaCard",
+        "variant": "clean-poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "badge": "${item.badge}",
+          "subtitle": "${item.subtitle}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "media_ranking_nav",
+      "type": "BottomNav",
+      "bind": "${state.activeTab}",
+      "props": {
+        "presentation": "icon-label",
+        "activeValue": "${state.activeTab}",
+        "anchor": "bottomOverlay",
+        "items": [
+          {
+            "key": "home",
+            "label": "首页",
+            "icon": "home",
+            "page": "home"
+          },
+          {
+            "key": "search",
+            "label": "搜索",
+            "icon": "search",
+            "page": "search"
+          },
+          {
+            "key": "library",
+            "label": "片库",
+            "icon": "library",
+            "page": "library"
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-search-bottom-sheet',
+    'title': '搜索底部抽屉',
+    'category': 'ui',
+    'summary': '在已有媒体页面上展示圆角搜索抽屉，含最近搜索和固定图标导航。',
+    'snippet': r'''{
+  "id": "media_search_sheet_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_search_sheet_background",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 3,
+          "tablet": 5,
+          "desktop": 6
+        },
+        "gap": 12,
+        "aspectRatio": 0.58
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "media_search_sheet_backdrop_card",
+        "type": "MediaCard",
+        "variant": "clean-poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}"
+        }
+      }
+    },
+    {
+      "id": "media_search_sheet",
+      "type": "BottomSheet",
+      "props": {
+        "open": "${state.sheetOpen}",
+        "expanded": true,
+        "expandedHeight": 92
+      },
+      "onClick": [
+        {
+          "type": "setState",
+          "patch": {
+            "sheetOpen": false
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "media_search_sheet_heading",
+          "type": "Text",
+          "props": {
+            "text": "搜索\\n想看什么？",
+            "size": "xl",
+            "weight": "bold"
+          }
+        },
+        {
+          "id": "media_search_sheet_hint",
+          "type": "Text",
+          "props": {
+            "text": "按片名、演员或关键词查找影片。",
+            "size": "sm",
+            "tone": "muted"
+          }
+        },
+        {
+          "id": "media_search_sheet_input",
+          "type": "SearchBar",
+          "props": {
+            "placeholder": "片名、演员、关键词",
+            "showHistory": true
+          },
+          "onSubmit": [
+            {
+              "type": "setState",
+              "patch": {
+                "keyword": "${event.keyword}",
+                "page": 1
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_search_sheet_recent",
+          "type": "ChipGroup",
+          "props": {
+            "options": "${state.recentSearches}",
+            "value": "${state.keyword}"
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "keyword": "${event.value}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_search_sheet_nav",
+          "type": "BottomNav",
+          "bind": "${state.activeTab}",
+          "props": {
+            "presentation": "icon-label",
+            "activeValue": "${state.activeTab}",
+            "sheetSlot": "footer",
+            "items": [
+              {
+                "key": "home",
+                "label": "首页",
+                "icon": "home",
+                "page": "home"
+              },
+              {
+                "key": "search",
+                "label": "搜索",
+                "icon": "search",
+                "page": "search"
+              },
+              {
+                "key": "library",
+                "label": "片库",
+                "icon": "library",
+                "page": "library"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-library-bottom-sheet',
+    'title': '片库空态底部抽屉',
+    'category': 'ui',
+    'summary': '收藏与历史记录切换、列表/网格显示选择、可复用空态和固定图标导航。',
+    'snippet': r'''{
+  "id": "media_library_sheet_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_library_sheet_background",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "mobile": 3,
+          "tablet": 5,
+          "desktop": 6
+        },
+        "gap": 12,
+        "aspectRatio": 0.58
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "media_library_sheet_backdrop_card",
+        "type": "MediaCard",
+        "variant": "clean-poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}"
+        }
+      }
+    },
+    {
+      "id": "media_library_sheet",
+      "type": "BottomSheet",
+      "props": {
+        "open": "${state.sheetOpen}",
+        "expanded": true,
+        "expandedHeight": 92
+      },
+      "onClick": [
+        {
+          "type": "setState",
+          "patch": {
+            "sheetOpen": false
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "media_library_sheet_title",
+          "type": "Text",
+          "props": {
+            "text": "我的视频",
+            "size": "xl",
+            "weight": "bold"
+          }
+        },
+        {
+          "id": "media_library_sheet_tabs",
+          "type": "FilterBar",
+          "variant": "segmented",
+          "props": {
+            "options": [
+              {
+                "label": "我的视频",
+                "value": "favorites"
+              },
+              {
+                "label": "历史记录",
+                "value": "history"
+              }
+            ],
+            "activeValue": "${state.libraryTab}"
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "libraryTab": "${event.value}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_library_sheet_view",
+          "type": "ViewSwitch",
+          "props": {
+            "value": "${state.libraryView}",
+            "options": [
+              {
+                "label": "列表",
+                "value": "list"
+              },
+              {
+                "label": "网格",
+                "value": "grid"
+              },
+              {
+                "label": "管理",
+                "value": "manage"
+              }
+            ]
+          },
+          "onChange": [
+            {
+              "type": "setState",
+              "patch": {
+                "libraryView": "${event.value}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "media_library_sheet_empty",
+          "type": "Section",
+          "props": {
+            "title": "还没有收藏",
+            "subtitle": "在详情页点击收藏，就会出现在这里"
+          }
+        },
+        {
+          "id": "media_library_sheet_nav",
+          "type": "BottomNav",
+          "bind": "${state.activeTab}",
+          "props": {
+            "presentation": "icon-label",
+            "activeValue": "${state.activeTab}",
+            "sheetSlot": "footer",
+            "items": [
+              {
+                "key": "home",
+                "label": "首页",
+                "icon": "home",
+                "page": "home"
+              },
+              {
+                "key": "search",
+                "label": "搜索",
+                "icon": "search",
+                "page": "search"
+              },
+              {
+                "key": "library",
+                "label": "片库",
+                "icon": "library",
+                "page": "library"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'media-detail-episode-sheet',
+    'title': '详情与选集底部抽屉',
+    'category': 'ui',
+    'summary': '海报主视觉上叠加可收起/展开详情抽屉；季集列表滚动，操作区可固定。',
+    'snippet': r'''{
+  "id": "media_detail_sheet_root",
+  "type": "Page",
+  "children": [
+    {
+      "id": "media_detail_sheet_hero",
+      "type": "DetailHeader",
+      "props": {
+        "title": "${state.detail.title}",
+        "cover": "${state.detail.cover}",
+        "description": "${state.detail.description}"
+      }
+    },
+    {
+      "id": "media_detail_episode_sheet",
+      "type": "BottomSheet",
+      "props": {
+        "open": true,
+        "expanded": "${state.sheetExpanded}",
+        "peekHeight": 45,
+        "expandedHeight": 92
+      },
+      "onChange": [
+        {
+          "type": "setState",
+          "patch": {
+            "sheetExpanded": "${event.value}"
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "media_detail_sheet_title",
+          "type": "Text",
+          "props": {
+            "text": "选集 · 共 ${state.episodeCount} 集",
+            "size": "lg",
+            "weight": "bold"
+          }
+        },
+        {
+          "id": "media_detail_sheet_description",
+          "type": "Text",
+          "props": {
+            "text": "${state.detail.description}",
+            "size": "sm"
+          }
+        },
+        {
+          "id": "media_detail_sheet_resume",
+          "type": "ActionButton",
+          "variant": "primary",
+          "props": {
+            "label": "▶ 继续播放 · ${state.resumeLabel}"
+          },
+          "onClick": [
+            {
+              "type": "playMedia",
+              "mediaType": "video",
+              "url": "${state.resumeUrl}",
+              "title": "${state.detail.title}",
+              "episodeTitle": "${state.resumeLabel}"
+            }
+          ]
+        },
+        {
+          "id": "media_detail_sheet_picker",
+          "type": "SeasonEpisodePicker",
+          "bind": "${state.seasons}",
+          "props": {
+            "seasonLayout": "tabs",
+            "episodeLayout": "grid",
+            "episodeColumns": 6,
+            "preserveEpisodeById": true
+          },
+          "onClick": [
+            {
+              "type": "playMedia",
+              "mediaType": "video",
+              "url": "${item.url}",
+              "title": "${state.detail.title}",
+              "episodeTitle": "${item.name}"
+            }
+          ]
         }
       ]
     }

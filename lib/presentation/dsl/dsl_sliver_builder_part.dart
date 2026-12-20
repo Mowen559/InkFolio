@@ -13,14 +13,23 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
     final isWide = stageWidth >= 660;
     final sidePad = ((stageWidth - 1520) / 2).clamp(26.0, 2000.0);
 
-    final rawNodes = (mobileTree.type == 'Page' ? mobileTree.children : [mobileTree])
-        .where((n) => n.visibleWhen == null || DslActionConditionHelper.matches(n.visibleWhen, _scope()))
+    final rawNodes = (mobileTree.type == 'Page'
+            ? mobileTree.children
+            : [mobileTree])
+        .where((n) =>
+            n.type != 'BottomSheet' &&
+            !(n.type == 'BottomNav' &&
+                (n.props['anchor'] ?? n.style['anchor']) == 'bottomOverlay'))
+        .where((n) =>
+            n.visibleWhen == null ||
+            DslActionConditionHelper.matches(n.visibleWhen, _scope()))
         .toList();
     final heroNodes = rawNodes.where((n) => n.type == 'HeroBanner').toList();
     final heroBind = heroNodes.isNotEmpty ? heroNodes.first.bind : null;
     final quickPlayFirst = _resolveQuickPlayFirst(mobileTree);
 
-    final isCinemaPortal = widget.pkg.styleRecipe.preset == 'cinema' && !widget.pkg.isAppShell;
+    final isCinemaPortal =
+        widget.pkg.styleRecipe.preset == 'cinema' && !widget.pkg.isAppShell;
     final ordered = isCinemaPortal
         ? <DeepNodeDefinition>[
             ...heroNodes,
@@ -34,22 +43,34 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
         : rawNodes;
 
     final slivers = <Widget>[
-      if (!widget.immersiveTopBleed) const SliverToBoxAdapter(child: SizedBox(height: 12)),
+      if (!widget.immersiveTopBleed)
+        const SliverToBoxAdapter(child: SizedBox(height: 12)),
     ];
 
-    void appendGridSliver(DeepNodeDefinition gridNode, {DeepNodeDefinition? headerSearchNode}) {
+    void appendGridSliver(DeepNodeDefinition gridNode,
+        {DeepNodeDefinition? headerSearchNode}) {
       final props = _resolveProps(gridNode);
       final bound = _resolveBind(gridNode);
-      final fullList = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
+      final fullList =
+          bound is List ? bound.whereType<Map>().toList() : const <Map>[];
       // 宽屏巨幕海报坞已展示前 8 部大片时，下方「猜你在追」自动从第 9 部起排布，杜绝上下重复
-      final skipHeroDock = isCinemaPortal && isWide && heroBind != null && gridNode.bind == heroBind && fullList.length > 10;
+      final skipHeroDock = isCinemaPortal &&
+          isWide &&
+          heroBind != null &&
+          gridNode.bind == heroBind &&
+          fullList.length > 10;
       final explicitOffset = int.tryParse('${props['offset'] ?? 0}') ?? 0;
-      final baseOffset = (skipHeroDock ? 8 : explicitOffset).clamp(0, fullList.length);
-      final afterOffset = baseOffset > 0 ? fullList.skip(baseOffset).toList() : fullList;
+      final baseOffset =
+          (skipHeroDock ? 8 : explicitOffset).clamp(0, fullList.length);
+      final afterOffset =
+          baseOffset > 0 ? fullList.skip(baseOffset).toList() : fullList;
       final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
-      final list = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
+      final list = maxItems > 0 && afterOffset.length > maxItems
+          ? afterOffset.take(maxItems).toList()
+          : afterOffset;
 
-      final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
+      final colsMap =
+          props['columns'] is Map ? props['columns'] as Map : const {};
       final cols = DeviceProfile.resolveGridColumns(
         context,
         colsMap,
@@ -76,7 +97,9 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                 context,
                 {'title': secTitle},
                 trailingWidget: headerSearchNode != null
-                    ? SizedBox(width: 268, child: _buildBoxWidget(context, headerSearchNode))
+                    ? SizedBox(
+                        width: 268,
+                        child: _buildBoxWidget(context, headerSearchNode))
                     : null,
               ),
             ),
@@ -98,7 +121,8 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                 ? SliverChildBuilderDelegate(
                     (_, __) => Container(
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withOpacity(0.35),
                         borderRadius: BorderRadius.circular(11),
                       ),
                     ),
@@ -106,9 +130,14 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                   )
                 : SliverChildBuilderDelegate(
                     (ctx, idx) {
-                      final typed = list.map((e) => Map<String, dynamic>.from(e)).toList();
+                      final typed = list
+                          .map((e) => Map<String, dynamic>.from(e))
+                          .toList();
                       return gridNode.itemTemplate != null
-                          ? _buildBoxWidget(ctx, gridNode.itemTemplate!, item: typed[idx], index: baseOffset + idx, siblingItems: typed)
+                          ? _buildBoxWidget(ctx, gridNode.itemTemplate!,
+                              item: typed[idx],
+                              index: baseOffset + idx,
+                              siblingItems: typed)
                           : const SizedBox.shrink();
                     },
                     childCount: list.length,
@@ -142,14 +171,18 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 18),
-              child: _buildBoxWidget(context, node, fullBleedHero: true, onQuickPlayFirst: quickPlayFirst),
+              child: _buildBoxWidget(context, node,
+                  fullBleedHero: true, onQuickPlayFirst: quickPlayFirst),
             ),
           ),
         );
         continue;
       }
 
-      if (isWide && node.type == 'SearchBar' && i + 1 < ordered.length && ordered[i + 1].type == 'Grid') {
+      if (isWide &&
+          node.type == 'SearchBar' &&
+          i + 1 < ordered.length &&
+          ordered[i + 1].type == 'Grid') {
         appendGridSliver(ordered[i + 1], headerSearchNode: node);
         i++;
         continue;
@@ -158,7 +191,8 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
       if (isWide &&
           i + 1 < ordered.length &&
           ((node.type == 'SearchBar' && ordered[i + 1].type == 'FilterBar') ||
-              (node.type == 'FilterBar' && ordered[i + 1].type == 'SearchBar'))) {
+              (node.type == 'FilterBar' &&
+                  ordered[i + 1].type == 'SearchBar'))) {
         final searchNode = node.type == 'SearchBar' ? node : ordered[i + 1];
         final filterNode = node.type == 'FilterBar' ? node : ordered[i + 1];
         i++;
@@ -170,7 +204,8 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                 children: [
                   Expanded(child: _buildBoxWidget(context, filterNode)),
                   const SizedBox(width: 14),
-                  SizedBox(width: 264, child: _buildBoxWidget(context, searchNode)),
+                  SizedBox(
+                      width: 264, child: _buildBoxWidget(context, searchNode)),
                 ],
               ),
               bottomGap: 8,
@@ -182,7 +217,8 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
 
       if (node.type == 'Grid') {
         appendGridSliver(node);
-      } else if (node.type == 'Section' && node.children.any((c) => c.type == 'Grid')) {
+      } else if (node.type == 'Section' &&
+          node.children.any((c) => c.type == 'Grid')) {
         final secProps = _resolveProps(node);
         if (secProps['hideWhenEmpty'] == true) {
           final hasBound = node.children.any((c) {
@@ -192,18 +228,29 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
           if (!hasBound) continue;
         }
         if ((secProps['title']?.toString() ?? '').isNotEmpty && !isWide) {
-          slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildSectionHeader(context, secProps), bottomGap: 2)));
+          slivers.add(SliverToBoxAdapter(
+              child: _constrainWidth(
+                  context, _buildSectionHeader(context, secProps),
+                  bottomGap: 2)));
         }
         for (final child in node.children) {
           if (widget.autoInfiniteScroll && child.type == 'Pagination') continue;
           if (child.type == 'Grid') {
             appendGridSliver(child);
           } else {
-            slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildBoxWidget(context, child))));
+            slivers.add(SliverToBoxAdapter(
+                child:
+                    _constrainWidth(context, _buildBoxWidget(context, child))));
           }
         }
       } else {
-        slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildBoxWidget(context, node, onQuickPlayFirst: node.type == 'DetailHeader' ? quickPlayFirst : null), bottomGap: 10)));
+        slivers.add(SliverToBoxAdapter(
+            child: _constrainWidth(
+                context,
+                _buildBoxWidget(context, node,
+                    onQuickPlayFirst:
+                        node.type == 'DetailHeader' ? quickPlayFirst : null),
+                bottomGap: 10)));
       }
     }
 
@@ -213,14 +260,18 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
           ? Map<String, dynamic>.from(rawDetail)
           : widget.route;
       slivers.add(SliverToBoxAdapter(
-        child: _constrainWidth(context, DslDetailCreditsAndReviews(detail: effectiveDetail), bottomGap: 0),
+        child: _constrainWidth(
+            context, DslDetailCreditsAndReviews(detail: effectiveDetail),
+            bottomGap: 0),
       ));
     }
 
     if (widget.autoInfiniteScroll) {
       final listData = widget.state['items'] is List
           ? (widget.state['items'] as List)
-          : (widget.state['results'] is List ? (widget.state['results'] as List) : const []);
+          : (widget.state['results'] is List
+              ? (widget.state['results'] as List)
+              : const []);
       final loadedCount = listData.length;
       final curPage = int.tryParse('${widget.state['page'] ?? 1}') ?? 1;
       slivers.add(
@@ -232,14 +283,23 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.primary)),
+                        SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.colorScheme.primary)),
                         const SizedBox(width: 10),
-                        Text('正在加载第 ${curPage + 1} 页...', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                        Text('正在加载第 ${curPage + 1} 页...',
+                            style: TextStyle(
+                                fontSize: 12.5, color: theme.hintColor)),
                       ],
                     )
                   : Text(
                       widget.hasMore
-                          ? (loadedCount > 0 ? '下滑自动加载更多 · 已呈现 $loadedCount 部' : '')
+                          ? (loadedCount > 0
+                              ? '下滑自动加载更多 · 已呈现 $loadedCount 部'
+                              : '')
                           : '— 已加载全部 · 共 $loadedCount 部 —',
                       style: TextStyle(fontSize: 12, color: theme.hintColor),
                     ),

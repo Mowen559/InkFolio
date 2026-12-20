@@ -315,10 +315,10 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onToggleSelectAll: _toggleSelectAllDownloads,
       onToggleDownloadItem: _toggleDownloadItem,
       onStartBatchDownload: _startBatchDownload,
-      onSwitchBackupLine: (lIdx, lineName, lineUrl) {
+      onSwitchBackupLine: (lIdx, lineName, lineUrl) async {
+        _claimVideoForUserPlayback();
         final inheritPos = _prepareSourceSwitch(isNewEpisode: false);
         _mutateState(() {
-          _currentBackupIndex = lIdx;
           _hasRenderedFirstFrame = false;
           _isBuffering = true;
           _resolvingSource = true;
@@ -327,7 +327,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
           _stallDowngradedThisEpisode = false;
         });
         _showOsd(text: '正在切换线路: $lineName...', icon: Icons.shuffle);
-        _initPlayer(lineUrl, inheritPosition: inheritPos, preserveExistingTracks: true);
+        if (await _initPlayer(lineUrl, inheritPosition: inheritPos, preserveExistingTracks: true) && mounted) {
+          _mutateState(() => _currentBackupIndex = lIdx);
+        }
       },
       onClose: _closeEpisodeDrawerAndRestoreFocus,
     );

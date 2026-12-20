@@ -12,7 +12,6 @@ class ErrorLogMcpReader {
   static const int maxTailLines = 500;
   static const int maxOutputBytes = 32768;
   static final RegExp _dateKeyRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-  static final RegExp _dailyFileRe = RegExp(r'^error-(\d{4}-\d{2}-\d{2})\.log$');
   static final RegExp _secretExtraRe = RegExp(
     r'(password|secret)\s*([:=])\s*([^\r\n]+)',
     caseSensitive: false,
@@ -41,11 +40,11 @@ class ErrorLogMcpReader {
       for (final entity in dir.listSync()) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
-        final match = _dailyFileRe.firstMatch(name);
-        if (match == null) continue;
+        final dateKey = ErrorLogService.dateKeyFromDailyLogFileName(name);
+        if (dateKey == null) continue;
         final stat = entity.statSync();
         files.add({
-          'date': match.group(1),
+          'date': dateKey,
           'name': name,
           'path': entity.path,
           'sizeBytes': stat.size,

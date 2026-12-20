@@ -95,10 +95,11 @@ class PlayerTrackController {
     required Duration? pendingResumePosition,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<bool> Function(M3u8Track track, Completer<void> request) openAlternateTrack,
-    required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
+    required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
     String? ruleTitle,
+    BackupLineProbeFn? probeBackup,
   }) =>
       PlayerStallRecoveryHelper.tryFailoverToBackup(
         episodeRequest: episodeRequest,
@@ -117,6 +118,7 @@ class PlayerTrackController {
         onBackupIndexChanged: onBackupIndexChanged,
         showOsd: showOsd,
         ruleTitle: ruleTitle,
+        probeBackup: probeBackup,
       );
 
   /// 多线并发兜底解析：全部线路同时发起解析，首条有效直链就绪即起播，超时与外部切集均立即取消在途分支
@@ -299,7 +301,7 @@ class PlayerTrackController {
     required Duration? pendingResumePosition,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<bool> Function(M3u8Track track, Completer<void> request) openAlternateTrack,
-    required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
+    required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
     bool hasRenderedFirstFrame = false,

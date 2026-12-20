@@ -275,10 +275,7 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
   }
-  if (Platform.isAndroid) {
-    unawaited(NeutralLanRpcBridge.loadConfig()
-        .then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token)));
-  } else if (!LanSyncService.instance.isRunning) {
+  if (!LanSyncService.instance.isRunning) {
     unawaited(LanSyncService.instance.startServer());
   }
 

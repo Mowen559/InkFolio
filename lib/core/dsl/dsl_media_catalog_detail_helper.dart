@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/search/search_engine_controller.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../toolkits/dsl_hiker_catalog_normalizer.dart';
@@ -76,7 +77,9 @@ class DslMediaCatalogDetailHelper {
       final sep = src.apiUrl.contains('?') ? '&' : '?';
       final res = await dio.get<String>(
         '${src.apiUrl}${sep}ac=detail&wd=${Uri.encodeComponent(keyword)}&pg=$page',
-        options: Options(connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 8)),
+        options: Options(
+            connectTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 8)),
         cancelToken: cancelToken,
       );
       final extracted = DslExpressionAndExtractors.runJsonExtract(
@@ -114,6 +117,7 @@ class DslMediaCatalogDetailHelper {
     final id = '${step['id'] ?? ''}';
     final title = '${step['title'] ?? ''}';
     final cover = '${step['cover'] ?? ''}';
+    final description = '${step['description'] ?? ''}';
     final detailUrl = '${step['detailUrl'] ?? id}';
 
     if (src.kind == 'deep-app' &&
@@ -123,7 +127,13 @@ class DslMediaCatalogDetailHelper {
         src.pkg!,
         'fetchDetail',
         {
-          'route': {'id': id, 'title': title, 'cover': cover, 'playlists': const []},
+          'route': {
+            'id': id,
+            'title': title,
+            'cover': cover,
+            'description': description,
+            'playlists': const []
+          },
           'state': const {},
         },
         cancelToken: cancelToken,
@@ -132,43 +142,17 @@ class DslMediaCatalogDetailHelper {
     }
 
     if (src.kind == 'hiker-rule' && src.rule != null && detailUrl.isNotEmpty) {
-      final rule = src.rule!;
-      final cleanUrl = detailUrl.split(';').first;
-      final items = await HikerIsolateRunner.execute(
-        rule: rule,
-        currentUrl: cleanUrl,
-        codeToExecute: rule.detailFindRule ?? '',
-        timeout: const Duration(seconds: 15),
-      );
-      final eps = <Map<String, dynamic>>[];
-      var desc = '';
-      for (final it in items) {
-        if ((it.colType == ArticleColType.longText ||
-                it.colType == ArticleColType.richText) &&
-            desc.isEmpty) {
-          desc = it.title.trim();
-        }
-        final u = (it.url ?? '').trim();
-        if (u.isNotEmpty &&
-            !u.startsWith('toast://') &&
-            it.title.trim().isNotEmpty) {
-          eps.add({'name': it.title.trim(), 'url': u});
-        }
-      }
-      return {
-        'id': id,
-        'title': title,
-        'cover': cover,
-        'description': desc,
-        'playlists': eps.isEmpty ? const [] : [{'name': rule.title, 'episodes': eps}],
-      };
+      return _fetchHikerDetail(
+          src.rule!, id, title, cover, description, detailUrl);
     }
 
     if (src.kind == 'cms-json' && id.isNotEmpty) {
       final sep = src.apiUrl.contains('?') ? '&' : '?';
       final res = await dio.get<String>(
         '${src.apiUrl}${sep}ac=detail&ids=$id',
-        options: Options(connectTimeout: const Duration(seconds: 5), receiveTimeout: const Duration(seconds: 8)),
+        options: Options(
+            connectTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 8)),
         cancelToken: cancelToken,
       );
       final single = DslExpressionAndExtractors.runJsonExtract(
@@ -205,4 +189,129 @@ class DslMediaCatalogDetailHelper {
     }
     return {'id': id, 'title': title, 'cover': cover, 'playlists': const []};
   }
+
+  static Future<Map<String, dynamic>> _fetchHikerDetail(
+    HikerRule rule,
+    String id,
+    String title,
+    String fallbackCover,
+    String fallbackDescription,
+    String detailUrl,
+  ) async {
+    final items = await HikerIsolateRunner.execute(
+      rule: rule,
+      currentUrl: detailUrl.split(';').first,
+      codeToExecute: rule.detailFindRule ?? '',
+      timeout: const Duration(seconds: 15),
+    );
+    final detail = _parseHikerDetailItems(
+        items, fallbackCover, fallbackDescription, rule.url);
+    final playlists = detail.episodes.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : [
+            {
+              'id': 'hiker',
+              'name': '全集',
+              'title': '全部剧集',
+              'sourceId': 'hiker',
+              'sourceName': rule.title,
+              'episodes': detail.episodes,
+            },
+          ];
+    return {
+      'id': id,
+      'title': title,
+      'cover': detail.cover,
+      'description': detail.description,
+      'episodeCount': detail.episodeCount == 0
+          ? detail.episodes.length
+          : detail.episodeCount,
+      'tags': detail.tags,
+      'playlists': playlists,
+    };
+  }
+
+  static ({
+    String description,
+    String cover,
+    int episodeCount,
+    List<String> tags,
+    List<Map<String, dynamic>> episodes
+  }) _parseHikerDetailItems(List<RuleItem> items, String coverFallback,
+      String descriptionFallback, String baseUrl) {
+    var description = descriptionFallback;
+    var cover = coverFallback;
+    var episodeCount = 0;
+    final tags = <String>[];
+    final episodes = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final url = (item.url ?? '').trim();
+      if (_isHikerMetadata(item.colType, url)) {
+        final sourceText = (item.content ?? '').trim().isNotEmpty
+            ? item.content!
+            : (item.desc ?? item.title);
+        description = description.isEmpty
+            ? _cleanHikerDetailText(sourceText)
+            : description;
+        final image =
+            DslHikerCatalogNormalizer.cleanCoverUrl(item.img, baseUrl: baseUrl);
+        if (image.isNotEmpty) cover = image;
+        episodeCount = _extractEpisodeCount(item, episodeCount);
+        if (item.title.contains('·')) {
+          tags.addAll(item.title
+              .split('·')
+              .skip(1)
+              .map((tag) => tag.trim())
+              .where((tag) => tag.isNotEmpty));
+        }
+      } else if (_isHikerEpisode(item.colType, url) &&
+          item.title.trim().isNotEmpty) {
+        episodes.add({
+          'id': url,
+          'name': item.title.trim(),
+          'url': url,
+          'urls': [url]
+        });
+      }
+    }
+    return (
+      description: description.replaceFirst(RegExp(r'^简介\s*[：:]\s*'), ''),
+      cover: cover,
+      episodeCount: episodeCount,
+      tags: tags,
+      episodes: episodes
+    );
+  }
+
+  static bool _isHikerMetadata(ArticleColType type, String url) =>
+      type == ArticleColType.movie1VerticalPic ||
+      type == ArticleColType.pic1Card ||
+      type == ArticleColType.longText ||
+      type == ArticleColType.richText ||
+      url == 'hiker://empty';
+
+  static int _extractEpisodeCount(RuleItem item, int fallback) {
+    final summary = '${item.title} ${item.desc ?? ''} ${item.content ?? ''}';
+    final count = RegExp(r'(?:全|共)?\s*(\d{1,4})\s*集').firstMatch(summary);
+    return count == null
+        ? fallback
+        : int.tryParse(count.group(1) ?? '') ?? fallback;
+  }
+
+  static bool _isHikerEpisode(ArticleColType type, String url) {
+    if (url.isEmpty || url.startsWith('toast://') || url == 'hiker://empty') {
+      return false;
+    }
+    return type == ArticleColType.text2 ||
+        type == ArticleColType.text3 ||
+        type == ArticleColType.text4 ||
+        url.contains('@lazyRule') ||
+        RegExp(r'\.(?:m3u8|mp4|flv|mkv)(?:[?#]|$)', caseSensitive: false)
+            .hasMatch(url);
+  }
+
+  static String _cleanHikerDetailText(String value) => value
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 }

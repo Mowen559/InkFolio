@@ -256,15 +256,17 @@ fhd.m3u8
         analyzedSubTracks: masterSubTracks,
       );
 
-      expect(merged.selected.url, 'https://cdn-a.example/4k.m3u8');
-      expect(merged.selected.label, '4K');
-      expect(merged.tracks.length, 5);
+      expect(merged.active, same(line1Master));
+      expect(merged.preferred.url, 'https://cdn-a.example/4k.m3u8');
+      expect(merged.preferred.label, '4K');
+      expect(merged.tracks.length, 6);
       expect(merged.tracks.first.label, '4K');
       expect(merged.tracks.any((t) => t.url == 'https://cdn-a.example/1080.m3u8'), isTrue);
       expect(merged.tracks.any((t) => t.url == 'https://cdn-a.example/720.m3u8'), isTrue);
       expect(merged.tracks.any((t) => t.url == 'https://cdn-a.example/360.m3u8'), isTrue);
       expect(merged.tracks.any((t) => t.url == 'https://cdn-b.example/720p.m3u8'), isTrue);
 
+      expect(merged.tracks.any((t) => t.url == line1Master.url), isTrue);
       final menuLabels = PlayerTrackQualityEnricher.formatMenuLabels(merged.tracks);
       expect(menuLabels.first, '4K');
       expect(menuLabels.contains('1080P'), isTrue);

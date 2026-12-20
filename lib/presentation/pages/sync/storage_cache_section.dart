@@ -1,5 +1,8 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/logging/error_log_export_service.dart';
 import '../../../core/logging/error_log_service.dart';
 import '../../../core/util/cache_manager_service.dart';
 import '../../components/tv_focusable_card.dart';
@@ -272,6 +275,8 @@ class _StorageActionRow extends StatelessWidget {
   }
 }
 
+enum _ErrorLogAction { export, clear }
+
 class _ErrorLogStorageRow extends StatefulWidget {
   final bool isTv;
   final bool isDark;
@@ -283,7 +288,7 @@ class _ErrorLogStorageRow extends StatefulWidget {
 
 class _ErrorLogStorageRowState extends State<_ErrorLogStorageRow> {
   ErrorLogStats _stats = const ErrorLogStats(logDir: '', fileCount: 0, totalBytes: 0);
-  bool _clearing = false;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -296,34 +301,122 @@ class _ErrorLogStorageRowState extends State<_ErrorLogStorageRow> {
     if (mounted) setState(() => _stats = s);
   }
 
-  Future<void> _confirmClear() async {
-    final ok = await showDialog<bool>(
+  Future<_ErrorLogAction?> _showActions() {
+    return showDialog<_ErrorLogAction>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清理错误日志？'),
+        title: const Text('错误日志操作'),
         content: Text(
           _stats.logDir.isEmpty
-              ? '确定清理全部本地错误日志文件吗？'
-              : '日志目录：${_stats.logDir}\n当前共 ${_stats.fileCount} 个文件（${_stats.formattedSize}），是否全部清理？',
+              ? '当前共 ${_stats.fileCount} 个文件（${_stats.formattedSize}）。请选择导出，或确认清理全部本地错误日志（清理后无法恢复）。'
+              : '日志目录：${_stats.logDir}\n当前共 ${_stats.fileCount} 个文件（${_stats.formattedSize}）。请选择导出，或确认清理全部本地错误日志（清理后无法恢复）。',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('立即清理')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(_ErrorLogAction.export),
+            child: const Text('导出日志'),
+          ),
+          FilledButton(
+            onPressed: _stats.fileCount == 0
+                ? null
+                : () => Navigator.of(ctx).pop(_ErrorLogAction.clear),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('立即清理'),
+          ),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    setState(() => _clearing = true);
+  }
+
+  Future<void> _openActions() async {
+    await _load();
+    if (!mounted) return;
+    final action = await _showActions();
+    if (action == null || !mounted) return;
+    if (action == _ErrorLogAction.clear) {
+      await _clearLogs();
+    } else {
+      await _exportLogs();
+    }
+  }
+
+  Future<void> _clearLogs() async {
+    setState(() => _busy = true);
     try {
       final res = await ErrorLogService.instance.clearLogs();
       await _load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已清理 ${res.count} 个错误日志文件')),
-      );
+      _showMessage('已清理 ${res.count} 个错误日志文件');
     } finally {
-      if (mounted) setState(() => _clearing = false);
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _exportLogs() async {
+    setState(() => _busy = true);
+    try {
+      final bundle = await ErrorLogExportService.instance.buildBundle();
+      if (!mounted) return;
+      if (bundle == null) {
+        _showMessage('暂无可导出的错误日志');
+        return;
+      }
+
+      final savedPath = await _saveBundle(bundle);
+      if (!mounted) return;
+      _showMessage(savedPath == null
+          ? '已取消导出错误日志'
+          : '已导出 ${bundle.fileCount} 个错误日志文件（${_formatBytes(bundle.byteSize)}）');
+    } catch (_) {
+      if (mounted) _showMessage('导出失败，请检查保存位置后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _saveBundle(ErrorLogExportBundle bundle) async {
+    const dialogTitle = '导出客户端错误日志';
+    const allowedExtensions = ['txt'];
+    if (Platform.isAndroid || Platform.isIOS) {
+      final savedPath = await FilePicker.saveFile(
+        dialogTitle: dialogTitle,
+        fileName: bundle.fileName,
+        type: FileType.custom,
+        allowedExtensions: allowedExtensions,
+        bytes: bundle.bytes,
+      );
+      return savedPath == null || savedPath.trim().isEmpty ? null : savedPath;
+    }
+
+    final pickedPath = await FilePicker.saveFile(
+      dialogTitle: dialogTitle,
+      fileName: bundle.fileName,
+      type: FileType.custom,
+      allowedExtensions: allowedExtensions,
+    );
+    if (pickedPath == null || pickedPath.trim().isEmpty) return null;
+    final targetPath = pickedPath.toLowerCase().endsWith('.txt')
+        ? pickedPath
+        : '$pickedPath.txt';
+    await File(targetPath).writeAsBytes(bundle.bytes, flush: true);
+    return targetPath;
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -335,11 +428,11 @@ class _ErrorLogStorageRowState extends State<_ErrorLogStorageRow> {
       spec: _StorageRowSpec(
         icon: Icons.bug_report_outlined,
         tint: Colors.red.shade600,
-        title: '错误日志存储与清理',
+        title: '错误日志导出与清理',
         subtitle: sub,
-        trailingText: _clearing ? '清理中' : _stats.formattedSize,
+        trailingText: _busy ? '处理中' : _stats.formattedSize,
         emphasizeTrailing: _stats.fileCount > 0,
-        onTap: _clearing ? null : _confirmClear,
+        onTap: _busy ? null : _openActions,
       ),
       isTv: widget.isTv,
       isDark: widget.isDark,

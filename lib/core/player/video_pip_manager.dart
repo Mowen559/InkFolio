@@ -206,7 +206,7 @@ class VideoPipManager extends ChangeNotifier {
     }
     _session = session;
     _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      onPause: () => pausePip(),
+      player: session.player, onPause: pausePip,
       isHandoff: true,
     );
     notifyListeners();
@@ -217,9 +217,7 @@ class VideoPipManager extends ChangeNotifier {
     final s = _session;
     if (s == null) return;
     try {
-      if (s.player.state.playing) {
-        await s.player.pause();
-      }
+      await s.player.pause();
     } catch (_) {}
   }
 
@@ -293,7 +291,7 @@ class VideoPipManager extends ChangeNotifier {
           ActiveMediaCoordinator.instance.notifyVideoResumed(_pipVideoSlotToken);
         } else {
           _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-            onPause: () => pausePip(),
+            player: s.player, onPause: pausePip,
             isHandoff: false,
             pauseAudio: true,
           );

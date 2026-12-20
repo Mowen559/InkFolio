@@ -29,7 +29,7 @@ class ErrorLogService {
   ErrorLogService.forTesting({String? logDir}) : _logDir = logDir;
   static final ErrorLogService instance = ErrorLogService._();
 
-  static final RegExp _dailyNamePattern = RegExp(r'^error-\d{4}-\d{2}-\d{2}\.log$');
+  static final RegExp _dailyNamePattern = RegExp(r'^error-(\d{4}-\d{2}-\d{2})\.log$');
   static final RegExp _errorHintPattern = RegExp(
     r'(Exception|Error:|失败|异常|错误|errno\s*=)',
     caseSensitive: false,
@@ -77,6 +77,9 @@ class ErrorLogService {
     final d = dt.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
   }
+
+  static String? dateKeyFromDailyLogFileName(String name) =>
+      _dailyNamePattern.firstMatch(name)?.group(1);
 
   String? getDailyLogFilePath([DateTime? now]) {
     if (_logDir == null) return null;

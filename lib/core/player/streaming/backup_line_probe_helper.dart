@@ -51,7 +51,7 @@ class BackupLineProbeHelper {
       final parsed = HikerActionParser.extractUrlAndHeaders(c.url);
       final sw = Stopwatch()..start();
       unawaited(
-        fn(parsed.url, parsed.headers)
+        Future<bool>.sync(() => fn(parsed.url, parsed.headers))
             .timeout(backupProbeTimeout, onTimeout: () => false)
             .catchError((_) => false)
             .then((ok) {
@@ -79,8 +79,7 @@ class BackupLineProbeHelper {
       );
     }
 
-    final probed = await winner.future.timeout(backupProbeTimeout, onTimeout: () => null);
-    return probed ?? scored.first.url;
+    return winner.future;
   }
 
   /// 故障切轨或并发探测切换至备用数据源，保持当前可信播放位置对齐
@@ -97,7 +96,7 @@ class BackupLineProbeHelper {
     required Duration? pendingResumePosition,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<bool> Function(M3u8Track track, Completer<void> request) openAlternateTrack,
-    required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
+    required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
     String? ruleTitle,
@@ -113,9 +112,10 @@ class BackupLineProbeHelper {
     }
 
     for (final track in List<M3u8Track>.of(m3u8Tracks)) {
-      if (!failedTrackUrls.add(track.url)) continue;
+      if (failedTrackUrls.contains(track.url)) continue;
       if (await openAlternateTrack(track, request)) return true;
       if (!isCurrentEpisode(request)) return false;
+      failedTrackUrls.add(track.url);
     }
 
     if (episodes == null || currentEpIndex < 0 || currentEpIndex >= episodes.length) {
@@ -127,7 +127,7 @@ class BackupLineProbeHelper {
     final ep = episodes[currentEpIndex];
     if (ep['backupSources'] != null) {
       try {
-        final rawBackups = jsonDecode(ep['backupSources']!) as List;
+        final rawBackups = (jsonDecode(ep['backupSources']!) as List).whereType<Map>().toList();
         final seenNorms = <String>{...normalizedFailed, if (normalizedResolved.isNotEmpty) normalizedResolved};
         final backups = <({String url, String label})>[];
         for (final b in rawBackups) {
@@ -142,12 +142,15 @@ class BackupLineProbeHelper {
         if (backups.isNotEmpty) {
           final nextUrl = await pickFastestHealthyBackup(backups, ruleTitle: ruleTitle, probe: probeBackup);
           if (nextUrl != null && nextUrl.isNotEmpty) {
-            failedTrackUrls.add(nextUrl);
-            onBackupIndexChanged(currentBackupIndex + 1);
             if (!isCurrentEpisode(request)) return false;
+            failedTrackUrls.add(nextUrl);
             final currentPos = position > Duration.zero ? position : pendingResumePosition;
-            await initPlayer(nextUrl, inheritPosition: currentPos);
-            return true;
+            final opened = await initPlayer(nextUrl, inheritPosition: currentPos);
+            if (opened) {
+              final index = rawBackups.indexWhere((b) => b['url']?.toString().trim() == nextUrl);
+              onBackupIndexChanged(index + 1); // The drawer places the primary line at zero.
+            }
+            return opened;
           }
         }
       } catch (_) {}

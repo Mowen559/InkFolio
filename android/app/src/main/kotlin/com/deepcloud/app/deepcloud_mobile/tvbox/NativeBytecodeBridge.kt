@@ -31,8 +31,44 @@ object NativeBytecodeBridge {
     private val lastCredDigests = ConcurrentHashMap<String, String>()
     private val md5Cache = ConcurrentHashMap<String, String>()
     private val methodCache = ConcurrentHashMap<String, Method>()
+    @Volatile
+    private var threadGuardInstalled = false
+
+    private fun installSpiderThreadGuard() {
+        if (threadGuardInstalled) return
+        synchronized(this) {
+            if (threadGuardInstalled) return
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                val isMain = thread == Looper.getMainLooper().thread
+                val isDynamicLoaderThread = thread.contextClassLoader is DexClassLoader
+                val hasLinkageOrSandboxFrame = generateSequence<Throwable>(throwable) { it.cause }.any { err ->
+                    err is LinkageError || err.stackTrace.any { frame ->
+                        val cls = frame.className
+                        cls.startsWith("com.github.catvod.") ||
+                            cls.startsWith("com.fongmi.") ||
+                            cls.startsWith("com.tvbox.") ||
+                            cls.startsWith("com.github.tvbox.") ||
+                            cls.contains("NativeBytecodeBridge") ||
+                            cls.contains("DexClassLoader")
+                    }
+                }
+                if (!isMain && (isDynamicLoaderThread || hasLinkageOrSandboxFrame)) {
+                    Log.e(
+                        "NativeBytecodeBridge",
+                        "Intercepted uncaught error in background sandbox thread=${thread.name}: ${formatError(throwable)}",
+                        throwable,
+                    )
+                    return@setDefaultUncaughtExceptionHandler
+                }
+                previous?.uncaughtException(thread, throwable)
+            }
+            threadGuardInstalled = true
+        }
+    }
 
     fun registerWith(messenger: BinaryMessenger, context: Context) {
+        installSpiderThreadGuard()
         val handler = MethodChannel.MethodCallHandler { call, result ->
             when (call.method) {
                 "checkSupport" -> result.success(
@@ -224,7 +260,11 @@ object NativeBytecodeBridge {
 
     private fun formatError(t: Throwable): String {
         val cause = t.cause ?: t
-        return "${cause.javaClass.simpleName}: ${cause.message ?: t.message ?: "unknown"}"
+        val msg = cause.message ?: t.message
+        if (cause is IllegalArgumentException && !msg.isNullOrBlank()) {
+            return msg
+        }
+        return "${cause.javaClass.simpleName}: ${msg ?: "unknown"}"
     }
 
     private fun ensureArtifactFile(context: Context, rawArtifact: String): File {
@@ -237,7 +277,13 @@ object NativeBytecodeBridge {
         val target = File(cacheDir, "$key.jar")
         if (!location.startsWith("http://") && !location.startsWith("https://")) {
             val local = File(location)
-            require(local.isFile) { "Local artifact not found: $location" }
+            require(local.isFile) {
+                if (location.contains("/cache/file_picker/")) {
+                    "未找到本地 Spider Jar ($location)：单文件导入不会携带同级 jar 目录，请改用「导入文件夹 / ZIP」或在线订阅地址导入"
+                } else {
+                    "未找到本地 Spider Jar 文件: $location"
+                }
+            }
             if (target.isFile && target.length() == local.length() && target.lastModified() >= local.lastModified()) {
                 target.setReadOnly()
                 return target

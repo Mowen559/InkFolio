@@ -66,7 +66,7 @@ class PlayerTrackQualityEnricher {
   }
 
   /// 将 Master M3U8 解析出的多清晰度子轨合并进多线路列表，保留其余可选线路并按画质降序排序
-  static ({List<M3u8Track> tracks, M3u8Track selected}) mergeAnalyzedMasterTracks({
+  static ({List<M3u8Track> tracks, M3u8Track active, M3u8Track preferred}) mergeAnalyzedMasterTracks({
     required List<M3u8Track> existingTracks,
     required M3u8Track? sourceTrack,
     required List<M3u8Track> analyzedSubTracks,
@@ -78,7 +78,7 @@ class PlayerTrackQualityEnricher {
           (existingTracks.isNotEmpty
               ? existingTracks.first
               : const M3u8Track(label: '自动画质', url: '', bandwidth: 0, isDefault: true));
-      return (tracks: existingTracks, selected: fallback);
+      return (tracks: existingTracks, active: fallback, preferred: fallback);
     }
 
     final srcUrl = sourceTrack != null ? _normUrl(sourceTrack.url) : '';
@@ -109,25 +109,12 @@ class PlayerTrackQualityEnricher {
       merged.add(track);
     }
 
-    if (analyzedSubTracks.length > 1) {
-      for (final sub in expandedSubs) {
-        appendUnique(sub);
-      }
-      for (final other in multiOtherLines) {
-        appendUnique(other);
-      }
-    } else {
-      final onlySub = expandedSubs.first;
-      if (sourceTrack != null && M3u8QualityService.isGenericRouteLabel(sourceTrack.label)) {
-        appendUnique(onlySub);
-      } else if (sourceTrack != null) {
-        appendUnique(sourceTrack);
-      } else {
-        appendUnique(onlySub);
-      }
-      for (final other in multiOtherLines) {
-        appendUnique(other);
-      }
+    if (sourceTrack != null) appendUnique(sourceTrack);
+    for (final sub in expandedSubs) {
+      appendUnique(sub);
+    }
+    for (final other in multiOtherLines) {
+      appendUnique(other);
     }
 
     merged.sort((a, b) => scoreTrack(b, 0).compareTo(scoreTrack(a, 0)));
@@ -135,7 +122,7 @@ class PlayerTrackQualityEnricher {
       expandedSubs,
       preferredQuality: preferredQuality,
     );
-    return (tracks: merged, selected: selected);
+    return (tracks: merged, active: sourceTrack ?? selected, preferred: selected);
   }
 
   /// 将异步探测发现的新清晰度合并回当前轨道池，同时自动剔除已确认失效的源

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
+import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
@@ -146,6 +147,7 @@ class DslResourcePackSyncService {
     final exec = DslIsolateExecutor(
       dio: dio ?? AppHttpClient.instance.directDio,
       appResolver: DslAppRepository.resolveAppById,
+      capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
     );
 
     Object? lastErr;

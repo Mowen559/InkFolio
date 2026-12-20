@@ -13,7 +13,7 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
         await _player.seek(pos);
       },
       play: () async {
-        if (!mounted) return;
+        if (!mounted || !_ownsVideo) return;
         await _player.play();
       },
       pause: () async {
@@ -71,6 +71,7 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
   void _togglePlayPauseGuarded({bool keepControlsAwake = false}) {
     if (_blockIfTogetherMemberLocked()) return;
     final nextPlaying = !_isPlaying;
+    if (nextPlaying) _claimVideoForUserPlayback();
     _player.playOrPause();
     TogetherPlaybackCoordinator.instance.onHostLocalVideoEvent(
       action: nextPlaying ? 'PLAY' : 'PAUSE',

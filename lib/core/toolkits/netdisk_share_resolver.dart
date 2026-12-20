@@ -47,7 +47,7 @@ class NetdiskShareResolver {
     if (kind == 'deep-app' && pkg != null && pkg.pipelines.containsKey('resolvePlay')) {
       final out = await DslIsolateExecutor(
         dio: dio,
-        capabilityPolicy: DslCapabilityPolicy.currentPolicy,
+        capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
       ).execute(
         pkg,
         'resolvePlay',

@@ -41,7 +41,8 @@ class DslV3StyleTokens {
     };
   }
 
-  static Map<String, dynamic> resolveEffectiveStyle(BuildContext context, Map<String, dynamic> rawStyle) {
+  static Map<String, dynamic> resolveEffectiveStyle(
+      BuildContext context, Map<String, dynamic> rawStyle) {
     if (rawStyle.isEmpty) return const {};
     final resp = rawStyle['responsive'];
     if (resp is! Map) return rawStyle;
@@ -49,7 +50,8 @@ class DslV3StyleTokens {
     final bpKey = isMobile ? 'mobile' : 'desktop';
     final override = resp[bpKey];
     if (override is! Map) return rawStyle;
-    return {...rawStyle, ...Map<String, dynamic>.from(override)}..remove('responsive');
+    return {...rawStyle, ...Map<String, dynamic>.from(override)}
+      ..remove('responsive');
   }
 
   static double? parseSpace(dynamic raw) {
@@ -122,6 +124,7 @@ class DslV3StyleTokens {
     required double inset,
     required Widget built,
   }) {
+    if (child.type == 'BottomSheet') return Positioned.fill(child: built);
     final anchor = (child.style['anchor'] ?? child.props['anchor'])?.toString();
     if (index == 0 && anchor == null) return built;
     if (anchor == 'bottomOverlay') {
@@ -148,15 +151,21 @@ class DslV3StyleTokens {
     required double gap,
     required Widget Function(DeepNodeDefinition c) renderChild,
   }) {
-    final hasFlex = children.any((c) => c.style['flex'] is num && (c.style['flex'] as num) > 0);
+    final hasFlex = children
+        .any((c) => c.style['flex'] is num && (c.style['flex'] as num) > 0);
     if (!hasFlex) return null;
-    final nonFlexCount = children.where((c) => !(c.style['flex'] is num && (c.style['flex'] as num) > 0)).length;
-    final wrapThreshold = (nonFlexCount * 110.0).clamp(mobileBreakpointDp, 1120.0);
+    final nonFlexCount = children
+        .where((c) => !(c.style['flex'] is num && (c.style['flex'] as num) > 0))
+        .length;
+    final wrapThreshold =
+        (nonFlexCount * 110.0).clamp(mobileBreakpointDp, 1120.0);
     final alignStr = '${props['align'] ?? 'center'}';
     final justStr = '${props['justify'] ?? 'start'}';
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.hasBoundedWidth && nonFlexCount >= 3 && constraints.maxWidth < wrapThreshold) {
+        if (constraints.hasBoundedWidth &&
+            nonFlexCount >= 3 &&
+            constraints.maxWidth < wrapThreshold) {
           return Wrap(
             spacing: gap,
             runSpacing: gap,
@@ -174,8 +183,10 @@ class DslV3StyleTokens {
                     : WrapCrossAlignment.center,
             children: [
               for (final child in children)
-                if (child.style['flex'] is num && (child.style['flex'] as num) > 0)
-                  SizedBox(width: constraints.maxWidth, child: renderChild(child))
+                if (child.style['flex'] is num &&
+                    (child.style['flex'] as num) > 0)
+                  SizedBox(
+                      width: constraints.maxWidth, child: renderChild(child))
                 else
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: constraints.maxWidth),
@@ -184,12 +195,14 @@ class DslV3StyleTokens {
             ],
           );
         }
+        final boundedMainAxis = constraints.hasBoundedWidth;
+        final boundedCrossAxis = constraints.hasBoundedHeight;
         return Row(
           crossAxisAlignment: alignStr == 'start'
               ? CrossAxisAlignment.start
               : alignStr == 'end'
                   ? CrossAxisAlignment.end
-                  : alignStr == 'stretch'
+                  : alignStr == 'stretch' && boundedCrossAxis
                       ? CrossAxisAlignment.stretch
                       : CrossAxisAlignment.center,
           mainAxisAlignment: justStr == 'between'
@@ -202,8 +215,12 @@ class DslV3StyleTokens {
           children: [
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0 && gap > 0) SizedBox(width: gap),
-              if (children[i].style['flex'] is num && (children[i].style['flex'] as num) > 0)
-                Expanded(flex: (children[i].style['flex'] as num).toInt(), child: renderChild(children[i]))
+              if (boundedMainAxis &&
+                  children[i].style['flex'] is num &&
+                  (children[i].style['flex'] as num) > 0)
+                Expanded(
+                    flex: (children[i].style['flex'] as num).toInt(),
+                    child: renderChild(children[i]))
               else
                 renderChild(children[i]),
             ],
@@ -215,12 +232,20 @@ class DslV3StyleTokens {
 
   static bool containsViewportWebEmbed(DeepNodeDefinition node) {
     if (node.type == 'WebEmbed') {
-      final hasFlex = node.style['flex'] is num && (node.style['flex'] as num) > 0;
+      final hasFlex =
+          node.style['flex'] is num && (node.style['flex'] as num) > 0;
       if (node.props['fullViewport'] == true || hasFlex) return true;
     }
-    if (node.thenChild != null && containsViewportWebEmbed(node.thenChild!)) return true;
-    if (node.elseChild != null && containsViewportWebEmbed(node.elseChild!)) return true;
-    if (node.defaultCase != null && containsViewportWebEmbed(node.defaultCase!)) return true;
+    if (node.thenChild != null && containsViewportWebEmbed(node.thenChild!)) {
+      return true;
+    }
+    if (node.elseChild != null && containsViewportWebEmbed(node.elseChild!)) {
+      return true;
+    }
+    if (node.defaultCase != null &&
+        containsViewportWebEmbed(node.defaultCase!)) {
+      return true;
+    }
     if (node.cases.values.any(containsViewportWebEmbed)) return true;
     return node.children.any(containsViewportWebEmbed);
   }
@@ -236,13 +261,22 @@ class DslV3StyleTokens {
     final items = <({DeepNodeDefinition node, Widget widget, int flex})>[];
     for (final c in children) {
       final w = renderChild(c);
-      if (w is SizedBox && w.child == null && (w.width ?? 0) <= 0 && (w.height ?? 0) <= 0) continue;
-      final flexNum = c.style['flex'] is num ? (c.style['flex'] as num).toInt() : 0;
-      final isFlex = boundedViewport && (flexNum > 0 || containsViewportWebEmbed(c));
-      items.add((node: c, widget: w, flex: isFlex ? (flexNum > 0 ? flexNum : 1) : 0));
+      if (w is SizedBox &&
+          w.child == null &&
+          (w.width ?? 0) <= 0 &&
+          (w.height ?? 0) <= 0) continue;
+      final flexNum =
+          c.style['flex'] is num ? (c.style['flex'] as num).toInt() : 0;
+      final isFlex =
+          boundedViewport && (flexNum > 0 || containsViewportWebEmbed(c));
+      items.add(
+          (node: c, widget: w, flex: isFlex ? (flexNum > 0 ? flexNum : 1) : 0));
     }
     final hasAnyFlex = items.any((e) => e.flex > 0);
-    if (overlayFloatingTop && !hasAnyFlex && items.length >= 2 && items.first.widget is DslFloatingTopTag) {
+    if (overlayFloatingTop &&
+        !hasAnyFlex &&
+        items.length >= 2 &&
+        items.first.widget is DslFloatingTopTag) {
       final body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -264,19 +298,26 @@ class DslV3StyleTokens {
       children: [
         for (var i = 0; i < items.length; i++) ...[
           if (i > 0 && gap > 0) SizedBox(height: gap),
-          if (items[i].flex > 0) Expanded(flex: items[i].flex, child: items[i].widget) else items[i].widget,
+          if (items[i].flex > 0)
+            Expanded(flex: items[i].flex, child: items[i].widget)
+          else
+            items[i].widget,
         ],
       ],
     );
     final maxW = double.tryParse('${props['maxWidth'] ?? ''}');
-    if (maxW != null) col = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW), child: col);
+    if (maxW != null) {
+      col = ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxW), child: col);
+    }
     if (props['scrollable'] == true && !hasAnyFlex) {
       col = SingleChildScrollView(child: col);
     }
     return props['centered'] == true ? Center(child: col) : col;
   }
 
-  static Widget wrapNodeStyle(BuildContext context, Map<String, dynamic> rawStyle, Widget child) {
+  static Widget wrapNodeStyle(
+      BuildContext context, Map<String, dynamic> rawStyle, Widget child) {
     final s = resolveEffectiveStyle(context, rawStyle);
     if (s.isEmpty) return child;
     final theme = Theme.of(context);
@@ -320,7 +361,8 @@ class DslV3StyleTokens {
     }
     if (minH != null || maxW != null) {
       out = ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minH ?? 0, maxWidth: maxW ?? double.infinity),
+        constraints: BoxConstraints(
+            minHeight: minH ?? 0, maxWidth: maxW ?? double.infinity),
         child: out,
       );
     }

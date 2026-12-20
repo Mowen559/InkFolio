@@ -20,6 +20,10 @@ final Map<String, dynamic> dslContractCatalog = jsonDecode(r'''{
     "catalog-provider",
     "search-discovery",
     "trending-provider",
+    "audio-discover",
+    "audio-search",
+    "audio-resolver",
+    "audiobook-source",
     "system-utility"
   ],
   "outputs": {

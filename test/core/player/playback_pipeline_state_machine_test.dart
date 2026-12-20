@@ -67,7 +67,8 @@ void main() {
         pendingResumePosition: null,
         isCurrentEpisode: (r) => identical(r, req) && !r.isCompleted,
         openAlternateTrack: (_, __) async => false,
-        initPlayer: (url, {inheritPosition}) async => opened.add(url),
+        probeBackup: (_, __) async => true,
+        initPlayer: (url, {inheritPosition}) async { opened.add(url); return true; },
         onBackupIndexChanged: (_) {},
         showOsd: (_, __) {},
       );
@@ -88,7 +89,8 @@ void main() {
         pendingResumePosition: null,
         isCurrentEpisode: (r) => identical(r, req) && !r.isCompleted,
         openAlternateTrack: (_, __) async => false,
-        initPlayer: (url, {inheritPosition}) async => opened.add(url),
+        probeBackup: (_, __) async => true,
+        initPlayer: (url, {inheritPosition}) async { opened.add(url); return true; },
         onBackupIndexChanged: (_) {},
         showOsd: (_, __) {},
       );

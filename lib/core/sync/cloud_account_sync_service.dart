@@ -29,12 +29,19 @@ class CloudAccountSyncService {
   bool get isSyncing => _isSyncing;
   SyncResult? get lastResult => _lastResult;
 
-  static String cursorKeyForUser(String userId) => 'cloud_sync_cursor_${userId.trim()}';
-  static String hashesKeyForUser(String userId) => 'cloud_sync_hashes_${userId.trim()}';
+  static String cursorKeyForUser(String userId) =>
+      'cloud_sync_cursor_${userId.trim()}';
+  static String hashesKeyForUser(String userId) =>
+      'cloud_sync_hashes_${userId.trim()}';
 
   dynamic _unwrapData(dynamic raw) {
     if (raw is Map && raw.containsKey('data')) return raw['data'];
     return raw;
+  }
+
+  int _intOr(dynamic value, int fallback) {
+    if (value is num) return value.toInt();
+    return int.tryParse('${value ?? ''}'.trim()) ?? fallback;
   }
 
   /// 执行一次与当前登录账号绑定的双向轻量同步（严格隔离 userId 游标）
@@ -44,31 +51,36 @@ class CloudAccountSyncService {
     CloudAuthorizedRequestFn? requestOverride,
   }) async {
     final auth = CloudAuthService.instance;
-    final loggedIn = loggedInOverride ?? (auth.isLoggedIn && (auth.token?.isNotEmpty ?? false));
+    final loggedIn = loggedInOverride ??
+        (auth.isLoggedIn && (auth.token?.isNotEmpty ?? false));
     final uid = (userIdOverride ?? auth.userId ?? '').trim();
     if (!loggedIn || uid.isEmpty) {
-      return SyncResult(success: false, skipped: true, message: '未登录云端账号，跳过云端轻量漫游');
+      return SyncResult(
+          success: false, skipped: true, message: '未登录云端账号，跳过云端轻量漫游');
     }
     if (_isSyncing) {
       return SyncResult(success: true, skipped: true, message: '云端同步正在执行中');
     }
     _isSyncing = true;
     final req = requestOverride ??
-        (method, path, {data}) => auth.executeAuthorizedRequest(method, path, data: data);
+        (method, path, {data}) =>
+            auth.executeAuthorizedRequest(method, path, data: data);
 
     try {
       var pulledItems = 0;
       var pushedItems = 0;
 
       // 1. 拉取并合流用户偏好设置 (iam-service LWW)
-      final prefGet = await req('GET', '/api/v1/user/preferences?namespace=$_prefNamespace');
+      final prefGet = await req(
+          'GET', '/api/v1/user/preferences?namespace=$_prefNamespace');
       final prefData = _unwrapData(prefGet?.data);
       if (prefData is Map && prefData['value'] != null) {
         try {
           final decoded = jsonDecode(prefData['value'].toString());
           if (decoded is Map) {
             await AppDatabase.instance.runWithoutChangeNotification(
-              () => WebDavDomainMerger.applyPreferencesMap(Map<String, dynamic>.from(decoded)),
+              () => WebDavDomainMerger.applyPreferencesMap(
+                  Map<String, dynamic>.from(decoded)),
             );
             pulledItems++;
           }
@@ -76,13 +88,17 @@ class CloudAccountSyncService {
       }
 
       // 2. 按 userId 独立游标增量拉取核心能力底座与收藏
-      var cursor = int.tryParse(await AppDatabase.instance.getVar(cursorKeyForUser(uid)) ?? '0') ?? 0;
+      var cursor = int.tryParse(
+              await AppDatabase.instance.getVar(cursorKeyForUser(uid)) ??
+                  '0') ??
+          0;
       final incomingCaps = <Map<String, dynamic>>[];
       final incomingFavs = <Map<String, dynamic>>[];
       final deletedFavIds = <String>[];
 
       while (true) {
-        final pullRes = await req('GET', '/api/v1/media/sync/pull?cursor=$cursor&limit=200');
+        final pullRes = await req(
+            'GET', '/api/v1/media/sync/pull?cursor=$cursor&limit=200');
         final pullMap = _unwrapData(pullRes?.data);
         if (pullMap is! Map) break;
         final changes = pullMap['changes'];
@@ -92,12 +108,15 @@ class CloudAccountSyncService {
             final entity = '${item['entity'] ?? ''}'.trim();
             final id = '${item['id'] ?? ''}'.trim();
             final deleted = item['deleted'] == true;
-            final updatedAt = (item['updatedAt'] as num?)?.toInt() ?? 0;
-            final payload = item['payload'] is Map ? Map<String, dynamic>.from(item['payload'] as Map) : <String, dynamic>{};
+            final updatedAt = _intOr(item['updatedAt'], 0);
+            final payload = item['payload'] is Map
+                ? Map<String, dynamic>.from(item['payload'] as Map)
+                : <String, dynamic>{};
 
             if (entity == 'capability_base' && !deleted && id.isNotEmpty) {
               incomingCaps.add({'key': id, ...payload});
-            } else if (entity == 'media_favorite' || entity == 'hiker_favorite') {
+            } else if (entity == 'media_favorite' ||
+                entity == 'hiker_favorite') {
               if (deleted && id.isNotEmpty) {
                 deletedFavIds.add(id);
               } else if (!deleted && id.isNotEmpty) {
@@ -105,7 +124,8 @@ class CloudAccountSyncService {
                   'id': id,
                   'rule_title': payload['ruleTitle'] ?? '',
                   'title': payload['title'] ?? '',
-                  'detail_url': payload['detailUrl'] ?? payload['videoUrl'] ?? '',
+                  'detail_url':
+                      payload['detailUrl'] ?? payload['videoUrl'] ?? '',
                   'pic_url': payload['picUrl'] ?? '',
                   'create_time': payload['createTime'] ?? updatedAt,
                   'updated_at': updatedAt,
@@ -114,12 +134,14 @@ class CloudAccountSyncService {
             }
           }
         }
-        final nextCursor = (pullMap['nextCursor'] as num?)?.toInt() ?? cursor;
+        final nextCursor = _intOr(pullMap['nextCursor'], cursor);
         if (nextCursor > cursor) cursor = nextCursor;
         if (pullMap['hasMore'] != true) break;
       }
 
-      if (incomingCaps.isNotEmpty || incomingFavs.isNotEmpty || deletedFavIds.isNotEmpty) {
+      if (incomingCaps.isNotEmpty ||
+          incomingFavs.isNotEmpty ||
+          deletedFavIds.isNotEmpty) {
         await AppDatabase.instance.runWithoutChangeNotification(() async {
           if (incomingCaps.isNotEmpty) {
             await WebDavDomainMerger.mergeCapabilities(incomingCaps);
@@ -132,7 +154,8 @@ class CloudAccountSyncService {
             pulledItems += deletedFavIds.length;
           }
           if (incomingFavs.isNotEmpty) {
-            await AppDatabase.instance.importSnapshot({'favorites': incomingFavs});
+            await AppDatabase.instance
+                .importSnapshot({'favorites': incomingFavs});
             pulledItems += incomingFavs.length;
           }
         });
@@ -142,7 +165,8 @@ class CloudAccountSyncService {
       );
 
       // 3. 仅增量推送变更的：偏好设置 + 核心能力底座 + 收藏（绝不推送历史、媒体源、资源包、规则正文）
-      final prevHashesRaw = await AppDatabase.instance.getVar(hashesKeyForUser(uid));
+      final prevHashesRaw =
+          await AppDatabase.instance.getVar(hashesKeyForUser(uid));
       final prevHashes = <String, String>{};
       if (prevHashesRaw != null && prevHashesRaw.trim().isNotEmpty) {
         try {
@@ -154,7 +178,8 @@ class CloudAccountSyncService {
       }
       final nextHashes = <String, String>{...prevHashes};
 
-      final localPref = await WebDavDomainSnapshotBuilder.exportPreferencesMap();
+      final localPref =
+          await WebDavDomainSnapshotBuilder.exportPreferencesMap();
       final prefHash = WebDavDomainCodec.sha256Json(localPref);
       if (prefHash != prevHashes['__pref__']) {
         final prefRes = await req(
@@ -163,10 +188,13 @@ class CloudAccountSyncService {
           data: {
             'namespace': _prefNamespace,
             'value': jsonEncode(localPref),
-            'updatedAt': localPref['updatedAt'] ?? DateTime.now().millisecondsSinceEpoch,
+            'updatedAt':
+                localPref['updatedAt'] ?? DateTime.now().millisecondsSinceEpoch,
           },
         );
-        if (prefRes != null && (prefRes.statusCode ?? 0) >= 200 && (prefRes.statusCode ?? 0) < 300) {
+        if (prefRes != null &&
+            (prefRes.statusCode ?? 0) >= 200 &&
+            (prefRes.statusCode ?? 0) < 300) {
           nextHashes['__pref__'] = prefHash;
           pushedItems++;
         }
@@ -186,7 +214,7 @@ class CloudAccountSyncService {
           'id': key,
           'entity': 'capability_base',
           'payload': cap,
-          'updatedAt': (cap['registeredAtMs'] as num?)?.toInt() ?? now,
+          'updatedAt': _intOr(cap['registeredAtMs'], now),
           'deleted': false,
         });
         nextHashes[recKey] = hash;
@@ -202,7 +230,7 @@ class CloudAccountSyncService {
           'title': '${f['title'] ?? ''}',
           'detailUrl': '${f['detail_url'] ?? ''}',
           'picUrl': '${f['pic_url'] ?? ''}',
-          'createTime': (f['create_time'] as num?)?.toInt() ?? now,
+          'createTime': _intOr(f['create_time'], now),
         };
         final recKey = 'media_favorite:$id';
         final hash = WebDavDomainCodec.sha256Json(payload);
@@ -211,8 +239,11 @@ class CloudAccountSyncService {
           'id': id,
           'entity': 'media_favorite',
           'payload': payload,
-          'updatedAt': SyncTimestampHelper.maxTimestamp(f, const ['updated_at', 'create_time']) > 0
-              ? SyncTimestampHelper.maxTimestamp(f, const ['updated_at', 'create_time'])
+          'updatedAt': SyncTimestampHelper.maxTimestamp(
+                      f, const ['updated_at', 'create_time']) >
+                  0
+              ? SyncTimestampHelper.maxTimestamp(
+                  f, const ['updated_at', 'create_time'])
               : now,
           'deleted': false,
         });
@@ -231,19 +262,22 @@ class CloudAccountSyncService {
           'id': id,
           'entity': 'media_favorite',
           'payload': const <String, dynamic>{},
-          'updatedAt': (t['deleted_at'] as num?)?.toInt() ?? now,
+          'updatedAt': _intOr(t['deleted_at'], now),
           'deleted': true,
         });
         nextHashes[recKey] = 'DELETED';
       }
 
       for (var i = 0; i < outgoingRecords.length; i += _maxPushBatch) {
-        final end = (i + _maxPushBatch < outgoingRecords.length) ? i + _maxPushBatch : outgoingRecords.length;
+        final end = (i + _maxPushBatch < outgoingRecords.length)
+            ? i + _maxPushBatch
+            : outgoingRecords.length;
         final batch = outgoingRecords.sublist(i, end);
-        final pushRes = await req('POST', '/api/v1/media/sync/push', data: {'records': batch});
+        final pushRes = await req('POST', '/api/v1/media/sync/push',
+            data: {'records': batch});
         final pushMap = _unwrapData(pushRes?.data);
         if (pushMap is Map) {
-          final seq = (pushMap['serverSeq'] as num?)?.toInt() ?? 0;
+          final seq = _intOr(pushMap['serverSeq'], 0);
           if (seq > cursor) cursor = seq;
         }
         pushedItems += batch.length;
@@ -251,7 +285,8 @@ class CloudAccountSyncService {
 
       await AppDatabase.instance.runWithoutChangeNotification(() async {
         await AppDatabase.instance.putVar(cursorKeyForUser(uid), '$cursor');
-        await AppDatabase.instance.putVar(hashesKeyForUser(uid), jsonEncode(nextHashes));
+        await AppDatabase.instance
+            .putVar(hashesKeyForUser(uid), jsonEncode(nextHashes));
       });
 
       final res = SyncResult(

@@ -249,7 +249,7 @@ void main() {
         StallRecoveryAction.hardStallFailover,
       );
 
-      // Thrash requires 5 rebuffers in live mode (4 does not trip)
+      // Forward progress between live rebuffers preserves the active stream
       watchdog.markRecoveryTriggered(t0.add(const Duration(seconds: 18)));
       final t1 = t0.add(const Duration(seconds: 30));
       for (var i = 0; i < 5; i++) {
@@ -258,7 +258,7 @@ void main() {
           hasRenderedFirstFrame: true, isResolving: false, isRecovering: false, isSeeking: false,
           position: Duration(seconds: 20 + i * 3), now: t1.add(Duration(seconds: i * 4)),
         );
-        expect(act, i == 4 ? StallRecoveryAction.thrashFailover : StallRecoveryAction.none);
+        expect(act, StallRecoveryAction.none);
         watchdog.evaluate(
           isBuffering: false, isPlaying: true, isInitialized: true,
           hasRenderedFirstFrame: true, isResolving: false, isRecovering: false, isSeeking: false,

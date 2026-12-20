@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +40,7 @@ class PlayerStallRecoveryHelper {
     required Duration? pendingResumePosition,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<bool> Function(M3u8Track track, Completer<void> request) openAlternateTrack,
-    required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
+    required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
     String? ruleTitle,
@@ -83,7 +82,7 @@ class PlayerStallRecoveryHelper {
     required Duration? pendingResumePosition,
     required bool Function(Completer<void> req) isCurrentEpisode,
     required Future<bool> Function(M3u8Track track, Completer<void> request) openAlternateTrack,
-    required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
+    required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
     bool hasRenderedFirstFrame = false,

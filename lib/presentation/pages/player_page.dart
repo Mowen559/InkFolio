@@ -93,6 +93,7 @@ part 'player/player_pip_lifecycle_part.dart';
 part 'player/player_seek_thumbnail_part.dart';
 part 'player/player_playback_part.dart';
 part 'player/player_source_heal_part.dart';
+part 'player/player_quality_discovery_part.dart';
 part 'player/player_stage_part.dart';
 part 'player/player_together_bridge_part.dart';
 part 'player/player_tv_overlay_part.dart';
@@ -226,6 +227,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   String? _resolvedPlayUrl;
   Completer<void>? _episodeRequest;
   Completer<void>? _qualityPrepareRequest;
+  final _nativeQualityUrls = <String>{};
   int _qualitySwitchEpoch = 0;
   bool _resolvingSource = false,
       _recoveringPlayback = false,
@@ -431,8 +433,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     _attachNonEmbeddedObserversAndMini();
     _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      onPause: _handleCoordinatorVideoPause,
-      isHandoff: restored != null,
+      player: _player, onPause: _handleCoordinatorVideoPause, isHandoff: restored != null,
     );
     _attachInlineBridge();
     _initTogetherBridge();

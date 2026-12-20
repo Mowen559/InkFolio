@@ -48,8 +48,14 @@ class DslFunctionRunner {
     if (customRunner != null) {
       result = await customRunner(fnName, code, paramsMap, inputData);
     } else {
-      result = await DslIsolatedScript.execute(code, paramsMap, inputData,
-          timeoutMs: (step['timeoutMs'] as num?)?.toInt() ?? 3000, cancelToken: cancelToken);
+      result = await DslIsolatedScript.execute(
+        code,
+        paramsMap,
+        inputData,
+        timeoutMs: (step['timeoutMs'] as num?)?.toInt() ?? 3000,
+        cancelToken: cancelToken,
+        maxBudgetBytes: 8 * 1024 * 1024,
+      );
     }
 
     final expectContract = '${step['returns'] ?? fnDef['returns'] ?? ''}'.trim();

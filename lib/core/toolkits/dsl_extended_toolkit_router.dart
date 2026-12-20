@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import 'package:flutter/foundation.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../player/player_picture_config_service.dart';
+import 'dsl_resource_pack_store.dart';
+import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_toolkit_catalog_router.dart';
 import 'magnet_toolkit_router.dart';
@@ -20,6 +23,8 @@ import 'runtime_env_installer_service.dart';
 import 'series_tracker_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_parse_resolver.dart';
+
+part 'dsl_extended_toolkit_catvod_part.dart';
 
 /// 扩展能力工具包路由器（CatVod 猫源 / 追更服务 / 画面均衡 / 运行环境探测）
 class DslExtendedToolkitRouter {
@@ -249,43 +254,8 @@ class DslExtendedToolkitRouter {
     Map<String, dynamic> step,
     Dio dio, {
     CancelToken? cancelToken,
-  }) async {
-    final sourceId = '${step['sourceId'] ?? ''}'.trim();
-    if (action == 'probe') {
-      final dirPath = '${step['dirPath'] ?? step['baseUrl'] ?? ''}'.trim();
-      final entry = sourceId.isNotEmpty ? await DslResourceSourceStore.findById(sourceId) : null;
-      final resolvedDir = dirPath.isNotEmpty ? dirPath : (entry?.baseUrl ?? '');
-      return CatVodRestrictedFallbackHelper.probeWithRelay(
-        sourceId.isNotEmpty ? sourceId : 'catvod_probe',
-        resolvedDir,
-        dio,
-      );
-    }
-    if (action == 'listSources') {
-      final list = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
-      return list.map((e) => e.toSourceCardMap()).toList();
-    }
-    final entry = sourceId.isNotEmpty
-        ? await DslResourceSourceStore.findById(sourceId)
-        : (await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat')).firstOrNull;
-    if (entry == null) {
-      return action == 'categories' ? const [{'label': '全部', 'value': ''}] : const [];
-    }
-    return CatVodRestrictedFallbackHelper.executeCatalogStageWithRelay(
-      entry,
-      stage: action,
-      step: step,
-      dio: dio,
-      cancelToken: cancelToken,
-      localRunner: () => handleCatVodStage(
-        entry,
-        stage: action,
-        step: step,
-        dio: dio,
-        cancelToken: cancelToken,
-      ),
-    );
-  }
+  }) =>
+      _queryCatVodToolkitImpl(action, step, dio, cancelToken: cancelToken);
 
   static Future<dynamic> handleCatVodStage(
     ToolkitResourceEntry entry, {
@@ -293,95 +263,14 @@ class DslExtendedToolkitRouter {
     required Map<String, dynamic> step,
     required Dio dio,
     CancelToken? cancelToken,
-  }) async {
-    final pkg = await DslAppRepository.resolveAppById('toolkit-catvod-host');
-    final effStep = {
-      ...step,
-      if ('${step['workerBaseUrl'] ?? ''}'.trim().isEmpty)
-        'workerBaseUrl': CatVodNodeHostClient.instance.workerBaseUrl(entry.baseUrl) ?? '',
-    };
-    if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
-      final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
-      final out = (await exec.execute(
-        pkg,
-        'resolveCatalogStage',
-        {'params': {'entry': entry.toJson(), 'stage': stage, 'step': effStep}, 'state': const {}, 'route': const {}},
+  }) =>
+      _handleCatVodStageImpl(
+        entry,
+        stage: stage,
+        step: step,
+        dio: dio,
         cancelToken: cancelToken,
-        bypassCache: true,
-      )).data;
-      if (out != null) return out;
-    }
-    final category = '${step['category'] ?? ''}'.trim();
-    final keyword = '${step['keyword'] ?? ''}'.trim();
-    final page = int.tryParse('${step['page'] ?? 1}') ?? 1;
-    final itemId = '${step['id'] ?? step['detailUrl'] ?? ''}'.trim();
-    final title = '${step['title'] ?? ''}'.trim();
-    final cover = '${step['cover'] ?? ''}'.trim();
-    final flag = '${step['flag'] ?? ''}'.trim();
-    final filters = step['filters'] is Map ? Map<String, dynamic>.from(step['filters'] as Map) : const <String, dynamic>{};
-
-    final raw = await CatVodNodeHostClient.instance.callStage(
-      entry.id,
-      entry.baseUrl,
-      stage: stage,
-      category: category,
-      keyword: keyword,
-      page: page,
-      id: stage == 'play' ? '${step['id'] ?? step['url'] ?? itemId}'.trim() : itemId,
-      flag: flag,
-      filters: filters,
-      dio: dio,
-      cancelToken: cancelToken,
-    );
-
-    if (Zone.current[#dcPreserveCatVodErr] == true && raw is Map && raw['__err'] != null) {
-      return raw;
-    }
-
-    if (stage == 'categories') {
-      final cls = (raw is Map && raw['class'] is List) ? raw['class'] as List : const [];
-      final filterMap = (raw is Map && raw['filters'] is Map) ? Map<String, dynamic>.from(raw['filters'] as Map) : const <String, dynamic>{};
-      return [
-        const {'label': '推荐首页', 'value': ''},
-        for (final c in cls.whereType<Map>())
-          {
-            'label': '${c['type_name'] ?? ''}',
-            'value': '${c['type_id'] ?? ''}',
-            if (filterMap['${c['type_id'] ?? ''}'] != null) 'filters': filterMap['${c['type_id'] ?? ''}'],
-          },
-      ];
-    }
-    if (stage == 'list' || stage == 'search') {
-      final list = (raw is Map && raw['list'] is List) ? raw['list'] as List : const [];
-      return DslToolkitCatalogRouter.normalizeVodRecords(list, entry.id, entry.kind);
-    }
-    if (stage == 'detail') {
-      final list = (raw is Map && raw['list'] is List) ? raw['list'] as List : const [];
-      if (list.isEmpty || list.first is! Map) {
-        return {'id': itemId, 'title': title, 'cover': cover, 'playlists': const []};
-      }
-      final vod = Map<String, dynamic>.from(list.first as Map);
-      final parsed = DslExpressionAndExtractors.runParsePlaylists(
-        {'playFrom': vod['vod_play_from'] ?? '', 'playUrl': vod['vod_play_url'] ?? ''},
-        const {'fromField': 'playFrom', 'urlField': 'playUrl', 'groupDelimiter': r'$$$', 'episodeDelimiter': '#', 'kvDelimiter': r'$'},
       );
-      return {
-        'id': '${vod['vod_id'] ?? itemId}',
-        'title': '${vod['vod_name'] ?? title}',
-        'cover': '${vod['vod_pic'] ?? cover}',
-        'description': '${vod['vod_content'] ?? ''}',
-        'playlists': parsed['playlists'] ?? const [],
-      };
-    }
-    if (stage == 'play') {
-      final map = raw is Map ? raw : const {};
-      final workerBase = CatVodNodeHostClient.instance.workerBaseUrl(entry.baseUrl);
-      final url = CatVodNodeHostClient.normalizePlayUrl('${map['url'] ?? step['url'] ?? itemId}', workerBaseUrl: workerBase);
-      final out = {'url': url, 'parse': map['parse'] ?? 0, if (map['header'] != null) 'header': map['header']};
-      return TvBoxParseResolver.finalizePlayOutput(out, entry: entry, dio: dio, cancelToken: cancelToken, flag: flag);
-    }
-    return const [];
-  }
 
   static Future<dynamic> _queryTrackerToolkit(
     String action,

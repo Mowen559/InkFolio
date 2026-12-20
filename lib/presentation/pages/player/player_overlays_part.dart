@@ -192,6 +192,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
   }
 
   void _syncDecodedVideoDimensionsToTracks() {
+    if (_resolvingSource || !_ownsVideo) return;
     final w = _player.state.width ?? 0;
     final h = _player.state.height ?? 0;
     if (w <= 0 || h <= 0) return;

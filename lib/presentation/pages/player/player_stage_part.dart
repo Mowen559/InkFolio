@@ -22,7 +22,19 @@ extension _PlayerStagePart on _PlayerPageState {
     );
   }
 
+  bool get _ownsVideo => ActiveMediaCoordinator.instance.isSlotActive(_mediaSlotToken);
+
+  void _claimVideoForUserPlayback() {
+    if (_ownsVideo || _handedOffToPip) return;
+    _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+      player: _player, onPause: _handleCoordinatorVideoPause,
+    );
+    if (_episodeRequest?.isCompleted == true) _episodeRequest = Completer<void>();
+  }
+
   Future<void> _handleCoordinatorVideoPause() async {
+    _desiredPlayingBeforeBackground = false;
+    _pipRestoreVerifyTimer?.cancel();
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     if (mounted && !isPlayerDisposed(_player)) {
       await _player.pause().catchError((_) {});
@@ -61,6 +73,7 @@ extension _PlayerStagePart on _PlayerPageState {
     Duration? initialPosition,
   }) {
     if (!mounted) return;
+    _claimVideoForUserPlayback();
     if (index == _currentEpIndex && url.trim().isNotEmpty && url.trim() == _effectiveVideoUrl.trim()) {
       return;
     }
@@ -181,7 +194,7 @@ extension _PlayerStagePart on _PlayerPageState {
         return;
       }
       _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-        onPause: _handleCoordinatorVideoPause,
+        player: _player, onPause: _handleCoordinatorVideoPause,
         isHandoff: false,
       );
       _mutateState(() {
@@ -196,7 +209,7 @@ extension _PlayerStagePart on _PlayerPageState {
     }
 
     _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      onPause: _handleCoordinatorVideoPause,
+      player: _player, onPause: _handleCoordinatorVideoPause,
       isHandoff: true,
     );
     _handedOffToPip = false;
@@ -421,7 +434,7 @@ extension _PlayerStagePart on _PlayerPageState {
       isCurrentEpisode: _isCurrentEpisode,
       disableHwDecode: () => setPlayerHardwareDecodeEnabled(_player, enabled: false),
       reopenMedia: (url, {required bool forceProxy}) =>
-          _configureAndOpenMedia(url, _currentHeaders, resumePos, request, forceProxy: forceProxy),
+          _configureAndOpenMedia(url, _currentHeaders, resumePos, request, forceProxy: forceProxy, audioUrl: _currentTrack?.audioUrl),
       markTrackFailed: (track) {
         _failedTrackUrls.add(track.url);
         _mutateState(() => _m3u8Tracks = PlayerTrackQualityEnricher.pruneFailedTrack(_m3u8Tracks, track));

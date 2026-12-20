@@ -188,6 +188,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       }
     } else if (key == LogicalKeyboardKey.mediaPlay) {
       if (_blockIfTogetherMemberLocked()) return;
+      _claimVideoForUserPlayback();
       _player.play();
       TogetherPlaybackCoordinator.instance
           .onHostLocalVideoEvent(action: 'PLAY', positionMs: _position.inMilliseconds, playing: true);
@@ -444,6 +445,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     _stallDowngradedThisEpisode = false;
     final eps = _episodes;
     if (eps == null || index < 0 || index >= eps.length) return;
+    _claimVideoForUserPlayback();
     final ep = eps[index];
     final newUrl = ep['url'] ?? '';
     if (newUrl.isEmpty) return;

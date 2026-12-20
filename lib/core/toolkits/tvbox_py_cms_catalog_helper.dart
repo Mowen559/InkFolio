@@ -1,17 +1,107 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:path/path.dart' as p;
 import '../dsl/dsl_expression_and_extractors.dart';
+import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/python/hiker_python_runner.dart';
 import '../engine/python/tvbox_spider_adapter.dart';
 import 'dsl_hiker_catalog_normalizer.dart';
+import 'dsl_resource_pack_store.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
+import 'tvbox_live_parser.dart';
 
 /// TVBox Python 与 CMS 站源四段式目录执行辅助器
 class TvboxPyCmsCatalogHelper {
   TvboxPyCmsCatalogHelper._();
+
+  /// 解析 `tvbox_py` 的实际可执行路径：支持相对路径依订阅包补全、远端 `.py` 自动缓存、以及 `PyHub/py` 沙箱同名兜底
+  static Future<({String? pyPath, String? error})> resolveExecutablePyPath(
+    ToolkitResourceEntry entry,
+    Dio dio, {
+    CancelToken? cancelToken,
+    String? sandboxRootOverride,
+  }) async {
+    var raw = entry.baseUrl.trim();
+    if (raw.isEmpty) return (pyPath: null, error: '未配置 Python 脚本路径');
+
+    final lower = raw.toLowerCase();
+    final isRemote = lower.startsWith('http://') || lower.startsWith('https://');
+    final isAbsLocal = raw.startsWith('/') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(raw);
+    if (!isRemote && !isAbsLocal && entry.packId.trim().isNotEmpty) {
+      final pack = await DslResourcePackStore.findById(entry.packId);
+      final subUrl = pack?.subscriptionUrl.trim() ?? '';
+      if (subUrl.isNotEmpty) {
+        final subRemote = subUrl.startsWith('http://') || subUrl.startsWith('https://');
+        raw = TvBoxLiveParser.resolveTvBoxResourcePath(
+          raw,
+          sourceUrl: subRemote ? subUrl : null,
+          baseDir: subRemote ? null : p.dirname(subUrl),
+        );
+      }
+    }
+
+    final rootFallback = sandboxRootOverride?.trim().isNotEmpty == true
+        ? sandboxRootOverride!.trim()
+        : (EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path);
+    final postLower = raw.toLowerCase();
+    if (postLower.startsWith('http://') || postLower.startsWith('https://')) {
+      final cleanName = p.basename(raw.split('?').first).trim();
+      final safeName = cleanName.isNotEmpty && cleanName.toLowerCase().endsWith('.py') ? cleanName : 'spider.py';
+      final digest = sha256.convert(utf8.encode(raw)).toString().substring(0, 12);
+      final cacheFile = sandboxRootOverride?.trim().isNotEmpty == true
+          ? File(p.join(rootFallback, 'rules', 'PyHub', 'py', 'remote_${digest}_$safeName'))
+          : (EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/PyHub/py/remote_${digest}_$safeName') ??
+              File(p.join(rootFallback, 'rules', 'PyHub', 'py', 'remote_${digest}_$safeName')));
+      if (cacheFile.existsSync() && cacheFile.lengthSync() > 0) {
+        return (pyPath: cacheFile.path, error: null);
+      }
+      try {
+        final resp = await dio.get<List<int>>(
+          raw,
+          cancelToken: cancelToken,
+          options: Options(responseType: ResponseType.bytes, validateStatus: (s) => s != null && s >= 200 && s < 400),
+        );
+        final bytes = resp.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          await cacheFile.parent.create(recursive: true);
+          await cacheFile.writeAsBytes(bytes, flush: true);
+          return (pyPath: cacheFile.path, error: null);
+        }
+        return (pyPath: null, error: '远端 Python 脚本下载为空: $safeName');
+      } catch (e) {
+        return (pyPath: null, error: '远端 Python 脚本拉取失败 ($safeName): $e');
+      }
+    }
+
+    final localPath = raw.split('?').first.trim();
+    if (File(localPath).existsSync()) {
+      return (pyPath: raw, error: null);
+    }
+
+    final baseName = p.basename(localPath).trim();
+    if (baseName.isNotEmpty) {
+      final sandboxCandidate = sandboxRootOverride?.trim().isNotEmpty == true
+          ? File(p.join(rootFallback, 'rules', 'PyHub', 'py', baseName))
+          : (EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/PyHub/py/$baseName') ??
+              File(p.join(rootFallback, 'rules', 'PyHub', 'py', baseName)));
+      if (sandboxCandidate.existsSync()) {
+        return (pyPath: sandboxCandidate.path, error: null);
+      }
+    }
+
+    if (localPath.contains('/cache/file_picker/')) {
+      return (
+        pyPath: null,
+        error: '未找到本地 Python 脚本 ($baseName)：单文件导入不会携带同级 .py 或临时缓存已失效，请改用「导入文件夹 / ZIP」一并导入',
+      );
+    }
+    return (pyPath: null, error: '未找到 Python 脚本文件 ($baseName)，请确认文件存在或重新导入');
+  }
 
   static Future<dynamic> handlePyStage(
     ToolkitResourceEntry entry, {
@@ -26,13 +116,31 @@ class TvboxPyCmsCatalogHelper {
     CancelToken? cancelToken,
     Map<String, dynamic> step = const {},
   }) async {
+    final resolved = await resolveExecutablePyPath(entry, dio, cancelToken: cancelToken);
+    if (resolved.pyPath == null) {
+      final msg = resolved.error ?? 'Python 脚本不可用';
+      if (stage == 'categories') return [const {'label': '推荐首页', 'value': ''}];
+      if (stage == 'detail') return {'id': itemId, 'title': title, 'cover': cover, 'description': msg, 'playlists': const []};
+      if (stage == 'play') return {'url': '', 'error': msg};
+      return [
+        {
+          'id': '__py_err__',
+          'title': msg,
+          'badge': '脚本缺失',
+          'cover': '',
+          'sourceId': entry.id,
+          'sourceType': entry.kind,
+        }
+      ];
+    }
+    final resolvedPyPath = resolved.pyPath!;
     final localEntry =
         await entryWithPlaybackCredentials(entry, stage, step, itemId);
     final effectiveExt = localEntry.ext;
     if (stage == 'categories') {
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
-        'pyPath': entry.baseUrl,
+        'pyPath': resolvedPyPath,
         'method': 'homeContent',
         'args': [true],
         'extend': effectiveExt,
@@ -48,7 +156,7 @@ class TvboxPyCmsCatalogHelper {
       if (category.isNotEmpty) {
         final raw = await HikerPythonRunner.dispatch({
           'action': 'invoke',
-          'pyPath': entry.baseUrl,
+          'pyPath': resolvedPyPath,
           'method': 'categoryContent',
           'args': [category, '$page', false, {}],
           'extend': effectiveExt,
@@ -57,12 +165,12 @@ class TvboxPyCmsCatalogHelper {
           TvBoxSpiderAdapter.normalizeCategoryContent(raw)['list'] as List,
           entry.id,
           entry.kind,
-          sourceUrl: entry.baseUrl,
+          sourceUrl: resolvedPyPath,
         );
       }
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
-        'pyPath': entry.baseUrl,
+        'pyPath': resolvedPyPath,
         'method': 'homeContent',
         'args': [true],
         'extend': effectiveExt,
@@ -73,7 +181,7 @@ class TvboxPyCmsCatalogHelper {
       if (!hasErr && list.isEmpty) {
         final hvRaw = await HikerPythonRunner.dispatch({
           'action': 'invoke',
-          'pyPath': entry.baseUrl,
+          'pyPath': resolvedPyPath,
           'method': 'homeVideoContent',
           'args': const [],
           'extend': effectiveExt,
@@ -92,7 +200,7 @@ class TvboxPyCmsCatalogHelper {
         if (firstTid.isNotEmpty) {
           final catRaw = await HikerPythonRunner.dispatch({
             'action': 'invoke',
-            'pyPath': entry.baseUrl,
+            'pyPath': resolvedPyPath,
             'method': 'categoryContent',
             'args': [firstTid, '$page', false, {}],
             'extend': effectiveExt,
@@ -103,12 +211,12 @@ class TvboxPyCmsCatalogHelper {
           }
         }
       }
-      return normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: entry.baseUrl);
+      return normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: resolvedPyPath);
     }
     if (stage == 'search') {
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
-        'pyPath': entry.baseUrl,
+        'pyPath': resolvedPyPath,
         'method': 'searchContent',
         'args': [keyword, false, '$page'],
         'extend': effectiveExt,
@@ -117,13 +225,13 @@ class TvboxPyCmsCatalogHelper {
         TvBoxSpiderAdapter.normalizeSearchContent(raw)['list'] as List,
         entry.id,
         entry.kind,
-        sourceUrl: entry.baseUrl,
+        sourceUrl: resolvedPyPath,
       );
     }
     if (stage == 'detail') {
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
-        'pyPath': entry.baseUrl,
+        'pyPath': resolvedPyPath,
         'method': 'detailContent',
         'args': [
           [itemId]
@@ -139,7 +247,7 @@ class TvboxPyCmsCatalogHelper {
         fallbackId: itemId,
         fallbackTitle: title,
         fallbackCover: cover,
-        sourceUrl: entry.baseUrl,
+        sourceUrl: resolvedPyPath,
       );
     }
     if (stage == 'play') {
@@ -148,7 +256,7 @@ class TvboxPyCmsCatalogHelper {
       if (playId.isEmpty) return const <String, dynamic>{};
       var raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
-        'pyPath': entry.baseUrl,
+        'pyPath': resolvedPyPath,
         'method': 'playerContent',
         'args': [flag, playId, const []],
         'extend': effectiveExt,
@@ -163,7 +271,7 @@ class TvboxPyCmsCatalogHelper {
         if (retryExt != effectiveExt) {
           raw = await HikerPythonRunner.dispatch({
             'action': 'invoke',
-            'pyPath': entry.baseUrl,
+            'pyPath': resolvedPyPath,
             'method': 'playerContent',
             'args': [flag, playId, const []],
             'extend': retryExt,

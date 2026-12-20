@@ -12,7 +12,12 @@ import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/dsl/missing_capability_coordinator.dart';
 import 'package:deepcloud_mobile/core/market/market_rule_item.dart';
+import 'package:deepcloud_mobile/core/engine/catvod/catvod_node_host_client.dart';
+import 'package:deepcloud_mobile/core/toolkits/pc_jar_runtime_bridge.dart';
 import 'package:deepcloud_mobile/core/toolkits/runtime_env_models.dart';
+import 'package:deepcloud_mobile/core/toolkits/toolkit_models.dart';
+import 'package:deepcloud_mobile/core/toolkits/tvbox_live_parser.dart';
+import 'package:deepcloud_mobile/core/toolkits/tvbox_py_cms_catalog_helper.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/data_bootstrap_tile.dart';
@@ -653,5 +658,129 @@ void main() {
     expect(executedIds, unorderedEquals(['env-pip', 'env-java', 'env-tracker']));
     // 校验 pip_packages 排在基础安装项之后
     expect(executedIds.last, 'env-pip');
+  });
+
+  test('资源导入管道在 silentTrusted 策略下自动授权 hostQuery，不抛出 CAPABILITY_DENIED: host', () async {
+    final pkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'engine': 'deep-dsl-v1',
+      'app': {'id': 'toolkit-tvbox-live-hub', 'name': 'TVBox 解析包', 'version': 1, 'entryPage': 'home'},
+      'pipelines': {
+        'importSubscription': {
+          'steps': [
+            {
+              'op': 'hostQuery',
+              'target': 'toolkit',
+              'toolkit': 'tvbox',
+              'action': 'checkSupport',
+            },
+          ],
+        },
+      },
+    });
+    final exec = DslIsolateExecutor(
+      capabilityPolicy: DslCapabilityPolicy.currentPolicy ?? DslCapabilityPolicy.silentTrusted(),
+    );
+    await expectLater(
+      exec.execute(pkg, 'importSubscription', const {'params': {}, 'state': {}, 'route': {}}, bypassCache: true),
+      completes,
+    );
+  });
+
+  test('相对路径 Spider Jar 可依订阅地址补全，缺失本地文件时给出清晰提示而非裸抛 PathNotFoundException', () async {
+    final resolved = TvBoxLiveParser.resolveTvBoxResourcePath(
+      './jar/spider.jar;md5;abcdef',
+      sourceUrl: 'https://example.com/tv/config.json',
+    );
+    expect(resolved, 'https://example.com/tv/jar/spider.jar;md5;abcdef');
+
+    final tmpDir = Directory.systemTemp.createTempSync('jar_missing_test_');
+    try {
+      await expectLater(
+        PcJarRuntimeBridge.ensureJarCachedForTest(Dio(), './jar/spider.jar', tmpDir),
+        throwsA(predicate((e) => e is StateError && e.toString().contains('未找到本地 Spider Jar 文件'))),
+      );
+    } finally {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  });
+
+  test('tvbox_py 脚本路径支持沙箱同名兜底、远端缓存与 file_picker 缺失中文诊断', () async {
+    final tmpRoot = Directory.systemTemp.createTempSync('py_resolve_test_');
+    try {
+      const missingEntry = ToolkitResourceEntry(
+        id: 'py_missing',
+        kind: 'tvbox_py',
+        title: '剧圈圈Py',
+        baseUrl: '/data/user/0/com.deepcloud.app.deepcloud_mobile/cache/file_picker/1797685215383/剧圈圈.py',
+      );
+      final missingRes = await TvboxPyCmsCatalogHelper.resolveExecutablePyPath(
+        missingEntry,
+        Dio(),
+        sandboxRootOverride: tmpRoot.path,
+      );
+      expect(missingRes.pyPath, isNull);
+      expect(missingRes.error, contains('单文件导入不会携带同级 .py'));
+
+      final pyHubDir = Directory('${tmpRoot.path}${Platform.pathSeparator}rules${Platform.pathSeparator}PyHub${Platform.pathSeparator}py')
+        ..createSync(recursive: true);
+      final sandboxPy = File('${pyHubDir.path}${Platform.pathSeparator}剧圈圈.py')..writeAsStringSync('# test spider\n');
+      final hitRes = await TvboxPyCmsCatalogHelper.resolveExecutablePyPath(
+        missingEntry,
+        Dio(),
+        sandboxRootOverride: tmpRoot.path,
+      );
+      expect(hitRes.error, isNull);
+      expect(hitRes.pyPath, sandboxPy.path);
+
+      final dio = Dio()
+        ..httpClientAdapter = _ManifestMockAdapter({
+          '/spiders/remote_demo.py': 'class Spider:\n  pass\n',
+        });
+      const remoteEntry = ToolkitResourceEntry(
+        id: 'py_remote',
+        kind: 'tvbox_py',
+        title: '远程Py',
+        baseUrl: 'https://cdn.example.com/spiders/remote_demo.py',
+      );
+      final remoteRes = await TvboxPyCmsCatalogHelper.resolveExecutablePyPath(
+        remoteEntry,
+        dio,
+        sandboxRootOverride: tmpRoot.path,
+      );
+      expect(remoteRes.error, isNull);
+      expect(remoteRes.pyPath, isNotNull);
+      expect(File(remoteRes.pyPath!).existsSync(), isTrue);
+    } finally {
+      if (tmpRoot.existsSync()) tmpRoot.deleteSync(recursive: true);
+    }
+  });
+
+  test('TvBoxLiveParser 支持通过 localJarFilesByName 将相对路径 ./jar/spider.jar 绑定到沙箱 Jar', () {
+    const rawJson = '''
+    {
+      "spider": "./jar/spider.jar;md5;abcdef",
+      "sites": [
+        { "key": "gz", "name": "瓜子2K", "type": 3, "api": "csp_GZ" }
+      ]
+    }
+    ''';
+    final entries = TvBoxLiveParser.parseTvBoxConfigText(
+      rawJson,
+      localJarFilesByName: const {'spider.jar': '/sandbox/PyHub/jar/spider.jar'},
+    );
+    expect(entries, hasLength(1));
+    expect(entries.first.kind, 'tvbox_jar');
+    expect(entries.first.spiderUrl, '/sandbox/PyHub/jar/spider.jar;md5;abcdef');
+  });
+
+  test('CatVodNodeHostClient.resolveLocalDirPath 可将 Windows 跨端同步路径重映射到本机沙箱目录', () {
+    final mapped = CatVodNodeHostClient.resolveLocalDirPath(
+      r'Z:\other_pc\deepcloud_hiker_files\rules\CatVodHub\xiaosage.361123.xyz_ac91e63ac84a50a4',
+      sandboxRootOverride: '/data/user/0/com.deepcloud.app.deepcloud_mobile/files/deepcloud_hiker_files',
+    );
+    expect(mapped, endsWith('CatVodHub${Platform.pathSeparator}xiaosage.361123.xyz_ac91e63ac84a50a4'));
+    expect(mapped, isNot(contains(r'Z:\other_pc')));
   });
 }

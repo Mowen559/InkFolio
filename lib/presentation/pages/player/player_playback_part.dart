@@ -199,7 +199,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     ]);
 
     _subscriptions.add(_player.stream.completed.listen((completed) {
-      if (!completed || !mounted || _handedOffToPip || _resolvingSource || _dismissAutoNext) return;
+      if (!completed || !_ownsVideo || !mounted || _handedOffToPip || _resolvingSource || _dismissAutoNext) return;
       final isLive = _isEffectiveLivePlayback;
       if (isLive) {
         unawaited(_handleLiveStreamEof());
@@ -211,7 +211,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         final jumpTo = _duration > const Duration(seconds: 30) ? _progressGuard.nextJumpTargetOnPrematureEof(position: _position, duration: _duration) : null;
         if (jumpTo != null) {
           debugPrint('[PlayerPage] 拦截到流媒体早产 EOF (${_position.inSeconds}s/${_duration.inSeconds}s)，尝试穿透至 ${jumpTo.inSeconds}s');
-          unawaited(_player.seek(jumpTo).then((_) => _player.play()).catchError((_) {}));
+          final request = _episodeRequest;
+          unawaited(_player.seek(jumpTo).then((_) async {
+            if (request != null && _isCurrentEpisode(request)) await _player.play();
+          }).catchError((_) {}));
         } else {
           _escalatePrematureEofToRecovery();
         }
@@ -228,7 +231,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _subscriptions.add(_player.stream.error.listen((err) {
       final request = _episodeRequest;
       final errText = err.toString();
-      if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
+      if (_resolvingSource || _recoveringPlayback || request == null || !_isCurrentEpisode(request)) return;
       if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
         errorText: errText,
         hasRenderedFirstFrame: _hasRenderedFirstFrame,
@@ -250,7 +253,13 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(_player.stream.playing.listen((playing) {
       if (!mounted || _handedOffToPip) return;
-      if (playing) ActiveMediaCoordinator.instance.notifyVideoResumed(_mediaSlotToken);
+      if (playing && !ActiveMediaCoordinator.instance.notifyVideoResumed(
+        _mediaSlotToken, player: _player, pauseStale: _player.pause,
+      )) return;
+      if (!_ownsVideo) {
+        if (_isPlaying) _mutateState(() => _isPlaying = false);
+        return;
+      }
       _mutateState(() {
         _isPlaying = playing;
         if (playing) _playbackError = null;
@@ -440,6 +449,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     if (!mounted) return false;
     switch (cmd) {
       case 'play':
+        if (!_ownsVideo) return false;
         await _player.play();
         return true;
       case 'pause':

@@ -408,7 +408,7 @@ void main() {
       final alternateTrackStart =
           sourceHealSource.indexOf('Future<bool> _openAlternateTrack');
       final alternateTrackEnd = sourceHealSource.indexOf(
-        'Future<void> _initPlayerPreservingTracks',
+        '_initPlayerPreservingTracks(String targetUrl',
         alternateTrackStart,
       );
       expect(alternateTrackStart, isNonNegative);
@@ -441,7 +441,7 @@ void main() {
         pendingResumePosition: null,
         isCurrentEpisode: (r) => !r.isCompleted,
         openAlternateTrack: (_, __) async => false,
-        initPlayer: (_, {inheritPosition}) async {},
+        initPlayer: (_, {inheritPosition}) async => false,
         onBackupIndexChanged: (_) {},
         showOsd: (_, __) {},
         hasRenderedFirstFrame: true,
@@ -471,7 +471,7 @@ void main() {
         pendingResumePosition: null,
         isCurrentEpisode: (r) => !r.isCompleted,
         openAlternateTrack: (_, __) async => false,
-        initPlayer: (_, {inheritPosition}) async {},
+        initPlayer: (_, {inheritPosition}) async => false,
         onBackupIndexChanged: (_) {},
         showOsd: (_, __) {},
         hasRenderedFirstFrame: true,
@@ -528,7 +528,8 @@ void main() {
         pendingResumePosition: null,
         isCurrentEpisode: (r) => !r.isCompleted,
         openAlternateTrack: (_, __) async => false,
-        initPlayer: (u, {inheritPosition}) async => openedBackups.add(u),
+        probeBackup: (_, __) async => true,
+        initPlayer: (u, {inheritPosition}) async { openedBackups.add(u); return true; },
         onBackupIndexChanged: (_) {},
         showOsd: (_, __) {},
       );

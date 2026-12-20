@@ -23,6 +23,24 @@ bool isPlayerDisposed(Player player) {
   }
 }
 
+/// 在媒体装载期间保持静音。交接后由新持有者控制同一解码器。
+Future<bool> openMediaWhileCurrent(
+  Player player,
+  Media media, {
+  required bool Function() isCurrent,
+}) async {
+  bool canPlay() => isCurrent() && !isPlayerDisposed(player);
+  if (!canPlay()) return false;
+  try {
+    await player.open(media, play: false);
+    if (!canPlay()) return false;
+    await player.play();
+    return canPlay();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// 统一安全销毁 [player]：先标记销毁状态并立即静音停流，再异步释放底层实例，避免返回后声音残留或阻塞。
 void disposePlayerSafely(Player player) {
   if (isPlayerDisposed(player) && _disposedPlayers[player] == true) {
