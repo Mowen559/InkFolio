@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/appearance_config_service.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/theme/dcskin_adapter.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../theme/deep_ui_tokens.dart';
 import '../../theme/liquid_glass_style.dart';
+import 'appearance_skin_sections.dart';
 import 'appearance_wallpaper_section.dart';
 
 /// 墨海设置页中的「外观与主题」入口卡片（支持触屏与 TV 遥控器焦点）
@@ -63,8 +66,8 @@ class AppearanceSettingsTile extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: accent.withOpacity(isDark ? 0.22 : 0.12),
-                        borderRadius: BorderRadius.circular(12),
+                        color: DeepUiTokens.of(context).accentSoft,
+                        borderRadius: BorderRadius.circular(DeepUiTokens.of(context).radiusMd),
                       ),
                       child: Icon(Icons.palette_outlined, color: accent, size: 22),
                     ),
@@ -153,40 +156,44 @@ class AppearanceSettingsSheet extends StatelessWidget {
                 enabled: glass,
                 borderRadius: sheetRadius,
                 padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPad),
-                decoration: LiquidGlassStyle.surfaceDecoration(
-                  brightness: theme.brightness,
-                  accent: accent,
+                decoration: LiquidGlassStyle.surfaceFromTokens(
+                  DeepUiTokens.of(context),
                   borderRadius: sheetRadius,
-                  fallbackColor: theme.scaffoldBackgroundColor,
-                  fallbackBorderColor: theme.dividerColor,
-                  liquidGlass: glass,
                   elevated: true,
                 ),
-                child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildHeader(context, theme, accent, service),
-                    const SizedBox(height: 16),
-                    _buildSectionTitle(theme, '背景模式'),
-                    const SizedBox(height: 8),
-                    _buildThemeModeRow(theme, accent, service),
-                    const SizedBox(height: 18),
-                    _buildSectionTitle(theme, '主题强调色'),
-                    const SizedBox(height: 10),
-                    _buildAccentGrid(theme, service),
-                    const SizedBox(height: 18),
-                    AppearanceWallpaperSection(service: service),
-                    const SizedBox(height: 18),
-                    _buildLiquidGlassCard(theme, accent, service),
-                    const SizedBox(height: 18),
-                    _buildSectionTitle(theme, '状态栏图标与显隐'),
-                    const SizedBox(height: 8),
-                    _buildStatusBarRow(theme, accent, service),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildSectionTitle(theme, '背景模式'),
+                            const SizedBox(height: 8),
+                            _buildThemeModeRow(theme, accent, service),
+                            const SizedBox(height: 18),
+                            _buildSectionTitle(theme, '主题强调色'),
+                            const SizedBox(height: 10),
+                            _buildAccentGrid(theme, service),
+                            const SizedBox(height: 18),
+                            AppearanceWallpaperSection(service: service),
+                            const SizedBox(height: 18),
+                            AppearanceSkinSections(service: service),
+                            const SizedBox(height: 18),
+                            _buildSectionTitle(theme, '状态栏'),
+                            const SizedBox(height: 8),
+                            _buildStatusBarRow(theme, accent, service),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
-              ),
             ),
           ),
         ),
@@ -249,46 +256,46 @@ class AppearanceSettingsSheet extends StatelessWidget {
 
   Widget _buildAccentGrid(ThemeData theme, AppearanceConfigService service) {
     return Wrap(
-      spacing: 10,
-      runSpacing: 10,
+      spacing: 8,
+      runSpacing: 8,
       children: [
-        for (final preset in kAppearanceAccentPresets)
+        for (final preset in kDeepSkinPresets)
           TvFocusable(
             borderRadius: BorderRadius.circular(14),
             scaleMultiplier: 1.03,
-            onTap: () => service.setAccentColor(preset.colorValue),
+            onTap: () => service.setSkinId(preset.id),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
               decoration: BoxDecoration(
-                color: service.accentColorValue == preset.colorValue
+                color: service.accentColorValue == preset.primaryColorValue
                     ? preset.color.withOpacity(0.14)
                     : theme.cardColor,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: service.accentColorValue == preset.colorValue
+                  color: service.accentColorValue == preset.primaryColorValue
                       ? preset.color
                       : theme.dividerColor,
-                  width: service.accentColorValue == preset.colorValue ? 1.5 : 0.8,
+                  width: service.accentColorValue == preset.primaryColorValue ? 1.5 : 0.8,
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    width: 16,
-                    height: 16,
+                    width: 15,
+                    height: 15,
                     decoration: BoxDecoration(color: preset.color, shape: BoxShape.circle),
-                    child: service.accentColorValue == preset.colorValue
-                        ? const Icon(Icons.check_rounded, size: 11, color: Colors.white)
+                    child: service.accentColorValue == preset.primaryColorValue
+                        ? const Icon(Icons.check_rounded, size: 10, color: Colors.white)
                         : null,
                   ),
-                  const SizedBox(width: 7),
+                  const SizedBox(width: 6),
                   Text(
                     preset.label,
                     style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: service.accentColorValue == preset.colorValue
+                      fontSize: 12,
+                      fontWeight: service.accentColorValue == preset.primaryColorValue
                           ? FontWeight.w700
                           : FontWeight.w500,
                     ),
@@ -298,43 +305,6 @@ class AppearanceSettingsSheet extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-
-  Widget _buildLiquidGlassCard(ThemeData theme, Color accent, AppearanceConfigService service) {
-    return TvFocusable(
-      borderRadius: BorderRadius.circular(16),
-      scaleMultiplier: 1.02,
-      onTap: () => service.setLiquidGlassEnabled(!service.liquidGlassEnabled),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: theme.dividerColor, width: 0.8),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.blur_on_rounded, color: accent, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('液态玻璃材质', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text('关闭后底栏与悬浮卡片使用纯色', style: TextStyle(fontSize: 12, color: theme.hintColor)),
-                ],
-              ),
-            ),
-            Switch.adaptive(
-              value: service.liquidGlassEnabled,
-              activeColor: accent,
-              onChanged: service.setLiquidGlassEnabled,
-            ),
-          ],
-        ),
-      ),
     );
   }
 

@@ -161,48 +161,53 @@ class HikerDslBuilder {
           defaultIndex: defaultIndex,
           actions: [],
           imageUrl: '',
+          parameter: null,
+          param: function() {
+            this.parameter = Array.prototype.slice.call(arguments);
+            return this;
+          },
           lazyRule: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['lazyRule', _serializeRule(rule, a)]);
             return this;
           },
           rule: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['rule', _serializeRule(rule, a)]);
             return this;
           },
           select: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['select', _serializeRule(rule, a)]);
             return this;
           },
           confirm: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['confirm', _serializeRule(rule, a)]);
             return this;
           },
           input: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['input', _serializeRule(rule, a)]);
             return this;
           },
           x5Lazy: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['x5Lazy', _serializeRule(rule, a)]);
             return this;
           },
           webLazy: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['webLazy', _serializeRule(rule, a)]);
             return this;
           },
           x5Rule: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['x5Lazy', _serializeRule(rule, a)]);
             return this;
           },
           webRule: function(rule) {
-            var a = Array.prototype.slice.call(arguments, 1);
+            var a = this.parameter || Array.prototype.slice.call(arguments, 1);
             this.actions.push(['webLazy', _serializeRule(rule, a)]);
             return this;
           },

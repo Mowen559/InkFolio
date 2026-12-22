@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/player/desktop_lyric_controller.dart';
@@ -150,7 +151,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
 
     final theme = Theme.of(context);
     final size = MediaQuery.of(context).size;
-    final isWide = size.width >= 720;
+    final isWide = DeepBreakpoints.canSplitColumns(size.width);
     final activeMode = isWide ? AudioStageMode.split : _stageMode;
     final isTv = DeviceProfile.isTv(context);
     final isDark = theme.brightness == Brightness.dark;

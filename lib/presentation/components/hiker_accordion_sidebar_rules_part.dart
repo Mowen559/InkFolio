@@ -152,6 +152,12 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
         badge: '$totalApps'
       ),
       (
+        id: SidebarNavSection.sources,
+        label: '源管理',
+        icon: Icons.dns_outlined,
+        badge: null
+      ),
+      (
         id: SidebarNavSection.downloads,
         label: '离线缓存',
         icon: Icons.download_for_offline_outlined,

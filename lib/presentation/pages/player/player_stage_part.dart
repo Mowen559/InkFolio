@@ -296,19 +296,21 @@ extension _PlayerStagePart on _PlayerPageState {
               children: [
                 _buildSeekThumbnailWorker(),
                 Positioned.fill(
-                  child: RepaintBoundary(
-                    child: Video(
-                      controller: _controller,
-                      width: viewWidth,
-                      height: viewHeight,
-                      fit: _fitMode,
-                      alignment: Alignment.center,
-                      fill: Colors.black,
-                      controls: NoVideoControls,
-                      pauseUponEnteringBackgroundMode: false,
-                      subtitleViewConfiguration: _avTrackController.buildSubtitleViewConfig(),
-                    ),
-                  ),
+                  child: _handedOffToPip
+                      ? const ColoredBox(color: Colors.black)
+                      : RepaintBoundary(
+                          child: Video(
+                            controller: _controller,
+                            width: viewWidth,
+                            height: viewHeight,
+                            fit: _fitMode,
+                            alignment: Alignment.center,
+                            fill: Colors.black,
+                            controls: NoVideoControls,
+                            pauseUponEnteringBackgroundMode: false,
+                            subtitleViewConfiguration: _avTrackController.buildSubtitleViewConfig(),
+                          ),
+                        ),
                 ),
                 IgnorePointer(
                   ignoring: _hasRenderedFirstFrame || _playbackError != null,

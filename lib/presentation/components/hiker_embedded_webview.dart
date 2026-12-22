@@ -13,6 +13,7 @@ import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
 import 'webview/embedded_webview_content_resolver.dart';
 import 'webview/embedded_webview_cookie_sync.dart';
+import 'webview/embedded_webview_lazy_action_runner.dart';
 import 'webview/embedded_webview_scroll_support.dart';
 import 'webview/embedded_webview_sniff_hook.dart';
 import 'webview/embedded_webview_tv_focus.dart';
@@ -94,6 +95,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     _dynamicHeight = widget.height;
     _isDesktopUa = _config.defaultDesktopUa;
     unawaited(HikerAdBlocker.instance.ensureLoaded());
+    EmbeddedWebviewContentResolver.ensureX5SyncBridgeRegistered();
 
     _x5Sub = HikerX5EventBus.instance.stream.listen(_onX5Event);
     _cookieSyncTimer = Timer.periodic(const Duration(milliseconds: 2000), (_) {
@@ -116,17 +118,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       return;
     }
     if (event.kind == HikerX5EventKind.refreshUrl && event.payload.trim().isNotEmpty) {
-      final payload = event.payload.trim();
-      if (EmbeddedWebviewContentResolver.isDataOrHtml(payload)) {
-        _webViewController?.loadData(
-          data: EmbeddedWebviewContentResolver.extractHtmlContent(payload),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-          baseUrl: WebUri('about:blank'),
-        );
-      } else {
-        _webViewController?.loadUrl(urlRequest: URLRequest(url: WebUri(payload)));
-      }
+      EmbeddedWebviewLazyActionRunner.applyRefreshUrlPayload(_webViewController, event.payload);
     } else if (event.kind == HikerX5EventKind.refreshDesc) {
       final parsedHeight = EmbeddedWebviewContentResolver.parseX5DescHeight(event.payload);
       if (parsedHeight != null) setState(() => _dynamicHeight = parsedHeight);
@@ -203,7 +195,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     if (!mounted) return;
     try {
       await controller.evaluateJavascript(
-        source: HikerX5BridgeScript.buildBridgeEnvironmentScript(widget.url),
+        source: HikerX5BridgeScript.buildBridgeEnvironmentScript(widget.url, ruleTitle: widget.ruleTitle),
       );
       if (!mounted) return;
       final isCompact = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
@@ -214,7 +206,9 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       await controller.evaluateJavascript(source: EmbeddedWebviewSniffHook.mediaSniffAndMuteHookJs);
       if (!mounted) return;
       await EmbeddedWebviewBridge.injectInto(controller);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[HikerEmbeddedWebview] bridge inject error: $e');
+    }
   }
 
   void _registerAllHandlers(InAppWebViewController controller) {
@@ -326,10 +320,14 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             rawUrl: widget.url,
             extra: widget.extra,
             isCompactCard: isCompactCard,
+            ruleTitle: widget.ruleTitle,
           ),
           initialSettings: InAppWebViewSettings(
             userAgent: _resolveEffectiveUa(),
             javaScriptEnabled: true,
+            javaScriptCanOpenWindowsAutomatically: true,
+            supportMultipleWindows: true,
+            useHybridComposition: true,
             mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
             isInspectable: kDebugMode,
             allowsInlineMediaPlayback: true,
@@ -372,15 +370,27 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
           onExitFullscreen: (_) => _fullscreenHelper.handleExitFullscreen(() {
             if (mounted) setState(() {});
           }),
-          shouldOverrideUrlLoading: (_, navAction) async =>
+          shouldOverrideUrlLoading: (controller, navAction) async =>
               EmbeddedWebviewContentResolver.handleOverrideUrlLoading(
             navAction.request.url,
             currentUrl: widget.url,
             ruleTitle: widget.ruleTitle,
             context: context,
+            controller: controller,
+            onBackRequested: _dispatchBack,
+          ),
+          onCreateWindow: (controller, action) =>
+              EmbeddedWebviewContentResolver.handleCreateWindow(
+            controller,
+            action,
+            currentUrl: widget.url,
+            ruleTitle: widget.ruleTitle,
+            context: context,
+            onBackRequested: _dispatchBack,
           ),
           onReceivedError: (_, request, error) {
             if (request.isForMainFrame != true) return;
+            debugPrint('[HikerEmbeddedWebview] mainFrameError url=${request.url} desc=${error.description}');
             if (EmbeddedWebviewContentResolver.shouldIgnoreMainFrameError(error.description)) return;
             if (mounted) {
               setState(() {
@@ -393,12 +403,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (Platform.isWindows) return null;
             final reqUrl = request.url.toString();
             if (HikerAdBlocker.instance.shouldBlock(reqUrl)) {
-              return WebResourceResponse(
-                contentType: 'text/plain',
-                data: Uint8List(0),
-                statusCode: 204,
-                reasonPhrase: 'Blocked',
-              );
+              return WebResourceResponse(contentType: 'text/plain', data: Uint8List(0), statusCode: 204, reasonPhrase: 'Blocked');
             }
             if (_isMediaStream(reqUrl)) _onMediaFound(reqUrl);
             return null;
@@ -433,11 +438,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             onDismiss: () => setState(() => _capsuleDismissed = true),
           ),
         if (_hasError)
-          EmbeddedWebviewErrorOverlay(
-            errorMessage: _errorMessage,
-            failedUrl: _currentUrl,
-            onRetry: () => _webViewController?.reload(),
-          ),
+          EmbeddedWebviewErrorOverlay(errorMessage: _errorMessage, failedUrl: _currentUrl, onRetry: () => _webViewController?.reload()),
         ],
       ),
     );

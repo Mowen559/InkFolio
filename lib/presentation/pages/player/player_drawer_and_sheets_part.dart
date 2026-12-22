@@ -130,10 +130,23 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     if (!widget.embeddedMode && WindowService.isWindows && _slackerBinder.isActive) {
       await CompactWindowController.instance.exitSlackerMini();
     }
-    if (_isFullscreen && !widget.returnSessionOnPop) await _setFullscreen(false, showOsd: false);
+    if (!mounted) return;
+    final box = context.findRenderObject() as RenderBox?;
+    final stageRect = (box != null && box.hasSize)
+        ? (box.localToGlobal(Offset.zero) & box.size)
+        : (Offset.zero & MediaQuery.sizeOf(context));
     _handedOffToPip = true;
+    _mutateState(() {});
     _syncAutoPipPolicy();
-    VideoPipManager.instance.enterInAppPip(_capturePipSession());
+    VideoPipManager.instance.enterInAppPip(
+      _capturePipSession(),
+      morphFromRect: stageRect,
+    );
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS) && _isFullscreen) {
+      DeviceProfile.playerFullscreenNotifier.value = false;
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      unawaited(DeviceProfile.restoreDefaultOrientations(context));
+    }
     if (widget.embeddedMode) {
       widget.onEmbeddedClose?.call();
     } else if (mounted) {

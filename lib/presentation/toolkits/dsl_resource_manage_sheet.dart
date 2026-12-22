@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
+import '../../core/engine/audio_script_source_runner.dart';
 import '../../core/engine/catvod/catvod_node_host_client.dart';
 import '../../core/engine/python/hiker_python_runner.dart';
 import '../../core/toolkits/dsl_resource_pack_store.dart';
@@ -212,7 +213,8 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
       return res is Map ? '${res['note'] ?? (res['ok'] == true ? '可用' : '异常')}' : '探测失败';
     }
     if (entry.kind == 'audio_custom_script') {
-      return entry.scriptCode.trim().isNotEmpty ? '音频脚本就绪' : '缺少脚本';
+      final probe = await AudioScriptSourceRunner.probeScript(entry, dio);
+      return '${probe['note'] ?? (probe['ok'] == true ? '音频脚本就绪' : '脚本异常')}';
     }
     final url = entry.baseUrl.trim();
     if (!url.startsWith('http://') && !url.startsWith('https://')) {

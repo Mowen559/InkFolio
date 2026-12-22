@@ -1,8 +1,10 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/cover_ambient_palette.dart';
 import 'dsl_editorial_theme_scope.dart';
 
 /// 电影级详情幕布头部（顶部剧照自然渐变融合宿主主题 + 竖版海报 + 玻璃标签 + TMDB 评分徽章）
@@ -31,7 +33,7 @@ class DslDetailHeroHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
-        final isWide = width >= 760;
+        final isWide = width >= DeepBreakpoints.mediumMax;
 
     final cover = HikerImageUrl.promoteToUltraHd((props['cover'] ?? '').toString());
     final backdrop = HikerImageUrl.promoteToUltraHd((props['backdrop'] ?? '').toString());
@@ -56,6 +58,13 @@ class DslDetailHeroHeader extends StatelessWidget {
       borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(24),
       child: Stack(
         children: [
+          if (bgImage.isNotEmpty)
+            Positioned.fill(
+              child: CoverAmbientGlow(
+                imageUrl: cover.isNotEmpty ? cover : bgImage,
+                fallbackReferer: referer.isNotEmpty ? referer : null,
+              ),
+            ),
           if (bgImage.isNotEmpty)
             Positioned.fill(
               child: ShaderMask(

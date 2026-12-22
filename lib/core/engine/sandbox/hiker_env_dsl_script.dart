@@ -404,21 +404,37 @@ class HikerEnvDslScript {
         },
 
         openThirdApp: function(url) {
-
           sendMessage('__native_log', 'openThirdApp: ' + url);
-
         },
-
-        parseLazyRule: function(r) {
-
+        parseLazyRule: function(r, inputOverride) {
+          var raw = String(r || '').trim();
+          if (!raw) return '';
+          var idx = raw.indexOf('@lazyRule='), tagLen = 10;
+          if (idx < 0) { idx = raw.indexOf('@lazy='); tagLen = 6; }
+          if (idx >= 0) {
+            var target = raw.slice(0, idx).trim();
+            var ruleBody = raw.slice(idx + tagLen).trim();
+            var fetched = (inputOverride !== undefined && inputOverride !== null && String(inputOverride) !== '')
+              ? String(inputOverride)
+              : (target && target !== 'hiker://empty' && target.indexOf('http') === 0 ? String(request(target) || '') : target);
+            if (ruleBody.indexOf('js:') === 0 || ruleBody.indexOf('.js:') === 0) {
+              var code = ruleBody.indexOf('.js:') === 0 ? ruleBody.slice(4) : ruleBody.slice(3);
+              var prevInput = global.input;
+              try {
+                global.input = fetched;
+                try { return String((0, eval)(code) || ''); } catch (e) {
+                  if (/\\breturn\\b/.test(code)) return String((0, eval)('(function(input){\\n' + code + '\\n})')(fetched) || '');
+                }
+              } finally { global.input = prevInput; }
+            } else if (fetched && typeof pd === 'function') {
+              return String(pd(fetched, ruleBody, target) || '');
+            }
+          }
           sendMessage('__native_log', 'parseLazyRule: ' + r);
-
+          return raw;
         },
-
         log: function(msg) {
-
           sendMessage('__native_log', String(msg));
-
         }
 
       };
@@ -428,58 +444,32 @@ class HikerEnvDslScript {
       function urlDecode(str) { try { return decodeURIComponent(str || ''); } catch(e) { return str; } }
 
       function refreshPage(isEmpty) {
-
         sendMessage('__native_refreshPage', JSON.stringify({ isEmpty: !!isEmpty }));
-
       }
-
       global.refreshPage = refreshPage;
-
       function back(refresh) {
         sendMessage('__native_back', JSON.stringify({ refresh: !!refresh }));
       }
       global.back = back;
-
       function alert(msg) { toast(msg); }
-
       function confirm(arg1, arg2, arg3) {
-
         if (arg1 && typeof arg1 === 'object') {
-
           if (typeof arg1.confirm === 'function') arg1.confirm();
-
           return;
-
         }
-
         if (typeof arg3 === 'function') arg3();
-
       }
-
       global.urlEncode = urlEncode;
-
       global.urlDecode = urlDecode;
-
-      global.back = back;
-
       global.alert = alert;
-
       global.confirm = confirm;
-
       window.urlEncode = urlEncode;
-
       window.urlDecode = urlDecode;
-
       window.refreshPage = refreshPage;
-
       window.back = back;
-
       window.alert = alert;
-
       window.confirm = confirm;
-
       window.fy_bridge_app = global.fy_bridge_app;
-
       window.getHome = getHome;
 
       // 混合网络管道 (针对海阔内置协议实现零等待同步直接返回，完美契合海阔原生生态)

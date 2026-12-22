@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
@@ -69,7 +70,7 @@ class _DslImmersiveHeroBannerState extends State<DslImmersiveHeroBanner> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final isWide = DeepBreakpoints.canSplitColumns(MediaQuery.sizeOf(context).width);
     final topSafe = widget.fullBleed ? MediaQuery.viewPaddingOf(context).top : 0.0;
     final height = (isWide ? 400.0 : 356.0) + (isWide ? 0.0 : topSafe * 0.6);
     final items = widget.slides.take(6).toList(growable: false);

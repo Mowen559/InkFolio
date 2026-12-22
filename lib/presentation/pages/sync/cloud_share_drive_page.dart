@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
@@ -364,7 +365,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         onRefresh: _reload,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 720;
+            final isWide = DeepBreakpoints.canSplitColumns(constraints.maxWidth);
             return ListView(
               padding: EdgeInsets.symmetric(
                 horizontal: isWide ? 20 : 12,

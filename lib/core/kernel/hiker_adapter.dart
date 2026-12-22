@@ -23,11 +23,35 @@ class HikerAdapter {
 
   static String providerIdForRule(String ruleId) => 'hiker:$ruleId';
 
+  /// 特征探测：判断海阔规则是否为弹幕插件（标题关键词 / 子页与脚本特征 / 手动角色绑定）
+  static bool isDanmakuProviderRule(
+    HikerRule rule, {
+    Set<String> manualProviderIds = const {},
+  }) {
+    final pid = providerIdForRule(rule.id);
+    if (manualProviderIds.contains(pid)) return true;
+    final lowerTitle = rule.title.toLowerCase();
+    if (lowerTitle.contains('dm盒子') || lowerTitle.contains('弹幕') || lowerTitle.contains('danmaku')) {
+      return true;
+    }
+    final probe = [
+      rule.pages ?? '',
+      rule.findRule ?? '',
+      rule.searchFind ?? '',
+      rule.preRule ?? '',
+    ].join('\n').toLowerCase();
+    return probe.contains('danmu#') ||
+        probe.contains('dmfun.dmroute') ||
+        probe.contains('videodm.js') ||
+        probe.contains('danmaku-provider');
+  }
+
   /// 从一条存量 HikerRule 生成标准 ContributionBundle
   static ContributionBundle projectRule(
     HikerRule rule, {
     HikerRuleProviderExecutor? providerExecutor,
     HikerMcpToolExecutor? mcpExecutor,
+    Set<String> manualDanmakuProviderIds = const {},
   }) {
     final pid = providerIdForRule(rule.id);
     final lowerTitle = rule.title.toLowerCase();
@@ -61,7 +85,7 @@ class HikerAdapter {
       ));
     }
 
-    if (lowerTitle.contains('dm盒子') || lowerTitle.contains('弹幕') || lowerTitle.contains('danmaku')) {
+    if (isDanmakuProviderRule(rule, manualProviderIds: manualDanmakuProviderIds)) {
       providers.add(ContributedProviderDescriptor(
         id: 'danmaku',
         providerId: pid,
@@ -235,11 +259,17 @@ class HikerAdapter {
     List<HikerRule> rules, {
     HikerRuleProviderExecutor? providerExecutor,
     HikerMcpToolExecutor? mcpExecutor,
+    Set<String> manualDanmakuProviderIds = const {},
   }) {
     final incoming = <String>{};
     for (final r in rules) {
       if (r.isDeepApp) continue;
-      final bundle = projectRule(r, providerExecutor: providerExecutor, mcpExecutor: mcpExecutor);
+      final bundle = projectRule(
+        r,
+        providerExecutor: providerExecutor,
+        mcpExecutor: mcpExecutor,
+        manualDanmakuProviderIds: manualDanmakuProviderIds,
+      );
       incoming.add(bundle.providerId);
       registry.registerBundle(bundle);
     }

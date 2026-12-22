@@ -1,3 +1,4 @@
+import '../../toolkits/danmaku_source_bridge.dart';
 import '../danmaku_service.dart';
 import 'bilibili_danmaku_client.dart';
 import 'danmaku_matcher_utils.dart';
@@ -19,14 +20,36 @@ class DanmakuFallbackSearchHelper {
     final epNum = DanmakuMatcherUtils.extractEpisodeNumber(episodeTitle ?? '');
     final out = <DanmakuPluginSearchCandidate>[];
 
-    try {
-      final list = await DanmakuService.instance.searchCandidatesForUi(kw, episode: epNum);
-      for (final c in list.take(24)) {
-        out.add(_fromEpisodeCandidate(c));
+    // 优先检索用户在源管理启用的自定义 LogVar/DDP 接口
+    for (final ep in DanmakuSourceBridge.customApiEndpoints) {
+      for (final base in ep.candidateUrls) {
+        try {
+          final list = await DanmakuService.instance.searchCandidatesForUi(
+            kw,
+            episode: epNum,
+            baseUrlOverride: base,
+            sourceLabel: ep.title,
+          );
+          if (list.isNotEmpty) {
+            for (final c in list.take(24)) {
+              out.add(_fromEpisodeCandidate(c));
+            }
+            return out;
+          }
+        } catch (_) {}
       }
-    } catch (_) {}
+    }
 
-    if (out.isEmpty) {
+    if (DanmakuSourceBridge.isFallbackAEnabled) {
+      try {
+        final list = await DanmakuService.instance.searchCandidatesForUi(kw, episode: epNum);
+        for (final c in list.take(24)) {
+          out.add(_fromEpisodeCandidate(c));
+        }
+      } catch (_) {}
+    }
+
+    if (out.isEmpty && DanmakuSourceBridge.isFallbackBEnabled) {
       try {
         final videos = await BilibiliDanmakuClient.instance.searchVideos(kw);
         for (final v in videos.take(3)) {
@@ -55,19 +78,22 @@ class DanmakuFallbackSearchHelper {
     final payload = candidate.rawPayload;
     final epId = (payload['__episodeId'] is num) ? (payload['__episodeId'] as num).toInt() : 0;
     if (epId <= 0) return null;
+    final customBase = payload['__customBaseUrl']?.toString().trim();
     return DanmakuEpisodeCandidate(
       source: '${payload['__fallbackSource'] ?? 'dandanplay'}',
-      sourceLabel: neutralSourceLabel,
+      sourceLabel: (customBase != null && customBase.isNotEmpty) ? candidate.sourceLabel : neutralSourceLabel,
       episodeId: epId,
       animeTitle: '${payload['__animeTitle'] ?? candidate.title}',
       episodeTitle: '${payload['__episodeTitle'] ?? candidate.episodeTitle}',
+      customBaseUrl: (customBase != null && customBase.isNotEmpty) ? customBase : null,
     );
   }
 
   static DanmakuPluginSearchCandidate _fromEpisodeCandidate(DanmakuEpisodeCandidate c) {
+    final isCustom = c.customBaseUrl != null && c.customBaseUrl!.trim().isNotEmpty;
     return DanmakuPluginSearchCandidate(
       providerId: fallbackProviderId,
-      sourceLabel: neutralSourceLabel,
+      sourceLabel: isCustom ? c.sourceLabel : neutralSourceLabel,
       title: c.animeTitle,
       episodeTitle: c.episodeTitle,
       subtitle: c.animeTitle,
@@ -77,6 +103,7 @@ class DanmakuFallbackSearchHelper {
         '__episodeId': c.episodeId,
         '__animeTitle': c.animeTitle,
         '__episodeTitle': c.episodeTitle,
+        if (isCustom) '__customBaseUrl': c.customBaseUrl,
       },
     );
   }

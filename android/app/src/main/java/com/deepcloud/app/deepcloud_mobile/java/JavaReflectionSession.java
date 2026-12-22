@@ -1,5 +1,6 @@
 package com.deepcloud.app.deepcloud_mobile.java;
 
+import java.io.File;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -10,17 +11,33 @@ public final class JavaReflectionSession {
     private static final AtomicInteger NEXT_ID = new AtomicInteger();
     private boolean closed;
     private ClassLoader loader;
+    private File cacheDir;
     private final boolean enhanced;
     private final String token = UUID.randomUUID().toString();
 
     public JavaReflectionSession(ClassLoader loader) { this(loader, false); }
     public JavaReflectionSession(ClassLoader loader, boolean enhanced) { this.loader = loader; this.enhanced = enhanced; }
     public void setLoader(ClassLoader loader) { this.loader = loader; }
+    public void setCacheDir(File cacheDir) { this.cacheDir = cacheDir; }
     public void close() { closed = true; objects.clear(); loader = null; }
 
     public Object execute(Map<String, Object> request) throws Exception {
         if (closed) throw new IllegalStateException("Java session is closed");
         String op = String.valueOf(request.get("op"));
+        if ("rhino_eval".equals(op)) {
+            String script = request.get("script") == null ? "" : String.valueOf(request.get("script"));
+            Map<String, Object> resolvedArgs = new LinkedHashMap<>();
+            if (request.get("args") instanceof Map<?, ?>) {
+                Map<?, ?> rawMap = (Map<?, ?>) request.get("args");
+                if (enhanced) com.deepcloud.hiker.NativeJavaSupport.validate(new ArrayList<>(rawMap.values()), token, 0);
+                for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                    if (entry.getKey() != null) {
+                        resolvedArgs.put(String.valueOf(entry.getKey()), resolveArgRef(entry.getValue()));
+                    }
+                }
+            }
+            return RhinoJavaEnhancer.eval(loader, cacheDir, script, resolvedArgs, this);
+        }
         if (enhanced && request.get("args") != null) com.deepcloud.hiker.NativeJavaSupport.validate(request.get("args"), token, 0);
         String name = String.valueOf(request.get("name"));
         if ("probe".equals(op)) {
@@ -134,6 +151,20 @@ public final class JavaReflectionSession {
         throw new IllegalArgumentException("Unsupported Java argument for " + type.getName());
     }
 
+    Object encodeValue(Object value, int depth) {
+        return encode(value, depth);
+    }
+
+    private Object resolveArgRef(Object input) {
+        if (input instanceof Map<?, ?>) {
+            Object handle = ((Map<?, ?>) input).get("__javaRef");
+            if (handle instanceof Number && objects.containsKey(((Number) handle).intValue())) {
+                return objects.get(((Number) handle).intValue());
+            }
+        }
+        return input;
+    }
+
     private Object encode(Object value, int depth) {
         if (depth > 8) throw new IllegalArgumentException("Java result depth limit");
         if (value == null || value instanceof String || value instanceof Boolean) return value;
@@ -154,8 +185,20 @@ public final class JavaReflectionSession {
         if (objects.size() >= 1024) throw new IllegalStateException("Java reference limit");
         int handle = NEXT_ID.incrementAndGet();
         objects.put(handle, value);
-        Map<String, Object> ref = map("__javaRef", handle, "kind", value instanceof Class ? "class" : "object",
-            "name", value instanceof Class ? ((Class<?>) value).getName() : value.getClass().getName());
+        Class<?> type = value instanceof Class ? (Class<?>) value : value.getClass();
+        boolean isStaticClass = value instanceof Class;
+        Set<String> fieldNames = new HashSet<>();
+        for (Field f : type.getFields()) {
+            if (!isStaticClass || Modifier.isStatic(f.getModifiers())) fieldNames.add(f.getName());
+        }
+        Set<String> methodNames = new LinkedHashSet<>();
+        for (Method m : type.getMethods()) {
+            if ((!isStaticClass || Modifier.isStatic(m.getModifiers())) && !fieldNames.contains(m.getName())) {
+                methodNames.add(m.getName());
+            }
+        }
+        Map<String, Object> ref = map("__javaRef", handle, "kind", isStaticClass ? "class" : "object",
+            "name", type.getName(), "methods", new ArrayList<>(methodNames));
         if (enhanced) ref.put("__javaSession", token);
         return ref;
     }

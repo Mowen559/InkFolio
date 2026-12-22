@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../core/together/together_room_service.dart';
 
 /// Video-room composer hosted by the player bottom controls so it stays above
@@ -64,7 +65,7 @@ class _TogetherLiveChatBottomComposerState
   @override
   Widget build(BuildContext context) {
     if (!_service.isInRoom) return const SizedBox.shrink();
-    final width = widget.screenWidth >= 720
+    final width = DeepBreakpoints.canSplitColumns(widget.screenWidth)
         ? 380.0
         : (widget.screenWidth - (widget.isSmallScreen ? 28 : 48))
             .clamp(150.0, 380.0)

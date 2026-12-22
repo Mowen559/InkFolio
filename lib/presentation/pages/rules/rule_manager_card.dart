@@ -4,6 +4,7 @@ import '../../../domain/models/rule.dart';
 import '../../../core/rules/secret_space_service.dart';
 import '../../components/hiker_rule_avatar.dart';
 import '../../components/tv_focusable_card.dart';
+import 'hiker_java_settings.dart';
 export 'rule_batch_views.dart' show RuleEmptyStateView, RuleGroupFilterBar;
 
 /// TV 可聚焦小程序规则管理卡片
@@ -108,6 +109,15 @@ class RuleManagerCard extends StatelessWidget {
                 onTap: () {
                   Navigator.of(ctx).pop();
                   onChangeGroup();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.memory_rounded, size: 20),
+                title: const Text('执行引擎（Rhino / QuickJS）'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  showRuleEngineOverrideSheet(context, rule);
                 },
               ),
               ListTile(
@@ -339,6 +349,11 @@ class RuleManagerCard extends StatelessWidget {
                     tooltip: '编辑规则',
                     icon: Icon(Icons.edit_outlined, size: 17.5, color: theme.hintColor),
                     onPressed: onEdit!,
+                  ),
+                  _RuleCardActionButton(
+                    tooltip: '切换执行引擎（Rhino / QuickJS）',
+                    icon: Icon(Icons.memory_rounded, size: 17.5, color: theme.hintColor),
+                    onPressed: () => showRuleEngineOverrideSheet(context, rule),
                   ),
                 _RuleCardActionButton(
                   tooltip: '调整分组',

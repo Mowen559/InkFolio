@@ -124,6 +124,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('液态玻璃材质'));
     await tester.pump();
+    await tester.ensureVisible(find.text('浅色图标'));
     await tester.tap(find.text('浅色图标'));
     await tester.pump();
 
@@ -224,7 +225,7 @@ void main() {
 
     await tester.tap(find.text('openToolkit'));
     await tester.pumpAndSettle();
-    expect(find.text('状态栏图标与显隐'), findsOneWidget);
+    expect(find.text('状态栏'), findsOneWidget);
   });
 
   testWidgets('DeepAppPackage & DslEmbeddedPortalView resist String fields without Map? cast crash', (tester) async {

@@ -253,6 +253,12 @@ class ResilientTableLoader {
       } catch (e) {
         if (!RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) rethrow;
         debugPrint('[ResilientTableLoader] 跳过超限 hk_storage key=$key: $e');
+        if (key.startsWith('dsl_swr_v1_')) {
+          try {
+            await db.delete('hk_storage', where: 'storage_key = ?', whereArgs: [key]);
+            debugPrint('[ResilientTableLoader] 已自动清理可重建超限缓存 key=$key');
+          } catch (_) {}
+        }
       }
     }
     return result;

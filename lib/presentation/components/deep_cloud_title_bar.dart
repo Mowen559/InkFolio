@@ -6,6 +6,7 @@ import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/window/window_service.dart';
+import '../theme/deep_ui_tokens.dart';
 import '../theme/liquid_glass_style.dart';
 import 'desktop_window_controls.dart';
 import 'title_bar_media_actions.dart';
@@ -89,8 +90,8 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
 class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     final isCompact = DeviceProfile.isCompact(context);
     final isTv = DeviceProfile.isTv(context);
     final isDesktop = DeviceProfile.isDesktop(context);
@@ -102,7 +103,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
     // 计算状态栏与各端高度
     final topPadding = MediaQuery.of(context).padding.top;
-    final barHeight = isTv ? 56.0 : (isCompact ? 48.0 : 42.0);
+    final barHeight = isTv ? 58.0 : (isCompact ? 50.0 : 46.0);
     final isTransparentHero = widget.immersiveOverlay && !widget.isScrolledOverHero;
     final glass = AppearanceConfigService.instance.liquidGlassEnabled;
     final bottomHairline = Border(
@@ -110,9 +111,9 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
         color: isTransparentHero
             ? Colors.transparent
             : (glass
-                ? (isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.75))
-                : theme.dividerColor.withOpacity(isDark ? 0.08 : 0.12)),
-        width: glass ? 0.9 : 0.8,
+                ? tokens.specularHighlight
+                : tokens.borderSubtle.withOpacity(isDark ? 0.75 : 0.85)),
+        width: glass ? 0.9 : 0.75,
       ),
     );
 
@@ -126,9 +127,9 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       decoration: isTransparentHero
           ? const BoxDecoration(color: Colors.transparent)
           : LiquidGlassStyle.chromeDecoration(
-              brightness: theme.brightness,
-              accent: theme.colorScheme.primary,
-              fallbackColor: theme.colorScheme.surface.withOpacity(0.85),
+              brightness: tokens.brightness,
+              accent: tokens.accent,
+              fallbackColor: tokens.surface.withOpacity(0.88),
               fallbackBorder: bottomHairline,
               liquidGlass: glass,
             ),
@@ -361,39 +362,41 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
   /// 构建中间流媒体级半透明胶囊搜索框
   Widget _buildCenterSearchBar(BuildContext context, bool isTv, bool isCompact, [bool onHero = false]) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     final placeholder = widget.searchPlaceholder ?? '搜索小程序、影片、全网资源...';
 
     final searchBox = Container(
-      height: 32,
-      constraints: const BoxConstraints(maxWidth: 420),
-      padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 14),
+      height: isTv ? 38 : 34,
+      constraints: const BoxConstraints(maxWidth: 440),
+      padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 12),
       decoration: BoxDecoration(
         color: onHero
-            ? Colors.black.withOpacity(0.34)
-            : (isDark
-                ? Colors.white.withOpacity(0.08)
-                : Colors.black.withOpacity(0.05)),
-        borderRadius: BorderRadius.circular(16),
+            ? Colors.black.withOpacity(0.36)
+            : (isDark ? tokens.surfaceSubtle.withOpacity(0.85) : tokens.surface),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
         border: Border.all(
           color: onHero
-              ? Colors.white.withOpacity(0.22)
-              : (isDark
-                  ? Colors.white.withOpacity(0.12)
-                  : Colors.black.withOpacity(0.08)),
-          width: 0.8,
+              ? Colors.white.withOpacity(0.24)
+              : tokens.borderSubtle,
+          width: 0.9,
         ),
+        boxShadow: onHero
+            ? null
+            : [
+                BoxShadow(
+                  color: tokens.shadowColor.withOpacity(isDark ? 0.25 : 0.04),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
       ),
       child: Row(
         children: [
           Icon(
             Icons.search_rounded,
             size: 15,
-            color: onHero
-                ? Colors.white.withOpacity(0.92)
-                : (isDark
-                    ? Colors.white.withOpacity(0.65)
-                    : const Color(0xFF64748B)),
+            color: onHero ? Colors.white.withOpacity(0.92) : tokens.textMuted,
           ),
           SizedBox(width: isCompact ? 6 : 8),
           Expanded(
@@ -402,15 +405,38 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: isCompact ? 11.5 : 12,
-                color: onHero
-                    ? Colors.white.withOpacity(0.88)
-                    : (isDark
-                        ? Colors.white.withOpacity(0.55)
-                        : const Color(0xFF64748B)),
+                fontSize: isCompact ? 11.5 : 12.5,
+                fontWeight: FontWeight.w400,
+                color: onHero ? Colors.white.withOpacity(0.88) : tokens.textMuted,
               ),
             ),
           ),
+          if (!isCompact && !isTv)
+            Container(
+              margin: const EdgeInsets.only(left: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: onHero
+                    ? Colors.white.withOpacity(0.14)
+                    : tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: onHero
+                      ? Colors.white.withOpacity(0.22)
+                      : tokens.borderSubtle,
+                  width: 0.6,
+                ),
+              ),
+              child: Text(
+                (!kIsWeb && Platform.isMacOS) ? '⌘K' : 'Ctrl K',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.2,
+                  color: onHero ? Colors.white.withOpacity(0.9) : tokens.textSecondary,
+                ),
+              ),
+            ),
         ],
       ),
     );

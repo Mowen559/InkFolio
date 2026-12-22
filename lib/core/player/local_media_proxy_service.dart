@@ -12,6 +12,7 @@ import 'hiker_web_proxy_service.dart';
 import 'hls_remux_helper.dart';
 import 'local_download_live_handler.dart';
 import 'local_ephemeral_html_handler.dart';
+import 'local_hiker_x5_sync_handler.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_redirect_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
@@ -227,9 +228,33 @@ class LocalMediaProxyService {
     return uri.toString();
   }
 
+  /// 探测远端 TS 分片前部字节（复用代理连接池与重定向守卫，供广告预判与实时探测共用）
+  Future<Uint8List?> fetchSegmentHead(
+    String segUrl, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(milliseconds: 1400),
+  }) async {
+    final segUri = Uri.tryParse(segUrl);
+    if (segUri == null || !segUri.hasScheme) return null;
+    final reqHeaders = headers ?? const <String, String>{};
+    final out = await LocalMediaProxyRouter.instance.openAdaptive<Uint8List?>(
+      uri: segUri,
+      open: ({required direct}) => LocalMediaProxyRedirectHelper.fetchSegmentHead(
+        client: _getUpstreamClient(direct: direct),
+        uri: segUri,
+        headers: reqHeaders,
+        timeout: timeout,
+      ),
+      statusCodeOf: (b) => b != null ? HttpStatus.ok : HttpStatus.badGateway,
+      discardResponse: (_) {},
+    );
+    return out.response;
+  }
+
   /// 内部请求调度器
   Future<void> _handleRequest(HttpRequest request) async {
     try {
+      if (await LocalHikerX5SyncHandler.tryHandle(request)) return;
       if (await LocalEphemeralHtmlHandler.tryHandle(request)) return;
       if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
       if (await LocalSpiderProxyHandler.tryHandle(request)) return;
@@ -378,6 +403,9 @@ class LocalMediaProxyService {
         return;
       }
 
+      Future<Uint8List?> probeSegmentHead(String segUrl) =>
+          fetchSegmentHead(segUrl, headers: requestHeaders);
+
       if (request.method == 'GET' && fastThreads == 0) {
         final explicitPng2Ts = (matchedProxyRule?.png2Ts == true) || request.uri.queryParameters['png2ts'] == '1';
         final relayHit = explicitPng2Ts ? null : LocalMediaProxyRelayCache.take(targetUrl);
@@ -390,6 +418,7 @@ class LocalMediaProxyService {
               baseUrl: targetUrl,
               fallbackPort: _port,
               rawHeaders: rawHeaders,
+              probeSegmentHead: probeSegmentHead,
             );
           } else {
             await LocalMediaProxyRelayCache.serveHttpHit(request, relayHit);
@@ -449,26 +478,7 @@ class LocalMediaProxyService {
           baseUrl: effectiveBaseUrl,
           fallbackPort: _port,
           rawHeaders: rawHeaders,
-          probeSegmentHead: (segUrl) async {
-            final segUri = Uri.tryParse(segUrl);
-            if (segUri == null || !segUri.hasScheme) return null;
-            final client = _getUpstreamClient(direct: true);
-            final req = await client.getUrl(segUri).timeout(const Duration(milliseconds: 600));
-            requestHeaders.forEach((k, v) {
-              if (k.toLowerCase() != 'range' && k.toLowerCase() != 'host') req.headers.set(k, v);
-            });
-            req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
-            final resp = await req.close().timeout(const Duration(milliseconds: 600));
-            if (resp.statusCode != HttpStatus.ok && resp.statusCode != HttpStatus.partialContent) {
-              await resp.drain<void>().catchError((_) {});
-              return null;
-            }
-            return LocalMediaProxyRedirectHelper.readBoundedStream(
-              resp,
-              maxBytes: 8192,
-              timeout: const Duration(milliseconds: 600),
-            );
-          },
+          probeSegmentHead: probeSegmentHead,
         );
       } else {
         await LocalMediaProxyRedirectHelper.pipeWithBackpressure(remoteRes, request);

@@ -230,7 +230,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       );
 
   Widget _buildTopBarActions(bool isSmallScreen, double effectiveWidth) {
-    final isCompactTopBar = effectiveWidth < 460 || (widget.embeddedMode && effectiveWidth < 760);
+    final isCompactTopBar = effectiveWidth < 460 ||
+        (widget.embeddedMode && effectiveWidth < DeepBreakpoints.mediumMax);
     final hasQualityOrTracks =
         _m3u8Tracks.isNotEmpty || (_player.state.width ?? 0) > 0 || (_player.state.height ?? 0) > 0;
     return Row(

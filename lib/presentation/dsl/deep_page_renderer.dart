@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_block_ref_resolver.dart';
@@ -156,7 +157,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
   Widget _constrainWidth(BuildContext context, Widget child,
       {double bottomGap = 14}) {
-    final hPad = MediaQuery.sizeOf(context).width >= 760 ? 28.0 : 16.0;
+    final hPad = DeepBreakpoints.canSplitColumns(MediaQuery.sizeOf(context).width) ? 28.0 : 16.0;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1520),

@@ -10,6 +10,12 @@ import 'toolkit_models.dart';
 class LanTvboxRelayHelper {
   LanTvboxRelayHelper._();
 
+  static final Map<String, DateTime> _peerCooldownUntil = {};
+  static const Duration _peerCooldownDuration = Duration(seconds: 45);
+
+  @visibleForTesting
+  static void clearPeerCooldown() => _peerCooldownUntil.clear();
+
   static bool get isDesktopNonAndroid =>
       !kIsWeb && !Platform.isAndroid && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
@@ -53,6 +59,10 @@ class LanTvboxRelayHelper {
     if (cfg.endpoint.isEmpty) {
       return (handled: false, data: null, hasPeer: false, error: null);
     }
+    final coolUntil = _peerCooldownUntil[cfg.endpoint];
+    if (coolUntil != null && DateTime.now().isBefore(coolUntil)) {
+      return (handled: false, data: null, hasPeer: true, error: '协同节点离线冷却中');
+    }
     final remoteOut = await NeutralLanRpcBridge.invokePeer(
       dio,
       payload: {
@@ -63,8 +73,10 @@ class LanTvboxRelayHelper {
       cancelToken: cancelToken,
     );
     if (remoteOut != null) {
+      _peerCooldownUntil.remove(cfg.endpoint);
       return (handled: true, data: remoteOut, hasPeer: true, error: null);
     }
+    _peerCooldownUntil[cfg.endpoint] = DateTime.now().add(_peerCooldownDuration);
     return (handled: false, data: null, hasPeer: true, error: NeutralLanRpcBridge.lastInvokeError);
   }
 

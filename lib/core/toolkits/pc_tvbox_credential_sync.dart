@@ -50,6 +50,10 @@ class PcTvboxCredentialSync {
     '115': '115.txt',
   };
 
+  static final Map<String, String> _lastDigestByScope = {};
+
+  static void invalidateCache() => _lastDigestByScope.clear();
+
   static Future<PcCredentialSyncResult> sync({
     required Directory cacheDir,
     required Map<String, String> credentials,
@@ -57,9 +61,17 @@ class PcTvboxCredentialSync {
   }) async {
     final normalized = normalizeCredentials(credentials);
     final nextDigest = _digestOf(normalized);
+    final scopeKey = '${cacheDir.path}|${tempRootOverride?.path ?? ''}';
     final stateFile = File(p.join(cacheDir.path, 'managed_creds_state.json'));
+    if (_lastDigestByScope[scopeKey] == nextDigest && (nextDigest.isEmpty || await stateFile.exists())) {
+      return PcCredentialSyncResult(digest: nextDigest, changed: false);
+    }
     final state = await _readState(stateFile);
     final prevDigest = '${state['digest'] ?? ''}';
+    if (prevDigest == nextDigest && await stateFile.exists()) {
+      _lastDigestByScope[scopeKey] = nextDigest;
+      return PcCredentialSyncResult(digest: nextDigest, changed: false);
+    }
     final prevManaged = Set<String>.from((state['providers'] as List? ?? const []).map((e) => '$e'));
     final tracked = Map<String, String>.from(
       ((state['hashes'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', '$v')),
@@ -76,14 +88,17 @@ class PcTvboxCredentialSync {
     }
     await _syncFileChannels([unidbgCtx, pcCtx], tvboxWin, tvboxExt, normalized, prevManaged, tracked);
 
-    final nextState = {
-      'digest': nextDigest,
-      'providers': normalized.keys.toList(),
-      'hashes': tracked,
-    };
-    await cacheDir.create(recursive: true);
-    await stateFile.writeAsString(jsonEncode(nextState), flush: true);
     final changed = prevDigest != nextDigest;
+    if (changed || !await stateFile.exists()) {
+      final nextState = {
+        'digest': nextDigest,
+        'providers': normalized.keys.toList(),
+        'hashes': tracked,
+      };
+      await cacheDir.create(recursive: true);
+      await stateFile.writeAsString(jsonEncode(nextState), flush: true);
+    }
+    _lastDigestByScope[scopeKey] = nextDigest;
     return PcCredentialSyncResult(digest: nextDigest, changed: changed);
   }
 

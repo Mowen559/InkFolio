@@ -169,6 +169,7 @@ class VideoPipManager extends ChangeNotifier {
   static const MethodChannel _pipChannel = MethodChannel('deepcloud/pip');
 
   VideoPipSession? _session;
+  Rect? _morphFromRect;
   int? _pipVideoSlotToken;
   bool _channelInitialized = false;
   bool? _lastAutoPipEnabled;
@@ -176,7 +177,9 @@ class VideoPipManager extends ChangeNotifier {
   final ValueNotifier<int> systemPipDismissedTick = ValueNotifier<int>(0);
 
   VideoPipSession? get session => _session;
+  Rect? get morphFromRect => _morphFromRect;
   bool get hasActivePip => _session != null;
+  void clearMorphFromRect() { _morphFromRect = null; }
 
   void ensureChannelInitialized() {
     if (_channelInitialized) return;
@@ -198,12 +201,13 @@ class VideoPipManager extends ChangeNotifier {
   }
 
   /// 开启应用内悬浮小窗（关闭 PlayerPage 后继续在其他页面边看边刷）
-  void enterInAppPip(VideoPipSession session) {
+  void enterInAppPip(VideoPipSession session, {Rect? morphFromRect}) {
     ensureChannelInitialized();
     final previous = _session;
     if (previous != null && !identical(previous.player, session.player)) {
       disposePlayerSafely(previous.player);
     }
+    _morphFromRect = morphFromRect;
     _session = session;
     _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
       player: session.player, onPause: pausePip,

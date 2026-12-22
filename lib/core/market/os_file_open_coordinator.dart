@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../presentation/pages/rules/hiker_file_import_helper.dart';
+import '../../presentation/pages/sync/appearance_skin_sections.dart';
 import '../player/audio_service.dart';
 import '../player/lyrics/lyric_match_engine.dart';
 import 'os_local_reader_open_helper.dart';
@@ -38,6 +39,8 @@ class OsFileOpenCoordinator {
   Future<void> Function(String route, Object? args)? pushNamedOverride;
   @visibleForTesting
   void Function(String lrc, {String? sourceLabel})? applyLyricOverride;
+  @visibleForTesting
+  Future<bool> Function(BuildContext context, String rawJson, String fileName)? dcSkinImportOverride;
 
   static String? normalizeLaunchArg(String? raw) {
     if (raw == null) return null;
@@ -219,6 +222,17 @@ class OsFileOpenCoordinator {
         });
         return;
       }
+    }
+
+    if (lower.endsWith('.dcskin')) {
+      final rawJson = File(filePath).readAsStringSync();
+      if (!context.mounted) return;
+      if (dcSkinImportOverride != null) {
+        await dcSkinImportOverride!(context, rawJson, p.basename(filePath));
+      } else {
+        await showDcSkinPreviewAndConfirmDialog(context, rawJson: rawJson, fileName: p.basename(filePath));
+      }
+      return;
     }
 
     if (!context.mounted) return;

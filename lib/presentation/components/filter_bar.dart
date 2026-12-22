@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'tv_focusable_card.dart';
 
 /// 筛选选项
@@ -399,15 +400,12 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
         ? widget.dimensions
         : [widget.dimensions.first];
 
+    final tokens = DeepUiTokens.of(context);
     return Container(
       decoration: BoxDecoration(
-        color: isDark
-            ? theme.colorScheme.surfaceVariant.withOpacity(0.18)
-            : theme.colorScheme.surfaceVariant.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.04),
-        ),
+        color: tokens.surfaceSubtle,
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       padding: EdgeInsets.symmetric(vertical: isTv ? 8 : 6),

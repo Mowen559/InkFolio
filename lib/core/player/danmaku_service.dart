@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../network/http_client.dart';
+import '../toolkits/danmaku_source_bridge.dart';
 import 'danmaku/danmaku_matcher_utils.dart';
+import 'danmaku/logvar_danmaku_api_helper.dart';
 
 /// 弹幕实体数据模型
 class DanmakuItem {
@@ -81,27 +83,31 @@ class DanmakuService {
 
   int? extractEpisodeIndex(String title) => DanmakuMatcherUtils.extractEpisodeNumber(title);
 
-  /// 构建双擎请求 URL（对齐桌面端 `dandanplay.js`：Weeblify 透传 `/v2/...` 不带 `/api` 前缀）
+  /// 构建双擎或自定义 LogVar/DDP 请求 URL（自动识别 Weeblify 网关与 `/api/v2/...` 直连）
   @visibleForTesting
   String buildRequestUrl({
     required bool isWeeblify,
     required String apiPath,
     Map<String, String> query = const {},
+    String? baseUrlOverride,
   }) {
-    final searchParams = query.entries
-        .where((e) => e.value.isNotEmpty)
-        .map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
-        .join('&');
-    final strippedApi = apiPath.replaceFirst(RegExp(r'^/api(?=/v\d)', caseSensitive: false), '');
-    final withoutV2 = strippedApi.replaceFirst(RegExp(r'^/v2(?=/|$)', caseSensitive: false), '');
-    final normalizedSubPath = withoutV2.startsWith('/') ? withoutV2 : '/$withoutV2';
-    final fullSubPath = searchParams.isNotEmpty ? '$normalizedSubPath?$searchParams' : normalizedSubPath;
-
-    if (isWeeblify) {
-      final ddpPath = '/v2$fullSubPath';
-      return '$_weeblifyGatewayOrigin/ddp/v1?path=${Uri.encodeComponent(ddpPath)}';
+    final override = baseUrlOverride?.trim() ?? '';
+    if (override.isNotEmpty) {
+      return LogVarDanmakuApiHelper.buildEndpointUrl(baseUrl: override, apiPath: apiPath, query: query);
     }
-    return '$_officialHost$fullSubPath';
+    if (isWeeblify) {
+      final mirror = DanmakuSourceBridge.fallbackAGatewayOverride;
+      return LogVarDanmakuApiHelper.buildEndpointUrl(
+        baseUrl: mirror.isNotEmpty ? mirror : _weeblifyGatewayOrigin,
+        apiPath: apiPath,
+        query: query,
+      );
+    }
+    return LogVarDanmakuApiHelper.buildEndpointUrl(
+      baseUrl: _officialHost,
+      apiPath: apiPath,
+      query: query,
+    );
   }
 
   /// 16MB MD5 特征库精准匹配（用于本地视频文件）
@@ -168,15 +174,16 @@ class DanmakuService {
     return null;
   }
 
-  /// 依据片名与集数多候选级联匹配最佳分集并拉取弹幕
+  /// 依据片名与集数多候选级联匹配最佳分集并拉取弹幕（支持传入自定义 LogVar/DDP 基地址）
   Future<({DanmakuEpisodeCandidate candidate, List<DanmakuItem> items})?> fetchDanmakuWithInfo({
     required String seriesTitle,
     String episodeTitle = '',
+    String? baseUrlOverride,
   }) async {
     try {
-      final candidate = await _matchEpisodeCandidate(seriesTitle, episodeTitle);
+      final candidate = await _matchEpisodeCandidate(seriesTitle, episodeTitle, baseUrlOverride: baseUrlOverride);
       if (candidate == null) return null;
-      final items = await fetchCommentsByEpisodeId(candidate.episodeId);
+      final items = await fetchCommentsByEpisodeId(candidate.episodeId, baseUrlOverride: baseUrlOverride);
       if (items.isEmpty) return null;
       return (candidate: candidate, items: items);
     } catch (_) {
@@ -193,11 +200,16 @@ class DanmakuService {
     return res?.items ?? const [];
   }
 
-  /// 为手动搜索面板检索弹弹play可选分集列表
-  Future<List<DanmakuEpisodeCandidate>> searchCandidatesForUi(String keyword, {int? episode}) async {
+  /// 为手动搜索面板检索弹弹play或自定义 LogVar/DDP 可选分集列表
+  Future<List<DanmakuEpisodeCandidate>> searchCandidatesForUi(
+    String keyword, {
+    int? episode,
+    String? baseUrlOverride,
+    String sourceLabel = '弹弹play',
+  }) async {
     final cleanKw = keyword.trim();
     if (cleanKw.isEmpty) return const [];
-    final animes = await _searchEpisodesRaw(cleanKw, episode: episode);
+    final animes = await _searchEpisodesRaw(cleanKw, episode: episode, baseUrlOverride: baseUrlOverride);
     final results = <DanmakuEpisodeCandidate>[];
     for (final anime in animes.take(6)) {
       final aTitle = anime['animeTitle']?.toString() ?? cleanKw;
@@ -208,21 +220,23 @@ class DanmakuService {
         final epId = (ep['episodeId'] is num) ? (ep['episodeId'] as num).toInt() : 0;
         if (epId <= 0) continue;
         results.add(DanmakuEpisodeCandidate(
-          source: 'dandanplay',
-          sourceLabel: '弹弹play',
+          source: baseUrlOverride != null && baseUrlOverride.trim().isNotEmpty ? 'custom_api' : 'dandanplay',
+          sourceLabel: sourceLabel,
           episodeId: epId,
           animeTitle: aTitle,
           episodeTitle: ep['episodeTitle']?.toString() ?? '',
+          customBaseUrl: baseUrlOverride,
         ));
       }
     }
     return results;
   }
 
-  /// 根据已知 episodeId 双擎拉取弹幕评论列表
-  Future<List<DanmakuItem>> fetchCommentsByEpisodeId(int episodeId) async {
+  /// 根据已知 episodeId 拉取弹幕评论列表（支持自定义 LogVar/DDP 基地址）
+  Future<List<DanmakuItem>> fetchCommentsByEpisodeId(int episodeId, {String? baseUrlOverride}) async {
     if (episodeId <= 0) return const [];
-    final modes = isCircuitBreakerActive ? [true] : [true, false];
+    final hasOverride = baseUrlOverride != null && baseUrlOverride.trim().isNotEmpty;
+    final modes = hasOverride ? [false] : (isCircuitBreakerActive ? [true] : [true, false]);
 
     for (final isWeeblify in modes) {
       try {
@@ -230,6 +244,7 @@ class DanmakuService {
           isWeeblify: isWeeblify,
           apiPath: '/comment/$episodeId',
           query: const {'withRelated': 'true'},
+          baseUrlOverride: baseUrlOverride,
         );
         final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 4500, silent: true);
         if (jsonText.isEmpty) continue;
@@ -258,7 +273,11 @@ class DanmakuService {
     return const [];
   }
 
-  Future<DanmakuEpisodeCandidate?> _matchEpisodeCandidate(String seriesTitle, String epTitle) async {
+  Future<DanmakuEpisodeCandidate?> _matchEpisodeCandidate(
+    String seriesTitle,
+    String epTitle, {
+    String? baseUrlOverride,
+  }) async {
     final candidates = DanmakuMatcherUtils.buildSearchCandidates(seriesTitle, fallbackTitle: epTitle);
     if (candidates.isEmpty) return null;
     final epNum = DanmakuMatcherUtils.extractEpisodeNumber(epTitle);
@@ -267,18 +286,18 @@ class DanmakuService {
     for (final cand in candidates) {
       // 策略 1: 显式带 episode 参数查询（规避长番剧 201 集截断）
       if (epNum != null) {
-        final animesWithEp = await _searchEpisodesRaw(cand, episode: epNum);
+        final animesWithEp = await _searchEpisodesRaw(cand, episode: epNum, baseUrlOverride: baseUrlOverride);
         final exact = _findMatchingEpisode(animesWithEp, epNum);
         if (exact != null) return exact;
 
         // 策略 2: 复合词 "剧名 集数" 查询
-        final compound = await _searchEpisodesRaw('$cand $epNum');
+        final compound = await _searchEpisodesRaw('$cand $epNum', baseUrlOverride: baseUrlOverride);
         final exactCompound = _findMatchingEpisode(compound, epNum);
         if (exactCompound != null) return exactCompound;
       }
 
       // 策略 3: 全剧名查询
-      final fullList = await _searchEpisodesRaw(cand);
+      final fullList = await _searchEpisodesRaw(cand, baseUrlOverride: baseUrlOverride);
       if (fullList.isNotEmpty) {
         if (fallbackAnimes.isEmpty) fallbackAnimes = fullList;
         if (epNum != null) {
@@ -338,15 +357,25 @@ class DanmakuService {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _searchEpisodesRaw(String anime, {int? episode}) async {
-    final modes = isCircuitBreakerActive ? [true] : [true, false];
+  Future<List<Map<String, dynamic>>> _searchEpisodesRaw(
+    String anime, {
+    int? episode,
+    String? baseUrlOverride,
+  }) async {
+    final hasOverride = baseUrlOverride != null && baseUrlOverride.trim().isNotEmpty;
+    final modes = hasOverride ? [false] : (isCircuitBreakerActive ? [true] : [true, false]);
     final query = <String, String>{
       'anime': anime,
       if (episode != null && episode > 0) 'episode': '$episode',
     };
     for (final isWeeblify in modes) {
       try {
-        final url = buildRequestUrl(isWeeblify: isWeeblify, apiPath: '/search/episodes', query: query);
+        final url = buildRequestUrl(
+          isWeeblify: isWeeblify,
+          apiPath: '/search/episodes',
+          query: query,
+          baseUrlOverride: baseUrlOverride,
+        );
         final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 5000, silent: true);
         if (jsonText.isEmpty) continue;
         final dynamic data = jsonDecode(jsonText);

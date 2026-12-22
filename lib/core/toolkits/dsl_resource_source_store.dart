@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../database/sync_tombstone_helper.dart';
+import '../engine/audio_script_source_runner.dart';
 import 'toolkit_models.dart';
 import 'unified_source_domain.dart';
 
@@ -129,6 +130,7 @@ class DslResourceSourceStore {
     if (removed.isEmpty) return;
     current.removeWhere((e) => e.id == id);
     await _saveList(current);
+    AudioScriptSourceRunner.invalidateBySourceId(id);
     await AppDatabase.instance.recordTombstone('dsl_resource_sources', id, entityTitle: removed.first.title);
   }
 
@@ -141,6 +143,7 @@ class DslResourceSourceStore {
     current.removeWhere((e) => ids.contains(e.id));
     await _saveList(current);
     for (final item in removedItems) {
+      AudioScriptSourceRunner.invalidateBySourceId(item.id);
       await AppDatabase.instance.recordTombstone('dsl_resource_sources', item.id, entityTitle: item.title);
     }
     return removedItems.length;
@@ -174,7 +177,33 @@ class DslResourceSourceStore {
         changed = true;
       }
     }
-    if (changed) await _saveList(current);
+    if (changed) {
+      if (!enabled) AudioScriptSourceRunner.invalidateBySourceId(id.trim());
+      await _saveList(current);
+    }
+    return changed;
+  }
+
+  /// 批量切换多条源的启用状态（单次落盘，供订阅包整组启停使用）
+  static Future<int> setEnabledBatch(Set<String> ids, bool enabled) async {
+    if (ids.isEmpty) return 0;
+    final current = List<ToolkitResourceEntry>.from(await loadAll());
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = 0;
+    for (var i = 0; i < current.length; i++) {
+      if (ids.contains(current[i].id) && current[i].enabled != enabled) {
+        current[i] = current[i].copyWith(enabled: enabled, updatedAtMs: now);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      if (!enabled) {
+        for (final id in ids) {
+          AudioScriptSourceRunner.invalidateBySourceId(id);
+        }
+      }
+      await _saveList(current);
+    }
     return changed;
   }
 

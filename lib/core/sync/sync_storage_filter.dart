@@ -21,10 +21,14 @@ class SyncStorageFilter {
     'sys_last_sync_timestamp',
     'sys_last_push_timestamp',
     'sys_last_pull_timestamp',
-    '__system_active_rule_id__', '__hiker_native_java_compatibility__',
+    'sys_appearance_config_v1',
+    '__system_active_rule_id__',
+    '__hiker_native_java_compatibility__',
+    '__hiker_android_rhino_mode__',
   };
 
   static const List<String> localOnlyPrefixes = [
+    '__hiker_rule_rhino_mode__:',
     'cloud_device_',
     'cloud_sync_',
     'last_delta_sync_',
@@ -44,7 +48,6 @@ class SyncStorageFilter {
     'dsl_toolkit_resources_v1',
     'dsl_toolkit_resource_packs_v1',
     'sys_capability_bases_v1',
-    'sys_appearance_config_v1',
   };
 
   /// 是否属于独立断点续播进度域（允许通过 WebDAV V2 play_progress 同步，但不混入通用 KV）

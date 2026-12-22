@@ -89,6 +89,29 @@ class AdaptiveScaffold extends StatelessWidget {
     });
   }
 
+  PreferredSizeWidget _buildTitleBar({
+    bool showMenu = false,
+    bool immersive = false,
+    List<TitleBarNavItem> nav = const [],
+    ValueChanged<int>? onNav,
+  }) =>
+      DeepCloudTitleBar(
+        onMenuTap: onMenuTap ?? onBrandTap,
+        onBrandTap: onBrandTap,
+        brandTooltip: brandTooltip,
+        title: title,
+        onBackTap: onBackTap,
+        showSearch: showSearch,
+        showMenuButton: showMenu,
+        searchPlaceholder: searchPlaceholder,
+        onSearchTap: onSearchTap,
+        immersiveOverlay: immersive,
+        isScrolledOverHero: isScrolledOverHero,
+        navItems: nav,
+        selectedNavIndex: currentIndex,
+        onNavSelected: onNav,
+      );
+
   @override
   Widget build(BuildContext context) {
     final formFactor = DeviceProfile.getFormFactor(context);
@@ -111,22 +134,7 @@ class AdaptiveScaffold extends StatelessWidget {
           showNavigationBar: showNavigationBar,
         );
       }
-      final phoneTitleBar = appBar ??
-          (showTitleBar
-              ? DeepCloudTitleBar(
-                  onMenuTap: onMenuTap ?? onBrandTap,
-                  onBrandTap: onBrandTap,
-                  brandTooltip: brandTooltip,
-                  title: title,
-                  onBackTap: onBackTap,
-                  showSearch: showSearch,
-                  showMenuButton: showMenuButton,
-                  searchPlaceholder: searchPlaceholder,
-                  onSearchTap: onSearchTap,
-                  immersiveOverlay: extendBodyBehindTitleBar,
-                  isScrolledOverHero: isScrolledOverHero,
-                )
-              : null);
+      final phoneTitleBar = appBar ?? (showTitleBar ? _buildTitleBar(showMenu: showMenuButton, immersive: extendBodyBehindTitleBar) : null);
       return Scaffold(
         extendBodyBehindAppBar: extendBodyBehindTitleBar,
         appBar: phoneTitleBar,
@@ -200,21 +208,11 @@ class AdaptiveScaffold extends StatelessWidget {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final effectiveTitleBar = appBar ??
           ((showTitleBar || useTopNav || onBackTap != null)
-              ? DeepCloudTitleBar(
-                  onMenuTap: onMenuTap ?? onBrandTap,
-                  onBrandTap: onBrandTap,
-                  brandTooltip: brandTooltip,
-                  title: title,
-                  onBackTap: onBackTap,
-                  showSearch: showSearch,
-                  showMenuButton: showMenuButton || (useTopNav && showNavigationBar),
-                  searchPlaceholder: searchPlaceholder,
-                  onSearchTap: onSearchTap,
-                  immersiveOverlay: extendBodyBehindTitleBar,
-                  isScrolledOverHero: isScrolledOverHero,
-                  navItems: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
-                  selectedNavIndex: currentIndex,
-                  onNavSelected: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
+              ? _buildTitleBar(
+                  showMenu: showMenuButton || (useTopNav && showNavigationBar),
+                  immersive: extendBodyBehindTitleBar,
+                  nav: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
+                  onNav: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
                 )
               : null);
       return Scaffold(
@@ -276,24 +274,12 @@ class AdaptiveScaffold extends StatelessWidget {
     if (isTablet) {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final tabletTitleBar = appBar ??
-          ((showTitleBar ||
-                  (useTopNav && showNavigationBar) ||
-                  onBackTap != null)
-              ? DeepCloudTitleBar(
-                  onMenuTap: onMenuTap ?? onBrandTap,
-                  onBrandTap: onBrandTap,
-                  brandTooltip: brandTooltip,
-                  title: title,
-                  onBackTap: onBackTap,
-                  showSearch: showSearch,
-                  showMenuButton: showMenuButton || (useTopNav && showNavigationBar),
-                  searchPlaceholder: searchPlaceholder,
-                  onSearchTap: onSearchTap,
-                  immersiveOverlay: extendBodyBehindTitleBar,
-                  isScrolledOverHero: isScrolledOverHero,
-                  navItems: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
-                  selectedNavIndex: currentIndex,
-                  onNavSelected: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
+          ((showTitleBar || (useTopNav && showNavigationBar) || onBackTap != null)
+              ? _buildTitleBar(
+                  showMenu: showMenuButton || (useTopNav && showNavigationBar),
+                  immersive: extendBodyBehindTitleBar,
+                  nav: (useTopNav && showNavigationBar) ? _toTitleBarNavItems() : const [],
+                  onNav: (useTopNav && showNavigationBar) ? onNavigationChanged : null,
                 )
               : null);
       if (useTopNav) {
@@ -355,26 +341,11 @@ class AdaptiveScaffold extends StatelessWidget {
     final shouldOverlayTitleBar = showTitleBar && extendBodyBehindTitleBar;
     final useTopNavDesktop = useTopBarNavigation || shouldOverlayTitleBar;
     final effectiveTitleBar = appBar ??
-        DeepCloudTitleBar(
-          onMenuTap: onMenuTap ?? onBrandTap,
-          onBrandTap: onBrandTap,
-          brandTooltip: brandTooltip,
-          title: title,
-          onBackTap: onBackTap,
-          showSearch: showSearch,
-          showMenuButton:
-              showMenuButton || (useTopNavDesktop && showNavigationBar),
-          searchPlaceholder: searchPlaceholder,
-          onSearchTap: onSearchTap,
-          immersiveOverlay: shouldOverlayTitleBar,
-          isScrolledOverHero: isScrolledOverHero,
-          navItems: (useTopNavDesktop && showNavigationBar)
-              ? _toTitleBarNavItems()
-              : const [],
-          selectedNavIndex: currentIndex,
-          onNavSelected: (useTopNavDesktop && showNavigationBar)
-              ? onNavigationChanged
-              : null,
+        _buildTitleBar(
+          showMenu: showMenuButton || (useTopNavDesktop && showNavigationBar),
+          immersive: shouldOverlayTitleBar,
+          nav: (useTopNavDesktop && showNavigationBar) ? _toTitleBarNavItems() : const [],
+          onNav: (useTopNavDesktop && showNavigationBar) ? onNavigationChanged : null,
         );
     return Scaffold(
       drawer: drawer,

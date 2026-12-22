@@ -5,6 +5,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_v3_widgets.dart';
 import 'dsl_web_embed_widget.dart';
+import 'kit/dsl_kit_dispatcher.dart';
 
 /// Isolated builder for DSL v3 navigation shells, control flow (`If`/`Match`/`Repeat`),
 /// and general UI primitives (`Progress`/`Slider`/`ChipGroup`/`KeyValue`) keeping
@@ -266,7 +267,15 @@ class DslV3ControlsBuilder {
         );
 
       default:
-        return null;
+        return DslUniversalKitDispatcher.buildIfMatched(
+          node: node,
+          props: props,
+          bound: bound,
+          buildChild: buildChild,
+          onTrigger: onTrigger,
+          item: item,
+          index: index,
+        );
     }
   }
 

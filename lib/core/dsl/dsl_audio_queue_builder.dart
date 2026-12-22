@@ -167,12 +167,18 @@ class DslAudioQueueBuilder {
     required Map<String, dynamic> scope,
     required String resolvedUrl,
     List<Map<String, dynamic>>? siblingItems,
+    String sourceSummary = '',
   }) {
     final activeRow = scope['item'] is Map ? Map<String, dynamic>.from(scope['item'] as Map) : const <String, dynamic>{};
     final activeIdx = scope['index'] is int ? scope['index'] as int : 0;
 
+    final trackSummary = sourceSummary.trim();
+    AudioTrack withSummary(AudioTrack t) => trackSummary.isEmpty
+        ? t
+        : t.copyWith(pageParams: {...?t.pageParams, 'sourceSummary': trackSummary});
+
     if (siblingItems == null || siblingItems.isEmpty) {
-      final single = _buildTrack(
+      final single = withSummary(_buildTrack(
         pkg: pkg,
         rawAct: rawAct,
         evaluatedAct: evaluatedAct,
@@ -180,7 +186,7 @@ class DslAudioQueueBuilder {
         row: activeRow,
         index: activeIdx,
         resolvedUrl: resolvedUrl,
-      );
+      ));
       return (current: single, playlist: [single]);
     }
 
@@ -193,7 +199,7 @@ class DslAudioQueueBuilder {
       final evalObj = DslExpressionAndExtractors.evaluate(rawAct, {...scope, 'item': row, 'index': i});
       final evalAct = evalObj is Map ? Map<String, dynamic>.from(evalObj) : evaluatedAct;
       final isActive = i == clampedActiveIdx;
-      final track = _buildTrack(
+      final rawTrack = _buildTrack(
         pkg: pkg,
         rawAct: rawAct,
         evaluatedAct: evalAct,
@@ -202,13 +208,14 @@ class DslAudioQueueBuilder {
         index: i,
         resolvedUrl: isActive ? resolvedUrl : null,
       );
-      if (track.url.isEmpty) continue;
+      if (rawTrack.url.isEmpty) continue;
+      final track = isActive ? withSummary(rawTrack) : rawTrack;
       if (isActive) current = track;
       playlist.add(track);
     }
 
     if (current == null) {
-      current = _buildTrack(
+      current = withSummary(_buildTrack(
         pkg: pkg,
         rawAct: rawAct,
         evaluatedAct: evaluatedAct,
@@ -216,7 +223,7 @@ class DslAudioQueueBuilder {
         row: activeRow,
         index: activeIdx,
         resolvedUrl: resolvedUrl,
-      );
+      ));
       playlist.insert(0, current);
     }
 

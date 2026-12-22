@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
+import '../theme/liquid_glass_style.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_icon_or_image.dart';
 
@@ -105,25 +107,30 @@ class _DslFloatingBarState extends State<DslFloatingBar> {
     final ctrl = DslStageFocusScope.maybeOf(context);
     ctrl?.focusToolbar = _focusFirst;
     final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
+    final pillRadius = BorderRadius.circular(999);
+    final useGlass = tokens.liquidGlass || tokens.hasWallpaper;
 
     return FocusScope(
       node: _barScope,
       onKeyEvent: _handleKey,
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
-        child: Container(
+        child: LiquidGlassStyle.wrapFrosted(
+          enabled: useGlass,
+          borderRadius: pillRadius,
+          sigma: LiquidGlassStyle.pillBlurSigma,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: theme.dividerColor, width: 0.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.06),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ],
+          decoration: LiquidGlassStyle.chromeDecoration(
+            brightness: theme.brightness,
+            accent: tokens.accent,
+            borderRadius: pillRadius,
+            fallbackColor: tokens.surfaceElevated,
+            fallbackBorder: Border.all(
+              color: tokens.borderSubtle.withOpacity(0.75),
+              width: 0.6,
+            ),
+            liquidGlass: useGlass,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

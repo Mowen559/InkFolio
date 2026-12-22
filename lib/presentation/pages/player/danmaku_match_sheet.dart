@@ -167,8 +167,7 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
       );
       if (!mounted) return;
       if (res != null && res.items.isNotEmpty) {
-        widget.onDanmakuLoaded(res);
-        Navigator.pop(context);
+        _finishWithSuccess(res);
       } else {
         setState(() => _statusText = '该分集暂无有效弹幕，请尝试其他源或分集');
       }
@@ -209,8 +208,7 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
       );
       if (!mounted) return;
       if (res != null && res.items.isNotEmpty) {
-        widget.onDanmakuLoaded(res);
-        Navigator.pop(context);
+        _finishWithSuccess(res);
       } else {
         setState(() => _statusText = '自动识别暂未命中，请在插件中手动搜索或导入本地 XML');
       }
@@ -233,8 +231,7 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
       final res = await DanmakuPluginProvider.instance.loadFromLocalFilePath(path);
       if (!mounted) return;
       if (res != null && res.items.isNotEmpty) {
-        widget.onDanmakuLoaded(res);
-        Navigator.pop(context);
+        _finishWithSuccess(res);
       } else {
         setState(() => _statusText = '所选文件未解析出有效弹幕');
       }
@@ -243,6 +240,33 @@ class _DanmakuMatchSheetBodyState extends State<_DanmakuMatchSheetBody> {
     } finally {
       if (mounted) setState(() => _applying = false);
     }
+  }
+
+  void _finishWithSuccess(DanmakuMatchResult res) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    widget.onDanmakuLoaded(res);
+    Navigator.pop(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 2600),
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '已从「${res.sourceLabel}」成功加载 ${res.items.length} 条弹幕',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../domain/models/deepcloud_spec.dart';
 import '../../core/device/device_profile.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'hiker_image.dart';
 import 'tv_focusable_card.dart';
 import 'hiker_rich_text.dart';
@@ -35,7 +36,8 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     final isTv = DeviceProfile.isTv(context);
 
     // 卡片内容主体
@@ -46,20 +48,18 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
           ? Matrix4.translationValues(0.0, -4.0, 0.0)
           : Matrix4.identity(),
       decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(12),
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
         border: Border.all(
-          color: _isHovered && !isTv
-              ? theme.colorScheme.primary.withOpacity(0.5)
-              : (isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.06)),
+          color: _isHovered && !isTv ? tokens.borderStrong : tokens.borderSubtle,
           width: _isHovered && !isTv ? 1.5 : 0.8,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(
+            color: tokens.shadowColor.withOpacity(
               _isHovered ? (isDark ? 0.35 : 0.12) : (isDark ? 0.18 : 0.04),
             ),
-            blurRadius: _isHovered ? 14 : 6,
+            blurRadius: _isHovered ? tokens.shadowElevatedBlur : tokens.shadowCardBlur,
             offset: Offset(0, _isHovered ? 6 : 2),
           ),
         ],
@@ -81,27 +81,27 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
                         imageUrl: widget.item.cover!,
                         fit: BoxFit.cover,
                         placeholder: Container(
-                          color: theme.colorScheme.surfaceVariant.withOpacity(0.25),
-                          child: const Center(
-                            child: Icon(Icons.movie_outlined, size: 28, color: Colors.grey),
+                          color: tokens.surfaceSubtle,
+                          child: Center(
+                            child: Icon(Icons.movie_outlined, size: 28, color: tokens.textMuted),
                           ),
                         ),
                         errorWidget: Container(
-                          color: theme.colorScheme.surfaceVariant.withOpacity(0.25),
-                          child: const Center(
-                            child: Icon(Icons.broken_image_outlined, size: 28, color: Colors.grey),
+                          color: tokens.surfaceSubtle,
+                          child: Center(
+                            child: Icon(Icons.broken_image_outlined, size: 28, color: tokens.textMuted),
                           ),
                         ),
                       )
                     : Container(
-                        color: theme.colorScheme.surfaceVariant.withOpacity(0.25),
+                        color: tokens.surfaceSubtle,
                         child: Center(
                           child: Icon(
                             widget.item.layoutIntent == DeepLayoutIntent.landscapeGrid
                                 ? Icons.smart_display_outlined
                                 : Icons.movie_outlined,
                             size: 32,
-                            color: theme.hintColor.withOpacity(0.5),
+                            color: tokens.textMuted.withOpacity(0.6),
                           ),
                         ),
                       ),

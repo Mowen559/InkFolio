@@ -31,6 +31,7 @@ import '../../core/agent/local_agent_mcp_server.dart';
 import '../../core/device/app_device_info_service.dart';
 import '../../core/util/cache_manager_service.dart';
 import 'downloads_page.dart';
+import 'workspace/os_control_center_sheet.dart';
 import 'settings/cache_detail_dialog.dart';
 import 'settings/download_settings_sheet.dart';
 
@@ -157,13 +158,15 @@ class _SyncPageState extends State<SyncPage> {
           onSyncNow: () => SyncManager.instance.syncAll(),
         ),
         SizedBox(height: isTv ? 24 : 20),
-        _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
+        _buildSectionHeader(theme, '外观与偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
         RuleSearchInputSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         AggregationSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         const AppearanceSettingsTile(),
+        SizedBox(height: isTv ? 14 : 12),
+        const OsControlCenterTile(),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -186,7 +189,7 @@ class _SyncPageState extends State<SyncPage> {
           onOpenDownloadSettings: () => DownloadSettingsSheet.show(context),
         ),
         SizedBox(height: isTv ? 24 : 20),
-        _buildSectionHeader(theme, '关于与支持', isTv: isTv),
+        _buildSectionHeader(theme, '关于', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
         _buildAppInfoTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
@@ -253,10 +256,10 @@ class _SyncPageState extends State<SyncPage> {
         iconColor: enabled ? Colors.deepPurple : Colors.grey,
         title: 'AI 助手与 MCP 网关',
         subtitle: !enabled
-            ? 'MCP 模式已完全关闭（未监听端口）'
+            ? '未启用'
             : (running
-                ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
-                : '配置本地 MCP 端点、局域网开关与配对令牌'),
+                ? '${allowLan ? "局域网已开放" : "仅本机活跃"} · ${LocalAgentMcpServer.instance.port}'
+                : '点击配置本地桥接'),
         badgeText:
             !enabled ? '已关闭' : (allowLan ? '局域网' : (running ? '本机活跃' : '待机')),
         badgeColor: !enabled
@@ -415,7 +418,7 @@ class _SyncPageState extends State<SyncPage> {
       title: '云端通行证',
       subtitle: isLoggedIn
           ? '已登录: ${auth.username ?? "用户"}'
-          : (offlineOnly ? '当前为离线模式（点击登录或切换云端账号）' : '未登录 (点击登录或注册账号)'),
+          : (offlineOnly ? '离线模式 · 点击切换账号' : '未登录'),
       badgeText: isLoggedIn ? '已连接' : (offlineOnly ? '离线模式' : '未登录'),
       badgeColor: isLoggedIn ? Colors.green : Colors.grey,
       targetPage: const CloudAuthSubpage(),
@@ -437,7 +440,7 @@ class _SyncPageState extends State<SyncPage> {
           ? '检测到云端备份文件已被删除，请进入处理'
           : (hasConfig
               ? '已配置: $url · ${cfg.wifiOnly ? "仅Wi-Fi自动" : "不限网络"}'
-              : '未配置私有云 (支持坚果云/AList/群晖)'),
+              : '未配置私有云'),
       badgeText: cloudDeleted ? '云端已删除' : (hasConfig ? '已配置' : '未开启'),
       badgeColor: cloudDeleted
           ? Colors.deepOrange
@@ -467,7 +470,7 @@ class _SyncPageState extends State<SyncPage> {
         icon: Icons.auto_awesome_outlined,
         iconColor: Colors.indigo,
         title: '新手功能引导',
-        subtitle: '重温小程序导入、使用与侧边栏全功能交互教程',
+        subtitle: '小程序导入与操作教程',
         badgeText: '交互教程',
         badgeColor: Colors.indigo,
         onTap: () {
@@ -485,7 +488,7 @@ class _SyncPageState extends State<SyncPage> {
       title: '应用与设备信息',
       subtitle: _deviceInfo != null
           ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
-          : '点击查看当前应用版本、运行环境与手机品牌型号',
+          : '查看版本与设备详情',
       badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0',
       badgeColor: Colors.blueAccent,
       onTap: () => AppInfoDialog.show(context));

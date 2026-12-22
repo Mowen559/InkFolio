@@ -12,6 +12,7 @@ import '../../core/agent/agent_media_bridge.dart';
 import '../../core/agent/native_agent_bridge.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../components/desktop_window_controls.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
@@ -402,9 +403,25 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (restored != null) {
       _player = restored.player;
       _controller = restored.controller;
+    } else {
+      unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
+      final warm =
+          widget.embeddedMode ? null : WarmPlayerSlot.instance.takeWarm();
+      _player = warm?.player ??
+          Player(
+              configuration: buildDeepCloudPlayerConfiguration(
+                  title: _effectiveTitle.isNotEmpty
+                      ? _effectiveTitle
+                      : 'DeepCloud Player'));
+      _controller = warm?.controller ?? VideoController(_player);
+    }
+    _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+      player: _player, onPause: _handleCoordinatorVideoPause, isHandoff: restored != null,
+    );
+    _avTrackController.attach(_player, () => _mutateState(() {}));
+    if (restored != null) {
       _applyRestoredSession(restored);
       _episodeRequest = Completer<void>();
-      _avTrackController.attach(_player, () => _mutateState(() {}));
       if (restored.isMediaOpened) {
         _pipRestoreGuard.arm(_position, wasPlaying: restored.wasPlaying);
         _attachPlayerListeners();
@@ -418,23 +435,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _syncAutoPipPolicy();
       _startHideTimer();
     } else {
-      unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
-      final warm =
-          widget.embeddedMode ? null : WarmPlayerSlot.instance.takeWarm();
-      _player = warm?.player ??
-          Player(
-              configuration: buildDeepCloudPlayerConfiguration(
-                  title: _effectiveTitle.isNotEmpty
-                      ? _effectiveTitle
-                      : 'DeepCloud Player'));
-      _controller = warm?.controller ?? VideoController(_player);
-      _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);
     }
     _attachNonEmbeddedObserversAndMini();
-    _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
-      player: _player, onPause: _handleCoordinatorVideoPause, isHandoff: restored != null,
-    );
     _attachInlineBridge();
     _initTogetherBridge();
     _registerPlayerAgentHandle();

@@ -1,5 +1,4 @@
 import '../config/app_settings.dart';
-import '../config/appearance_config_service.dart';
 import '../config/danmaku_preferences.dart';
 import '../config/download_preferences.dart';
 import '../database/app_database.dart';
@@ -40,7 +39,6 @@ class WebDavDomainSnapshotBuilder {
   static Future<Map<String, dynamic>> exportPreferencesMap() async {
     final db = AppDatabase.instance;
     await AppSettings.instance.init();
-    await AppearanceConfigService.instance.init();
     await DanmakuPreferences.instance.load();
     await DownloadPreferences.instance.load();
     final prefUpdated = int.tryParse(await db.getVar(_prefUpdatedAtKey) ?? '0') ?? 0;
@@ -61,7 +59,6 @@ class WebDavDomainSnapshotBuilder {
         'tvHwdecMode': AppSettings.instance.tvHwdecMode,
         'updateMirrorPrefix': AppSettings.instance.updateMirrorPrefix,
       },
-      'appearance': AppearanceConfigService.instance.toJsonMap(),
       'danmaku': {
         'speed': DanmakuPreferences.instance.danmakuSpeed,
         'colorMode': DanmakuPreferences.instance.colorMode.key,

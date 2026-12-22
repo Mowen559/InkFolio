@@ -200,6 +200,7 @@ class AudioService extends ChangeNotifier {
       );
       if (request != _playRequest) return;
       if (resolved == null || resolved.url.isEmpty) {
+        debugPrint('[AudioService] resolve 返回空: title="${cleanTrack.title}" url="${cleanTrack.url}" ruleTitle="${cleanTrack.ruleTitle}" detailUrl="${cleanTrack.detailUrl}"');
         _lastPlaybackError = '未能解析「${cleanTrack.title}」的可用音频直链';
         notifyListeners();
         return;
@@ -330,6 +331,10 @@ class AudioService extends ChangeNotifier {
   }
 
   void setLoopMode(AudioLoopMode mode) { _loopMode = mode; notifyListeners(); }
+  Future<void> setMasterVolume(double ratio) async {
+    final pct = (ratio.clamp(0.0, 1.0) * 100.0).toDouble();
+    if (_player != null) await _player!.setVolume(pct);
+  }
   Future<void> setPlaybackRate(double rate) async {
     _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
     await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);

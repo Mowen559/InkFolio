@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import '../config/app_settings.dart';
-import '../config/appearance_config_service.dart';
 import '../config/danmaku_preferences.dart';
 import '../config/download_preferences.dart';
 import '../database/app_database.dart';
@@ -68,17 +67,6 @@ class WebDavDomainMerger {
       }
     }
 
-    if (remotePrefs['appearance'] is Map) {
-      final mergedAppearance = Map<String, dynamic>.from(remotePrefs['appearance'] as Map);
-      final localBg = AppearanceConfigService.instance.customBackgroundPath.trim();
-      if (localBg.isNotEmpty) {
-        mergedAppearance['customBackgroundPath'] = localBg;
-        mergedAppearance['customBackgroundBlur'] = AppearanceConfigService.instance.customBackgroundBlur;
-      } else {
-        mergedAppearance.remove('customBackgroundPath');
-      }
-      await db.putVar(AppearanceConfigService.storageKey, jsonEncode(mergedAppearance));
-    }
     final dm = remotePrefs['danmaku'];
     if (dm is Map) {
       if (dm['speed'] is num) await db.putVar(DanmakuPreferences.keyDanmakuSpeed, '${dm['speed']}');
@@ -97,7 +85,6 @@ class WebDavDomainMerger {
       await db.putVar('sys_domain_sync_pref_updated_at', '$remoteTs');
     }
     await AppSettings.instance.init(force: true);
-    await AppearanceConfigService.instance.init(force: true);
     await DanmakuPreferences.instance.load(force: true);
     await DownloadPreferences.instance.load(force: true);
   }

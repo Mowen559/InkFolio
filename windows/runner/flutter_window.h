@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "desktop_lyric_window.h"
+#include "os_controls_channel.h"
 #include "win32_window.h"
 #include "windows_smtc_bridge.h"
 
@@ -35,6 +36,7 @@ class FlutterWindow : public Win32Window {
 
   // Native fullscreen state & channel for PlayerPage.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> os_controls_channel_;
   std::unique_ptr<DesktopLyricWindow> desktop_lyric_window_;
   std::unique_ptr<WindowsSmtcBridge> smtc_bridge_;
   bool is_fullscreen_ = false;

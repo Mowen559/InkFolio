@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_editorial_theme_scope.dart';
@@ -126,21 +128,21 @@ class _DslSourceCardState extends State<DslSourceCard> {
         }
         return KeyEventResult.ignored;
       },
-      builder: (_, focused) => Container(
+      builder: (ctx, focused) => Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(16),
+          color: DeepUiTokens.of(ctx).surface,
+          borderRadius: BorderRadius.circular(DeepUiTokens.of(ctx).radiusCard + 2),
           border: Border.all(
             color: (active || focused)
-                ? const Color(0xFF3B82F6)
-                : theme.dividerColor,
+                ? DeepUiTokens.of(ctx).accent
+                : DeepUiTokens.of(ctx).borderSubtle,
             width: (active || focused) ? 1.5 : 0.8,
           ),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withOpacity(0.04),
-                blurRadius: 10,
+                color: DeepUiTokens.of(ctx).shadowColor,
+                blurRadius: DeepUiTokens.of(ctx).shadowCardBlur,
                 offset: const Offset(0, 3))
           ],
         ),
@@ -269,7 +271,7 @@ class _DslSelectPillState extends State<DslSelectPill> {
         ? Icons.layers_outlined
         : Icons.code_rounded;
     final accent = theme.colorScheme.primary;
-    final isNarrow = MediaQuery.sizeOf(context).width < 720;
+    final isNarrow = DeepBreakpoints.isCompactWidth(MediaQuery.sizeOf(context).width);
     final sheetTitle =
         '${widget.props['sheetTitle'] ?? widget.props['label'] ?? '切换'}'.trim();
     final useSheet = isNarrow ||

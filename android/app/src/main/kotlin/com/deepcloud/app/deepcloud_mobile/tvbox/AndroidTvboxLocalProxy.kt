@@ -11,7 +11,9 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 纯中立 TVBox Android 进程内 `/proxy` 环回代理服务：
@@ -33,7 +35,14 @@ internal object AndroidTvboxLocalProxy {
 
     private class CachedMethod(val method: Method?)
     private val holders = CopyOnWriteArrayList<SpiderHolder>()
-    private val executor = Executors.newCachedThreadPool()
+    private val workerPool = ThreadPoolExecutor(
+        4,
+        16,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue<Runnable>(128),
+        ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
     private val globalProxyMethods = ConcurrentHashMap<ClassLoader, CachedMethod>()
     private val instanceProxyMethods = ConcurrentHashMap<Class<*>, CachedMethod>()
 
@@ -46,6 +55,13 @@ internal object AndroidTvboxLocalProxy {
     @Volatile
     var port: Int = 0
         private set
+
+    fun evictByLoader(loader: ClassLoader) {
+        holders.removeAll { it.loader === loader }
+        globalProxyMethods.remove(loader)
+        instanceProxyMethods.keys.removeAll { it.classLoader === loader }
+        if (lastHitHolder?.loader === loader) lastHitHolder = null
+    }
 
     fun registerHolder(loader: ClassLoader, instance: Any) {
         val next = SpiderHolder(loader, instance, instance.javaClass)
@@ -68,28 +84,30 @@ internal object AndroidTvboxLocalProxy {
         server = bound
         port = bound.localPort
         Log.i(TAG, "Started TVBox local proxy on 127.0.0.1:$port")
-        executor.execute {
+        Thread({
             while (!bound.isClosed) {
                 try {
                     val sock = bound.accept() ?: break
-                    executor.execute { handleSocket(sock) }
+                    workerPool.execute { handleSocket(sock) }
                 } catch (_: Throwable) {
                     if (bound.isClosed) break
                 }
             }
-        }
+        }, "tvbox-proxy-accept").apply { isDaemon = true }.start()
         return port
     }
 
     private fun handleSocket(sock: Socket) {
         try {
-            sock.soTimeout = 30000
+            sock.soTimeout = 15000
             sock.tcpNoDelay = true
             val reader = sock.getInputStream().bufferedReader()
             val out = BufferedOutputStream(sock.getOutputStream(), 65536)
-            while (!sock.isClosed) {
+            var keepAliveCount = 0
+            while (!sock.isClosed && keepAliveCount < 32) {
                 val requestLine = reader.readLine() ?: break
                 if (requestLine.isEmpty()) continue
+                keepAliveCount++
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) break
                 val httpMethod = parts[0].uppercase()

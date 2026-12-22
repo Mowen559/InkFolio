@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../network/http_client.dart';
+import '../toolkits/danmaku_source_bridge.dart';
 import 'danmaku/bilibili_danmaku_client.dart';
 import 'danmaku/danmaku_fallback_search_helper.dart';
 import 'danmaku/danmaku_local_cache.dart';
@@ -109,7 +110,30 @@ class DanmakuPluginProvider {
       return persistAndReturn(pluginResult);
     }
 
-    // Stage 2-4: 静默默认兜底弹幕通道（对外不暴露第三方兜底品牌名）
+    // Stage 2: 自定义 LogVar/DDP 接口轮询（按源管理排序，含 backupUrls 故障转移；仅存本地弹幕缓存避免跨服 episodeId 冲突）
+    for (final ep in DanmakuSourceBridge.customApiEndpoints) {
+      for (final base in ep.candidateUrls) {
+        for (final s in seriesCandidates) {
+          final customHit = await DanmakuService.instance.fetchDanmakuWithInfo(
+            seriesTitle: s,
+            episodeTitle: episodeTitle,
+            baseUrlOverride: base,
+          );
+          if (customHit != null && customHit.items.isNotEmpty) {
+            return persistAndReturn(
+              DanmakuMatchResult(
+                items: customHit.items,
+                sourceLabel: ep.title,
+                matchedTitle: '${customHit.candidate.animeTitle} ${customHit.candidate.episodeTitle}'.trim(),
+              ),
+              matchedSeries: s,
+            );
+          }
+        }
+      }
+    }
+
+    // Stage 2b-4: 静默默认兜底弹幕通道（对外不暴露第三方兜底品牌名）
     for (final s in seriesCandidates) {
       final cached = await DanmakuMatchCache.get(
         seriesTitle: s,
@@ -117,7 +141,11 @@ class DanmakuPluginProvider {
         videoUrl: videoUrl,
       );
       if (cached != null) {
-        final cachedItems = cached.source == 'bilibili'
+        final isBili = cached.source == 'bilibili';
+        if ((isBili && !DanmakuSourceBridge.isFallbackBEnabled) || (!isBili && !DanmakuSourceBridge.isFallbackAEnabled)) {
+          continue;
+        }
+        final cachedItems = isBili
             ? await BilibiliDanmakuClient.instance.fetchCommentsByCid(cached.episodeId)
             : await DanmakuService.instance.fetchCommentsByEpisodeId(cached.episodeId);
         if (cachedItems.isNotEmpty) {
@@ -134,7 +162,7 @@ class DanmakuPluginProvider {
     }
 
     // Stage 3a: 本地物理视频 16MB MD5 特征库静默兜底
-    if (DanmakuMatcherUtils.isLocalFilePath(videoUrl)) {
+    if (DanmakuSourceBridge.isFallbackAEnabled && DanmakuMatcherUtils.isLocalFilePath(videoUrl)) {
       final hashInfo = await DanmakuMatcherUtils.computeLocalFile16MbMd5(videoUrl);
       if (hashInfo != null) {
         final hashCandidate = await DanmakuService.instance.matchByFileHash(
@@ -158,40 +186,44 @@ class DanmakuPluginProvider {
     }
 
     // Stage 3b: 静默在线兜底通道 A
-    for (final s in seriesCandidates) {
-      final ddpMatched = await DanmakuService.instance.fetchDanmakuWithInfo(
-        seriesTitle: s,
-        episodeTitle: episodeTitle,
-      );
-      if (ddpMatched != null && ddpMatched.items.isNotEmpty) {
-        await _saveCache(s, episodeTitle, videoUrl, ddpMatched.candidate);
-        return persistAndReturn(
-          DanmakuMatchResult(
-            items: ddpMatched.items,
-            sourceLabel: '默认自动弹幕',
-            matchedTitle: '${ddpMatched.candidate.animeTitle} ${ddpMatched.candidate.episodeTitle}'.trim(),
-          ),
-          matchedSeries: s,
+    if (DanmakuSourceBridge.isFallbackAEnabled) {
+      for (final s in seriesCandidates) {
+        final ddpMatched = await DanmakuService.instance.fetchDanmakuWithInfo(
+          seriesTitle: s,
+          episodeTitle: episodeTitle,
         );
+        if (ddpMatched != null && ddpMatched.items.isNotEmpty) {
+          await _saveCache(s, episodeTitle, videoUrl, ddpMatched.candidate);
+          return persistAndReturn(
+            DanmakuMatchResult(
+              items: ddpMatched.items,
+              sourceLabel: '默认自动弹幕',
+              matchedTitle: '${ddpMatched.candidate.animeTitle} ${ddpMatched.candidate.episodeTitle}'.trim(),
+            ),
+            matchedSeries: s,
+          );
+        }
       }
     }
 
     // Stage 4: 静默在线兜底通道 B
-    for (final s in seriesCandidates) {
-      final biliMatched = await BilibiliDanmakuClient.instance.autoMatch(
-        seriesTitle: s,
-        episodeTitle: episodeTitle,
-      );
-      if (biliMatched != null && biliMatched.items.isNotEmpty) {
-        await _saveCache(s, episodeTitle, videoUrl, biliMatched.candidate);
-        return persistAndReturn(
-          DanmakuMatchResult(
-            items: biliMatched.items,
-            sourceLabel: '默认自动弹幕',
-            matchedTitle: '${biliMatched.candidate.animeTitle} ${biliMatched.candidate.episodeTitle}'.trim(),
-          ),
-          matchedSeries: s,
+    if (DanmakuSourceBridge.isFallbackBEnabled) {
+      for (final s in seriesCandidates) {
+        final biliMatched = await BilibiliDanmakuClient.instance.autoMatch(
+          seriesTitle: s,
+          episodeTitle: episodeTitle,
         );
+        if (biliMatched != null && biliMatched.items.isNotEmpty) {
+          await _saveCache(s, episodeTitle, videoUrl, biliMatched.candidate);
+          return persistAndReturn(
+            DanmakuMatchResult(
+              items: biliMatched.items,
+              sourceLabel: '默认自动弹幕',
+              matchedTitle: '${biliMatched.candidate.animeTitle} ${biliMatched.candidate.episodeTitle}'.trim(),
+            ),
+            matchedSeries: s,
+          );
+        }
       }
     }
 
@@ -207,9 +239,14 @@ class DanmakuPluginProvider {
   }) async {
     final items = candidate.source == 'bilibili'
         ? await BilibiliDanmakuClient.instance.fetchCommentsByCid(candidate.episodeId)
-        : await DanmakuService.instance.fetchCommentsByEpisodeId(candidate.episodeId);
+        : await DanmakuService.instance.fetchCommentsByEpisodeId(
+            candidate.episodeId,
+            baseUrlOverride: candidate.customBaseUrl,
+          );
     if (items.isEmpty) return null;
-    await _saveCache(seriesTitle, episodeTitle, videoUrl, candidate);
+    if (candidate.source != 'custom_api') {
+      await _saveCache(seriesTitle, episodeTitle, videoUrl, candidate);
+    }
     final res = DanmakuMatchResult(
       items: items,
       sourceLabel: candidate.sourceLabel,

@@ -1,9 +1,10 @@
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import 'deep_ui_tokens.dart';
 
 /// 统一液态玻璃（Liquid Glass）视觉体系设计令牌与表面构建器
 ///
-/// 兼顾 Apple iOS 26 / macOS Tahoe 风格的高通透磨砂折射层次、镜面高光渐变描边与深浅色对比度可读性。
+/// 消费 `DeepUiTokens` 作为唯一语义事实源，保障高通透磨砂折射层次与深浅色对比度可读性。
 class LiquidGlassStyle {
   LiquidGlassStyle._();
 
@@ -11,23 +12,21 @@ class LiquidGlassStyle {
   static const double barBlurSigma = 24.0;
   static const double pillBlurSigma = 28.0;
 
-  /// 页面环境氛围光洗底渐变（克制干净的极浅底色与顶部微光，避免浑浊脏色）
-  static BoxDecoration ambientBackdropDecoration({
-    required Brightness brightness,
-    required Color accent,
-    required bool liquidGlass,
+  /// 页面环境氛围光洗底渐变（直接基于上下文 `DeepUiTokens` 构建）。
+  static BoxDecoration ambientBackdropFromTokens(
+    DeepUiTokens tokens, {
     Color? baseColor,
   }) {
-    final isDark = brightness == Brightness.dark;
-    final resolvedBase = baseColor ?? (isDark ? const Color(0xFF0B0F19) : const Color(0xFFF4F6FA));
-    if (!liquidGlass) {
+    final isDark = tokens.brightness == Brightness.dark;
+    final resolvedBase = baseColor ?? tokens.bg;
+    if (!tokens.liquidGlass) {
       return BoxDecoration(
         color: baseColor,
         gradient: RadialGradient(
           center: const Alignment(-0.82, -0.88),
           radius: 1.45,
           colors: [
-            accent.withOpacity(isDark ? 0.12 : 0.08),
+            tokens.accent.withOpacity(isDark ? 0.12 : 0.08),
             Colors.transparent,
           ],
           stops: const [0.0, 0.72],
@@ -40,8 +39,8 @@ class LiquidGlassStyle {
         center: const Alignment(-0.78, -0.92),
         radius: 1.55,
         colors: [
-          accent.withOpacity(isDark ? 0.18 : 0.12),
-          Color.lerp(resolvedBase, accent, isDark ? 0.05 : 0.025)!,
+          tokens.accent.withOpacity(isDark ? 0.18 : 0.12),
+          Color.lerp(resolvedBase, tokens.accent, isDark ? 0.05 : 0.025)!,
           resolvedBase,
         ],
         stops: const [0.0, 0.45, 1.0],
@@ -49,7 +48,78 @@ class LiquidGlassStyle {
     );
   }
 
-  /// 卡片 / 面板 / 悬浮弹窗的纯净 iOS 风格液态玻璃装饰
+  /// 兼容旧签名的氛围光洗底入口。
+  static BoxDecoration ambientBackdropDecoration({
+    required Brightness brightness,
+    required Color accent,
+    required bool liquidGlass,
+    Color? baseColor,
+  }) {
+    return ambientBackdropFromTokens(
+      DeepUiTokens.fromAppearance(
+        brightness: brightness,
+        accent: accent,
+        liquidGlass: liquidGlass,
+      ),
+      baseColor: baseColor,
+    );
+  }
+
+  /// 基于 `DeepUiTokens` 构建卡片 / 面板 / 悬浮弹窗表面装饰。
+  static BoxDecoration surfaceFromTokens(
+    DeepUiTokens tokens, {
+    BorderRadius? borderRadius,
+    Color? fallbackColor,
+    bool elevated = false,
+    double borderWidth = 0.9,
+  }) {
+    final radius = borderRadius ?? BorderRadius.circular(tokens.radiusCard);
+    final isDark = tokens.brightness == Brightness.dark;
+    if (!tokens.liquidGlass) {
+      return BoxDecoration(
+        color: fallbackColor ?? (elevated ? tokens.surfaceElevated : tokens.surface),
+        borderRadius: radius,
+        border: Border.all(color: tokens.borderSubtle, width: 0.75),
+        boxShadow: [
+          BoxShadow(
+            color: tokens.shadowColor,
+            blurRadius: elevated ? tokens.shadowElevatedBlur : tokens.shadowCardBlur,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      );
+    }
+
+    final baseAlpha = tokens.glassOpacity;
+    final topColor = (elevated ? tokens.surfaceElevated : tokens.surface)
+        .withOpacity((baseAlpha + (elevated ? 0.10 : 0.0)).clamp(0.42, 0.92));
+    final bottomColor = tokens.surface
+        .withOpacity((baseAlpha - (elevated ? 0.0 : 0.08)).clamp(0.38, 0.88));
+
+    return BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [topColor, bottomColor],
+      ),
+      borderRadius: radius,
+      border: Border.all(
+        color: isDark
+            ? Colors.white.withOpacity(elevated ? 0.18 : 0.14)
+            : Colors.white.withOpacity(elevated ? 0.92 : 0.86),
+        width: borderWidth,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: tokens.shadowColor,
+          blurRadius: elevated ? tokens.shadowElevatedBlur : tokens.shadowCardBlur,
+          offset: const Offset(0, 6),
+        ),
+      ],
+    );
+  }
+
+  /// 兼容旧签名的卡片 / 面板表面装饰入口。
   static BoxDecoration surfaceDecoration({
     required Brightness brightness,
     required Color accent,
@@ -60,57 +130,21 @@ class LiquidGlassStyle {
     bool elevated = false,
     double borderWidth = 0.9,
   }) {
-    final isDark = brightness == Brightness.dark;
-    if (!liquidGlass) {
-      return BoxDecoration(
-        color: fallbackColor,
-        borderRadius: borderRadius,
-        border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.10) : Colors.black.withOpacity(0.05),
-          width: 0.75,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.24 : 0.045),
-            blurRadius: elevated ? 18 : 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      );
-    }
-
-    // 洁净乳白 / 深石板磨砂面：取消浑浊彩色渐变，靠高光细边与轻柔漫射阴影凸显精致感
-    final topTint = isDark
-        ? const Color(0xFF1A2233).withOpacity(elevated ? 0.66 : 0.56)
-        : Colors.white.withOpacity(elevated ? 0.76 : 0.66);
-    final bottomTint = isDark
-        ? const Color(0xFF121826).withOpacity(elevated ? 0.58 : 0.46)
-        : Colors.white.withOpacity(elevated ? 0.64 : 0.54);
-
-    return BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [topTint, bottomTint],
-      ),
+    final tokens = DeepUiTokens.fromAppearance(
+      brightness: brightness,
+      accent: accent,
+      liquidGlass: liquidGlass,
+    );
+    return surfaceFromTokens(
+      tokens,
       borderRadius: borderRadius,
-      border: Border.all(
-        color: isDark
-            ? Colors.white.withOpacity(elevated ? 0.18 : 0.14)
-            : Colors.white.withOpacity(elevated ? 0.92 : 0.86),
-        width: borderWidth,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(isDark ? 0.30 : 0.055),
-          blurRadius: elevated ? 24 : 18,
-          offset: const Offset(0, 6),
-        ),
-      ],
+      fallbackColor: fallbackColor,
+      elevated: elevated,
+      borderWidth: borderWidth,
     );
   }
 
-  /// 底部悬浮胶囊 / 顶栏 / 侧栏的纯净磨砂玻璃装饰
+  /// 底部悬浮胶囊 / 顶栏 / 侧栏的纯净磨砂玻璃装饰。
   static BoxDecoration chromeDecoration({
     required Brightness brightness,
     required Color accent,
@@ -120,18 +154,23 @@ class LiquidGlassStyle {
     required bool liquidGlass,
     double opacityScale = 1.0,
   }) {
+    final tokens = DeepUiTokens.fromAppearance(
+      brightness: brightness,
+      accent: accent,
+      liquidGlass: liquidGlass,
+    );
     final isDark = brightness == Brightness.dark;
     if (!liquidGlass) {
       return BoxDecoration(
         color: fallbackColor,
         borderRadius: borderRadius,
-        border: fallbackBorder,
+        border: fallbackBorder ?? Border.all(color: tokens.borderSubtle, width: 0.8),
       );
     }
-    final topColor = (isDark ? const Color(0xFF1E2638) : Colors.white)
-        .withOpacity((isDark ? 0.54 : 0.60) * opacityScale);
-    final bottomColor = (isDark ? const Color(0xFF141B29) : Colors.white)
-        .withOpacity((isDark ? 0.46 : 0.48) * opacityScale);
+    final topColor = tokens.surfaceElevated
+        .withOpacity((tokens.glassOpacity * 0.94 * opacityScale).clamp(0.32, 0.92));
+    final bottomColor = tokens.surface
+        .withOpacity((tokens.glassOpacity * 0.80 * opacityScale).clamp(0.28, 0.88));
     return BoxDecoration(
       gradient: LinearGradient(
         begin: Alignment.topCenter,
@@ -147,8 +186,8 @@ class LiquidGlassStyle {
       boxShadow: borderRadius != null
           ? [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.36 : 0.08),
-                blurRadius: 24,
+                color: tokens.shadowColor,
+                blurRadius: tokens.shadowElevatedBlur,
                 offset: const Offset(0, 6),
               ),
             ]
@@ -156,7 +195,7 @@ class LiquidGlassStyle {
     );
   }
 
-  /// 将子组件包裹在圆角液态毛玻璃镜面高光容器中
+  /// 将子组件包裹在圆角液态毛玻璃镜面高光容器中。
   static Widget wrapFrosted({
     required bool enabled,
     required BorderRadius borderRadius,

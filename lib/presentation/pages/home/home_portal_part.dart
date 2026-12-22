@@ -47,7 +47,7 @@ extension _HomePortalPart on _HomePageState {
       return HomeStateViews.buildLoading(context);
     }
     if (_currentRule == null && _rules.isEmpty && _pageStack.isEmpty && _errorMessage == null) {
-      return CodeWorkbenchPage(
+      return HomeEmptyOnboardingCanvas(
         onOpenImport: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (routeCtx) => RulesManagerPage(
@@ -256,17 +256,11 @@ extension _HomePortalPart on _HomePageState {
         if (_pageStack.length > 1) {
           _popFrame();
           if (refresh) _refreshCurrentFrame();
-        } else {
-          Navigator.of(context).maybePop(refresh);
+        } else if (refresh) {
+          _refreshCurrentFrame();
         }
       },
-      onBack: () {
-        if (_pageStack.length > 1) {
-          _popFrame();
-        } else {
-          Navigator.of(context).maybePop();
-        }
-      },
+      onBack: _pageStack.length > 1 ? _popFrame : null,
     );
   }
 
@@ -440,31 +434,16 @@ extension _HomePortalPart on _HomePageState {
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: disableMinusOneSwipe
-          ? null
-          : (details) {
-              _minusOneController.value = (_minusOneController.value + details.delta.dx / panelWidth).clamp(0.0, 1.0);
-            },
+      onHorizontalDragUpdate: disableMinusOneSwipe ? null : (d) => _minusOneController.value = (_minusOneController.value + d.delta.dx / panelWidth).clamp(0.0, 1.0),
       onHorizontalDragEnd: disableMinusOneSwipe
           ? null
-          : (details) {
-              final vx = details.velocity.pixelsPerSecond.dx;
-              if (vx > 320 || (vx.abs() <= 320 && _minusOneController.value >= 0.35)) {
-                _openMinusOnePanel();
-              } else {
-                _closeMinusOnePanel();
-              }
-            },
+          : (d) => (d.velocity.pixelsPerSecond.dx > 320 || (d.velocity.pixelsPerSecond.dx.abs() <= 320 && _minusOneController.value >= 0.35))
+              ? _openMinusOnePanel()
+              : _closeMinusOnePanel(),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          SafeArea(
-            top: !allowTopBleed,
-            left: !allowTopBleed,
-            right: !allowTopBleed,
-            bottom: false,
-            child: _buildHomePortal(),
-          ),
+          SafeArea(top: !allowTopBleed, left: !allowTopBleed, right: !allowTopBleed, bottom: false, child: _buildHomePortal()),
           if (CloudHandoffService.instance.activePointer != null)
             Positioned(
               right: 16,

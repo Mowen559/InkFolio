@@ -62,10 +62,15 @@ class EmbeddedWebviewScripts {
         bridge.toast = bridge.toast || function(msg) { call('hikerBridgeToast', String(msg || '')); };
         bridge.copy = bridge.copy || function(text) { call('hikerBridgeCopy', String(text || '')); };
         bridge.back = function(refresh) { call('hikerBridgeBack', refresh !== false); };
-        bridge.refreshPage = function() { call('hikerBridgeBack', true); };
+        bridge.refreshPage = function() { try { location.reload(); } catch(_) {} };
         bridge.refreshX5WebView = bridge.refreshX5WebView || function(url) { call('hikerBridgeRefreshWebView', String(url || '')); };
-        bridge.putVar = function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); };
-        bridge.putMyVar = function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); };
+        bridge.putVar = function(k, v) {
+          var keyStr = String(k || '');
+          if (!window.__hiker_vars) window.__hiker_vars = {};
+          window.__hiker_vars[keyStr] = v;
+          call('hikerBridgePutVar', keyStr, stringify(v));
+        };
+        bridge.putMyVar = bridge.putVar;
         bridge.getVar = bridge.getVar || function(k, def) {
           return call('hikerBridgeGetVar', String(k || ''), String(def === undefined ? '' : def)) || (def || '');
         };
@@ -78,8 +83,11 @@ class EmbeddedWebviewScripts {
         bridge.open = bridge.open || function(url) { call('hikerBridgeOpen', String(url || '')); };
         bridge.importRule = bridge.importRule || function(rule) { call('hikerBridgeImportRule', stringify(rule)); };
         bridge.evalPrivateJs = bridge.evalPrivateJs || function(code) { return call('hikerBridgeEvalPrivateJs', String(code || '')); };
-        bridge.parseLazyRule = bridge.parseLazyRule || function(ruleStr) {
-          call('hikerBridgeParseLazyRule', stringify(ruleStr));
+        bridge.parseLazyRule = bridge.parseLazyRule || function(ruleStr, cbOrInput) {
+          var p = call('hikerBridgeParseLazyRule', stringify(ruleStr), typeof cbOrInput === 'function' ? '' : stringify(cbOrInput));
+          if (typeof cbOrInput === 'function' && p && typeof p.then === 'function') {
+            p.then(function(res) { try { cbOrInput(res || ''); } catch(_) {} });
+          }
           return '';
         };
         bridge.getCookie = function() { return mergeCookies(window.__dcNativeCookie || '', document.cookie || ''); };

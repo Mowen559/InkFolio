@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/deep_ui_tokens.dart';
 import '../hiker_image.dart';
 
 /// 原生组件工坊 (`extra.nativeView`) 跨端渲染器
@@ -48,7 +49,7 @@ class _MovieDetailHeaderCard extends StatelessWidget {
     if (rawItem is! Map) return const SizedBox.shrink();
     final item = Map<String, dynamic>.from(rawItem);
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
     final title = item['title']?.toString().trim() ?? '';
     if (title.isEmpty) return const SizedBox.shrink();
 
@@ -70,11 +71,9 @@ class _MovieDetailHeaderCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark
-            ? theme.colorScheme.surfaceContainerHigh.withAlpha(140)
-            : theme.colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(isDark ? 70 : 110)),
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
+        border: Border.all(color: tokens.borderSubtle, width: 0.8),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,15 +110,15 @@ class _MovieDetailHeaderCard extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withAlpha(26),
-                          borderRadius: BorderRadius.circular(8),
+                          color: tokens.accentSoft,
+                          borderRadius: BorderRadius.circular(tokens.radiusSm + 2),
                         ),
                         child: Text(
                           scoreNum.toStringAsFixed(1),
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: theme.colorScheme.primary,
+                            color: tokens.accent,
                           ),
                         ),
                       ),
@@ -154,12 +153,12 @@ class _MovieDetailHeaderCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHighest.withAlpha(isDark ? 120 : 170),
-                            borderRadius: BorderRadius.circular(6),
+                            color: tokens.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(tokens.radiusSm),
                           ),
                           child: Text(
                             tag,
-                            style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurfaceVariant),
+                            style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
                           ),
                         ),
                     ],
@@ -211,6 +210,7 @@ class _ExpandableIntroBlockState extends State<_ExpandableIntroBlock> {
     if (text.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
     final title = widget.spec['title']?.toString().trim() ?? '剧情简介';
     final previewLines = widget.spec['previewLines'] is num
         ? (widget.spec['previewLines'] as num).toInt().clamp(1, 12)
@@ -220,9 +220,9 @@ class _ExpandableIntroBlockState extends State<_ExpandableIntroBlock> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(90)),
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        border: Border.all(color: tokens.borderSubtle, width: 0.8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

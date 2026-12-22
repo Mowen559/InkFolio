@@ -9,6 +9,7 @@ class DanmakuEpisodeCandidate {
   final String animeTitle;
   final String episodeTitle;
   final String? bvid;
+  final String? customBaseUrl;
 
   const DanmakuEpisodeCandidate({
     required this.source,
@@ -17,6 +18,7 @@ class DanmakuEpisodeCandidate {
     required this.animeTitle,
     required this.episodeTitle,
     this.bvid,
+    this.customBaseUrl,
   });
 }
 

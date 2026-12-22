@@ -165,14 +165,17 @@ class HikerDomAndMediaShim {
       window.toCorrectJSONString = global.toCorrectJSONString;
       window.copyFiles = global.copyFiles;
 
-      // 核心对齐 1: 顶层全局 md5 哈希支持
+      // 核心对齐 1: 顶层全局 md5 哈希支持（Direct FFI 优先）
       global.md5 = function(str) {
+        if (typeof global.__native_ffi_digestHex === 'function') {
+          try { return String(global.__native_ffi_digestHex('MD5', String(str != null ? str : '')) || ''); } catch (_) {}
+        }
         try {
           if (typeof CryptoJS !== 'undefined' && CryptoJS.MD5) {
             return CryptoJS.MD5(String(str != null ? str : '')).toString();
           }
         } catch (_) {}
-        return '';
+        return String(sendMessage('__native_md5', String(str != null ? str : '')) || '');
       };
       window.md5 = global.md5;
 

@@ -107,12 +107,12 @@ class RuleManagerMoreToolsView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         sectionLabel(includeSidebarTools ? '整理与导入' : '分组与云端'),
-        if (includeSidebarTools && !isTv)
+        if (includeSidebarTools)
           buildTile(
-            icon: Icons.settings_ethernet,
-            title: 'Java 兼容设置',
-            subtitle: '原生调用增强',
-            onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings()),
+            icon: Icons.memory_rounded,
+            title: 'JS 执行引擎与兼容',
+            subtitle: '切换 Android 原生 Rhino 与纯 QuickJS 垫片模式',
+            onTap: () => showHikerJavaSettingsSheet(context),
           ),
         if (onEnterBatchMode != null)
           buildTile(

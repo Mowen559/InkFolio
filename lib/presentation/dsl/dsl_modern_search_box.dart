@@ -401,7 +401,15 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                                     canRequestFocus: !isTv || _editing,
                                     textAlignVertical: TextAlignVertical.center,
                                     style: const TextStyle(fontSize: 13, height: 1.25),
-                                    decoration: InputDecoration.collapsed(
+                                    decoration: InputDecoration(
+                                      isCollapsed: true,
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      disabledBorder: InputBorder.none,
+                                      errorBorder: InputBorder.none,
+                                      focusedErrorBorder: InputBorder.none,
                                       hintText: widget.placeholder.isNotEmpty ? widget.placeholder : '搜索影片、剧集、演员...',
                                       hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
                                     ),

@@ -14,6 +14,15 @@
 
 -keep class * extends com.github.catvod.crawler.Spider { *; }
 -keep class com.deepcloud.app.deepcloud_mobile.node.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class com.deepcloud.app.deepcloud_mobile.java.** { *; }
+-dontwarn org.mozilla.javascript.**
+-keep class org.jsoup.** { *; }
+-keep class com.example.hikerview.** { *; }
+-keep class com.lxj.xpopup.** { *; }
+-keep class com.android.dx.** { *; }
+-dontwarn com.android.dx.**
+-dontwarn dalvik.**
 
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

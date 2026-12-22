@@ -13,6 +13,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class PcJavaReflectHost {
     private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
     private static final ExecutorService POOL = Executors.newCachedThreadPool();
+    private static final Map<String, Object> RHINO_SCRIPTS = Collections.synchronizedMap(
+        new LinkedHashMap<String, Object>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, Object> e) { return size() > 64; }
+        }
+    );
 
     private static final class Session {
         final Map<Integer, Object> objects = new ConcurrentHashMap<>();
@@ -30,6 +35,14 @@ public final class PcJavaReflectHost {
         synchronized Object execute(Map<String, Object> req) throws Exception {
             if (closed) throw new IllegalStateException("Java session is closed");
             String op = String.valueOf(req.get("op"));
+            if ("rhino_eval".equals(op)) {
+                if (enhancementReady() && req.get("args") instanceof Map<?, ?>) {
+                    Class.forName("com.deepcloud.hiker.NativeJavaSupport")
+                        .getMethod("validate", Object.class, String.class, int.class)
+                        .invoke(null, new ArrayList<>(((Map<?, ?>) req.get("args")).values()), token, 0);
+                }
+                return evalRhino(req);
+            }
             if (enhancementReady() && req.get("args") != null) Class.forName("com.deepcloud.hiker.NativeJavaSupport")
                 .getMethod("validate", Object.class, String.class, int.class).invoke(null, req.get("args"), token, 0);
             if ("capabilities".equals(op)) {
@@ -40,7 +53,9 @@ public final class PcJavaReflectHost {
                 boolean d2jReady = !System.getProperty("tvbox.d2j.cp", "").trim().isEmpty();
                 caps.put("dexExecution", unidbgReady || d2jReady);
                 caps.put("unidbgNativeExecution", unidbgReady);
-                caps.put("nativeJavaEnhancement", enhancementReady());
+                boolean enh = enhancementReady();
+                caps.put("nativeJavaEnhancement", enh);
+                caps.put("rhinoEnhancement", enh && hasRhinoEngine(loader));
                 return caps;
             }
             if (enhanced && "release".equals(op)) return objects.remove(((Number) req.get("handle")).intValue()) != null;
@@ -78,6 +93,58 @@ public final class PcJavaReflectHost {
             List<?> args = req.get("args") instanceof List<?> ? (List<?>) req.get("args") : Collections.emptyList();
             if (args.size() > 32) throw new IllegalArgumentException("Java argument limit");
             return invokeMethodOrCtor(op, name, obj, type, receiver, args);
+        }
+
+        private static boolean hasRhinoEngine(ClassLoader cl) {
+            try { Class.forName("org.mozilla.javascript.Context", false, cl); return true; }
+            catch (Throwable ignored) { return false; }
+        }
+
+        private Object evalRhino(Map<String, Object> req) throws Exception {
+            String script = req.get("script") == null ? "" : String.valueOf(req.get("script"));
+            if (script.trim().isEmpty()) return null;
+            Class<?> cxCls = Class.forName("org.mozilla.javascript.Context", true, loader);
+            Class<?> scopeCls = Class.forName("org.mozilla.javascript.Scriptable", true, loader);
+            Class<?> soCls = Class.forName("org.mozilla.javascript.ScriptableObject", true, loader);
+            Class<?> impCls = Class.forName("org.mozilla.javascript.ImporterTopLevel", true, loader);
+            Class<?> scrCls = Class.forName("org.mozilla.javascript.Script", true, loader);
+            Object cx = cxCls.getMethod("enter").invoke(null);
+            try {
+                cxCls.getMethod("setOptimizationLevel", int.class).invoke(cx, -1);
+                cxCls.getMethod("setLanguageVersion", int.class).invoke(cx, 200);
+                cxCls.getMethod("setApplicationClassLoader", ClassLoader.class).invoke(cx, loader);
+                Object scope = impCls.getConstructor(cxCls, boolean.class).newInstance(cx, false);
+                if (req.get("args") instanceof Map<?, ?>) {
+                    Method putProp = soCls.getMethod("putProperty", scopeCls, String.class, Object.class);
+                    Method toJs = cxCls.getMethod("javaToJS", Object.class, scopeCls);
+                    for (Map.Entry<?, ?> e : ((Map<?, ?>) req.get("args")).entrySet()) {
+                        if (e.getKey() == null) continue;
+                        Object v = e.getValue();
+                        if (v instanceof Map<?, ?> && ((Map<?, ?>) v).get("__javaRef") instanceof Number) {
+                            v = objects.get(((Number) ((Map<?, ?>) v).get("__javaRef")).intValue());
+                        }
+                        putProp.invoke(null, scope, String.valueOf(e.getKey()), toJs.invoke(null, v, scope));
+                    }
+                }
+                Object raw;
+                if (script.length() <= 32768) {
+                    String key = System.identityHashCode(loader) + ":" + script;
+                    Object compiled = RHINO_SCRIPTS.get(key);
+                    if (compiled == null) {
+                        compiled = cxCls.getMethod("compileString", String.class, String.class, int.class, Object.class)
+                            .invoke(cx, script, "<pc-rhino-eval>", 1, null);
+                        RHINO_SCRIPTS.put(key, compiled);
+                    }
+                    raw = scrCls.getMethod("exec", cxCls, scopeCls).invoke(compiled, cx, scope);
+                } else {
+                    raw = cxCls.getMethod("evaluateString", scopeCls, String.class, String.class, int.class, Object.class)
+                        .invoke(cx, scope, script, "<pc-rhino-eval>", 1, null);
+                }
+                if (raw == null || raw == cxCls.getMethod("getUndefinedValue").invoke(null)) return null;
+                Class<?> wrapCls = Class.forName("org.mozilla.javascript.Wrapper", false, loader);
+                if (wrapCls.isInstance(raw)) raw = wrapCls.getMethod("unwrap").invoke(raw);
+                return encode(raw, 0);
+            } finally { cxCls.getMethod("exit").invoke(null); }
         }
 
         private Object handleMember(Class<?> type, Object receiver, String name) throws Exception {
@@ -148,10 +215,17 @@ public final class PcJavaReflectHost {
             if (objects.size() >= 1024) throw new IllegalStateException("Java object limit exceeded");
             int id = nextId.incrementAndGet();
             objects.put(id, v);
+            boolean isStaticClass = v instanceof Class<?>;
+            Class<?> type = isStaticClass ? (Class<?>) v : v.getClass();
+            Set<String> fieldNames = new HashSet<>();
+            for (Field f : type.getFields()) if (!isStaticClass || Modifier.isStatic(f.getModifiers())) fieldNames.add(f.getName());
+            Set<String> methodNames = new LinkedHashSet<>();
+            for (Method m : type.getMethods()) if ((!isStaticClass || Modifier.isStatic(m.getModifiers())) && !fieldNames.contains(m.getName())) methodNames.add(m.getName());
             Map<String, Object> ref = new LinkedHashMap<>();
             ref.put("__javaRef", id); if (enhancementReady()) ref.put("__javaSession", token);
-            ref.put("kind", v instanceof Class<?> ? "class" : "object");
-            ref.put("name", v instanceof Class<?> ? ((Class<?>) v).getName() : v.getClass().getName());
+            ref.put("kind", isStaticClass ? "class" : "object");
+            ref.put("name", type.getName());
+            ref.put("methods", new ArrayList<>(methodNames));
             return ref;
         }
 
@@ -281,21 +355,12 @@ public final class PcJavaReflectHost {
             File portFile = new File(args[0]);
             if (portFile.getParentFile() != null) portFile.getParentFile().mkdirs();
             File tmp = new File(args[0] + ".tmp");
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8));
-            }
-            if (!tmp.renameTo(portFile)) {
-                try (FileOutputStream fos = new FileOutputStream(portFile)) {
-                    fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8));
-                }
-            }
+            try (FileOutputStream fos = new FileOutputStream(tmp)) { fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8)); }
+            if (!tmp.renameTo(portFile)) try (FileOutputStream fos = new FileOutputStream(portFile)) { fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8)); }
         }
         System.out.println("READY " + server.getLocalPort());
         System.out.flush();
-        while (true) {
-            Socket sock = server.accept();
-            POOL.execute(() -> handleClient(sock));
-        }
+        while (true) { Socket sock = server.accept(); POOL.execute(() -> handleClient(sock)); }
     }
 
     private static void handleClient(Socket sock) {
@@ -304,15 +369,10 @@ public final class PcJavaReflectHost {
             String line;
             while ((line = br.readLine()) != null) {
                 if (line.trim().isEmpty()) continue;
-                String resp = processLine(line);
-                bw.write(resp);
-                bw.newLine();
-                bw.flush();
+                bw.write(processLine(line)); bw.newLine(); bw.flush();
             }
         } catch (IOException ignored) {
-        } finally {
-            try { sock.close(); } catch (IOException ignored) {}
-        }
+        } finally { try { sock.close(); } catch (IOException ignored) {} }
     }
 
     @SuppressWarnings("unchecked")
@@ -363,25 +423,14 @@ public final class PcJavaReflectHost {
             return (num.indexOf('.') >= 0 || num.indexOf('e') >= 0 || num.indexOf('E') >= 0) ? Double.parseDouble(num) : Long.parseLong(num);
         }
         private Map<String, Object> readObj() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            p++; skipWs();
+            Map<String, Object> m = new LinkedHashMap<>(); p++; skipWs();
             if (s.charAt(p) == '}') { p++; return m; }
-            while (true) {
-                skipWs(); String k = readStr(); skipWs(); p++;
-                m.put(k, readVal()); skipWs();
-                if (s.charAt(p) == '}') { p++; return m; }
-                p++;
-            }
+            while (true) { skipWs(); String k = readStr(); skipWs(); p++; m.put(k, readVal()); skipWs(); if (s.charAt(p) == '}') { p++; return m; } p++; }
         }
         private List<Object> readArr() {
-            List<Object> l = new ArrayList<>();
-            p++; skipWs();
+            List<Object> l = new ArrayList<>(); p++; skipWs();
             if (s.charAt(p) == ']') { p++; return l; }
-            while (true) {
-                l.add(readVal()); skipWs();
-                if (s.charAt(p) == ']') { p++; return l; }
-                p++;
-            }
+            while (true) { l.add(readVal()); skipWs(); if (s.charAt(p) == ']') { p++; return l; } p++; }
         }
         private String readStr() {
             p++; StringBuilder sb = new StringBuilder();
@@ -391,37 +440,26 @@ public final class PcJavaReflectHost {
                 if (c == '\\') {
                     char e = s.charAt(p++);
                     if (e == '"' || e == '\\' || e == '/') sb.append(e);
-                    else if (e == 'b') sb.append('\b');
-                    else if (e == 'f') sb.append('\f');
-                    else if (e == 'n') sb.append('\n');
-                    else if (e == 'r') sb.append('\r');
-                    else if (e == 't') sb.append('\t');
+                    else if (e == 'b') sb.append('\b'); else if (e == 'f') sb.append('\f'); else if (e == 'n') sb.append('\n');
+                    else if (e == 'r') sb.append('\r'); else if (e == 't') sb.append('\t');
                     else if (e == 'u') { sb.append((char) Integer.parseInt(s.substring(p, p + 4), 16)); p += 4; }
                 } else sb.append(c);
             }
             throw new IllegalArgumentException("Unterminated string");
         }
         static String stringify(Object v) {
-            if (v == null) return "null";
-            if (v instanceof Boolean || v instanceof Number) return String.valueOf(v);
+            if (v == null || v instanceof Boolean || v instanceof Number) return String.valueOf(v);
             if (v instanceof Map<?, ?>) {
-                StringBuilder sb = new StringBuilder("{");
-                boolean first = true;
+                StringBuilder sb = new StringBuilder("{"); boolean first = true;
                 for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
-                    if (!first) sb.append(',');
-                    first = false;
+                    if (!first) sb.append(','); first = false;
                     sb.append(quote(String.valueOf(e.getKey()))).append(':').append(stringify(e.getValue()));
                 }
                 return sb.append('}').toString();
             }
             if (v instanceof Collection<?>) {
-                StringBuilder sb = new StringBuilder("[");
-                boolean first = true;
-                for (Object item : (Collection<?>) v) {
-                    if (!first) sb.append(',');
-                    first = false;
-                    sb.append(stringify(item));
-                }
+                StringBuilder sb = new StringBuilder("["); boolean first = true;
+                for (Object item : (Collection<?>) v) { if (!first) sb.append(','); first = false; sb.append(stringify(item)); }
                 return sb.append(']').toString();
             }
             return quote(String.valueOf(v));

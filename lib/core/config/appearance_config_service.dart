@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../database/app_database.dart';
+import '../theme/dcskin_adapter.dart';
 
 /// 全局背景模式
 enum AppThemeModePref {
@@ -61,17 +62,26 @@ const List<AppearanceAccentPreset> kAppearanceAccentPresets = [
   AppearanceAccentPreset('violet', '紫罗兰', 0xFF8B5CF6),
 ];
 
-/// 原生四维外观配置服务（背景模式 / 强调色 / 液态玻璃 / 状态栏）
+/// 原生 4+3 维外观与本地皮肤配置服务（仅本地持久化，严禁云端同步）
 class AppearanceConfigService extends ChangeNotifier {
   AppearanceConfigService._();
   static final AppearanceConfigService instance = AppearanceConfigService._();
 
   static const String storageKey = 'sys_appearance_config_v1';
   static const int defaultAccentColorValue = 0xFF4F46E5;
+  static const String defaultSkinId = 'tokyonight';
 
   AppThemeModePref _themeModePref = AppThemeModePref.auto;
   int _accentColorValue = defaultAccentColorValue;
+  bool _followOsAccent = false;
+  String _skinId = defaultSkinId;
   bool _liquidGlassEnabled = false;
+  String _surfaceMode = 'solid';
+  double _surfaceOpacity = 0.78;
+  String _density = 'auto';
+  String _controlStyle = 'flat';
+  double _wallpaperDim = 0.36;
+  double _radiusCard = 14.0;
   AppStatusBarMode _statusBarMode = AppStatusBarMode.auto;
   String _customBackgroundPath = '';
   bool _customBackgroundBlur = false;
@@ -87,7 +97,16 @@ class AppearanceConfigService extends ChangeNotifier {
   ThemeMode get themeMode => _themeModePref.themeMode;
   int get accentColorValue => _accentColorValue;
   Color get accentColor => Color(_accentColorValue);
+  bool get followOsAccent => _followOsAccent;
+  String get skinId => _skinId;
   bool get liquidGlassEnabled => _liquidGlassEnabled;
+  String get surfaceMode => _surfaceMode;
+  double get surfaceOpacity => _surfaceOpacity;
+  String get density => _density;
+  String get controlStyle => _controlStyle;
+  double get wallpaperDim => _wallpaperDim;
+  double get radiusCard => _radiusCard;
+  bool get pureTextGuard => _surfaceOpacity < 0.40 || _surfaceMode == 'transparent';
   AppStatusBarMode get statusBarMode => _statusBarMode;
   String get customBackgroundPath => _customBackgroundPath;
   bool get customBackgroundBlur => _customBackgroundBlur;
@@ -101,7 +120,7 @@ class AppearanceConfigService extends ChangeNotifier {
     }
   }
 
-  String get surfaceLabel => _themeModePref.key;
+  String get surfaceLabel => _surfaceMode;
 
   String get accentLabel {
     for (final preset in kAppearanceAccentPresets) {
@@ -145,14 +164,92 @@ class AppearanceConfigService extends ChangeNotifier {
   }
 
   Future<void> setAccentColor(int colorValue) async {
-    if (_accentColorValue == colorValue) return;
+    if (_accentColorValue == colorValue && !_followOsAccent) return;
+    _followOsAccent = false;
     _accentColorValue = colorValue;
     await _persistAndNotify();
   }
 
+  Future<void> setFollowOsAccent(bool enabled, {Color? resolvedOsAccent}) async {
+    var changed = _followOsAccent != enabled;
+    _followOsAccent = enabled;
+    if (enabled && resolvedOsAccent != null) {
+      final safe = DcSkinAdapter.normalizeContrastColor(resolvedOsAccent).value;
+      if (_accentColorValue != safe) {
+        _accentColorValue = safe;
+        changed = true;
+      }
+    }
+    if (changed) await _persistAndNotify();
+  }
+
+  /// 宿主系统强调色更新事件回调（仅当已启用跟随系统色时应用）。
+  Future<void> applyOsAccentUpdate(Color osAccent) async {
+    if (!_followOsAccent) return;
+    final safe = DcSkinAdapter.normalizeContrastColor(osAccent).value;
+    if (_accentColorValue == safe) return;
+    _accentColorValue = safe;
+    await _persistAndNotify();
+  }
+
+  Future<void> setSkinId(String id) async {
+    final preset = DcSkinAdapter.findPreset(id);
+    if (!_followOsAccent && _skinId == preset.id && _accentColorValue == preset.primaryColorValue) return;
+    _followOsAccent = false;
+    _skinId = preset.id;
+    _accentColorValue = preset.primaryColorValue;
+    await _persistAndNotify();
+  }
+
   Future<void> setLiquidGlassEnabled(bool enabled) async {
-    if (_liquidGlassEnabled == enabled) return;
+    final nextSurface = enabled ? (_surfaceMode == 'solid' ? 'glass' : _surfaceMode) : 'solid';
+    if (_liquidGlassEnabled == enabled && _surfaceMode == nextSurface) return;
     _liquidGlassEnabled = enabled;
+    _surfaceMode = nextSurface;
+    if (enabled && _surfaceOpacity >= 0.96) _surfaceOpacity = 0.72;
+    await _persistAndNotify();
+  }
+
+  Future<void> setSurfaceMode(String mode) async {
+    if (mode != 'solid' && mode != 'glass' && mode != 'transparent') return;
+    final nextGlass = mode != 'solid';
+    final nextOpacity = mode == 'solid'
+        ? 1.0
+        : (mode == 'transparent' ? _surfaceOpacity.clamp(0.20, 0.39) : _surfaceOpacity.clamp(0.45, 0.95));
+    if (_surfaceMode == mode && _liquidGlassEnabled == nextGlass && _surfaceOpacity == nextOpacity) return;
+    _surfaceMode = mode;
+    _liquidGlassEnabled = nextGlass;
+    _surfaceOpacity = nextOpacity;
+    await _persistAndNotify();
+  }
+
+  Future<void> setSurfaceOpacity(double value) async {
+    final clamped = value.clamp(0.20, 1.0).toDouble();
+    final nextMode = clamped < 0.40 ? 'transparent' : (clamped < 0.96 ? 'glass' : 'solid');
+    _surfaceOpacity = clamped;
+    _surfaceMode = nextMode;
+    _liquidGlassEnabled = nextMode != 'solid';
+    await _persistAndNotify();
+  }
+
+  Future<void> setDensity(String value) async {
+    if (value != 'auto' && value != 'compact' && value != 'default' && value != 'comfortable') return;
+    if (_density == value) return;
+    _density = value;
+    await _persistAndNotify();
+  }
+
+  Future<void> setControlStyle(String value) async {
+    if (value != 'flat' && value != 'glass' && value != 'glow') return;
+    if (_controlStyle == value) return;
+    _controlStyle = value;
+    await _persistAndNotify();
+  }
+
+  Future<void> setWallpaperDim(double value) async {
+    final clamped = value.clamp(0.0, 0.75).toDouble();
+    if (_wallpaperDim == clamped) return;
+    _wallpaperDim = clamped;
     await _persistAndNotify();
   }
 
@@ -175,10 +272,57 @@ class AppearanceConfigService extends ChangeNotifier {
     await _persistAndNotify();
   }
 
+  /// 导入本地 `.dcskin` 2.0 皮肤包并应用（经 WCAG 对比度归一化，绝不联网或云同步）。
+  Future<DcSkinPackage?> applyDcSkinJson(String rawJson) async {
+    final pkg = DcSkinAdapter.importFromJson(rawJson);
+    if (pkg == null) return null;
+    _followOsAccent = false;
+    _accentColorValue = pkg.primaryColor.value;
+    _skinId = pkg.skinId ?? _skinId;
+    _surfaceMode = pkg.surfaceMode;
+    _liquidGlassEnabled = pkg.surfaceMode != 'solid';
+    _surfaceOpacity = pkg.surfaceOpacity;
+    _density = pkg.density;
+    _controlStyle = pkg.controlStyle;
+    _wallpaperDim = pkg.wallpaperDim;
+    _radiusCard = pkg.radiusCard;
+    if (pkg.appearance == 'light') {
+      _themeModePref = AppThemeModePref.light;
+    } else if (pkg.appearance == 'dark') {
+      _themeModePref = AppThemeModePref.dark;
+    } else if (pkg.appearance == 'system') {
+      _themeModePref = AppThemeModePref.auto;
+    }
+    await _persistAndNotify();
+    return pkg;
+  }
+
+  /// 导出当前本地 4+3 皮肤配置为 `.dcskin` 2.0 JSON。
+  String exportDcSkinJson({String name = '墨海本地皮肤'}) => DcSkinAdapter.exportToJson(
+        name: name,
+        primaryColor: accentColor,
+        skinId: _skinId,
+        appearance: _themeModePref.key == 'auto' ? 'system' : _themeModePref.key,
+        surfaceMode: _surfaceMode,
+        surfaceOpacity: _surfaceOpacity,
+        density: _density,
+        controlStyle: _controlStyle,
+        wallpaperDim: _wallpaperDim,
+        radiusCard: _radiusCard,
+      );
+
   Future<void> resetDefaults() async {
     _themeModePref = AppThemeModePref.auto;
     _accentColorValue = defaultAccentColorValue;
+    _followOsAccent = false;
+    _skinId = defaultSkinId;
     _liquidGlassEnabled = false;
+    _surfaceMode = 'solid';
+    _surfaceOpacity = 0.78;
+    _density = 'auto';
+    _controlStyle = 'flat';
+    _wallpaperDim = 0.36;
+    _radiusCard = 14.0;
     _statusBarMode = AppStatusBarMode.auto;
     _customBackgroundPath = '';
     _customBackgroundBlur = false;
@@ -188,7 +332,15 @@ class AppearanceConfigService extends ChangeNotifier {
   Map<String, dynamic> toJsonMap() => {
         'themeMode': _themeModePref.key,
         'accentColor': _accentColorValue,
+        'followOsAccent': _followOsAccent,
+        'skinId': _skinId,
         'liquidGlass': _liquidGlassEnabled,
+        'surfaceMode': _surfaceMode,
+        'surfaceOpacity': _surfaceOpacity,
+        'density': _density,
+        'controlStyle': _controlStyle,
+        'wallpaperDim': _wallpaperDim,
+        'radiusCard': _radiusCard,
         'statusBarMode': _statusBarMode.key,
         'customBackgroundPath': _customBackgroundPath,
         'customBackgroundBlur': _customBackgroundBlur,
@@ -205,7 +357,24 @@ class AppearanceConfigService extends ChangeNotifier {
         _accentColorValue = parsed <= 0xFFFFFF ? (0xFF000000 | parsed) : parsed;
       }
     }
+    _followOsAccent = raw['followOsAccent'] == true;
+    final rawSkinId = raw['skinId']?.toString().trim();
+    if (rawSkinId != null && rawSkinId.isNotEmpty) _skinId = rawSkinId;
     _liquidGlassEnabled = raw['liquidGlass'] == true;
+    final rawSurface = raw['surfaceMode']?.toString();
+    _surfaceMode = (rawSurface == 'solid' || rawSurface == 'glass' || rawSurface == 'transparent')
+        ? rawSurface!
+        : (_liquidGlassEnabled ? 'glass' : 'solid');
+    _liquidGlassEnabled = _surfaceMode != 'solid';
+    _surfaceOpacity = (double.tryParse('${raw['surfaceOpacity'] ?? ''}') ?? 0.78).clamp(0.20, 1.0);
+    final rawDensity = raw['density']?.toString();
+    _density = (rawDensity == 'auto' || rawDensity == 'compact' || rawDensity == 'default' || rawDensity == 'comfortable')
+        ? rawDensity!
+        : 'auto';
+    final rawCtrl = raw['controlStyle']?.toString();
+    _controlStyle = (rawCtrl == 'flat' || rawCtrl == 'glass' || rawCtrl == 'glow') ? rawCtrl! : 'flat';
+    _wallpaperDim = (double.tryParse('${raw['wallpaperDim'] ?? ''}') ?? 0.36).clamp(0.0, 0.75);
+    _radiusCard = (double.tryParse('${raw['radiusCard'] ?? ''}') ?? 14.0).clamp(4.0, 26.0);
     _statusBarMode = AppStatusBarMode.fromKey(raw['statusBarMode']?.toString());
     _customBackgroundPath = raw['customBackgroundPath']?.toString().trim() ?? '';
     _customBackgroundBlur = raw['customBackgroundBlur'] == true;

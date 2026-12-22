@@ -28,6 +28,14 @@ class ToolkitResourceEntry {
   final List<Map<String, dynamic>> cachedChannels;
   final String liveLoadStatus;
   final int liveLastLoadAtMs;
+  final List<String> supportedPlatforms;
+  final List<String> supportedActions;
+  final List<String> supportedQualities;
+  final int? lastLatencyMs;
+  final int? lastOkAtMs;
+  final int failCount;
+  final bool sharedToPool;
+  final String overriddenUrl;
 
   const ToolkitResourceEntry({
     required this.id,
@@ -55,7 +63,31 @@ class ToolkitResourceEntry {
     this.cachedChannels = const [],
     this.liveLoadStatus = '',
     this.liveLastLoadAtMs = 0,
+    this.supportedPlatforms = const [],
+    this.supportedActions = const [],
+    this.supportedQualities = const [],
+    this.lastLatencyMs,
+    this.lastOkAtMs,
+    this.failCount = 0,
+    this.sharedToPool = false,
+    this.overriddenUrl = '',
   });
+
+  /// 实际生效地址：优先宿主覆写地址，否则回落规则默认地址
+  String get effectiveUrl => overriddenUrl.trim().isNotEmpty ? overriddenUrl.trim() : baseUrl;
+
+  /// 判断当前音频脚本是否支持目标平台与动作（未握手过时默认放行，避免误过滤）
+  bool supportsAudioRoute({String sourceTag = '', String action = 'musicUrl'}) {
+    final normTag = sourceTag.trim().toLowerCase();
+    if (normTag.isNotEmpty && supportedPlatforms.isNotEmpty) {
+      if (!supportedPlatforms.map((e) => e.toLowerCase()).contains(normTag)) return false;
+    }
+    final normAct = action.trim();
+    if (normAct.isNotEmpty && supportedActions.isNotEmpty) {
+      if (!supportedActions.contains(normAct)) return false;
+    }
+    return true;
+  }
 
   String get effectiveDomain =>
       UnifiedSourceDomain.inferDomain(explicitDomain: domain, kind: kind, group: group, roles: roles);
@@ -166,6 +198,14 @@ class ToolkitResourceEntry {
     List<Map<String, dynamic>>? cachedChannels,
     String? liveLoadStatus,
     int? liveLastLoadAtMs,
+    List<String>? supportedPlatforms,
+    List<String>? supportedActions,
+    List<String>? supportedQualities,
+    int? lastLatencyMs,
+    int? lastOkAtMs,
+    int? failCount,
+    bool? sharedToPool,
+    String? overriddenUrl,
   }) =>
       ToolkitResourceEntry(
         id: id,
@@ -193,6 +233,14 @@ class ToolkitResourceEntry {
         cachedChannels: cachedChannels ?? this.cachedChannels,
         liveLoadStatus: liveLoadStatus ?? this.liveLoadStatus,
         liveLastLoadAtMs: liveLastLoadAtMs ?? this.liveLastLoadAtMs,
+        supportedPlatforms: supportedPlatforms ?? this.supportedPlatforms,
+        supportedActions: supportedActions ?? this.supportedActions,
+        supportedQualities: supportedQualities ?? this.supportedQualities,
+        lastLatencyMs: lastLatencyMs ?? this.lastLatencyMs,
+        lastOkAtMs: lastOkAtMs ?? this.lastOkAtMs,
+        failCount: failCount ?? this.failCount,
+        sharedToPool: sharedToPool ?? this.sharedToPool,
+        overriddenUrl: overriddenUrl ?? this.overriddenUrl,
       );
 
   factory ToolkitResourceEntry.fromJson(Map<String, dynamic> j) =>
@@ -239,7 +287,19 @@ class ToolkitResourceEntry {
             : const [],
         liveLoadStatus: j['liveLoadStatus']?.toString() ?? '',
         liveLastLoadAtMs: int.tryParse('${j['liveLastLoadAtMs'] ?? 0}') ?? 0,
+        supportedPlatforms: _strList(j['supportedPlatforms']),
+        supportedActions: _strList(j['supportedActions']),
+        supportedQualities: _strList(j['supportedQualities']),
+        lastLatencyMs: j['lastLatencyMs'] != null ? int.tryParse('${j['lastLatencyMs']}') : null,
+        lastOkAtMs: j['lastOkAtMs'] != null ? int.tryParse('${j['lastOkAtMs']}') : null,
+        failCount: int.tryParse('${j['failCount'] ?? 0}') ?? 0,
+        sharedToPool: j['sharedToPool'] == true,
+        overriddenUrl: j['overriddenUrl']?.toString() ?? '',
       );
+
+  static List<String> _strList(Object? raw) => raw is List
+      ? raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+      : const [];
 
   Map<String, dynamic> toJson({bool redactSecret = false}) => {
         'id': id,
@@ -267,6 +327,14 @@ class ToolkitResourceEntry {
         if (cachedChannels.isNotEmpty) 'cachedChannels': cachedChannels,
         if (liveLoadStatus.isNotEmpty) 'liveLoadStatus': liveLoadStatus,
         if (liveLastLoadAtMs > 0) 'liveLastLoadAtMs': liveLastLoadAtMs,
+        if (supportedPlatforms.isNotEmpty) 'supportedPlatforms': supportedPlatforms,
+        if (supportedActions.isNotEmpty) 'supportedActions': supportedActions,
+        if (supportedQualities.isNotEmpty) 'supportedQualities': supportedQualities,
+        if (lastLatencyMs != null) 'lastLatencyMs': lastLatencyMs,
+        if (lastOkAtMs != null) 'lastOkAtMs': lastOkAtMs,
+        if (failCount > 0) 'failCount': failCount,
+        if (sharedToPool) 'sharedToPool': true,
+        if (overriddenUrl.trim().isNotEmpty) 'overriddenUrl': overriddenUrl.trim(),
       };
 
   /// 转为 `SourceCard` / `SelectPill` 统一数据源条目（脱敏，绝不泄漏密码/Token）

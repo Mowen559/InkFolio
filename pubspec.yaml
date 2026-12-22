@@ -70,6 +70,14 @@ dependencies:
   serious_python: ^0.9.4
   native_dio_adapter: ^1.7.0
   http2: ^2.3.1
+  shadcn_ui: 0.16.3
+  mix: 1.5.4
+  flutter_animate: 4.5.2
+  skeletonizer: 1.4.3
+  forui: ^0.7.0
+  fluent_ui: ^4.9.2
+  macos_ui: ^2.2.0
+  flex_color_scheme: ^8.0.2
 
 dev_dependencies:
   integration_test:

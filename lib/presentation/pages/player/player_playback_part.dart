@@ -113,6 +113,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
           return;
         }
 
+        if (_progressGuard.shouldIgnoreTransientBackwardPosition(pos, isUserSeeking: _isUserSeeking)) {
+          // 拦截中插广告或 M3U8 切片断层造成的 PTS 归零或大跨度回跳（含 ≥ 5s），防止进度条乱跳与断点被污染
+          return;
+        }
         if (pos > _position && pos > Duration.zero) {
           _lastPositionAdvanceAt = DateTime.now();
           if (_playbackError != null && !_resolvingSource && !_isBuffering) _mutateState(() => _playbackError = null);
@@ -129,6 +133,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         _checkAndApplyResumeIfReady(pos);
         if (!_isEffectiveLivePlayback) {
           _evaluateSkipIntroOutro(pos);
+          VideoFastLoaderService.instance.prefetchUpcomingAdSeam(_resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl, position: pos, headers: _currentHeaders);
           if (!_preloadedNextForCurrent && _hasRenderedFirstFrame && !_isBuffering && pos.inSeconds >= 1 && _duration.inSeconds > 6 && _episodes != null && _currentEpIndex + 1 < _episodes!.length) {
             _preloadedNextForCurrent = true;
             EpisodePreloaderService.instance.preloadEpisodeAt(episodes: _episodes, episodeIndex: _currentEpIndex + 1, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, pageParams: widget.detailExtra);
@@ -208,7 +213,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       final activeUrl = _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl;
       final isStream = activeUrl.startsWith('http://') || activeUrl.startsWith('https://');
       if (PlayerEofAndProgressGuard.shouldInterceptPrematureEof(isStream: isStream, position: _position, duration: _duration, isLiveStream: isLive, lastValidPosition: _progressGuard.lastValidPosition)) {
-        final jumpTo = _duration > const Duration(seconds: 30) ? _progressGuard.nextJumpTargetOnPrematureEof(position: _position, duration: _duration) : null;
+        final anchorPos = _position > _progressGuard.lastValidPosition ? _position : _progressGuard.lastValidPosition;
+        final jumpTo = _duration > const Duration(seconds: 30) ? _progressGuard.nextJumpTargetOnPrematureEof(position: anchorPos, duration: _duration) : null;
         if (jumpTo != null) {
           debugPrint('[PlayerPage] 拦截到流媒体早产 EOF (${_position.inSeconds}s/${_duration.inSeconds}s)，尝试穿透至 ${jumpTo.inSeconds}s');
           final request = _episodeRequest;

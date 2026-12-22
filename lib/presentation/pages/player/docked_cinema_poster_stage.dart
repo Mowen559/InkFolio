@@ -22,40 +22,43 @@ class CinemaBlurredCoverBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final rawCover = (coverUrl ?? '').trim();
     final hasValidCover = rawCover.isNotEmpty && !rawCover.startsWith('hiker://');
-    return ColoredBox(
-      color: Colors.black,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (hasValidCover)
+    return ClipRect(
+      child: ColoredBox(
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.hardEdge,
+          children: [
+            if (hasValidCover)
+              Positioned.fill(
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                  child: Transform.scale(
+                    scale: 1.18,
+                    child: Opacity(
+                      opacity: imageOpacity,
+                      child: HikerImage(imageUrl: rawCover, fit: BoxFit.cover),
+                    ),
+                  ),
+                ),
+              ),
             Positioned.fill(
-              child: ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: Transform.scale(
-                  scale: 1.18,
-                  child: Opacity(
-                    opacity: imageOpacity,
-                    child: HikerImage(imageUrl: rawCover, fit: BoxFit.cover),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withOpacity(0.55),
+                      Colors.black.withOpacity(0.35),
+                      Colors.black.withOpacity(0.88),
+                    ],
                   ),
                 ),
               ),
             ),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withOpacity(0.55),
-                    Colors.black.withOpacity(0.35),
-                    Colors.black.withOpacity(0.88),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -54,6 +54,7 @@ import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
 import 'home/home_detail_aggregation_helper.dart';
 import 'home/home_detail_resume_helper.dart';
+import 'home/home_empty_onboarding_canvas.dart';
 import 'home/home_feature_guide_helper.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
@@ -67,7 +68,6 @@ import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
 import 'sync/cloud_auth_subpage.dart';
-import 'workbench/code_workbench_page.dart';
 part 'home/home_actions_part.dart';
 part 'home/home_execution_part.dart';
 part 'home/home_navigation_part.dart';
@@ -118,12 +118,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   final _detailResumeTracker = HomeDetailResumeTracker();
   Timer? _asyncFrameTabTimer;
   bool _isResolvingAutoPlay = false;
-  bool get _hasActiveInlinePlayer =>
-      !DeviceProfile.isTv(context) &&
-      _currentNavIndex == 0 &&
-      _pageStack.length > 1 &&
-      _activeInlinePlayback != null &&
-      _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
+  bool get _hasActiveInlinePlayer => !DeviceProfile.isTv(context) && _currentNavIndex == 0 && _pageStack.length > 1 && _activeInlinePlayback != null && _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
   void _mutateState(VoidCallback fn) {
     if (mounted) setState(fn);
   }
@@ -412,17 +407,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               panelWidth: panelWidth,
               rules: _rules,
               currentRule: _currentRule,
-              onSelectRule: (rule) {
-                _closeMinusOnePanel();
-                _switchRule(rule);
-              },
+              onSelectRule: (rule) { _closeMinusOnePanel(); _switchRule(rule); },
         onRefreshRules: _refreshRulesList,
-        onOpenImport: () {
-          _closeMinusOnePanel();
-          Navigator.of(context).push(MaterialPageRoute(
-            builder: (routeCtx) => RulesManagerPage(onRuleSelected: (rule) { SafeNavigator.safePop(routeCtx); _switchRule(rule); }),
-          ));
-        },
+        onOpenImport: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (routeCtx) => RulesManagerPage(onRuleSelected: (rule) { SafeNavigator.safePop(routeCtx); _switchRule(rule); }))); },
         onOpenCloudPassport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage())),
         onOpenSourceManagement: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (_) => SourceManagementPage(rules: _rules))); },
         onOpenSettings: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 3); },

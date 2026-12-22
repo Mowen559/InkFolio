@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'dsl_action_types.dart';
-import 'dsl_hero_overlays.dart';
 import 'dsl_media_network_image.dart';
+import 'dsl_poster_template_runtime.dart';
 
 /// 旗舰高定海报卡（对齐 MovieCardTile 细腻 0.8px 描边 + HikerImage 超清直连防裂图 + 悬停/TV寻焦微动效）
 class DslModernMediaCard extends StatefulWidget {
@@ -34,8 +35,8 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     final rec = widget.record;
     final title =
         (widget.props['title'] ?? rec['title'] ?? rec['name'] ?? '未命名')
@@ -49,17 +50,22 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
     final rating =
         double.tryParse('${widget.props['rating'] ?? rec['rating'] ?? 0}') ?? 0;
     final referer = '${widget.props['referer'] ?? rec['referer'] ?? ''}'.trim();
-    final (rTop, rSub, rColors) =
-        DslHeroShowcaseDock.resolveCornerRibbon(rec, widget.index);
+    final cfg = DslPosterStyleConfig.resolve(
+      tokens: tokens,
+      node: widget.node,
+      props: widget.props,
+      defaultRatio: 0.70,
+      defaultRadius: isReflective ? tokens.radiusLg : tokens.radiusCard,
+    );
 
-    return RepaintBoundary(
+    final card = RepaintBoundary(
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: TvFocusable(
           scaleMultiplier: 1.045,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(cfg.radius),
           showFocusBorder: false,
           onTap: () => widget.onTrigger(widget.node.onClick,
               item: rec, index: widget.index),
@@ -70,33 +76,29 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
               children: [
                 Expanded(
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
+                    duration: const Duration(milliseconds: 200),
                     curve: Curves.easeOutCubic,
-                    transform: Matrix4.translationValues(0, active ? -4 : 0, 0),
+                    transform: Matrix4.translationValues(0, active ? -2.5 : 0, 0),
                     decoration: BoxDecoration(
-                      color: theme.cardColor,
-                      borderRadius:
-                          BorderRadius.circular(isReflective ? 18 : 11),
-                      border: Border.all(
-                        color: isFocused
-                            ? theme.colorScheme.primary
-                            : (_hovered
-                                ? theme.colorScheme.primary.withOpacity(0.6)
-                                : (isReflective
-                                    ? theme.colorScheme.onSurface
-                                        .withOpacity(0.18)
-                                    : (isDark
-                                        ? Colors.white.withOpacity(0.10)
-                                        : Colors.black.withOpacity(0.06)))),
-                        width: isFocused ? 2.2 : (_hovered ? 1.4 : 0.8),
-                      ),
+                      color: tokens.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(cfg.radius),
+                      border: cfg.showBorder
+                          ? Border.all(
+                              color: isFocused
+                                  ? tokens.accent
+                                  : (active
+                                      ? tokens.borderStrong
+                                      : tokens.borderSubtle.withOpacity(isDark ? 0.65 : 0.7)),
+                              width: isFocused ? 2.0 : (active ? 1.0 : 0.6),
+                            )
+                          : null,
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(active
-                              ? (isDark ? 0.45 : 0.14)
-                              : (isDark ? 0.24 : 0.05)),
-                          blurRadius: active ? 18 : 8,
-                          offset: Offset(0, active ? 7 : 2.5),
+                          color: tokens.shadowColor.withOpacity(active
+                              ? (isDark ? 0.50 : 0.16)
+                              : (isDark ? 0.26 : 0.06)),
+                          blurRadius: active ? tokens.shadowElevatedBlur : tokens.shadowCardBlur,
+                          offset: Offset(0, active ? 8 : 3),
                         ),
                       ],
                     ),
@@ -105,67 +107,47 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                       fit: StackFit.expand,
                       children: [
                         AnimatedScale(
-                          scale: active ? 1.05 : 1.0,
-                          duration: const Duration(milliseconds: 240),
+                          scale: active ? 1.035 : 1.0,
+                          duration: const Duration(milliseconds: 280),
                           curve: Curves.easeOutCubic,
                           child: buildDslNetworkOrPlaceholderImage(
                             cover,
-                            ratio: 0.72,
+                            ratio: cfg.aspectRatio,
                             fallbackReferer:
                                 referer.isNotEmpty ? referer : null,
                           ),
                         ),
-                        // 左上角优酷式热度/高分角标
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6.5, vertical: 3),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                  colors: rColors,
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight),
-                              borderRadius: const BorderRadius.only(
-                                  bottomRight: Radius.circular(8)),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(rTop,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.1)),
-                                if (rSub != null)
-                                  Text(rSub,
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w900,
-                                          height: 1.1)),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (rating > 0 && rating < 8.0)
+                        if (rating > 0)
                           Positioned(
-                            top: 6,
-                            right: 6,
+                            top: 7,
+                            right: 7,
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 5.5, vertical: 2),
                               decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.55),
-                                  borderRadius: BorderRadius.circular(5)),
-                              child: Text(rating.toStringAsFixed(1),
-                                  style: const TextStyle(
-                                      color: Color(0xFFFBBF24),
+                                color: Colors.black.withOpacity(0.56),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.16),
+                                  width: 0.5,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.star_rounded,
+                                      size: 10.5, color: Color(0xFFFBBF24)),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    rating.toStringAsFixed(1),
+                                    style: const TextStyle(
+                                      color: Colors.white,
                                       fontSize: 10,
-                                      fontWeight: FontWeight.w800)),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         if (badge.isNotEmpty)
@@ -174,15 +156,15 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                             right: 0,
                             bottom: 0,
                             child: Container(
-                              padding: const EdgeInsets.fromLTRB(8, 22, 8, 6),
+                              padding: const EdgeInsets.fromLTRB(8, 26, 8, 7),
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
                                   begin: Alignment.bottomCenter,
                                   end: Alignment.topCenter,
                                   colors: [
-                                    Colors.black.withOpacity(0.86),
-                                    Colors.black.withOpacity(0.35),
-                                    Colors.transparent
+                                    Colors.black.withOpacity(0.84),
+                                    Colors.black.withOpacity(0.28),
+                                    Colors.transparent,
                                   ],
                                 ),
                               ),
@@ -191,49 +173,50 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                                 badge,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    color: Color(0xFFE5E7EB),
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600),
+                                style: TextStyle(
+                                  color: Colors.white.withOpacity(0.92),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
                           ),
                         AnimatedOpacity(
                           opacity: active ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 160),
+                          duration: const Duration(milliseconds: 180),
                           child: Container(
                             color: Colors.black.withOpacity(0.18),
                             alignment: Alignment.center,
                             child: Container(
-                              width: 42,
-                              height: 42,
+                              width: 40,
+                              height: 40,
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.92),
+                                color: Colors.white.withOpacity(0.22),
                                 shape: BoxShape.circle,
-                                boxShadow: const [
-                                  BoxShadow(
-                                      color: Colors.black26, blurRadius: 12)
-                                ],
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.45),
+                                  width: 1.0,
+                                ),
                               ),
                               child: const Icon(Icons.play_arrow_rounded,
-                                  color: Color(0xFF0E111B), size: 25),
+                                  color: Colors.white, size: 22),
                             ),
                           ),
                         ),
                         if (isReflective)
                           IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    theme.colorScheme.onSurface
-                                        .withOpacity(0.14),
-                                    Colors.transparent,
-                                    theme.colorScheme.onSurface
-                                        .withOpacity(0.05)
-                                  ],
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: Container(
+                                height: 1,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.white.withOpacity(0.45),
+                                      Colors.transparent,
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -243,7 +226,7 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(2, 8, 2, 2),
+                  padding: const EdgeInsets.fromLTRB(2, 7, 2, 1),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -253,26 +236,27 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 13,
+                          letterSpacing: -0.1,
                           fontWeight:
-                              active ? FontWeight.w700 : FontWeight.w600,
+                              active ? FontWeight.w600 : FontWeight.w500,
                           color: active
-                              ? (isDark
-                                  ? Colors.white
-                                  : theme.colorScheme.primary)
-                              : theme.colorScheme.onSurface,
+                              ? (isDark ? Colors.white : tokens.accent)
+                              : tokens.textPrimary,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle.isNotEmpty
-                            ? subtitle
-                            : (badge.isNotEmpty ? badge : '精选热映'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style:
-                            TextStyle(fontSize: 11.5, color: theme.hintColor),
-                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 1.5),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -281,6 +265,11 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
           },
         ),
       ),
+    );
+    return DslPosterTemplateRuntime.wrapCardEffects(
+      child: card,
+      style: cfg,
+      index: widget.index,
     );
   }
 }

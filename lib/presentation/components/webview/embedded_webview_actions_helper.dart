@@ -48,7 +48,10 @@ class EmbeddedWebviewActionsHelper {
   }) async {
     if (!isMounted || !context.mounted) return;
     try {
-      final decoded = jsonDecode(rawJson);
+      final trimmed = rawJson.trim();
+      final dynamic decoded = trimmed.startsWith('{')
+          ? jsonDecode(trimmed)
+          : <String, dynamic>{'url': trimmed};
       if (decoded is! Map) return;
       final ruleName = '${decoded['rule'] ?? fallbackRuleTitle ?? ''}'.trim();
       final title = '${decoded['title'] ?? ''}'.trim();
@@ -57,6 +60,8 @@ class EmbeddedWebviewActionsHelper {
       final preRule = '${decoded['preRule'] ?? ''}'.trim();
       final colType = '${decoded['col_type'] ?? ''}'.trim();
       final group = '${decoded['group'] ?? ''}'.trim();
+      final extra = decoded['extra'];
+      debugPrint('[HikerEmbeddedWebview] fba.open: rule=$ruleName title=$title url=$url col=$colType findLen=${findRule.length}');
 
       final existing = await _lookupRuleSafe(ruleName);
       if (!context.mounted) return;
@@ -74,6 +79,15 @@ class EmbeddedWebviewActionsHelper {
 
       final pathMatch = RegExp(r'^hiker://page/([^?#]+)').firstMatch(url);
       final subPath = pathMatch?.group(1)?.trim() ?? 'x5_open';
+      var effectiveInlineRule = findRule;
+      final hasInlineSource = (url.isNotEmpty && url != 'hiker://empty') ||
+          (extra is Map &&
+              ((extra['html']?.toString().trim().isNotEmpty ?? false) ||
+                  (extra['js']?.toString().trim().isNotEmpty ?? false)));
+      if (effectiveInlineRule.isEmpty && pathMatch == null && hasInlineSource) {
+        effectiveInlineRule =
+            'js: setResult([{ title: ${jsonEncode(title)}, url: ${jsonEncode(url)}, col_type: ${jsonEncode(colType.isNotEmpty ? colType : 'x5_webview_single')}, desc: ${jsonEncode(decoded['desc'] ?? '100%')}, extra: ${jsonEncode(extra is Map ? extra : const <String, dynamic>{})} }]);';
+      }
 
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -82,7 +96,7 @@ class EmbeddedWebviewActionsHelper {
             subpagePath: subPath,
             initialTitle: title.isNotEmpty ? title : baseRule.title,
             targetUrl: url.isNotEmpty ? url : null,
-            inlineRule: findRule.isNotEmpty ? findRule : null,
+            inlineRule: effectiveInlineRule.isNotEmpty ? effectiveInlineRule : null,
           ),
         ),
       );

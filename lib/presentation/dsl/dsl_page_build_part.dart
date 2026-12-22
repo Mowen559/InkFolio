@@ -20,8 +20,8 @@ extension DeepPageBuildPart on _DeepPageRendererState {
             child: DslDetailContextScope.fromState(
               state: widget.state,
               route: widget.route,
-              child: Builder(
-                builder: (innerCtx) {
+              child: LayoutBuilder(
+                builder: (innerCtx, constraints) {
                   if (mobileTree.type == 'SidebarShell') {
                     Widget shellView = _buildBoxWidget(innerCtx, mobileTree,
                         stageFocusNode: _heroStageFocus);
@@ -44,9 +44,11 @@ extension DeepPageBuildPart on _DeepPageRendererState {
                     }
                     return shellView;
                   }
-                  final screenW = MediaQuery.sizeOf(innerCtx).width;
+                  final screenW = constraints.maxWidth.isFinite
+                      ? constraints.maxWidth
+                      : MediaQuery.sizeOf(innerCtx).width;
                   final isTv = DeviceProfile.isTv(innerCtx);
-                  final isWide = screenW >= 780;
+                  final isWide = screenW >= DeepBreakpoints.mediumMax;
                   final rawNodes = mobileTree.type == 'Page'
                       ? mobileTree.children
                       : [mobileTree];

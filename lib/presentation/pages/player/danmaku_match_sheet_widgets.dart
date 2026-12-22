@@ -34,11 +34,14 @@ class DanmakuPluginFilterBar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 112),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
             if (plugins.isNotEmpty)
               ChoiceChip(
                 label: const Text('全部插件', style: TextStyle(fontSize: 12)),
@@ -66,7 +69,9 @@ class DanmakuPluginFilterBar extends StatelessWidget {
               icon: const Icon(Icons.upload_file_rounded, size: 16),
               label: const Text('导入XML', style: TextStyle(fontSize: 12)),
             ),
-          ],
+              ],
+            ),
+          ),
         ),
         if (selectedPlugin != null)
           Padding(

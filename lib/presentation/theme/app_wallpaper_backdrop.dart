@@ -72,7 +72,7 @@ class AppWallpaperBackdrop extends StatelessWidget {
                   child: const SizedBox.expand(),
                 ),
               ),
-            // 自适应柔和氛围透纱：保持顶部导航、列表卡片与底部胶囊清晰对比可读，同时让壁纸自然呼吸渗透
+            // 自适应柔和氛围透纱：按本地壁纸暗度调节，保持文字清晰可读
             Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -81,14 +81,14 @@ class AppWallpaperBackdrop extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     colors: isDark
                         ? [
-                            const Color(0xFF0A0F1A).withOpacity(0.60),
-                            const Color(0xFF0D1422).withOpacity(0.46),
-                            const Color(0xFF0A0F1A).withOpacity(0.64),
+                            const Color(0xFF0A0F1A).withOpacity((0.36 + appearance.wallpaperDim * 0.65).clamp(0.18, 0.90)),
+                            const Color(0xFF0D1422).withOpacity((0.24 + appearance.wallpaperDim * 0.62).clamp(0.12, 0.86)),
+                            const Color(0xFF0A0F1A).withOpacity((0.40 + appearance.wallpaperDim * 0.65).clamp(0.20, 0.92)),
                           ]
                         : [
-                            Colors.white.withOpacity(0.56),
-                            Colors.white.withOpacity(0.36),
-                            Colors.white.withOpacity(0.54),
+                            Colors.white.withOpacity((0.38 + appearance.wallpaperDim * 0.50).clamp(0.20, 0.88)),
+                            Colors.white.withOpacity((0.22 + appearance.wallpaperDim * 0.45).clamp(0.12, 0.80)),
+                            Colors.white.withOpacity((0.36 + appearance.wallpaperDim * 0.50).clamp(0.20, 0.88)),
                           ],
                     stops: const [0.0, 0.48, 1.0],
                   ),

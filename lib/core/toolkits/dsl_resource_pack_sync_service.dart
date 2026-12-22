@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -8,6 +9,7 @@ import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
 import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
+import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
@@ -171,6 +173,8 @@ class DslResourcePackSyncService {
         )).data;
         final items = out is Map && out['items'] is List ? out['items'] as List : const [];
         if (items.isNotEmpty) {
+          final entries = items.whereType<Map>().map((m) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(m))).toList();
+          unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(entries, dio: AppHttpClient.instance.dio));
           return DslPackSyncResult(
             ok: true,
             pack: savedPack,
@@ -214,6 +218,7 @@ class DslResourcePackSyncService {
     final savedPack = await DslResourcePackStore.upsert(pack);
     final tagged = entries.map((e) => e.copyWith(packId: savedPack.id)).toList();
     await DslResourceSourceStore.upsertAll(tagged);
+    unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(tagged));
     return tagged;
   }
 

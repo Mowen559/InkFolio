@@ -67,8 +67,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. 第一栏首位为「最近浏览」且打开侧边栏默认高亮内嵌展示三 Tab 视图（最近小程序/播放足迹/我的收藏）
+    // 1. 第一栏按最多 5 个一级分组归集（常看/应用/共享/工具/设置），且保留 sidebar_nav_sources 隐藏契约
     expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('sidebar_group_watch')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_group_apps')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_group_share')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_group_tools')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_group_settings')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_search')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_history')), findsOneWidget);

@@ -219,6 +219,7 @@ class MainActivity : FlutterActivity() {
         NativeBytecodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
 
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        OsControlsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)

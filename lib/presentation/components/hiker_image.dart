@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import '../../core/player/image_enhancement_service.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'image/enhanced_image_wrapper.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
@@ -180,7 +181,7 @@ class HikerImage extends StatelessWidget {
 
 /// 静谧柔和的图片加载占位容器（避免瀑布流多图并发加载时密集转圈闪烁）
 Widget _buildSerenePlaceholder(BuildContext context, {double? width, double? height}) {
-  final cs = Theme.of(context).colorScheme;
+  final tokens = DeepUiTokens.of(context);
   return Container(
     width: width,
     height: height,
@@ -189,8 +190,8 @@ Widget _buildSerenePlaceholder(BuildContext context, {double? width, double? hei
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          cs.surfaceContainerHighest.withOpacity(0.42),
-          cs.surfaceContainerHighest.withOpacity(0.22),
+          tokens.surfaceSubtle.withOpacity(0.75),
+          tokens.surfaceSubtle.withOpacity(0.35),
         ],
       ),
     ),
@@ -198,7 +199,7 @@ Widget _buildSerenePlaceholder(BuildContext context, {double? width, double? hei
       child: Icon(
         Icons.image_outlined,
         size: 22,
-        color: cs.onSurfaceVariant.withOpacity(0.18),
+        color: tokens.textMuted.withOpacity(0.35),
       ),
     ),
   );

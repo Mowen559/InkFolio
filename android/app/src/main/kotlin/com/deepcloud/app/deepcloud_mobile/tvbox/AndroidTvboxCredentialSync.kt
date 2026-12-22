@@ -61,10 +61,23 @@ internal object AndroidTvboxCredentialSync {
         "115" to "115.txt",
     )
 
+    @Volatile
+    private var lastSyncedDigest: String? = null
+
+    @Synchronized
+    fun invalidateCache() {
+        lastSyncedDigest = null
+    }
+
     @Synchronized
     fun sync(context: Context, rawCredentials: Map<*, *>): String {
         val normalized = normalizeCredentials(rawCredentials)
-        val spiderCacheDir = File(context.cacheDir, "dc_spider_cache").apply { mkdirs() }
+        val nextDigest = digestOf(normalized)
+        val spiderCacheDir = File(context.cacheDir, "dc_spider_cache")
+        if (lastSyncedDigest == nextDigest && spiderCacheDir.isDirectory) {
+            return nextDigest
+        }
+        spiderCacheDir.mkdirs()
         runCatching {
             System.setProperty("tvbox.spiderCacheDir", spiderCacheDir.absolutePath)
             System.setProperty("java.io.tmpdir", context.cacheDir.absolutePath)
@@ -82,7 +95,8 @@ internal object AndroidTvboxCredentialSync {
         managedEdit.putStringSet(MANAGED_PROVIDERS_KEY, activeProviders)
         managedEdit.apply()
 
-        return digestOf(normalized)
+        lastSyncedDigest = nextDigest
+        return nextDigest
     }
 
     private fun normalizeCredentials(raw: Map<*, *>): Map<String, String> {

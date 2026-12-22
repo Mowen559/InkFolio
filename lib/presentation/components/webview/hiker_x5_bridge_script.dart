@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/sandbox/hiker_dsl_builder.dart';
+import '../../../core/player/local_media_proxy_service.dart';
 import 'embedded_webview_scroll_support.dart';
 
 /// 海阔视界 X5 WebView 桥接脚本资产与 UserScript 构建器
@@ -97,7 +98,10 @@ class HikerX5BridgeScript {
   ''';
 
   /// 构建在 AT_DOCUMENT_START 阶段注入的海阔原生桥接与主题 DSL 垫片
-  static String buildBridgeEnvironmentScript(String rawUrl) {
+  static String buildBridgeEnvironmentScript(
+    String rawUrl, {
+    String? ruleTitle,
+  }) {
     final trimmedUrl = rawUrl.trim();
     final qIndex = trimmedUrl.indexOf('?');
     final injectedSearch = qIndex != -1 ? trimmedUrl.substring(qIndex) : '';
@@ -111,6 +115,12 @@ class HikerX5BridgeScript {
 
     final safeSearchJson = jsonEncode(injectedSearch);
     final safeFilesUriJson = jsonEncode(localHikerFilesUri);
+    final syncPort = LocalMediaProxyService.instance.port;
+    final safeSyncEndpointJson = jsonEncode(
+      syncPort > 0 ? 'http://127.0.0.1:$syncPort/__hiker_sync' : '',
+    );
+    final safeRuleTitleJson = jsonEncode(ruleTitle ?? '');
+    final safeRawUrlJson = jsonEncode(trimmedUrl);
 
     final themeSource = '''
 (function(global) {
@@ -176,7 +186,30 @@ class HikerX5BridgeScript {
       }
 
       var rootFilesUri = $safeFilesUriJson;
+      var syncEndpoint = $safeSyncEndpointJson;
+      var currentRuleTitle = $safeRuleTitleJson;
+      var currentPageUrl = $safeRawUrlJson;
       var isPcPlatform = ${isPc ? 'true' : 'false'};
+
+      function _syncBridgeCall(payload) {
+        if (!syncEndpoint) return null;
+        try {
+          var req = Object.assign({ ruleTitle: currentRuleTitle, currentUrl: currentPageUrl }, payload || {});
+          var xhr = new XMLHttpRequest();
+          xhr.open('POST', syncEndpoint, false);
+          xhr.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+          xhr.send(JSON.stringify(req));
+          if (xhr.status === 200 && xhr.responseText) {
+            var parsed = JSON.parse(xhr.responseText);
+            if (parsed && parsed.ok) return String(parsed.value === undefined || parsed.value === null ? '' : parsed.value);
+          } else {
+            console.error('[HikerSyncBridgeError] status=' + xhr.status + ' action=' + (req.action || ''));
+          }
+        } catch (e) {
+          console.error('[HikerSyncBridgeError]', (e && e.message) ? e.message : String(e));
+        }
+        return null;
+      }
 
       function _callHandler(name) {
         var args = Array.prototype.slice.call(arguments, 1);
@@ -199,12 +232,14 @@ class HikerX5BridgeScript {
         try { return decodeURIComponent(escape(atob(String(s || '')))); }
         catch (_) { try { return atob(String(s || '')); } catch (e) { return ''; } }
       };
-      fba.parseLazyRule = function(ruleStr) {
+      fba.parseLazyRule = function(ruleStr, inputOverride) {
         if (!ruleStr) return '';
         var s = String(ruleStr);
         if (s.indexOf('getPath') !== -1 && (s.indexOf('hiker://files/') !== -1 || s.indexOf('hiker://files') !== -1)) {
           return rootFilesUri;
         }
+        var syncRes = _syncBridgeCall({ action: 'parseLazyRule', ruleStr: s, input: inputOverride ? String(inputOverride) : '' });
+        if (syncRes !== null) return syncRes;
         try { _callHandler('hikerBridgeParseLazyRule', s); } catch (_) {}
         return '';
       };
@@ -228,8 +263,10 @@ class HikerX5BridgeScript {
         });
       };
       fba.fetch = function(url, params) {
+        var u = String(url || '');
+        var syncRes = _syncBridgeCall({ action: 'fetch', url: u, params: params || null });
+        if (syncRes !== null) return syncRes;
         try {
-          var u = String(url || '');
           if (u.indexOf('hiker://files/') === 0) {
             u = rootFilesUri + u.substring('hiker://files/'.length);
           }
@@ -240,27 +277,47 @@ class HikerX5BridgeScript {
         } catch (_) {}
         return '';
       };
+      fba.readFile = function(path) {
+        var syncRes = _syncBridgeCall({ action: 'readFile', path: String(path || '') });
+        if (syncRes !== null) return syncRes;
+        return '';
+      };
+      fba.fileExist = function(path) {
+        var syncRes = _syncBridgeCall({ action: 'fileExist', path: String(path || '') });
+        if (syncRes !== null) return syncRes === 'true';
+        return false;
+      };
       fba.getVar = function(k, def) {
-        if (window.__hiker_vars && window.__hiker_vars[k] !== undefined) return window.__hiker_vars[k];
-        _callHandler('hikerBridgeGetVar', String(k || ''), String(def || ''));
+        var keyStr = String(k || '');
+        if (window.__hiker_vars && window.__hiker_vars[keyStr] !== undefined) return window.__hiker_vars[keyStr];
+        var syncRes = _syncBridgeCall({ action: 'getVar', key: keyStr, def: String(def || '') });
+        if (syncRes !== null) return syncRes;
+        _callHandler('hikerBridgeGetVar', keyStr, String(def || ''));
         return def || '';
       };
+      fba.getMyVar = fba.getVar;
       fba.putVar = function(k, v) {
+        var keyStr = String(k || '');
+        var valStr = String(v !== undefined && v !== null ? v : '');
         if (!window.__hiker_vars) window.__hiker_vars = {};
-        window.__hiker_vars[k] = v;
-        _callHandler('hikerBridgePutVar', String(k || ''), String(v !== undefined && v !== null ? v : ''));
+        window.__hiker_vars[keyStr] = valStr;
+        _callHandler('hikerBridgePutVar', keyStr, valStr);
       };
+      fba.putMyVar = fba.putVar;
       fba.clearVar = function(k) {
         if (window.__hiker_vars) delete window.__hiker_vars[k];
         _callHandler('hikerBridgeClearVar', String(k || ''));
       };
+      fba.clearMyVar = fba.clearVar;
       fba.writeFile = function(path, content) {
         var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
         _callHandler('hikerBridgeWriteFile', String(path || ''), str);
       };
       fba.toast = function(msg) { _callHandler('hikerBridgeToast', String(msg || '')); };
       fba.back = function(refresh) { _callHandler('hikerBridgeBack', refresh !== false); };
-      fba.refreshPage = function() { _callHandler('hikerBridgeBack', true); };
+      fba.refreshPage = function(toTop) {
+        try { location.reload(); } catch (_) {}
+      };
       fba.log = function(msg) {
         console.log('[fy_bridge_app]', msg);
         _callHandler('hikerBridgeLog', String(msg || ''));
@@ -308,6 +365,7 @@ class HikerX5BridgeScript {
     required String rawUrl,
     Map<String, dynamic>? extra,
     bool isCompactCard = false,
+    String? ruleTitle,
   }) {
     final scripts = <UserScript>[
       UserScript(
@@ -332,7 +390,7 @@ class HikerX5BridgeScript {
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
       UserScript(
-        source: buildBridgeEnvironmentScript(rawUrl),
+        source: buildBridgeEnvironmentScript(rawUrl, ruleTitle: ruleTitle),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
       if (EmbeddedWebviewScrollSupport.shouldInjectDesktopTouchDrag(isCompactCard: isCompactCard))

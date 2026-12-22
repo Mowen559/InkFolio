@@ -33,6 +33,7 @@ bool FlutterWindow::OnCreate() {
   desktop_lyric_window_->Attach(flutter_controller_->engine()->messenger());
   smtc_bridge_ = std::make_unique<WindowsSmtcBridge>();
   smtc_bridge_->Attach(GetHandle(), flutter_controller_->engine()->messenger());
+  os_controls_channel_ = CreateOsControlsChannel(flutter_controller_->engine()->messenger());
 
   window_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(

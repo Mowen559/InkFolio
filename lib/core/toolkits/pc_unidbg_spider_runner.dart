@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:archive/archive.dart';
+import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import 'pc_jar_cache_helper.dart';
 
 class UnidbgRuntimePaths {
   final String stubsJar;
@@ -27,17 +29,44 @@ class UnidbgRuntimePaths {
   }
 }
 
-/// 桌面端 Win-box MIT 完整 Android 桩 + unidbg 原生 `.so` 模拟运行器（单槽位守护 + 60s 超时看门狗）
+class _UnidbgSlot {
+  final String loadCp;
+  final Process proc;
+  final StreamSubscription<String> stdoutSub;
+  final StreamSubscription<List<int>> stderrSub;
+  final Map<String, Completer<Map<String, dynamic>>> pending = {};
+  DateTime lastUsedAt = DateTime.now();
+
+  _UnidbgSlot({required this.loadCp, required this.proc, required this.stdoutSub, required this.stderrSub});
+
+  Future<void> close() async {
+    try { proc.stdin.writeln('quit'); await proc.stdin.flush(); } catch (_) {}
+    await stdoutSub.cancel();
+    await stderrSub.cancel();
+    proc.kill();
+    for (final c in pending.values) {
+      if (!c.isCompleted) c.complete({'ok': false, 'error': 'SpiderRunner JVM 进程已退出'});
+    }
+    pending.clear();
+  }
+}
+
+/// 桌面端 Win-box MIT 完整 Android 桩 + unidbg 原生 `.so` 模拟运行器（上限 2 个 LRU 槽位 + 60s 超时看门狗）
 class PcUnidbgSpiderRunner {
   PcUnidbgSpiderRunner._();
 
-  static Process? _proc;
-  static StreamSubscription<String>? _stdoutSub;
-  static StreamSubscription<List<int>>? _stderrSub;
-  static String _activeLoadCp = '';
-  static final Map<String, Completer<Map<String, dynamic>>> _pending = {};
+  static const int _maxSlots = 2;
+  static final Map<String, _UnidbgSlot> _slots = {};
   static int _seq = 0;
   static Future<void> _serialLock = Future.value();
+  static UnidbgRuntimePaths? _cachedPaths;
+  static String _cachedPathsRoot = '';
+  static bool _optionalBusy = false;
+
+  static void invalidateCache() {
+    _cachedPaths = null;
+    _cachedPathsRoot = '';
+  }
 
   static Future<UnidbgRuntimePaths?> resolveUnidbgPaths({
     required String? persistentRoot,
@@ -46,13 +75,14 @@ class PcUnidbgSpiderRunner {
   }) async {
     final root = persistentRoot?.trim() ?? EngineFileSystemBridge.persistentRootDirectory ?? '';
     if (root.isEmpty) return null;
+    if (_cachedPaths != null && _cachedPathsRoot == root && File(_cachedPaths!.bridgeJar).existsSync()) {
+      return _cachedPaths;
+    }
     final packDir = Directory(p.join(root, 'tvbox_runtime', 'tvbox-unidbg-pack'));
     final stubsJar = File(p.join(packDir.path, 'android-stubs.jar'));
     final bridgeJar = File(p.join(packDir.path, 'native-bridge.jar'));
     final depsDir = Directory(p.join(packDir.path, 'deps'));
-    if (!await stubsJar.exists() || !await bridgeJar.exists() || !await depsDir.exists()) {
-      return null;
-    }
+    if (!await stubsJar.exists() || !await bridgeJar.exists() || !await depsDir.exists()) return null;
     final unidbgJars = depsDir
         .listSync()
         .whereType<File>()
@@ -68,22 +98,19 @@ class PcUnidbgSpiderRunner {
       final libDir = Directory(p.join(p.dirname(d2jBin), 'lib'));
       if (await libDir.exists()) {
         final sep = Platform.isWindows ? ';' : ':';
-        d2jCp = libDir
-            .listSync()
-            .whereType<File>()
-            .where((f) => f.path.toLowerCase().endsWith('.jar'))
-            .map((f) => f.path)
-            .join(sep);
+        d2jCp = libDir.listSync().whereType<File>().where((f) => f.path.toLowerCase().endsWith('.jar')).map((f) => f.path).join(sep);
       }
     }
     final depsJar = (await findDepsJar()) ?? '';
-    return UnidbgRuntimePaths(
+    _cachedPathsRoot = root;
+    _cachedPaths = UnidbgRuntimePaths(
       stubsJar: stubsJar.path,
       bridgeJar: bridgeJar.path,
       depsJar: depsJar,
       d2jCp: d2jCp,
       unidbgJars: unidbgJars,
     );
+    return _cachedPaths;
   }
 
   /// d2j-dex2jar 仅保留 classes.dex 产物，会丢弃原 JAR 中的 assets/.so/.guard，需在重命名落盘前回写
@@ -91,10 +118,8 @@ class PcUnidbgSpiderRunner {
     final rawPath = rawJar.path;
     final partPath = partJar.path;
     await Isolate.run(() {
-      final partBytes = File(partPath).readAsBytesSync();
-      final rawBytes = File(rawPath).readAsBytesSync();
-      final partArch = ZipDecoder().decodeBytes(partBytes);
-      final rawArch = ZipDecoder().decodeBytes(rawBytes);
+      final partArch = ZipDecoder().decodeBytes(File(partPath).readAsBytesSync());
+      final rawArch = ZipDecoder().decodeBytes(File(rawPath).readAsBytesSync());
       final existing = <String>{};
       final merged = Archive();
       for (final f in partArch.files) {
@@ -108,17 +133,14 @@ class PcUnidbgSpiderRunner {
       for (final f in rawArch.files) {
         if (!f.isFile) continue;
         final name = f.name.replaceAll('\\', '/');
-        if (existing.contains(name)) continue;
-        if (name.endsWith('.dex') || name.startsWith('META-INF/')) continue;
+        if (existing.contains(name) || name.endsWith('.dex') || name.startsWith('META-INF/')) continue;
         final data = f.content as List<int>;
         merged.addFile(ArchiveFile(name, data.length, data));
         added++;
       }
       if (added > 0) {
         final outBytes = ZipEncoder().encode(merged);
-        if (outBytes != null && outBytes.isNotEmpty) {
-          File(partPath).writeAsBytesSync(outBytes, flush: true);
-        }
+        if (outBytes != null && outBytes.isNotEmpty) File(partPath).writeAsBytesSync(outBytes, flush: true);
       }
     });
   }
@@ -130,12 +152,9 @@ class PcUnidbgSpiderRunner {
     ];
     if (all.isEmpty) return primary;
     try {
-      final bytes = await File(jarPath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      final classSet = archive.files.map((f) => f.name.replaceAll('\\', '/')).toSet();
+      final meta = await PcJarCacheHelper.inspectJar(File(jarPath));
       for (final cand in all) {
-        final entry = '${cand.replaceAll('.', '/')}.class';
-        if (classSet.contains(entry)) return cand;
+        if (meta.classEntries.contains('${cand.replaceAll('.', '/')}.class')) return cand;
       }
     } catch (_) {}
     return all.first;
@@ -153,6 +172,7 @@ class PcUnidbgSpiderRunner {
     List<dynamic> args = const [],
     required Directory cacheDir,
     bool resetInstance = false,
+    CancelToken? cancelToken,
     void Function(int port)? onProxyPort,
   }) {
     final next = _serialLock.catchError((_) {}).then((_) => _invokeSerial(
@@ -167,6 +187,7 @@ class PcUnidbgSpiderRunner {
           args: args,
           cacheDir: cacheDir,
           resetInstance: resetInstance,
+          cancelToken: cancelToken,
           onProxyPort: onProxyPort,
         ));
     _serialLock = next.then((_) {}, onError: (_) {});
@@ -185,43 +206,44 @@ class PcUnidbgSpiderRunner {
     required List<dynamic> args,
     required Directory cacheDir,
     required bool resetInstance,
+    CancelToken? cancelToken,
     void Function(int port)? onProxyPort,
   }) async {
+    if (cancelToken?.isCancelled == true) return {'ok': false, 'cancelled': true, 'error': '请求已取消'};
     final sep = Platform.isWindows ? ';' : ':';
     final loadCp = [...depJars, jvmJarPath].where((e) => e.trim().isNotEmpty).join(sep);
-    if (resetInstance && _proc != null) {
-      await dispose();
+    if (resetInstance) {
+      final old = _slots.remove(loadCp);
+      if (old != null) await old.close();
     }
-    await _ensureProcess(javaExe: javaExe, paths: paths, loadCp: loadCp, cacheDir: cacheDir);
+    final slot = await _ensureSlot(javaExe: javaExe, paths: paths, loadCp: loadCp, cacheDir: cacheDir);
+    slot.lastUsedAt = DateTime.now();
     final resolvedClass = await pickMatchingClass(jvmJarPath, className, classCandidates);
     final mappedArgs = _mapSpiderRunnerArgs(method, ext, args);
+    if (cancelToken?.isCancelled == true) return {'ok': false, 'cancelled': true, 'error': '请求已取消'};
 
     final id = 'u_${++_seq}';
     final completer = Completer<Map<String, dynamic>>();
-    _pending[id] = completer;
+    slot.pending[id] = completer;
 
-    _proc!.stdin.writeln(jsonEncode({
-      'id': id,
-      'className': resolvedClass,
-      'method': method,
-      'args': mappedArgs,
-    }));
-    await _proc!.stdin.flush();
+    slot.proc.stdin.writeln(jsonEncode({'id': id, 'className': resolvedClass, 'method': method, 'args': mappedArgs}));
+    await slot.proc.stdin.flush();
 
     final resp = await completer.future.timeout(
       const Duration(seconds: 60),
       onTimeout: () {
-        _pending.remove(id);
-        dispose();
+        slot.pending.remove(id);
+        _slots.remove(loadCp);
+        slot.close();
         return {'ok': false, 'error': 'unidbg 原生蜘蛛执行超时 (60s)'};
       },
     );
+    if (cancelToken?.isCancelled == true) return {'ok': false, 'cancelled': true, 'error': '请求已取消'};
 
     final pp = int.tryParse('${resp['pp'] ?? 0}') ?? 0;
     if (pp > 0) onProxyPort?.call(pp);
-
     if (resp['ok'] == true) {
-      return {'ok': true, 'data': resp['data'], 'proxyPort': pp};
+      return {'ok': true, 'data': resp['data'], 'proxyPort': pp, 'runtime': 'unidbg'};
     }
     return {'ok': false, 'error': '${resp['data'] ?? resp['error'] ?? 'SpiderRunner 执行失败'}'};
   }
@@ -245,35 +267,37 @@ class PcUnidbgSpiderRunner {
         return [ext, tid, pg, extQuery];
       case 'detailContent':
         final rawIds = args.isNotEmpty ? args[0] : '';
-        final idsCsv = rawIds is List ? rawIds.map((e) => '$e').join(',') : '$rawIds';
-        return [ext, idsCsv];
+        return [ext, rawIds is List ? rawIds.map((e) => '$e').join(',') : '$rawIds'];
       case 'searchContent':
-        final wd = args.isNotEmpty ? '${args[0] ?? ''}' : '';
-        final pg = args.length > 2 ? '${args[2] ?? '1'}' : '1';
-        return [ext, wd, pg];
+        return [ext, args.isNotEmpty ? '${args[0] ?? ''}' : '', args.length > 2 ? '${args[2] ?? '1'}' : '1'];
       case 'playerContent':
-        final flag = args.isNotEmpty ? '${args[0] ?? ''}' : '';
-        final id = args.length > 1 ? '${args[1] ?? ''}' : '';
         final vips = args.length > 2 && args[2] is List ? (args[2] as List).map((e) => '$e').join(',') : '';
-        return [ext, flag, id, vips];
+        return [ext, args.isNotEmpty ? '${args[0] ?? ''}' : '', args.length > 1 ? '${args[1] ?? ''}' : '', vips];
       case 'liveContent':
         return [ext, args.isNotEmpty ? '${args[0] ?? ''}' : ''];
       case 'proxy':
-        final pJson = args.isNotEmpty ? jsonEncode(args[0]) : '{}';
-        return [ext, pJson];
+        return [ext, args.isNotEmpty ? jsonEncode(args[0]) : '{}'];
       default:
         return [ext, ...args.map((e) => e is Map || e is List ? jsonEncode(e) : '${e ?? ''}')];
     }
   }
 
-  static Future<void> _ensureProcess({
+  static Future<_UnidbgSlot> _ensureSlot({
     required String javaExe,
     required UnidbgRuntimePaths paths,
     required String loadCp,
     required Directory cacheDir,
   }) async {
-    if (_proc != null && _activeLoadCp == loadCp) return;
-    await dispose();
+    final existing = _slots[loadCp];
+    if (existing != null) {
+      existing.lastUsedAt = DateTime.now();
+      return existing;
+    }
+    while (_slots.length >= _maxSlots) {
+      final oldest = _slots.values.reduce((a, b) => a.lastUsedAt.isBefore(b.lastUsedAt) ? a : b);
+      _slots.remove(oldest.loadCp);
+      await oldest.close();
+    }
 
     final workDir = Directory(p.join(cacheDir.path, 'unidbg_work'))..createSync(recursive: true);
     final patchDir = Directory(p.join(cacheDir.path, 'unidbg_patch'))..createSync(recursive: true);
@@ -281,13 +305,11 @@ class PcUnidbgSpiderRunner {
     final ctxDir = Directory(p.join(cacheDir.path, 'unidbg_ctx'))..createSync(recursive: true);
 
     final jvmArgs = [
+      '-XX:TieredStopAtLevel=1',
       '-Xmx512m',
       '-XX:+UnlockDiagnosticVMOptions',
       '-XX:-BytecodeVerificationLocal',
       '-XX:-BytecodeVerificationRemote',
-      '-XX:+UnlockDiagnosticVMOptions',
-      '-XX:-BytecodeVerificationRemote',
-      '-XX:-BytecodeVerificationLocal',
       '--add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED',
       '--add-opens=java.base/java.io=ALL-UNNAMED',
       '--add-opens=java.base/java.lang=ALL-UNNAMED',
@@ -311,50 +333,37 @@ class PcUnidbgSpiderRunner {
     ];
 
     final proc = await Process.start(javaExe, jvmArgs);
-    _proc = proc;
-    _activeLoadCp = loadCp;
-    _stderrSub = proc.stderr.listen((_) {}, onError: (_) {});
-    _stdoutSub = proc.stdout
+    final stderrSub = proc.stderr.listen((_) {}, onError: (_) {});
+    late final _UnidbgSlot slot;
+    final stdoutSub = proc.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen(
-      (line) {
-        if (line.trim().isEmpty) return;
-        try {
-          final msg = jsonDecode(line) as Map<String, dynamic>;
-          final id = '${msg['id'] ?? ''}';
-          _pending.remove(id)?.complete(msg);
-        } catch (_) {}
-      },
-      onError: (_) {},
-    );
+        .listen((line) {
+      if (line.trim().isEmpty) return;
+      try {
+        final msg = jsonDecode(line) as Map<String, dynamic>;
+        slot.pending.remove('${msg['id'] ?? ''}')?.complete(msg);
+      } catch (_) {}
+    }, onError: (_) {});
+    slot = _UnidbgSlot(loadCp: loadCp, proc: proc, stdoutSub: stdoutSub, stderrSub: stderrSub);
+    _slots[loadCp] = slot;
     proc.exitCode.then((_) {
-      if (identical(_proc, proc)) {
-        _proc = null;
-        _activeLoadCp = '';
-      }
-      for (final c in _pending.values) {
+      if (identical(_slots[loadCp], slot)) _slots.remove(loadCp);
+      for (final c in slot.pending.values) {
         if (!c.isCompleted) c.complete({'ok': false, 'error': 'SpiderRunner JVM 进程已退出'});
       }
-      _pending.clear();
+      slot.pending.clear();
     });
+    return slot;
   }
 
   static Future<String?> detectAndroidNativeShellFile(File rawJar) async {
     try {
-      final bytes = await rawJar.readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      for (final f in archive.files) {
-        final lower = f.name.replaceAll('\\', '/').toLowerCase();
-        if (lower.startsWith('assets/') && (lower.endsWith('.guard') || (lower.contains('guard') && lower.endsWith('.so')))) {
-          return p.basename(lower);
-        }
-      }
-    } catch (_) {}
-    return null;
+      return (await PcJarCacheHelper.inspectJar(rawJar)).nativeHint;
+    } catch (_) {
+      return null;
+    }
   }
-
-  static bool _optionalBusy = false;
 
   static Future<Map<String, dynamic>> runOptionalUnidbg({
     required bool isDesktopSupported,
@@ -381,8 +390,7 @@ class PcUnidbgSpiderRunner {
       final stdoutFut = proc.stdout.transform(utf8.decoder).join();
       final exitCode = await proc.exitCode.timeout(timeout);
       final out = await stdoutFut;
-      if (exitCode == 0) return {'ok': true, 'output': out.trim()};
-      return {'ok': false, 'reason': 'unidbg 解包退出码 $exitCode，建议转用局域网 Android 节点'};
+      return exitCode == 0 ? {'ok': true, 'output': out.trim()} : {'ok': false, 'reason': 'unidbg 解包退出码 $exitCode，建议转用局域网 Android 节点'};
     } on TimeoutException {
       proc?.kill(ProcessSignal.sigkill);
       return {'ok': false, 'reason': 'unidbg 执行超时已强杀熔断，请转用局域网 Android 节点'};
@@ -399,8 +407,7 @@ class PcUnidbgSpiderRunner {
         if (await f.exists()) return f.path;
       }
     }
-    final pathEnv = Platform.environment['PATH'] ?? '';
-    for (final dir in pathEnv.split(Platform.isWindows ? ';' : ':')) {
+    for (final dir in (Platform.environment['PATH'] ?? '').split(Platform.isWindows ? ';' : ':')) {
       if (dir.trim().isEmpty) continue;
       final f = File(p.join(dir.trim(), name));
       if (await f.exists()) return f.path;
@@ -437,19 +444,10 @@ class PcUnidbgSpiderRunner {
   }
 
   static Future<void> dispose() async {
-    final old = _proc;
-    _proc = null;
-    _activeLoadCp = '';
-    if (old != null) {
-      try {
-        old.stdin.writeln('quit');
-        await old.stdin.flush();
-      } catch (_) {}
-      await _stdoutSub?.cancel();
-      _stdoutSub = null;
-      await _stderrSub?.cancel();
-      _stderrSub = null;
-      old.kill();
+    final entries = List<_UnidbgSlot>.from(_slots.values);
+    _slots.clear();
+    for (final s in entries) {
+      await s.close();
     }
   }
 }

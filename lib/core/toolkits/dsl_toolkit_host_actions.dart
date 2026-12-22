@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/player/player_picture_sheet.dart';
@@ -17,6 +18,7 @@ import 'dsl_resource_importer_loader.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_resource_import_service.dart';
 import 'neutral_lan_rpc_bridge.dart';
+import 'neutral_worker_runtime_bridge.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
@@ -277,11 +279,25 @@ class DslToolkitHostActions {
             {'params': {'url': pickedUrl, 'customName': name, 'isLiveOnly': false}, 'state': const {}, 'route': const {}},
             bypassCache: true,
           )).data;
-          final count = sub is Map && sub['items'] is List ? (sub['items'] as List).length : 0;
+          final items = sub is Map && sub['items'] is List ? (sub['items'] as List) : const [];
+          if (items.isNotEmpty) {
+            unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(
+              items.whereType<Map>().map((m) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(m))),
+              dio: AppHttpClient.instance.dio,
+            ));
+          }
+          final count = items.length;
           if (context.mounted) _snack(context, '已通过 DSL 工具包拆解导入 $count 个站点/直播');
           return count > 0;
         }
-        final count = out is Map && out['items'] is List ? (out['items'] as List).length : 0;
+        final items = out is Map && out['items'] is List ? (out['items'] as List) : const [];
+        if (items.isNotEmpty) {
+          unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(
+            items.whereType<Map>().map((m) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(m))),
+            dio: AppHttpClient.instance.dio,
+          ));
+        }
+        final count = items.length;
         if (context.mounted) _snack(context, count > 1 ? '已通过 DSL 工具包拆解导入 $count 个站点/直播' : '已接入「${name.isNotEmpty ? name : url}」');
         return count > 0;
       }

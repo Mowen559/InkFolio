@@ -31,8 +31,12 @@ import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/auth/cloud_auth_vault_store.dart';
 import 'core/device/device_profile.dart';
+import 'core/device/device_style_profile.dart';
+import 'core/platform/os_device_controls_bridge.dart';
+import 'core/platform/os_theme_bridge.dart';
 import 'core/engine/python/python_runtime_loader.dart';
 import 'core/toolkits/capability_base_registry.dart';
+import 'core/toolkits/source_enhancement_bridges.dart';
 import 'core/toolkits/lan_rpc_host_helper.dart';
 import 'core/toolkits/neutral_lan_rpc_bridge.dart';
 import 'core/player/audio_service.dart';
@@ -67,6 +71,7 @@ import 'presentation/toolkits/widget_repo_hub_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
 import 'presentation/components/device_simulator_wrapper.dart';
+import 'presentation/components/os_screen_dimmer_overlay.dart';
 import 'presentation/components/tv_remote_input_host.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
@@ -85,6 +90,7 @@ void main([List<String> args = const []]) async {
   NativeAgentBridge.enqueueStartupArgs(args);
   LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
+  unawaited(DeviceStyleProfileResolver.warmUp());
   // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
   PaintingBinding.instance.imageCache.maximumSize = 300;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
@@ -205,6 +211,7 @@ void _initServicesAsync() async {
   try {
     await ImageEnhancementService.loadConfig();
     LocalMediaProxyService.instance.start();
+    SourceEnhancementBridges.attachAll();
     await RulePageCacheLifecycle.purgeOnAppStart();
   } catch (e, stack) {
     debugPrint('Optional local service initialization failed: $e\n$stack');
@@ -213,8 +220,10 @@ void _initServicesAsync() async {
   // 外观配置监听器装配
   try {
     await AppearanceConfigService.instance.init();
-    AppearanceConfigService.instance
-        .addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
+    AppearanceConfigService.instance.addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
+    OsThemeBridge.instance.attach(AppearanceConfigService.instance);
+    OsDeviceControlsBridge.instance.mediaVolumeSetter = AudioService.instance.setMasterVolume;
+    unawaited(OsDeviceControlsBridge.instance.refreshState());
   } catch (e, stack) {
     debugPrint('AppearanceConfigService.init failed: $e\n$stack');
   }
@@ -344,18 +353,27 @@ class DeepCloudMobileApp extends StatelessWidget {
       builder: (context, _) {
         final accent = appearance.accentColor;
         final hasWallpaper = appearance.hasCustomBackground;
+        final styleProfile = DeviceStyleProfileResolver.ofContext(context);
         return MaterialApp(
           navigatorKey: rootNavigatorKey,
           title: '墨海云笈',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const AppScrollBehavior(),
           themeMode: appearance.themeMode,
-          theme: AppTheme.buildLightTheme(accent, appearance.liquidGlassEnabled, hasWallpaper),
-          darkTheme: AppTheme.buildDarkTheme(accent, appearance.liquidGlassEnabled, hasWallpaper),
+          theme: AppTheme.buildLightTheme(
+            accent, appearance.liquidGlassEnabled, hasWallpaper, null,
+            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim,
+          ),
+          darkTheme: AppTheme.buildDarkTheme(
+            accent, appearance.liquidGlassEnabled, hasWallpaper, null,
+            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim,
+          ),
           initialRoute: '/',
           builder: (context, child) {
             final overlay = SystemUiStyleHelper.overlayStyle(Theme.of(context).brightness, statusBarMode: appearance.statusBarMode);
-            return AnnotatedRegion<SystemUiOverlayStyle>(
+            return AppTheme.wrapWithShadTheme(
+              context,
+              AnnotatedRegion<SystemUiOverlayStyle>(
               value: overlay,
               child: TvRemoteInputHost(
                 child: DeviceSimulatorWrapper(
@@ -366,12 +384,14 @@ class DeepCloudMobileApp extends StatelessWidget {
                       child: CloudLoginGate(
                         child: PostUpdateChangelogGate(
                           navigatorKey: rootNavigatorKey,
-                          child: FloatingOverlayFocusHost(
-                            navigatorChild: AppWallpaperBackdrop.wrapIfActive(active: hasWallpaper, child: child ?? const SizedBox.shrink()),
-                            overlays: [
-                              GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
-                              GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)
-                            ],
+                          child: OsScreenDimmerOverlay(
+                            child: FloatingOverlayFocusHost(
+                              navigatorChild: AppWallpaperBackdrop.wrapIfActive(active: hasWallpaper, child: child ?? const SizedBox.shrink()),
+                              overlays: [
+                                GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                                GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -379,6 +399,7 @@ class DeepCloudMobileApp extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
             );
           },
           onGenerateRoute: (settings) {
@@ -512,22 +533,10 @@ class DeepCloudMobileApp extends StatelessWidget {
                   builder: (_) => const HikerDraftPreviewPage());
             }
 
-            if (settings.name == '/sync') {
-              return MaterialPageRoute(builder: (_) => const SyncPage());
-            }
-
-            if (settings.name == '/favorites_history') {
-              return MaterialPageRoute(
-                  builder: (_) => const FavoritesHistoryPage());
-            }
-
-            if (settings.name == '/downloads') {
-              return MaterialPageRoute(builder: (_) => const DownloadsPage());
-            }
-
-            if (settings.name == '/market') {
-              return MaterialPageRoute(builder: (_) => const MarketPage());
-            }
+            if (settings.name == '/market') return MaterialPageRoute(builder: (_) => const MarketPage());
+            if (settings.name == '/sync') return MaterialPageRoute(builder: (_) => const SyncPage());
+            if (settings.name == '/favorites_history') return MaterialPageRoute(builder: (_) => const FavoritesHistoryPage());
+            if (settings.name == '/downloads') return MaterialPageRoute(builder: (_) => const DownloadsPage());
 
             if (settings.name == '/novel_reader') {
               final args = settings.arguments as Map<String, dynamic>;
