@@ -84,6 +84,7 @@ class HeadlessWebViewFetcher {
     Map<String, dynamic> options, {
     required Future<void> cancelled,
     String? fallbackUa,
+    void Function(String url)? onResourceUrl,
   }) async {
     const empty = (html: '', url: '', cookie: '');
     final target = AppHttpClient.parseHikerUrl(
@@ -321,23 +322,25 @@ class HeadlessWebViewFetcher {
       },
       shouldInterceptRequest: (controller, request) async {
         final resourceUrl = request.url.toString();
-        if (observeMedia &&
-            resources.length < 256 &&
-            HeadlessMediaUrlSniffer.isMediaStream(resourceUrl)) {
-          resources.add(resourceUrl);
-          if (earlyMediaSniff && !completion.isCompleted && checkJs.isNotEmpty) {
-            hitDebounce ??= Timer(const Duration(milliseconds: 45), () {
-              hitDebounce = null;
-              unawaited(read(controller, lastMainUri));
-            });
+          if (observeMedia && resources.length < 256) {
+            onResourceUrl?.call(resourceUrl);
+            if (HeadlessMediaUrlSniffer.isMediaStream(resourceUrl)) {
+              resources.add(resourceUrl);
+              if (earlyMediaSniff && !completion.isCompleted && checkJs.isNotEmpty) {
+                hitDebounce ??= Timer(const Duration(milliseconds: 45), () {
+                  hitDebounce = null;
+                  unawaited(read(controller, lastMainUri));
+                });
+              }
+            }
           }
-        }
         return null;
       },
       onLoadResource: (controller, resource) {
         final resourceUrl = resource.url?.toString();
         if (resources.length < 256 && resourceUrl != null) {
           resources.add(resourceUrl);
+          onResourceUrl?.call(resourceUrl);
           if (earlyMediaSniff &&
               observeMedia &&
               !completion.isCompleted &&

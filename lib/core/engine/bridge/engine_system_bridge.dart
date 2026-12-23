@@ -8,6 +8,7 @@ import '../../market/rule_key_vault_service.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import '../../player/local_media_proxy_service.dart';
 import '../../player/m3u8_cleaner_service.dart';
+import '../../player/streaming/rule_dynamic_proxy_registry.dart';
 import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
 import '../hiker_x5_event_bus.dart';
@@ -45,6 +46,7 @@ class EngineSystemBridge {
     void Function(String msg, bool isError)? onDiagnosticLog,
     void Function(String action, String payload)? onX5Action,
     String Function(String url, String content)? cacheM3u8Handler,
+    String Function(String proxyJs)? startProxyServerHandler,
     String Function(String content, String? preferred)? sharePasteHandler,
     Object? Function(String op, int count)? rulesMetaHandler,
     Future<void> Function(String key, String value)? persistVariable,
@@ -53,10 +55,16 @@ class EngineSystemBridge {
     void Function(String text)? clipboardSetHandler,
   }) {
     jsRuntime.onMessage('__native_startProxyServer', (dynamic args) {
+      final proxyJs = args?.toString() ?? '';
+      if (startProxyServerHandler != null) {
+        final resolved = startProxyServerHandler(proxyJs);
+        if (resolved.startsWith('http')) return resolved;
+      }
       final p = LocalMediaProxyService.instance.port;
-      if (p > 0) return 'http://127.0.0.1:$p/proxy';
-      LocalMediaProxyService.instance.start();
-      return 'http://127.0.0.1:19896/proxy';
+      if (p <= 0) LocalMediaProxyService.instance.start();
+      if (proxyJs.trim().isEmpty) return RuleDynamicProxyRegistry.buildUrl(port: p, token: '');
+      final token = RuleDynamicProxyRegistry.instance.register(proxyJs, ruleTitle: currentRule.title, rule: currentRule);
+      return RuleDynamicProxyRegistry.buildUrl(port: p, token: token);
     });
 
     jsRuntime.onMessage('__native_log', (dynamic args) {

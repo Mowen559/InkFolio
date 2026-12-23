@@ -90,3 +90,13 @@ lib/generated_plugin_registrant.dart
 .metadata
 
 /dist/
+
+# Local CMake/Ninja native build artifacts, indexes & runtime databases
+android/app/.cxx/
+**/.cxx/
+.codegraph/
+/databases/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

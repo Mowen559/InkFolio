@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
+import '../browser/service/x5_rule_uri_parser.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_episode_play_resolver.dart';
 import '../engine/hiker_isolate_runner.dart';
@@ -421,9 +422,14 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
 
     final browser = HikerActionParser.parseNavigation(raw);
     final isBrowser = browser.kind == HikerNavKind.browser;
-    final url = _unwrapVideo(isBrowser ? browser.url : raw);
-    final target = HikerActionParser.extractUrlAndHeaders(url,
-        initialHeaders: entry.headers);
+    final parsedX5 = isBrowser
+        ? X5RuleUriParser.parse(raw, initialHeaders: entry.headers)
+        : null;
+    final url = _unwrapVideo(isBrowser ? parsedX5!.url : raw);
+    final target = isBrowser
+        ? HikerUrlWithHeaders(url: url, headers: parsedX5!.headers)
+        : HikerActionParser.extractUrlAndHeaders(url,
+            initialHeaders: entry.headers);
     final uri = Uri.tryParse(target.url);
     if (uri == null || !const {'http', 'https', 'file'}.contains(uri.scheme)) {
       return const [];
@@ -433,6 +439,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
         targetUrl: target.url,
         headers: target.headers,
         cancelled: cancelled,
+        innerJs: parsedX5?.innerJs,
       );
       return sniffed == null
           ? const []

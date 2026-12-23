@@ -142,6 +142,7 @@ class HikerBrowserService {
     required String targetUrl,
     required Map<String, String> headers,
     required Future<void> cancelled,
+    String? innerJs,
   }) =>
       debugSniffOverride != null
           ? debugSniffOverride!(targetUrl, headers)
@@ -149,6 +150,7 @@ class HikerBrowserService {
               targetUrl: targetUrl,
               headers: headers,
               cancelled: cancelled,
+              innerJs: innerJs,
             );
 
   /// 3. 打开全屏内嵌浏览器 (InAppBrowser)

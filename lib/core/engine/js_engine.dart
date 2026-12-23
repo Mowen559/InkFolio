@@ -62,6 +62,7 @@ class HikerJsEngine {
   final String Function(Map<String, dynamic> request)? httpFetchSync;
 
   final String Function(String url, String cleanedContent)? cacheM3u8Handler;
+  final String Function(String proxyJs)? startProxyServerHandler;
   final String Function(String content, String? preferred)? sharePasteHandler;
   final Object? Function(String op, int count)? rulesMetaHandler;
   final String Function(Map<String, dynamic> spec)? httpFetchHandler;
@@ -100,6 +101,7 @@ class HikerJsEngine {
     this.ruleFilesDirectory,
     this.isCancelled,
     this.cacheM3u8Handler,
+    this.startProxyServerHandler,
     this.sharePasteHandler,
     this.rulesMetaHandler,
     this.httpFetchHandler,
@@ -221,6 +223,7 @@ class HikerJsEngine {
       httpFetchRawHandler: httpFetchRawHandler,
       batchFetchHandler: batchFetchHandler,
       cacheM3u8Handler: cacheM3u8Handler,
+      startProxyServerHandler: startProxyServerHandler,
       sharePasteHandler: sharePasteHandler,
       rulesMetaHandler: rulesMetaHandler,
       cookieLookupHandler: cookieLookupHandler,

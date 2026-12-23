@@ -7,6 +7,7 @@ import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'disc/disc_proxy_handler.dart';
 import 'streaming/cenc_range_proxy_service.dart';
+import 'streaming/rule_dynamic_proxy_handler.dart';
 import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_web_proxy_service.dart';
 import 'hls_remux_helper.dart';
@@ -279,10 +280,8 @@ class LocalMediaProxyService {
         return;
       }
 
-      if (path == '/cenc') {
-        await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true));
-        return;
-      }
+      if (path == '/cenc') { await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true)); return; }
+      if (path.startsWith('/proxy-js/')) { await RuleDynamicProxyHandler.handleRequest(request); return; }
 
       if (path != '/proxy') {
         request.response.statusCode = HttpStatus.notFound;

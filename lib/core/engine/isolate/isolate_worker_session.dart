@@ -279,6 +279,10 @@ HikerJsEngine _buildWorkerEngine({
       final res = askHost('m3u8_cache', (url, cleaned), const Duration(seconds: 5));
       return res?.toString() ?? M3u8CleanerService.instance.registerPlaylist(url, cleaned);
     },
+    startProxyServerHandler: (proxyJs) {
+      final res = askHost('start_proxy_server', (rule.title, proxyJs), const Duration(seconds: 5));
+      return res?.toString() ?? '';
+    },
     sharePasteHandler: (content, preferred) {
       final res = askHost('share_paste', (content, preferred), const Duration(seconds: 15));
       return res?.toString() ?? '';

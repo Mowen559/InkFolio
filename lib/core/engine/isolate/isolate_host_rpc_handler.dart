@@ -15,6 +15,7 @@ import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import '../../player/local_media_proxy_service.dart';
 import '../../player/m3u8_cleaner_service.dart';
+import '../../player/streaming/rule_dynamic_proxy_registry.dart';
 import '../bridge/engine_system_bridge.dart';
 import '../bridge/native_java_host.dart';
 import '../hiker_http_executor.dart';
@@ -216,6 +217,15 @@ class IsolateHostRpcHandler {
           } catch (_) {}
         }
         return M3u8CleanerService.instance.registerPlaylist(url, cleaned);
+
+      case 'start_proxy_server':
+        final (String pTitle, String pJs) = payload is (String, String) ? payload : ('', payload.toString());
+        if (!LocalMediaProxyService.instance.isRunning) { try { await LocalMediaProxyService.instance.start(); } catch (_) {} }
+        final pPort = LocalMediaProxyService.instance.port;
+        if (pJs.trim().isEmpty) return RuleDynamicProxyRegistry.buildUrl(port: pPort, token: '');
+        final pRuleMap = pTitle.isNotEmpty ? await _lookupRuleMap(pTitle) : null;
+        final pToken = RuleDynamicProxyRegistry.instance.register(pJs, ruleTitle: pTitle, rule: pRuleMap != null ? HikerRule.fromMap(pRuleMap) : null);
+        return RuleDynamicProxyRegistry.buildUrl(port: pPort, token: pToken);
 
       case 'share_paste':
         final String content;
