@@ -1,8 +1,8 @@
 <div align="center">
 
-# InkFolio (墨海云笈)
+<img src="./docs/hero-banner-en.png" alt="InkFolio · 墨海云笈 — A Pure, Neutral, Cross-Platform Low-Code Rule Runner" width="100%" />
 
-**A Pure, Neutral, Cross-Platform Low-Code Rule Runner**
+<br />
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](./LICENSE)
 [![Official Site](https://img.shields.io/badge/Official_Site-mowen.cc.cd-2F81F7.svg)](https://mowen.cc.cd/download/)

@@ -1,8 +1,8 @@
 <div align="center">
 
-# 墨海云笈 · InkFolio
+<img src="./docs/hero-banner.png" alt="墨海云笈 · InkFolio — 一款纯粹中立的跨端低代码规则执行器" width="100%" />
 
-**一款纯粹中立的跨端低代码规则执行器**
+<br />
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](./LICENSE)
 [![官网下载](https://img.shields.io/badge/%E4%BA%91%E7%AB%AF%E5%AE%98%E7%BD%91-mowen.cc.cd-2F81F7.svg)](https://mowen.cc.cd/download/)
