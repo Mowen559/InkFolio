@@ -5,7 +5,9 @@
 #endif
 #define MyAppPublisher "DeepCloud Team"
 #define MyAppExeName "deepcloud_mobile.exe"
-#define MyAppSourcePath "..\build\windows\x64\runner\Release"
+#ifndef MyAppSourcePath
+  #define MyAppSourcePath "..\build\windows\x64\runner\Release"
+#endif
 
 [Setup]
 AppId={{D3E9C102-4A7B-4B52-9A8E-DEEPCLOUD001}
@@ -39,7 +41,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#MyAppSourcePath}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyAppSourcePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.msix,AppxManifest.xml,*.pfx,*.cer,*.bat"
+Source: "{#MyAppSourcePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.msix,AppxManifest.xml,*.pfx,*.cer,*.bat,data\deepcloud_auth_vault.json,data\databases\*,data\deepcloud_cookies\*,data\deepcloud_hiker_files\*,data\logs\*,data\python_runtime\*,data\SeaCloudUpdates\*,data\tvbox_pc_jar\*,data\data\*"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
