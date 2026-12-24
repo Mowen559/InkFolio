@@ -71,6 +71,15 @@ jobs:
             dart run tool/prepare_mobile_python_site_packages.dart --platform Android --output "${SERIOUS_PYTHON_SITE_PACKAGES}" || true
             echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
           fi
+      - name: Tune Gradle heap for R8
+        shell: bash
+        run: |
+          # 项目里为 16GB 本地机压到 1536m，CI runner 内存更宽裕，
+          # R8 (minifyReleaseWithR8) 需要更大堆，否则 java.lang.OutOfMemoryError: Java heap space
+          sed -i '/^org\.gradle\.jvmargs=/d' android/gradle.properties
+          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8" >> android/gradle.properties
+          grep -n 'org.gradle.jvmargs' android/gradle.properties
+
       - name: Build APK (${{ matrix.abi }})
         shell: bash
         run: |
