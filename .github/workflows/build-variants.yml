@@ -1,0 +1,123 @@
+name: Build Variant Packages (墨海云笈)
+
+# 多版本构建：一次产出 arm64-v8a / armeabi-v7a / universal 三个独立 APK，
+# 以及 Windows 桌面端。适合修 bug 后快速拿多个变体自测，不发布 Release。
+on:
+  push:
+    branches:
+      - 'fix/**'
+      - 'main'
+    paths:
+      - 'lib/**'
+      - 'android/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/build-variants.yml'
+  workflow_dispatch:
+    inputs:
+      build_windows:
+        description: '同时构建 Windows 桌面端'
+        type: boolean
+        default: true
+
+concurrency:
+  group: variant-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  USE_DEBUG_SIGNING: 'true'
+  FLUTTER_VERSION: '3.29.3'
+
+jobs:
+  android:
+    name: Android APK (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: android-arm64
+            suffix: arm64
+          - abi: armeabi-v7a
+            target: android-armv7
+            suffix: armv7
+          - abi: universal
+            target: ''
+            suffix: universal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Pub get
+        shell: bash
+        run: |
+          for i in 1 2 3; do flutter pub get && break; echo retry $i; sleep 5; done
+      - name: Prepare serious_python site-packages
+        shell: bash
+        run: |
+          if [ -f tool/prepare_mobile_python_site_packages.dart ]; then
+            export SERIOUS_PYTHON_SITE_PACKAGES="${GITHUB_WORKSPACE}/.ci-python-site-packages"
+            dart run tool/prepare_mobile_python_site_packages.dart --platform Android --output "${SERIOUS_PYTHON_SITE_PACKAGES}" || true
+            echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
+          fi
+      - name: Build APK (${{ matrix.abi }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET='${{ matrix.target }}'
+          if [ -n "$TARGET" ]; then
+            flutter build apk --release --target-platform "$TARGET"
+          else
+            flutter build apk --release
+          fi
+          OUT="build/app/outputs/flutter-apk/app-release.apk"
+          VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/')
+          mkdir -p dist
+          cp "$OUT" "dist/InkFolio-${VER:-1.1.0}-${{ matrix.suffix }}.apk"
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.suffix }}
+          path: dist/*.apk
+          retention-days: 14
+
+  windows:
+    name: Windows Desktop (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Pub get
+        shell: pwsh
+        run: flutter pub get
+      - name: Build Windows release
+        shell: pwsh
+        run: flutter build windows --release
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+\s]+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $ver) { $ver = '1.1.0' }
+          Compress-Archive -Path 'build/windows/x64/runner/Release/*' -DestinationPath "InkFolio-$ver-windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: InkFolio-*-windows-x64.zip
+          retention-days: 14
