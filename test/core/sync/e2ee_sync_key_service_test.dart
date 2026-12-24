@@ -213,5 +213,36 @@ void main() {
       requestOverride: (m, p, {data, headers}) async => fail('Should skip PUT when plainDigest unchanged'),
     );
     expect(second, isFalse);
+
+    // pullAndDecrypt writes canonical plainDigest so re-ordered local map does NOT echo-PUT
+    final kvC = <String, String>{};
+    await svc.enableWithNewPassphrase('u_echo', passphrase: 'EchoPassword!1', iterations: 1000, kvWriteOverride: (k, v) async => kvC[k] = v);
+    final keyC = (await svc.loadLocalKey('u_echo', kvReadOverride: (k) async => kvC[k]))!;
+    final envC = E2eeSyncKeyService.encryptJson(
+      const {'b': 2, 'a': {'y': 1, 'x': 0}},
+      key: keyC.key,
+      salt: keyC.salt,
+      iterations: keyC.iterations,
+    );
+    await CloudSyncDocVault.pullAndDecrypt(
+      uid: 'u_echo',
+      keyService: svc,
+      kvReadOverride: (k) async => kvC[k],
+      kvWriteOverride: (k, v) async => kvC[k] = v,
+      requestOverride: (m, p, {data, headers}) async => _resp(
+        200,
+        {'code': '200', 'data': {'exists': true, 'version': 2, 'contentHash': 'hc', 'payload': envC}},
+        p,
+      ),
+    );
+    final echo = await CloudSyncDocVault.encryptAndPush(
+      uid: 'u_echo',
+      secrets: const {'a': {'x': 0, 'y': 1}, 'b': 2},
+      keyService: svc,
+      kvReadOverride: (k) async => kvC[k],
+      kvWriteOverride: (k, v) async => kvC[k] = v,
+      requestOverride: (m, p, {data, headers}) async => fail('Must not echo-PUT after pulling identical vault'),
+    );
+    expect(echo, isFalse);
   });
 }

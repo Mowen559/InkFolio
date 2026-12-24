@@ -5,6 +5,7 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../sync/cloud_sync_doc_service.dart';
 import '../toolkits/capability_base_registry.dart';
 import '../toolkits/source_pool_share_codec.dart';
 import 'import/juyue_template_host.dart';
@@ -70,6 +71,8 @@ class RuleImportService {
     bool activateImported = false,
     int depth = 0,
     String? ruleFilesDirectory,
+    String? originKind,
+    String? originCode,
   }) async {
     final text = rawInput.trim();
     if (text.isEmpty) {
@@ -282,6 +285,24 @@ class RuleImportService {
         changedRules: mergedRules,
         syncAllRuleSources: false,
       );
+
+      // 仅对单条规则导入记录轻量来源引用（显式传入优先，否则仅从单行引用口令自动识别；含密钥 URL 会被内部拦截）
+      if (mergedRules.length == 1) {
+        final explicitCode = (originCode ?? '').trim();
+        final explicitKind = (originKind ?? '').trim();
+        final detected = (explicitCode.isNotEmpty && explicitKind.isNotEmpty)
+            ? (kind: explicitKind, code: explicitCode)
+            : CloudSyncIndexHelper.detectOriginFromInput(text);
+        if (detected != null) {
+          try {
+            await CloudSyncDocService.instance.recordRuleOrigin(
+              mergedRules.first,
+              originKind: detected.kind,
+              originCode: detected.code,
+            );
+          } catch (_) {}
+        }
+      }
 
       changeNotifier.notifyRuleChanged();
 

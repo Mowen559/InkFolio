@@ -33,6 +33,7 @@ class SyncManager extends ChangeNotifier {
   bool _pendingUrgentPush = false;
   bool _pendingPushAfterSync = false;
   bool _ruleListenerAttached = false;
+  bool _suppressRuleChangeLoop = false;
   @visibleForTesting
   Duration asyncPushDebounce = const Duration(seconds: 3);
   @visibleForTesting
@@ -78,10 +79,19 @@ class SyncManager extends ChangeNotifier {
   }
 
   void _handleLocalRulesChanged() {
-    if (!CloudAuthService.instance.isLoggedIn) return;
+    if (_suppressRuleChangeLoop || !CloudAuthService.instance.isLoggedIn) return;
     CloudSyncDocService.instance.scheduleSync(
       onExecute: () => _syncLightweightDocsQuietly(),
     );
+  }
+
+  void _notifyRulesChangedFromSync() {
+    _suppressRuleChangeLoop = true;
+    try {
+      RuleImportService.changeNotifier.notifyRuleChanged();
+    } finally {
+      _suppressRuleChangeLoop = false;
+    }
   }
 
   /// 按 Wi-Fi 守卫、自启动开关与频率冷却决定是否在启动时增量同步（优先使用 V2 分域树）
@@ -228,7 +238,7 @@ class SyncManager extends ChangeNotifier {
       _syncState = await WebDavSyncState.load();
       _lastSyncResult = result;
       if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
-        RuleImportService.changeNotifier.notifyRuleChanged();
+        _notifyRulesChangedFromSync();
       }
       return result;
     } finally {
@@ -351,7 +361,7 @@ class SyncManager extends ChangeNotifier {
       _syncState = await WebDavSyncState.load();
       _lastSyncResult = result;
       if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
-        RuleImportService.changeNotifier.notifyRuleChanged();
+        _notifyRulesChangedFromSync();
       }
       return result;
     } finally {
@@ -386,7 +396,7 @@ class SyncManager extends ChangeNotifier {
       _syncState = await WebDavSyncState.load();
       _lastSyncResult = result;
       if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
-        RuleImportService.changeNotifier.notifyRuleChanged();
+        _notifyRulesChangedFromSync();
       }
       return result;
     } finally {

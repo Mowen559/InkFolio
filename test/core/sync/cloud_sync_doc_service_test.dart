@@ -295,4 +295,92 @@ void main() {
     );
     expect(protectedKeys, ['keep_1']);
   });
+
+  test('detectOriginFromInput, recordRuleOrigin, and empty-doc zero-PUT short-circuit', () async {
+    expect(CloudSyncIndexHelper.detectOriginFromInput('dccloud://ABCD12')?.kind, 'dccloud');
+    expect(CloudSyncIndexHelper.detectOriginFromInput('https://repo.example/r.json')?.kind, 'sub_url');
+    expect(CloudSyncIndexHelper.detectOriginFromInput('https://repo.example/r.json?token=xyz'), isNull);
+    expect(CloudSyncIndexHelper.detectOriginFromInput('{"title":"raw"}\n{"title":"2"}'), isNull);
+
+    final kv = <String, String>{};
+    await CloudSyncDocService.instance.recordRuleOrigin(
+      HikerRule(id: 'dc_1', title: 'CloudRule', url: 'https://a.example', findRule: 'js:;'),
+      originKind: 'dccloud',
+      originCode: 'dccloud://ABCD12',
+      userIdOverride: 'u_origin',
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      nowMsOverride: 100,
+    );
+    final saved = CloudSyncIndexHelper.decodeIndex(kv['cloud_sync_doc_index_u_origin']);
+    expect(saved.single.state, RuleSyncState.syncedRef);
+    expect(saved.single.originCode, 'dccloud://ABCD12');
+
+    // Empty remote + empty local cloud shortcuts -> ZERO PUT
+    final emptyKv = <String, String>{};
+    final out = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: 'u_empty',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => emptyKv[k],
+      kvWriteOverride: (k, v) async => emptyKv[k] = v,
+      localEntriesOverride: const [],
+      e2eeEnabledOverride: false,
+      requestOverride: (method, path, {data, headers}) async {
+        if (method == 'GET') {
+          return _resp(200, {'code': '200', 'data': {'exists': false, 'version': 0, 'contentHash': ''}}, path);
+        }
+        fail('Must not PUT empty rule_shortcuts_v1 when remote does not exist');
+      },
+    );
+    expect(out.ok, isTrue);
+    expect(out.notModified, isTrue);
+  });
+
+  test('CloudShortcutRecoveryService recovers missing rule once and marks 404 expired', () async {
+    final kv = <String, String>{
+      'cloud_sync_doc_index_u_rec': jsonEncode([
+        const SyncShortcutEntry(
+          key: 'r_ok', title: 'OkRule', contentHash: 'h1', syncedHash: 'h1',
+          originKind: 'dccloud', originCode: 'dccloud://OK1', state: RuleSyncState.syncedRef, updatedAt: 100,
+        ).toLocalJson(),
+        const SyncShortcutEntry(
+          key: 'r_404', title: 'DeadRule', contentHash: 'h2', syncedHash: 'h2',
+          originKind: 'dccloud', originCode: 'dccloud://DEAD', state: RuleSyncState.syncedRef, updatedAt: 100,
+        ).toLocalJson(),
+        const SyncShortcutEntry(
+          key: 'r_local', title: 'AlreadyHere', contentHash: 'h3', syncedHash: 'h3',
+          originKind: 'dccloud', originCode: 'dccloud://HERE', state: RuleSyncState.syncedRef, updatedAt: 100,
+        ).toLocalJson(),
+      ]),
+    };
+
+    final res = await CloudShortcutRecoveryService.instance.recoverMissingRules(
+      userIdOverride: 'u_rec',
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localIdsOverride: const {'r_local'},
+      localTitlesOverride: const {'AlreadyHere'},
+      importerOverride: (entry) async {
+        if (entry.key == 'r_ok') return (success: true, message: 'ok');
+        return (success: false, message: 'HTTP 404 资源不存在');
+      },
+    );
+    expect(res.recovered, 1);
+    expect(res.expired, 1);
+    expect(res.failed, 0);
+
+    final after = CloudSyncIndexHelper.decodeIndex(kv['cloud_sync_doc_index_u_rec']);
+    expect(after.firstWhere((e) => e.key == 'r_ok').recoveredOnce, isTrue);
+    expect(after.firstWhere((e) => e.key == 'r_404').state, RuleSyncState.expiredNeedsFix);
+    expect(after.firstWhere((e) => e.key == 'r_404').reason, RuleSyncReason.remote404);
+
+    // Second pass skips both recoveredOnce and expiredNeedsFix
+    final second = await CloudShortcutRecoveryService.instance.findPendingRecoverable(
+      userIdOverride: 'u_rec',
+      kvReadOverride: (k) async => kv[k],
+      localIdsOverride: const {'r_local'},
+      localTitlesOverride: const {'AlreadyHere'},
+    );
+    expect(second, isEmpty);
+  });
 }

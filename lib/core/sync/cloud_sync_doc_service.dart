@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
 import 'cloud_sync_doc_models.dart';
@@ -9,6 +10,7 @@ import 'cloud_sync_index_helper.dart';
 import 'e2ee_sync_key_service.dart';
 import 'sync_shortcut_classifier.dart';
 
+export 'cloud_shortcut_recovery_service.dart' show CloudShortcutRecoveryService;
 export 'cloud_sync_doc_models.dart' show CloudSyncHealthSummary, SyncDocRequestFn;
 export 'cloud_sync_doc_vault.dart' show CloudSyncDocVault;
 export 'cloud_sync_index_helper.dart' show CloudSyncIndexHelper;
@@ -85,24 +87,12 @@ class CloudSyncDocService {
     String? userIdOverride,
     Future<String?> Function(String)? kvReadOverride,
     Future<void> Function(String, String)? kvWriteOverride,
-  }) async {
-    final uid = (userIdOverride ?? CloudAuthService.instance.userId ?? '').trim();
-    if (uid.isEmpty) return 0;
-    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return 0;
-    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
-    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
-    final entries = await _loadIndex(uid, readKv);
-    var updatedCount = 0;
-    final next = entries.map((e) {
-      if (e.state == RuleSyncState.oversized && !e.webdavBackedUp) {
-        updatedCount++;
-        return e.copyWith(webdavBackedUp: true);
-      }
-      return e;
-    }).toList();
-    if (updatedCount > 0) await _saveIndex(uid, next, writeKv);
-    return updatedCount;
-  }
+  }) =>
+      CloudSyncIndexHelper.markOversizedWebDavBackedUp(
+        uid: userIdOverride ?? CloudAuthService.instance.userId ?? '',
+        kvReadOverride: kvReadOverride,
+        kvWriteOverride: kvWriteOverride,
+      );
 
   /// 本地规则或历史变更后调用：20s 防抖合并为单次同步，不阻塞 UI
   void scheduleSync({Duration? delay, Future<void> Function()? onExecute}) {
@@ -173,6 +163,7 @@ class CloudSyncDocService {
       );
       final shortcutOut = await _syncSingleDoc(
         uid: uid, docKey: docShortcuts, req: req, readKv: readKv, writeKv: writeKv,
+        isLocalEmpty: localEntries.where(CloudSyncDocCodec.isCloudShortcut).isEmpty,
         buildLocalDigest: () => CloudSyncDocCodec.itemsHash(
           localEntries.where(CloudSyncDocCodec.isCloudShortcut).map((e) => e.toCloudJson()).toList(),
         ),
@@ -323,6 +314,7 @@ class CloudSyncDocService {
     required Future<String?> Function(String key) readKv,
     required Future<void> Function(String key, String value) writeKv,
     required String Function() buildLocalDigest,
+    bool isLocalEmpty = false,
     Map<String, dynamic>? Function(Map<String, dynamic>? rawRemote)? decodeRemote,
     required ({
       List<SyncShortcutEntry>? mergedEntries,
@@ -339,12 +331,14 @@ class CloudSyncDocService {
     var version = meta.version;
     var lastHash = meta.hash;
     var gzipBytes = meta.gzipBytes;
+    var remoteExists = meta.version > 0;
     Map<String, dynamic>? remoteJson;
     var getNotModified = false;
 
     final getRes = await req('GET', path, headers: headers);
     final status = getRes?.statusCode ?? 0;
     if (status == 304) {
+      remoteExists = true;
       getNotModified = true;
       if (localDigest == meta.localDigest) {
         return (
@@ -359,6 +353,7 @@ class CloudSyncDocService {
         if (fullGet != null && (fullGet.statusCode ?? 0) >= 200 && (fullGet.statusCode ?? 0) < 300) {
           final vo = CloudSyncDocCodec.unwrapData(fullGet.data);
           if (vo is Map) {
+            remoteExists = vo['exists'] == true;
             version = (vo['version'] as num?)?.toInt() ?? version;
             lastHash = '${vo['contentHash'] ?? lastHash}';
             gzipBytes = (vo['gzipBytes'] as num?)?.toInt() ?? gzipBytes;
@@ -369,6 +364,7 @@ class CloudSyncDocService {
     } else if (status >= 200 && status < 300) {
       final vo = CloudSyncDocCodec.unwrapData(getRes?.data);
       if (vo is Map) {
+        remoteExists = vo['exists'] == true;
         version = (vo['version'] as num?)?.toInt() ?? 0;
         lastHash = '${vo['contentHash'] ?? ''}';
         gzipBytes = (vo['gzipBytes'] as num?)?.toInt() ?? gzipBytes;
@@ -379,6 +375,15 @@ class CloudSyncDocService {
       return (
         ok: false, notModified: false, evictedKeys: const <String>[],
         evictedFromRemote: const <String>[], gzipBytes: gzipBytes,
+        mergedEntries: null, mergedHistory: null,
+      );
+    }
+
+    // 远端尚无文档且本地也无有效待同步条目 -> 零空 PUT 短路
+    if (!remoteExists && remoteJson == null && isLocalEmpty) {
+      return (
+        ok: true, notModified: true, evictedKeys: const <String>[],
+        evictedFromRemote: const <String>[], gzipBytes: 0,
         mergedEntries: null, mergedHistory: null,
       );
     }
@@ -428,26 +433,41 @@ class CloudSyncDocService {
     );
   }
 
+  /// 导入规则时即时记录有效来源引用（dccloud / market / sub_url / cloud_paste）
+  Future<bool> recordRuleOrigin(
+    HikerRule rule, {
+    required String originKind,
+    required String originCode,
+    bool hasWebDav = false,
+    String? userIdOverride,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+    int? nowMsOverride,
+  }) =>
+      CloudSyncIndexHelper.recordRuleOrigin(
+        uid: userIdOverride ?? CloudAuthService.instance.userId ?? '',
+        rule: rule,
+        originKind: originKind,
+        originCode: originCode,
+        hasWebDav: hasWebDav,
+        kvReadOverride: kvReadOverride,
+        kvWriteOverride: kvWriteOverride,
+        nowMsOverride: nowMsOverride,
+      );
+
   /// 公开读写本地索引供 `SyncManager` 在规则变更后增量刷新
   Future<void> refreshLocalIndex({
     String? userIdOverride,
     bool hasWebDav = false,
     Future<String?> Function(String)? kvReadOverride,
     Future<void> Function(String, String)? kvWriteOverride,
-  }) async {
-    final uid = (userIdOverride ?? CloudAuthService.instance.userId ?? '').trim();
-    if (uid.isEmpty) return;
-    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return;
-    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
-    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
-    final prev = await _loadIndex(uid, readKv);
-    final next = await CloudSyncIndexHelper.rebuildFromLocalRules(
-      uid: uid,
-      existing: prev,
-      hasWebDav: hasWebDav,
-    );
-    await _saveIndex(uid, next, writeKv);
-  }
+  }) =>
+      CloudSyncIndexHelper.refreshLocalIndex(
+        uid: userIdOverride ?? CloudAuthService.instance.userId ?? '',
+        hasWebDav: hasWebDav,
+        kvReadOverride: kvReadOverride,
+        kvWriteOverride: kvWriteOverride,
+      );
 
   Future<List<SyncShortcutEntry>> _loadIndex(String uid, Future<String?> Function(String) readKv) async =>
       CloudSyncIndexHelper.decodeIndex(await readKv(_indexKey(uid)));

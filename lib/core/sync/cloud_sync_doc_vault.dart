@@ -13,6 +13,23 @@ class CloudSyncDocVault {
   static const String docVault = 'secret_vault_v1';
   static String _metaKey(String uid) => 'cloud_sync_doc_meta_${uid}_$docVault';
 
+  /// 计算递归排序键后的规范化 SHA-256 摘要（避免 Map 键序差异导致误判重推）
+  static String computeSecretsDigest(Map<String, dynamic> secrets) {
+    dynamic canonicalize(dynamic value) {
+      if (value is Map) {
+        final keys = value.keys.map((k) => '$k').toList()..sort();
+        return <String, dynamic>{for (final k in keys) k: canonicalize(value[k])};
+      }
+      if (value is List) return value.map(canonicalize).toList();
+      return value;
+    }
+
+    return sha256
+        .convert(utf8.encode(jsonEncode(canonicalize(secrets))))
+        .toString()
+        .substring(0, 16);
+  }
+
   /// 从云端读取并解密金库；无密钥或未开启时直接跳过，密码错误抛出 [E2eeDecryptException]
   static Future<({bool ok, bool exists, Map<String, dynamic>? secrets, int version})> pullAndDecrypt({
     required String uid,
@@ -54,7 +71,11 @@ class CloudSyncDocVault {
         iterations: unlocked.iterations,
         kvWriteOverride: writeKv,
       );
-      await writeKv(_metaKey(uid), jsonEncode({'version': version, 'hash': '${vo['contentHash'] ?? ''}'}));
+      final plainDigest = computeSecretsDigest(unlocked.payload);
+      await writeKv(
+        _metaKey(uid),
+        jsonEncode({'version': version, 'hash': '${vo['contentHash'] ?? ''}', 'plainDigest': plainDigest}),
+      );
       return (ok: true, exists: true, secrets: unlocked.payload, version: version);
     }
     final localKey = await keyService.loadLocalKey(uid, kvReadOverride: readKv);
@@ -62,7 +83,11 @@ class CloudSyncDocVault {
       throw const E2eeDecryptException('请先输入同步密码以解锁云端私密金库');
     }
     final plain = E2eeSyncKeyService.decryptEnvelope(envelope!, key: localKey.key);
-    await writeKv(_metaKey(uid), jsonEncode({'version': version, 'hash': '${vo['contentHash'] ?? ''}'}));
+    final plainDigest = computeSecretsDigest(plain);
+    await writeKv(
+      _metaKey(uid),
+      jsonEncode({'version': version, 'hash': '${vo['contentHash'] ?? ''}', 'plainDigest': plainDigest}),
+    );
     return (ok: true, exists: true, secrets: plain, version: version);
   }
 
@@ -85,7 +110,7 @@ class CloudSyncDocVault {
     final localKey = await keyService.loadLocalKey(uid, kvReadOverride: readKv);
     if (localKey == null) return false;
 
-    final plainDigest = sha256.convert(utf8.encode(jsonEncode(secrets))).toString().substring(0, 16);
+    final plainDigest = computeSecretsDigest(secrets);
     final rawMeta = await readKv(_metaKey(uid));
     final meta = CloudSyncDocCodec.parseMeta(rawMeta);
     String prevDigest = '';

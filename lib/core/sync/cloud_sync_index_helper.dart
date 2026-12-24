@@ -97,6 +97,124 @@ class CloudSyncIndexHelper {
     }
   }
 
+  /// 从原始导入文本推断可复用的轻量来源引用（仅针对单条引用口令，绝不记录整段 JSON 正文或带密钥 URL）
+  static ({String kind, String code})? detectOriginFromInput(String rawInput) {
+    final t = rawInput.trim();
+    if (t.isEmpty || t.length > 1024) return null;
+    if (t.contains('\n')) return null;
+    if (t.toLowerCase().startsWith('dccloud://')) {
+      return (kind: 'dccloud', code: t);
+    }
+    if (t.startsWith('http://') || t.startsWith('https://')) {
+      if (SyncShortcutClassifier.hasSensitiveQueryParam(t)) return null;
+      return (kind: 'sub_url', code: t);
+    }
+    if (t.length <= 256 && (t.contains('云口令') || t.contains('云6'))) {
+      return (kind: 'cloud_paste', code: t);
+    }
+    return null;
+  }
+
+  /// 将单条规则及其有效来源增量写入本地索引（遵守 64KB/本地依赖/私密参数门禁）
+  static List<SyncShortcutEntry> upsertRuleOrigin({
+    required List<SyncShortcutEntry> existing,
+    required HikerRule rule,
+    required String originKind,
+    required String originCode,
+    bool hasWebDav = false,
+    int? nowMsOverride,
+  }) {
+    final key = rule.id.trim().isNotEmpty ? rule.id.trim() : rule.title.trim();
+    if (key.isEmpty) return existing;
+    final now = nowMsOverride ?? DateTime.now().millisecondsSinceEpoch;
+    final prev = existing.cast<SyncShortcutEntry?>().firstWhere(
+          (e) => e?.key == key,
+          orElse: () => null,
+        );
+    final updated = SyncShortcutClassifier.classifyRule(
+      rule: rule,
+      previous: prev,
+      originKind: originKind,
+      originCode: originCode,
+      hasWebDav: hasWebDav,
+      nowMs: now,
+    );
+    final out = existing.where((e) => e.key != key).toList()..add(updated);
+    return out;
+  }
+
+  /// 读写并持久化指定用户的索引（供 `CloudSyncDocService` 委托，保持单文件精简）
+  static Future<bool> recordRuleOrigin({
+    required String uid,
+    required HikerRule rule,
+    required String originKind,
+    required String originCode,
+    bool hasWebDav = false,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+    int? nowMsOverride,
+  }) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty || originKind.trim().isEmpty || originCode.trim().isEmpty) return false;
+    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return false;
+    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
+    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
+    final key = 'cloud_sync_doc_index_$cleanUid';
+    final next = upsertRuleOrigin(
+      existing: decodeIndex(await readKv(key)),
+      rule: rule,
+      originKind: originKind.trim(),
+      originCode: originCode.trim(),
+      hasWebDav: hasWebDav,
+      nowMsOverride: nowMsOverride,
+    );
+    await writeKv(key, jsonEncode(next.map((e) => e.toLocalJson()).toList()));
+    return true;
+  }
+
+  static Future<void> refreshLocalIndex({
+    required String uid,
+    bool hasWebDav = false,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+  }) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) return;
+    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return;
+    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
+    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
+    final key = 'cloud_sync_doc_index_$cleanUid';
+    final next = await rebuildFromLocalRules(
+      uid: cleanUid,
+      existing: decodeIndex(await readKv(key)),
+      hasWebDav: hasWebDav,
+    );
+    await writeKv(key, jsonEncode(next.map((e) => e.toLocalJson()).toList()));
+  }
+
+  static Future<int> markOversizedWebDavBackedUp({
+    required String uid,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+  }) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) return 0;
+    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return 0;
+    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
+    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
+    final key = 'cloud_sync_doc_index_$cleanUid';
+    var count = 0;
+    final next = decodeIndex(await readKv(key)).map((e) {
+      if (e.state == RuleSyncState.oversized && !e.webdavBackedUp) {
+        count++;
+        return e.copyWith(webdavBackedUp: true);
+      }
+      return e;
+    }).toList();
+    if (count > 0) await writeKv(key, jsonEncode(next.map((e) => e.toLocalJson()).toList()));
+    return count;
+  }
+
   static List<SyncShortcutEntry> decodeIndex(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
     try {
