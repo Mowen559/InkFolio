@@ -6,6 +6,7 @@ import '../database/app_database.dart';
 import '../market/rule_import_service.dart';
 import 'sync_models.dart';
 import 'cloud_account_sync_service.dart';
+import 'cloud_sync_doc_service.dart';
 import 'webdav_domain_sync_service.dart';
 import 'webdav_network_guard.dart';
 import 'webdav_sync_service.dart';
@@ -226,12 +227,58 @@ class SyncManager extends ChangeNotifier {
     }
   }
 
-  /// 执行一次云端账号超轻漫游同步（仅核心能力、收藏、偏好设置；绝不上传历史记录）
+  /// 执行一次云端账号超轻漫游同步（偏好、收藏、短口令索引与最近 200 条历史文档）
   Future<SyncResult> syncCloudAccount() async {
     final result = await CloudAccountSyncService.instance.syncForCurrentUser();
+    if (CloudAuthService.instance.isLoggedIn && AppDatabase.instance.isDatabaseOpen) {
+      unawaited(_syncLightweightDocsQuietly());
+    }
     _lastCloudSyncResult = result;
     notifyListeners();
     return result;
+  }
+
+  Future<void> _syncLightweightDocsQuietly() async {
+    try {
+      final rows = await AppDatabase.instance.getHistoryList(limit: 200);
+      final localHistory = rows
+          .map((r) => <String, dynamic>{
+                'ruleTitle': '${r['rule_title'] ?? ''}',
+                'title': '${r['series_title'] ?? r['title'] ?? ''}',
+                'episodeTitle': '${r['episode_title'] ?? ''}',
+                'detailUrl': '${r['detail_url'] ?? ''}',
+                'picUrl': '${r['pic_url'] ?? ''}',
+                'mediaType': '${r['media_type'] ?? 'video'}',
+                'progressMs': ((r['progress'] as num?)?.toInt() ?? 0) * 1000,
+                'durationMs': ((r['duration'] as num?)?.toInt() ?? 0) * 1000,
+                'updatedAt': (r['update_time'] as num?)?.toInt() ?? 0,
+              })
+          .toList();
+      final docRes = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+        localHistory: localHistory,
+        hasWebDav: _webDavConfig.url.trim().isNotEmpty,
+      );
+      if (docRes.ok && !docRes.notModified && docRes.mergedHistory.isNotEmpty) {
+        final snapshotRows = docRes.mergedHistory
+            .map((h) => <String, dynamic>{
+                  'rule_title': h['ruleTitle'] ?? '',
+                  'series_title': h['title'] ?? '',
+                  'episode_title': h['episodeTitle'] ?? '',
+                  'detail_url': h['detailUrl'] ?? '',
+                  'pic_url': h['picUrl'] ?? '',
+                  'media_type': h['mediaType'] ?? 'video',
+                  'progress': ((h['progressMs'] as num?)?.toInt() ?? 0) ~/ 1000,
+                  'duration': ((h['durationMs'] as num?)?.toInt() ?? 0) ~/ 1000,
+                  'update_time': (h['updatedAt'] as num?)?.toInt() ?? 0,
+                })
+            .toList();
+        await AppDatabase.instance.runWithoutChangeNotification(
+          () => AppDatabase.instance.importSnapshot({'history': snapshotRows}),
+        );
+      }
+    } catch (e) {
+      debugPrint('[SyncManager] lightweight doc sync skipped: $e');
+    }
   }
 
   /// 双通道一键协同：云端账号超轻同步 + WebDAV V2 分域同步

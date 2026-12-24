@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
@@ -88,17 +89,38 @@ class CloudHandoffService extends ChangeNotifier {
   bool _isChecking = false;
   final Set<String> _dismissedSignatures = {};
 
+  /// 轻量节流、单槽合并与静默退避状态（默认 60s 心跳，最小可配至 15s）
+  static const int defaultHeartbeatSeconds = 60;
+  static const int minDeltaSeconds = 10;
+  static const List<int> _backoffSeconds = [60, 120, 300];
+  int _lastSentAtMs = 0;
+  int _lastSentPosSeconds = -1;
+  String _lastSentVideoUrl = '';
+  int _consecutiveFailures = 0;
+  bool _inFlight = false;
+  HandoffPointer? _pendingSlot;
+
   HandoffPointer? get activePointer => _activePointer;
   bool get isChecking => _isChecking;
+  int get consecutiveFailures => _consecutiveFailures;
 
   String _pointerSignature(HandoffPointer p) => '${p.videoUrl}_${p.updatedAt}';
 
-  /// 清除已忽略指针记录 (供测试或重置状态使用)
+  /// 清除已忽略指针记录与节流/退避状态 (供测试或重置状态使用)
   void clearDismissedSignatures() {
     _dismissedSignatures.clear();
   }
 
-  /// 上报当前设备播放活动指针至云端
+  void resetThrottleForTesting() {
+    _lastSentAtMs = 0;
+    _lastSentPosSeconds = -1;
+    _lastSentVideoUrl = '';
+    _consecutiveFailures = 0;
+    _inFlight = false;
+    _pendingSlot = null;
+  }
+
+  /// 上报当前设备播放活动指针至云端（默认 60s + 变化≥10s 才发送；force=true 用于暂停/切集/退后台）
   Future<void> reportPlaybackPointer({
     required String seriesTitle,
     required String episodeTitle,
@@ -107,11 +129,18 @@ class CloudHandoffService extends ChangeNotifier {
     required int durationSeconds,
     required String videoUrl,
     String? detailUrl,
+    bool force = false,
+    int heartbeatSeconds = defaultHeartbeatSeconds,
+    int? nowMsOverride,
+    bool? loggedInOverride,
+    Future<void> Function(Map<String, dynamic> payload)? uploaderOverride,
+    Future<void> Function(String key, String value)? localSaveOverride,
   }) async {
     // 过滤小于 5 秒的初始加载
     if (positionSeconds < 5) return;
 
-    final auth = CloudAuthService.instance;
+    final nowMs = nowMsOverride ?? DateTime.now().millisecondsSinceEpoch;
+    final minIntervalSec = heartbeatSeconds < 15 ? 15 : heartbeatSeconds;
     final pointer = HandoffPointer(
       deviceName: defaultTargetPlatform == TargetPlatform.android
           ? 'Android 设备'
@@ -123,29 +152,81 @@ class CloudHandoffService extends ChangeNotifier {
       durationSeconds: durationSeconds,
       videoUrl: videoUrl,
       detailUrl: detailUrl,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      updatedAt: nowMs,
     );
 
-    // 1. 本地轻量快照兜底
-    await AppDatabase.instance.putVar(
-      'last_active_playback_pointer',
-      jsonEncode(pointer.toJson()),
-    );
+    // 1. 本地轻量快照兜底（不阻塞播放）
+    final saveLocal = localSaveOverride ?? AppDatabase.instance.putVar;
+    try {
+      await saveLocal('last_active_playback_pointer', jsonEncode(pointer.toJson()));
+    } catch (_) {}
 
-    // 2. 如果已登录云端账号，提交至云端极简中继接口 (刀刃上的微数据)
-    if (auth.isLoggedIn && auth.token != null) {
-      try {
-        const path = '/api/v1/media/sync/handoff';
-        await auth.executeAuthorizedRequest(
-          'POST',
-          path,
-          data: pointer.toJson(),
-          client: _dio,
-        );
-      } catch (e) {
-        // 静默容错，不阻断播放器
-        debugPrint('[CloudHandoffService] 跨端接力指针上报旁路降级: $e');
+    final auth = CloudAuthService.instance;
+    final isLoggedIn = loggedInOverride ?? (auth.isLoggedIn && auth.token != null);
+    if (!isLoggedIn) return;
+
+    final sameVideo = videoUrl == _lastSentVideoUrl;
+    final deltaPos = (positionSeconds - _lastSentPosSeconds).abs();
+    final backoffMs = _consecutiveFailures > 0
+        ? _backoffSeconds[(_consecutiveFailures - 1).clamp(0, _backoffSeconds.length - 1)] * 1000
+        : 0;
+    final requiredGapMs = max(minIntervalSec * 1000, backoffMs);
+
+    if (!force && sameVideo && _lastSentAtMs > 0) {
+      if (nowMs - _lastSentAtMs < requiredGapMs) return;
+      if (deltaPos < minDeltaSeconds) return;
+    } else if (!force && _consecutiveFailures > 0 && nowMs - _lastSentAtMs < backoffMs) {
+      return;
+    }
+
+    // 2. 单槽覆盖：在途请求未返回时只保留最新一条，绝不排队堆积
+    if (_inFlight) {
+      _pendingSlot = pointer;
+      return;
+    }
+
+    await _flushSlot(pointer, uploaderOverride: uploaderOverride);
+  }
+
+  Future<void> _flushSlot(
+    HandoffPointer initial, {
+    Future<void> Function(Map<String, dynamic> payload)? uploaderOverride,
+  }) async {
+    _inFlight = true;
+    HandoffPointer? current = initial;
+    final auth = CloudAuthService.instance;
+    try {
+      while (current != null) {
+        _pendingSlot = null;
+        final payload = current.toJson();
+        _lastSentAtMs = current.updatedAt;
+        try {
+          if (uploaderOverride != null) {
+            await uploaderOverride(payload);
+          } else {
+            await auth.executeAuthorizedRequest(
+              'POST',
+              '/api/v1/media/sync/handoff',
+              data: payload,
+              client: _dio,
+            );
+          }
+          _lastSentPosSeconds = current.positionSeconds;
+          _lastSentVideoUrl = current.videoUrl;
+          _consecutiveFailures = 0;
+        } catch (e) {
+          _consecutiveFailures++;
+          // 静默容错，不阻断播放器、不弹窗；若失败时仍有更新槽位，留待下次心跳/恢复补传（不丢本地快照）
+          if (_consecutiveFailures <= 3) {
+            debugPrint('[CloudHandoffService] 跨端接力上报静默退避(#$_consecutiveFailures): $e');
+          }
+          _pendingSlot = null;
+          break;
+        }
+        current = _pendingSlot;
       }
+    } finally {
+      _inFlight = false;
     }
   }
 

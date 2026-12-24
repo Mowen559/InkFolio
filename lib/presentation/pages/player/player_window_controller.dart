@@ -196,6 +196,7 @@ class PlayerWindowController {
       durationSeconds: duration.inSeconds,
       videoUrl: currentVideoUrl,
       detailUrl: detailUrl,
+      force: true,
     );
   }
 

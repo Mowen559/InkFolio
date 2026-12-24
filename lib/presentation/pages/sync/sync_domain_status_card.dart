@@ -3,6 +3,7 @@ import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/sync/sync_manager.dart';
 import '../../theme/deep_ui_primitives.dart';
 import '../../theme/deep_ui_tokens.dart';
+import 'cloud_e2ee_sync_card.dart';
 
 /// 云端与 WebDAV 同步状态卡（精简直观、跟肤渲染）
 class SyncDomainStatusCard extends StatelessWidget {
@@ -85,9 +86,13 @@ class SyncDomainStatusCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '历史与规则仅走 WebDAV 同步',
+            '无来源与超大规则仅留本机或走 WebDAV 同步',
             style: DeepTypography.caption(tokens, size: 11),
           ),
+          if (showCloudRow) ...[
+            const SizedBox(height: 10),
+            const CloudE2eeSyncCard(),
+          ],
         ],
       ),
     );

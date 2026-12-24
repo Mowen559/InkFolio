@@ -408,6 +408,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       durationSeconds: _duration.inSeconds,
       videoUrl: _currentTrack?.url ?? _effectiveVideoUrl,
       detailUrl: widget.detailUrl,
+      force: true,
     );
   }
 

@@ -1,0 +1,238 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_service.dart';
+import 'package:deepcloud_mobile/core/sync/sync_shortcut_classifier.dart';
+
+Response<dynamic> _resp(int status, dynamic body, String path) => Response<dynamic>(
+      requestOptions: RequestOptions(path: path),
+      statusCode: status,
+      data: body,
+    );
+
+void main() {
+  test('GET 304 with unchanged local digest performs zero PUT calls and preserves remote', () async {
+    final kv = <String, String>{};
+    await E2eeSyncKeyService.instance.enableWithNewPassphrase(
+      '7', passphrase: 'TestHistoryKey!7', iterations: 1000, kvWriteOverride: (k, v) async => kv[k] = v,
+    );
+    final calls = <String>[];
+    final seenHeaders = <Map<String, String>?>[];
+    const entries = [
+      SyncShortcutEntry(
+        key: 'k1',
+        title: 'Rule 1',
+        contentHash: 'h1',
+        syncedHash: 'h1',
+        originKind: 'dccloud',
+        originCode: 'dccloud://1',
+        state: RuleSyncState.syncedRef,
+        updatedAt: 200,
+      ),
+    ];
+    const history = [
+      {'ruleTitle': 'R', 'detailUrl': 'https://a', 'title': 'A', 'updatedAt': 10},
+    ];
+
+    // First sync populates meta + cache
+    final first = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: '7',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localEntriesOverride: entries,
+      localHistory: history,
+      requestOverride: (method, path, {data, headers}) async {
+        if (method == 'GET') {
+          return _resp(200, {'code': '200', 'data': {'exists': false, 'version': 0, 'contentHash': '', 'gzipBytes': 0}}, path);
+        }
+        return _resp(
+          200,
+          {
+            'code': '200',
+            'data': {
+              'version': 1,
+              'contentHash': path.endsWith('rule_shortcuts_v1') ? 'hash_s1' : 'hash_h1',
+              'gzipBytes': 50,
+            }
+          },
+          path,
+        );
+      },
+    );
+    expect(first.ok, isTrue);
+
+    // Second sync with identical local state: server returns 304 -> ZERO PUT calls!
+    final second = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: '7',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localEntriesOverride: entries,
+      localHistory: history,
+      requestOverride: (method, path, {data, headers}) async {
+        calls.add('$method $path');
+        seenHeaders.add(headers);
+        if (method == 'GET') return _resp(304, null, path);
+        fail('Should never PUT when GET returns 304 and local digest is unchanged: $method $path');
+      },
+    );
+    expect(second.ok, isTrue);
+    expect(second.notModified, isTrue);
+    expect(calls.where((c) => c.startsWith('PUT')).isEmpty, isTrue);
+    expect(seenHeaders.every((h) => h?['If-None-Match'] != null), isTrue);
+  });
+
+  test('GET 304 with changed local history merges against cached remote instead of wiping cloud', () async {
+    final kv = <String, String>{};
+    // Enable E2EE key for encrypted history test (low iteration count for test speed)
+    await E2eeSyncKeyService.instance.enableWithNewPassphrase(
+      '9',
+      passphrase: 'TestHistoryKey!1',
+      iterations: 1000,
+      kvWriteOverride: (k, v) async => kv[k] = v,
+    );
+    final localKey9 = (await E2eeSyncKeyService.instance.loadLocalKey('9', kvReadOverride: (k) async => kv[k]))!;
+    kv['cloud_sync_doc_meta_9_recent_history_v1'] = jsonEncode({
+      'version': 2,
+      'hash': 'h_old',
+      'gzipBytes': 80,
+      'localDigest': 'different_old_digest',
+    });
+    kv['cloud_sync_doc_cache_9_recent_history_v1'] = jsonEncode(E2eeSyncKeyService.encryptJson(
+      {
+        'schemaVersion': 1,
+        'items': [
+          {'id': 'R::https://remote', 'ruleTitle': 'R', 'detailUrl': 'https://remote', 'title': 'RemoteShow', 'updatedAt': 100},
+        ],
+      },
+      key: localKey9.key,
+      salt: localKey9.salt,
+      iterations: localKey9.iterations,
+    ));
+    Map<String, dynamic>? uploadedHistoryPayload;
+
+    final outcome = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: '9',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localEntriesOverride: const [],
+      localHistory: const [
+        {'ruleTitle': 'R', 'detailUrl': 'https://local', 'title': 'LocalShow', 'updatedAt': 200},
+      ],
+      requestOverride: (method, path, {data, headers}) async {
+        if (path.endsWith('rule_shortcuts_v1')) {
+          if (method == 'GET') return _resp(200, {'code': '200', 'data': {'exists': false, 'version': 0, 'contentHash': ''}}, path);
+          return _resp(200, {'code': '200', 'data': {'version': 1, 'contentHash': 's1', 'gzipBytes': 20}}, path);
+        }
+        if (method == 'GET') return _resp(304, null, path);
+        uploadedHistoryPayload = (data as Map)['payload'] as Map<String, dynamic>;
+        return _resp(200, {'code': '200', 'data': {'version': 3, 'contentHash': 'h_new', 'gzipBytes': 90}}, path);
+      },
+    );
+
+    expect(outcome.ok, isTrue);
+    expect(E2eeSyncKeyService.isEncryptedEnvelope(uploadedHistoryPayload), isTrue);
+    expect(uploadedHistoryPayload.toString().contains('LocalShow'), isFalse);
+    final decrypted = E2eeSyncKeyService.decryptEnvelope(uploadedHistoryPayload!, key: localKey9.key);
+    final items = (decrypted['items'] as List).cast<Map>();
+    expect(items.any((e) => e['title'] == 'RemoteShow'), isTrue);
+    expect(items.any((e) => e['title'] == 'LocalShow'), isTrue);
+  });
+
+  test('handles 409 CAS merge-once retry and marks evictedKeys', () async {
+    final kv = <String, String>{};
+    var putAttempts = 0;
+
+    final outcome = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: '42',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localEntriesOverride: const [
+        SyncShortcutEntry(
+          key: 'local_1', title: 'Local', contentHash: 'h1', syncedHash: 'h1',
+          originKind: 'dccloud', originCode: 'dccloud://1', state: RuleSyncState.syncedRef, updatedAt: 200,
+        ),
+        SyncShortcutEntry(
+          key: 'old_evicted', title: 'Old', contentHash: 'h2', syncedHash: 'h2',
+          originKind: 'market', originCode: 'mkt:2', state: RuleSyncState.syncedRef, updatedAt: 100,
+        ),
+      ],
+      localHistory: const [],
+      requestOverride: (method, path, {data, headers}) async {
+        if (path.endsWith('rule_shortcuts_v1')) {
+          if (method == 'GET') {
+            return _resp(
+              200,
+              {
+                'code': '200',
+                'data': {
+                  'docKey': 'rule_shortcuts_v1',
+                  'exists': true,
+                  'version': 1,
+                  'contentHash': 'srv1',
+                  'gzipBytes': 120,
+                  'payload': {
+                    'items': [
+                      {
+                        'key': 'remote_1', 'title': 'Remote', 'originKind': 'dccloud',
+                        'originCode': 'dccloud://r', 'contentHash': 'hr', 'state': 'SYNCED_REF', 'updatedAt': 300,
+                      }
+                    ],
+                  },
+                },
+              },
+              path,
+            );
+          }
+          putAttempts++;
+          if (putAttempts == 1) {
+            return _resp(409, {'code': '409', 'data': {'version': 2, 'contentHash': 'srv2'}}, path);
+          }
+          return _resp(
+            200,
+            {
+              'code': '200',
+              'data': {
+                'docKey': 'rule_shortcuts_v1', 'version': 3, 'contentHash': 'srv3',
+                'gzipBytes': 140, 'evictedKeys': ['old_evicted'],
+              },
+            },
+            path,
+          );
+        }
+        if (method == 'GET') return _resp(200, {'code': '200', 'data': {'exists': false, 'version': 0, 'contentHash': ''}}, path);
+        return _resp(200, {'code': '200', 'data': {'version': 1, 'contentHash': 'hh', 'gzipBytes': 20}}, path);
+      },
+    );
+
+    expect(outcome.ok, isTrue);
+    expect(putAttempts, 2);
+    expect(outcome.evictedKeys, ['old_evicted']);
+    final savedIndex = jsonDecode(kv['cloud_sync_doc_index_42']!) as List;
+    expect(savedIndex.cast<Map>().firstWhere((e) => e['key'] == 'old_evicted')['state'], 'EVICTED');
+    expect(savedIndex.any((e) => e['key'] == 'remote_1'), isTrue);
+  });
+
+  test('markRuleUsed updates lastUsedAt for LRU protection', () async {
+    final kv = <String, String>{
+      'cloud_sync_doc_index_5': jsonEncode([
+        const SyncShortcutEntry(
+          key: 'r1', title: 'R1', contentHash: 'h1', state: RuleSyncState.syncedRef,
+          originKind: 'dccloud', originCode: 'dccloud://1', lastUsedAt: 100, updatedAt: 100,
+        ).toLocalJson(),
+      ]),
+    };
+    await CloudSyncDocService.instance.markRuleUsed(
+      'r1',
+      userIdOverride: '5',
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      nowMsOverride: 99999,
+    );
+    final updated = jsonDecode(kv['cloud_sync_doc_index_5']!) as List;
+    expect((updated.single as Map)['lastUsedAt'], 99999);
+  });
+}

@@ -1,0 +1,137 @@
+import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_service.dart';
+import 'package:deepcloud_mobile/presentation/pages/sync/cloud_e2ee_sync_card.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Response<dynamic> _resp(int status, dynamic body, String path) => Response<dynamic>(
+      requestOptions: RequestOptions(path: path),
+      statusCode: status,
+      data: body,
+    );
+
+void main() {
+  test('E2EE encrypts on device A, unlocks once on device B, and rejects wrong passphrase', () async {
+    final kvA = <String, String>{};
+    final kvB = <String, String>{};
+    final svc = E2eeSyncKeyService.instance;
+    Map<String, dynamic>? storedCloudEnvelope;
+
+    // Default toggle is OFF and skips vault push
+    expect(await svc.isEnabled('u1', kvReadOverride: (k) async => kvA[k]), isFalse);
+    final skippedPush = await CloudSyncDocVault.encryptAndPush(
+      uid: 'u1',
+      secrets: const {'quarkCookie': 'secret-123'},
+      keyService: svc,
+      kvReadOverride: (k) async => kvA[k],
+      kvWriteOverride: (k, v) async => kvA[k] = v,
+      requestOverride: (m, p, {data, headers}) async => fail('Must not upload when disabled'),
+    );
+    expect(skippedPush, isFalse);
+
+    // Enable on device A (use lower iterations only in unit test for speed)
+    await svc.enableWithNewPassphrase(
+      'u1',
+      passphrase: 'MyStrongPassword!9',
+      iterations: 1000,
+      kvWriteOverride: (k, v) async => kvA[k] = v,
+    );
+    // Raw passphrase must never be persisted locally
+    expect(kvA.values.any((v) => v.contains('MyStrongPassword!9')), isFalse);
+
+    final pushed = await CloudSyncDocVault.encryptAndPush(
+      uid: 'u1',
+      secrets: const {'quarkCookie': 'secret-123', 'traktToken': 'tok-abc'},
+      keyService: svc,
+      kvReadOverride: (k) async => kvA[k],
+      kvWriteOverride: (k, v) async => kvA[k] = v,
+      requestOverride: (m, p, {data, headers}) async {
+        storedCloudEnvelope = (data as Map)['payload'] as Map<String, dynamic>;
+        // Ciphertext must not leak plaintext secret
+        expect(storedCloudEnvelope.toString().contains('secret-123'), isFalse);
+        expect(storedCloudEnvelope.toString().contains('tok-abc'), isFalse);
+        return _resp(200, {'code': '200', 'data': {'version': 1, 'contentHash': 'h1'}}, p);
+      },
+    );
+    expect(pushed, isTrue);
+    expect(storedCloudEnvelope, isNotNull);
+
+    // Wrong passphrase on device B throws safely without saving a key
+    await expectLater(
+      () => CloudSyncDocVault.pullAndDecrypt(
+        uid: 'u1',
+        keyService: svc,
+        passphraseForUnlock: 'WrongPassword!1',
+        kvReadOverride: (k) async => kvB[k],
+        kvWriteOverride: (k, v) async => kvB[k] = v,
+        requestOverride: (m, p, {data, headers}) async => _resp(
+          200,
+          {'code': '200', 'data': {'exists': true, 'version': 1, 'contentHash': 'h1', 'payload': storedCloudEnvelope}},
+          p,
+        ),
+      ),
+      throwsA(isA<E2eeDecryptException>()),
+    );
+    expect(await svc.loadLocalKey('u1', kvReadOverride: (k) async => kvB[k]), isNull);
+
+    // Matching passphrase unlocks once and caches derived key locally
+    final unlocked = await CloudSyncDocVault.pullAndDecrypt(
+      uid: 'u1',
+      keyService: svc,
+      passphraseForUnlock: 'MyStrongPassword!9',
+      kvReadOverride: (k) async => kvB[k],
+      kvWriteOverride: (k, v) async => kvB[k] = v,
+      requestOverride: (m, p, {data, headers}) async => _resp(
+        200,
+        {'code': '200', 'data': {'exists': true, 'version': 1, 'contentHash': 'h1', 'payload': storedCloudEnvelope}},
+        p,
+      ),
+    );
+    expect(unlocked.ok, isTrue);
+    expect(unlocked.secrets?['quarkCookie'], 'secret-123');
+    expect(unlocked.secrets?['traktToken'], 'tok-abc');
+    expect(await svc.loadLocalKey('u1', kvReadOverride: (k) async => kvB[k]), isNotNull);
+
+    // Subsequent pull needs NO passphrase
+    final autoUnlocked = await CloudSyncDocVault.pullAndDecrypt(
+      uid: 'u1',
+      keyService: svc,
+      kvReadOverride: (k) async => kvB[k],
+      kvWriteOverride: (k, v) async => kvB[k] = v,
+      requestOverride: (m, p, {data, headers}) async => _resp(
+        200,
+        {'code': '200', 'data': {'exists': true, 'version': 1, 'contentHash': 'h1', 'payload': storedCloudEnvelope}},
+        p,
+      ),
+    );
+    expect(autoUnlocked.secrets?['quarkCookie'], 'secret-123');
+  });
+
+  testWidgets('CloudE2eeSyncCard defaults OFF and requires >=8 char passphrase to enable', (tester) async {
+    final kv = <String, String>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CloudE2eeSyncCard(
+            userIdOverride: 'u_widget',
+            kvReadOverride: (k) async => kv[k],
+            kvWriteOverride: (k, v) async => kv[k] = v,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('隐私与历史云端加密同步'), findsOneWidget);
+    expect(find.textContaining('已关闭'), findsOneWidget);
+
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('设置同步加密密钥'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '12345');
+    await tester.tap(find.text('确认开启'));
+    await tester.pumpAndSettle();
+    expect(find.text('密钥长度至少 8 位'), findsOneWidget);
+    expect(kv['cloud_sync_e2ee_enabled_u_widget'], isNull);
+  });
+}

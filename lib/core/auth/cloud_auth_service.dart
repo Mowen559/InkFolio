@@ -435,10 +435,10 @@ class CloudAuthService extends ChangeNotifier {
   /// 统一带 401 自动刷新重试的授权请求入口
   Future<Response<dynamic>?> executeAuthorizedRequest(
     String method, String path, {
-    dynamic data, dynamic Function()? dataBuilder, ProgressCallback? onSendProgress, CancelToken? cancelToken, Dio? client,
+    dynamic data, dynamic Function()? dataBuilder, Map<String, String>? extraHeaders, ProgressCallback? onSendProgress, CancelToken? cancelToken, Dio? client,
   }) => CloudAuthTokenHelper.executeAuthorizedRequest(
         dio: client ?? _dio, serverBaseUrl: _serverBaseUrl, method: method, path: path,
-        data: data, dataBuilder: dataBuilder, onSendProgress: onSendProgress, cancelToken: cancelToken,
+        data: data, dataBuilder: dataBuilder, extraHeaders: extraHeaders, onSendProgress: onSendProgress, cancelToken: cancelToken,
         hasToken: () => _isLoggedIn && _token != null && _token!.isNotEmpty,
         buildHeaders: buildAuthorizedHeaders, refreshAccessToken: refreshAccessToken,
       );
