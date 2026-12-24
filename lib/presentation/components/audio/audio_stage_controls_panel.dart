@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/audio/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
+import '../../kernel/player_panel_controller.dart';
 import '../../../core/together/together_playback_coordinator.dart';
 import '../tv_focusable_card.dart';
 import 'audiobook_controls_strip.dart';
@@ -93,12 +94,18 @@ class AudioStageTrackHeader extends StatelessWidget {
               const SizedBox(height: 4),
             ],
             if (audio.isSpokenContent) AudiobookQuickActionBar(audio: audio),
-            Align(
-              alignment: Alignment.centerRight,
-              child: AudioStageTrackActions(
-                key: const ValueKey('audio_stage_track_actions'),
-                track: track,
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                PlayerBottomReservedSlotsBar(
+                  mediaType: 'audio',
+                  iconColor: theme.colorScheme.onSurfaceVariant,
+                ),
+                AudioStageTrackActions(
+                  key: const ValueKey('audio_stage_track_actions'),
+                  track: track,
+                ),
+              ],
             ),
           ],
         ),

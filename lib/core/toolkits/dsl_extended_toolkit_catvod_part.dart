@@ -81,12 +81,15 @@ Future<dynamic> _handleCatVodStageImpl(
 }) async {
   final readyEntry = await _ensureLocalCatVodDirReady(entry, dio);
   final pkg = await DslAppRepository.resolveAppById('toolkit-catvod-host');
+  final stagePipeline = pkg == null
+      ? 'resolveCatalogStage'
+      : DslCoreRuntimeAliases.resolvePipelineName(pkg, 'toolkit-catvod-host', 'resolveCatalogStage');
   final effStep = {
     ...step,
     if ('${step['workerBaseUrl'] ?? ''}'.trim().isEmpty)
       'workerBaseUrl': CatVodNodeHostClient.instance.workerBaseUrl(readyEntry.baseUrl) ?? '',
   };
-  if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
+  if (pkg != null && pkg.pipelines.containsKey(stagePipeline)) {
     final exec = DslIsolateExecutor(
       dio: dio,
       appResolver: DslAppRepository.resolveAppById,
@@ -94,7 +97,7 @@ Future<dynamic> _handleCatVodStageImpl(
     );
     final out = (await exec.execute(
       pkg,
-      'resolveCatalogStage',
+      stagePipeline,
       {'params': {'entry': readyEntry.toJson(), 'stage': stage, 'step': effStep}, 'state': const {}, 'route': const {}},
       cancelToken: cancelToken,
       bypassCache: true,

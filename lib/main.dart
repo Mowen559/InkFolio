@@ -362,11 +362,11 @@ class DeepCloudMobileApp extends StatelessWidget {
           themeMode: appearance.themeMode,
           theme: AppTheme.buildLightTheme(
             accent, appearance.liquidGlassEnabled, hasWallpaper, null,
-            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim,
+            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim, appearance.skinId, appearance.effectiveEffectType, appearance.activeToneFor(Brightness.light),
           ),
           darkTheme: AppTheme.buildDarkTheme(
             accent, appearance.liquidGlassEnabled, hasWallpaper, null,
-            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim,
+            styleProfile, appearance.surfaceMode, appearance.surfaceOpacity, appearance.density, appearance.controlStyle, appearance.wallpaperDim, appearance.skinId, appearance.effectiveEffectType, appearance.activeToneFor(Brightness.dark),
           ),
           initialRoute: '/',
           builder: (context, child) {
@@ -386,7 +386,7 @@ class DeepCloudMobileApp extends StatelessWidget {
                           navigatorKey: rootNavigatorKey,
                           child: OsScreenDimmerOverlay(
                             child: FloatingOverlayFocusHost(
-                              navigatorChild: AppWallpaperBackdrop.wrapIfActive(active: hasWallpaper, child: child ?? const SizedBox.shrink()),
+                              navigatorChild: AppWallpaperBackdrop(child: child ?? const SizedBox.shrink()),
                               overlays: [
                                 GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
                                 GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)

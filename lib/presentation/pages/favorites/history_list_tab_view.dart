@@ -4,6 +4,7 @@ import '../../../core/history/history_replay_service.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/compact_filter_dropdown.dart';
 import '../../components/tv_focusable_card.dart';
+import 'media_cover_thumbnail.dart';
 
 /// 播放足迹列表页签（支持按小程序分组筛选与断点续播）
 class HistoryListTabView extends StatelessWidget {
@@ -18,6 +19,7 @@ class HistoryListTabView extends StatelessWidget {
   final VoidCallback onLoadMore;
   final ValueChanged<String> onSelectHistoryRule;
   final ValueChanged<Map<String, dynamic>> onOpenHistoryItem;
+  final ValueChanged<Map<String, dynamic>>? onRemoveHistoryItem;
 
   const HistoryListTabView({
     super.key,
@@ -32,6 +34,7 @@ class HistoryListTabView extends StatelessWidget {
     required this.onLoadMore,
     required this.onSelectHistoryRule,
     required this.onOpenHistoryItem,
+    this.onRemoveHistoryItem,
   });
 
   static String formatTime(int seconds) {
@@ -203,16 +206,15 @@ class HistoryListTabView extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isNarrow = constraints.maxWidth < 310;
-          final iconBoxSize = isNarrow ? 34.0 : 42.0;
-          final iconSize = isNarrow ? 20.0 : 26.0;
-          final avatar = Container(
-            width: iconBoxSize,
-            height: iconBoxSize,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: colorScheme.primaryContainer.withOpacity(0.4),
-            ),
-            child: Icon(itemIcon, color: colorScheme.primary, size: iconSize),
+          final iconBoxSize = isNarrow ? 40.0 : 48.0;
+          final iconSize = isNarrow ? 20.0 : 24.0;
+          final coverUrl = MediaCoverThumbnail.resolveCoverUrl(item);
+          final avatar = MediaCoverThumbnail(
+            coverUrl: coverUrl,
+            size: iconBoxSize,
+            borderRadius: isAudioKind ? 10 : 8,
+            fallbackIcon: itemIcon,
+            fallbackIconSize: iconSize,
           );
           final titleRow = Row(
             children: [
@@ -299,6 +301,25 @@ class HistoryListTabView extends StatelessWidget {
             child: Text(actionLabel,
                 style: TextStyle(fontSize: isNarrow ? 11.5 : 13)),
           );
+          final deleteButton = onRemoveHistoryItem == null
+              ? null
+              : IconButton(
+                  key: ValueKey(
+                      'history_delete_${item['id'] ?? item['detail_url'] ?? display.title}'),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: isNarrow ? 17 : 19,
+                    color: Theme.of(context).hintColor.withOpacity(0.75),
+                  ),
+                  tooltip: '删除此条足迹',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.all(isNarrow ? 4 : 6),
+                  constraints: BoxConstraints(
+                    minWidth: isNarrow ? 28 : 34,
+                    minHeight: isNarrow ? 28 : 34,
+                  ),
+                  onPressed: () => onRemoveHistoryItem!(item),
+                );
 
           return Card(
             margin: EdgeInsets.zero,
@@ -347,6 +368,7 @@ class HistoryListTabView extends StatelessWidget {
                             Expanded(child: metaRow),
                             const SizedBox(width: 8),
                             actionButton,
+                            if (deleteButton != null) deleteButton,
                           ],
                         ),
                       ],
@@ -383,6 +405,7 @@ class HistoryListTabView extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         actionButton,
+                        if (deleteButton != null) deleteButton,
                       ],
                     ),
             ),

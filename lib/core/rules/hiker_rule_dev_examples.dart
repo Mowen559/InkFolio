@@ -150,11 +150,25 @@ setResult(d);''',
     'nestedChain': 'pdfa(html, ".box&&.row&&a") 多级嵌套定位',
   };
 
+  static const String lazyRuleTemplate = '''var lazyCode = '@lazyRule=.js:(() => {' +
+  '  var pageUrl = input;' +
+  '  var html = request(pageUrl, { headers: { "Referer": "https://example.invalid/" } });' +
+  '  var src = pdfh(html, "video source&&src");' +
+  '  if (src && src.indexOf("http") === 0) {' +
+  '    return src + "@Referer=https://example.invalid/";' +
+  '  }' +
+  '  return pageUrl;' +
+  '})()';''';
+
+  static const String headersSugarExample =
+      'https://example.invalid/live/stream.m3u8@Referer=https://example.invalid/&User-Agent=Mozilla/5.0';
+
   static const List<String> commonPitfalls = [
     '所有 js: 脚本末尾必须调用 setResult(d)，否则页面无渲染输出。',
     '提取链接或图片地址优先使用 pd(it, "a&&href")，避免相对路径无法加载。',
     'version 字段应为正整数（如 1、2），group 建议使用 影视/音乐/听书/小说/漫画/工具。',
-    '若详情页需要再次请求才能拿到真实播放地址，请给条目 url 拼接 @lazyRule=.js:...。',
+    '若详情页需要再次请求才能拿到真实播放地址，请给条目 url 拼接 @lazyRule=.js:...，避免首页并发风暴。',
+    '需要防盗链请求头时在返回流地址后拼接 @Referer=...&User-Agent=... 语法糖。',
     '排查脚本异常可调用 get_rule_debug_logs 读取 HikerDebugConsole 运行时日志。',
   ];
 
@@ -163,6 +177,8 @@ setResult(d);''',
         'minimalHtmlRule': minimalHtmlRule,
         'minimalJsonApiRule': minimalJsonApiRule,
         'selectorSyntax': selectorSyntax,
+        'lazyRuleTemplate': lazyRuleTemplate,
+        'headersSugarExample': headersSugarExample,
         'commonPitfalls': commonPitfalls,
       };
 }

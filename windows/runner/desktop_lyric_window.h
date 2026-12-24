@@ -10,7 +10,9 @@
 #include <memory>
 #include <string>
 
-// Windows 原生任务栏歌词条（锚定 Shell_TrayWnd 系统任务栏 + 内置上一首/播放暂停/下一首矢量按钮 + 适配明暗任务栏主题）
+// Windows 原生任务栏透明歌词条：
+// - 常态：零底框透明融合任务栏 + 双层裁剪卡拉 OK 进度高亮歌词 + 右侧品牌徽章；
+// - 悬停：自动切换为极简线性图标播控条（上一首 / 播放暂停 / 下一首 / 收藏 / 徽章），按住可拖动定位。
 class DesktopLyricWindow {
  public:
   DesktopLyricWindow();
@@ -45,6 +47,8 @@ class DesktopLyricWindow {
   bool taskbar_mode_ = true;
   bool locked_ = false;
   bool is_playing_ = false;
+  bool is_favorite_ = false;
+  bool hovering_bar_ = false;
   bool dragging_ = false;
   bool tracking_mouse_ = false;
   bool light_theme_ = false;
@@ -52,9 +56,11 @@ class DesktopLyricWindow {
   int pressed_btn_ = -1;
   POINT drag_cursor_start_{};
   RECT drag_rect_start_{};
-  double opacity_ = 0.84;
+  double line_progress_ = 0.0;
+  int accent_argb_ = 0xFF1677FF;
+  double opacity_ = 0.92;
   double font_size_ = 22.0;
-  int width_ = 380;
+  int width_ = 360;
   int height_ = 38;
   int pos_x_ = -1;
   int pos_y_ = -1;

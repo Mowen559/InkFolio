@@ -164,10 +164,14 @@ class DanmakuTrackScheduler {
     final bottomStaticExpire = List<double>.filled(trackCount, -1e9);
     final assignments = List<int?>.filled(sortedItems.length, null);
 
+    final maxStaticTracks = trackCount <= 8 ? (trackCount < 2 ? trackCount : 2) : (trackCount < 4 ? trackCount : 4);
+    final staticTrackLimit = maxStaticTracks;
+
     for (var i = 0; i < sortedItems.length; i++) {
       final item = sortedItems[i];
-      if (item.mode == 5) {
-        for (var t = 0; t < trackCount; t++) {
+      final mode = DanmakuItem.normalizeMode(item.mode);
+      if (mode == 5) {
+        for (var t = 0; t < staticTrackLimit; t++) {
           if (topStaticExpire[t] <= item.time) {
             topStaticExpire[t] = item.time + staticDurationSec;
             assignments[i] = t;
@@ -176,8 +180,9 @@ class DanmakuTrackScheduler {
         }
         continue;
       }
-      if (item.mode == 4) {
-        for (var t = trackCount - 1; t >= 0; t--) {
+      if (mode == 4) {
+        final minBottomTrack = (trackCount - staticTrackLimit).clamp(0, trackCount - 1);
+        for (var t = trackCount - 1; t >= minBottomTrack; t--) {
           if (bottomStaticExpire[t] <= item.time) {
             bottomStaticExpire[t] = item.time + staticDurationSec;
             assignments[i] = t;
@@ -210,7 +215,8 @@ class DanmakuTrackScheduler {
         final currElapsedAtPrevExit = windowSec - dt;
         final currXAtPrevExit =
             screenWidth - currElapsedAtPrevExit * (screenWidth + currW) / windowSec;
-        if (currXAtPrevExit >= -prevW + minHorizontalGap) {
+        // 前一条弹幕离开左边缘（elapsed=windowSec）时其尾部位于 x=0，故新弹幕左边缘需 >= minHorizontalGap
+        if (currXAtPrevExit >= minHorizontalGap) {
           lastScrollTime[t] = item.time;
           lastScrollWidth[t] = currW;
           assignments[i] = t;

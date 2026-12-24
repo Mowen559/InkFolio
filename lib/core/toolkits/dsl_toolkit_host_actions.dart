@@ -13,6 +13,7 @@ import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
+import 'dsl_core_runtime_aliases.dart';
 import 'dsl_detail_enrichment_service.dart';
 import 'dsl_resource_importer_loader.dart';
 import 'dsl_resource_source_store.dart';
@@ -112,7 +113,7 @@ class DslToolkitHostActions {
         if (pkg == null) {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('未安装运行环境检测组件 (toolkit-env-detector)，请前往规则仓库导入')),
+              const SnackBar(content: Text('未安装运行环境检测能力底座，请前往规则仓库导入')),
             );
           }
           return false;
@@ -123,7 +124,7 @@ class DslToolkitHostActions {
           MaterialPageRoute(
             builder: (_) => DeepAppHostPage(
               pkg: pkg,
-              initialPage: targetPage.isNotEmpty ? targetPage : pkg.entryPage,
+              initialPage: DslCoreRuntimeAliases.resolvePageName(pkg, 'toolkit-env-detector', targetPage),
               routeParams: params ?? const <String, dynamic>{},
             ),
           ),

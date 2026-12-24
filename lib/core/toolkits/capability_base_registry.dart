@@ -277,6 +277,22 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 仅清理能力底座注册表元数据（供规则替代清理使用，绝不删除用户源数据或凭据）
+  Future<void> forgetEntryKeys(Iterable<String> rawKeys) async {
+    await ensureLoaded();
+    var changed = false;
+    for (final raw in rawKeys) {
+      final k = normalizeKey(raw);
+      if (k.isEmpty) continue;
+      if (_entries.remove(k) != null) changed = true;
+      if (_unhiddenKeys.remove(k)) changed = true;
+    }
+    if (changed) {
+      await _persist();
+      notifyListeners();
+    }
+  }
+
   Future<void> updateCustomRoles(CapabilityBaseSnapshot snap, List<String> roles) async {
     await ensureLoaded();
     final clean = roles.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();

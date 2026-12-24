@@ -136,7 +136,7 @@ class WebDavSyncPolicySection extends StatelessWidget {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('仅在 Wi-Fi 下自动同步', style: TextStyle(fontSize: 14)),
-          subtitle: const Text('移动蜂窝网络下暂停自动上传与拉取，防止消耗手机流量', style: TextStyle(fontSize: 12)),
+          subtitle: const Text('使用流量时暂停自动同步', style: TextStyle(fontSize: 12)),
           value: wifiOnly,
           onChanged: busy ? null : onWifiOnlyChanged,
         ),
@@ -149,15 +149,15 @@ class WebDavSyncPolicySection extends StatelessWidget {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('启动应用时自动检查增量更新', style: TextStyle(fontSize: 14)),
-          subtitle: const Text('仅拉取轻量多端增量补丁，不再每次启动下载全量快照', style: TextStyle(fontSize: 12)),
+          title: const Text('启动时自动同步', style: TextStyle(fontSize: 14)),
+          subtitle: const Text('仅拉取有变动的数据', style: TextStyle(fontSize: 12)),
           value: autoSyncOnStartup,
           onChanged: busy ? null : onAutoSyncChanged,
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('数据变更时自动推送增量', style: TextStyle(fontSize: 14)),
-          subtitle: const Text('规则增删与收藏变化自动同步小体积增量（删除操作立即入列）', style: TextStyle(fontSize: 12)),
+          subtitle: const Text('规则与收藏改动后自动同步', style: TextStyle(fontSize: 12)),
           value: autoPushEnabled,
           onChanged: busy ? null : onAutoPushChanged,
         ),

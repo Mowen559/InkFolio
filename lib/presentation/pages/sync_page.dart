@@ -15,6 +15,7 @@ import 'sync/sync_domain_status_card.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
+import 'sync/rule_repo_settings_tile.dart';
 import 'sync/rule_search_input_settings_section.dart';
 import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
@@ -160,6 +161,8 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '外观与偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
+        RuleRepoSettingsTile(tileBuilder: _buildNavTile),
+        SizedBox(height: isTv ? 14 : 12),
         RuleSearchInputSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         AggregationSettingsSection(isDark: isDark),

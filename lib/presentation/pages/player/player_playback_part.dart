@@ -371,7 +371,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       episodeTitle: epTitle,
       detailUrl: widget.detailUrl ?? '',
       videoUrl: _currentTrack?.url ?? _effectiveVideoUrl,
-      picUrl: widget.detailExtra?['__coverUrl']?.toString(),
+      picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(widget.detailExtra ?? const {}),
       mediaType: 'video',
       sourceUrl: _resolveHistorySourceUrl(),
       extraJson: _buildHistoryExtraJson(),

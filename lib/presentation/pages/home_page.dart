@@ -36,6 +36,8 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
+import '../../core/kernel/slot_mount_models.dart';
+import '../kernel/home_slot_hosts.dart';
 import '../components/tv_focus_memory.dart';
 import '../components/tv_focus_navigation.dart';
 import '../components/col_type_sliver_builder.dart';
@@ -375,7 +377,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           child: TvFocusMemoryScope(controller: _focusMemory, scrollController: _scrollController,
             contextId: (currentFrame?.sessionId ?? _currentRule?.id ?? 'empty'),
             items: currentFrame?.items ?? const [], ready: !_isLoading && !(currentFrame?.isLoading ?? false),
-            child: _buildResponsiveViewport(allowTopBleed: allowTopBleed)),
+            child: HomeSurfaceSlotHost(
+              rules: _rules,
+              currentRuleId: _currentRule?.id,
+              onSwitchRule: _switchRule,
+              fallback: _buildResponsiveViewport(allowTopBleed: allowTopBleed),
+            )),
         ),
     };
 
@@ -478,6 +485,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       tryInlinePlayerBack: () =>
           _hasActiveInlinePlayer && _inlineBridge.handleBack(),
       popFrame: _popFrame,
+      tryReturnToHomeSurface: () {
+        final homeRule = resolveActiveHomeSurfaceRule(_rules);
+        if (homeRule == null || _currentRule?.id == homeRule.id) return false;
+        _switchRule(homeRule);
+        return true;
+      },
       lastPopTime: _lastPopTime,
     );
   }

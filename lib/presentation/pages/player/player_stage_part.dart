@@ -243,9 +243,16 @@ extension _PlayerStagePart on _PlayerPageState {
     final session = _capturePipSession();
     DeviceProfile.playerFullscreenNotifier.value = false;
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      _iosLandscapeFallbackTimer?.cancel();
+      _iosNativeRotationBlocked = false;
       try {
         if (mounted) SystemUiStyleHelper.restoreFromContext(context);
-        if (mounted) await DeviceProfile.restoreDefaultOrientations(context).timeout(const Duration(milliseconds: 250));
+        if (mounted) {
+          await PlayerOrientationHelper.applyMobileOrientations(
+            DeviceProfile.preferredOrientationsFor(DeviceProfile.getFormFactor(context)),
+            fullscreen: false,
+          ).timeout(const Duration(milliseconds: 500));
+        }
       } catch (_) {}
     } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
       try {
@@ -328,6 +335,13 @@ extension _PlayerStagePart on _PlayerPageState {
                   opacity: _danmakuOpacity,
                   fontSize: _danmakuFontSize,
                   displayArea: _danmakuArea,
+                  playbackRate: _playbackRate,
+                  topSafeInset: (_showControls && !_isLocked && !_inSystemPip)
+                      ? (isSmallScreen ? 52.0 : 62.0)
+                      : 0.0,
+                  bottomSafeInset: (_showControls && !_isLocked && !_inSystemPip)
+                      ? (isSmallScreen ? 76.0 : 96.0)
+                      : 0.0,
                 ),
                 IgnorePointer(
                   child: Container(
@@ -337,6 +351,7 @@ extension _PlayerStagePart on _PlayerPageState {
                   ),
                 ),
                 ..._buildPlayerOverlayWidgets(viewWidth, viewHeight, isSmallScreen, isTv),
+                _buildExternalSkipCountdownOverlay(),
               ],
             ),
           ),

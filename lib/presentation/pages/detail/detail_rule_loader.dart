@@ -45,6 +45,7 @@ class DetailRuleLoader {
   Map<String, dynamic>? _lastPageParams;
   int maxLineCount = 1;
   bool hasAutoPlayedFromHistory = false;
+  bool usedSnapshotFallback = false;
   String? pageTitle;
   bool isLoading = true;
   String? errorMessage;
@@ -107,6 +108,7 @@ class DetailRuleLoader {
       return false;
     }
     if (episodes.isEmpty) return false;
+    if (usedSnapshotFallback) return true;
     if (episodes.length == 1) {
       final epTitle = episodes.first['title'] ?? '';
       if (epTitle == '搜索' || epTitle == '提交' || epTitle == '确定') {
@@ -263,6 +265,9 @@ class DetailRuleLoader {
 
       final (clustered, liveEps, maxLines) = _buildClusteredEpisodes(effectiveItems);
       _isExecutingLoad = false;
+      final fromFallback = liveEps.isEmpty &&
+          ((fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty) ||
+              ((fallbackVideoUrl?.trim().isNotEmpty ?? false) && (initialProgress != null || autoPlayEpisodeTitle != null)));
       final eps = liveEps.isNotEmpty
           ? liveEps
           : (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty
@@ -281,6 +286,7 @@ class DetailRuleLoader {
         clusteredEpisodes = clustered;
         maxLineCount = maxLines;
         episodes = eps;
+        usedSnapshotFallback = fromFallback;
         isLoading = false;
       });
 
@@ -301,6 +307,7 @@ class DetailRuleLoader {
         setState(() {
           if (detailItems.isEmpty) detailItems = [rootItem];
           episodes = List<Map<String, String>>.from(savedEps);
+          usedSnapshotFallback = true;
           errorMessage = null;
           isLoading = false;
         });
@@ -319,6 +326,7 @@ class DetailRuleLoader {
         setState(() {
           if (detailItems.isEmpty) detailItems = [rootItem];
           episodes = [{'title': epLabel, 'url': fallbackUrl}];
+          usedSnapshotFallback = true;
           errorMessage = null;
           isLoading = false;
         });

@@ -366,12 +366,14 @@ class CloudAuthService extends ChangeNotifier {
     _userId = user['id']?.toString() ?? user['userId']?.toString() ?? '1';
     _username = user['username']?.toString() ?? fallbackUsername; _profile = _profile.mergeFromUser(user);
     _isLoggedIn = true; _hasLoggedInOnce = true; _isOfflineGuestMode = false; _isSessionHydrated = true;
+    final switched = await AppDatabase.instance.switchDatabaseForUser(_userId, openIfClosed: AppDatabase.isInitialized);
     await CloudAuthVaultStore.instance.persistSession(
       putDbVar: AppDatabase.instance.putVar, token: token, refresh: refresh,
       userInfoJson: jsonEncode(_profile.toStorageMap(id: _userId, username: _username)),
     );
     unawaited(refreshUserProfile());
-    final pulled = await pullWebDavConfigFromCloud();
+    final emptyRules = switched && AppDatabase.isInitialized && (await AppDatabase.instance.getAllRuleMetadata()).isEmpty;
+    final pulled = await pullWebDavConfigFromCloud(triggerDataSync: true, forceFull: emptyRules);
     if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
     unawaited(SyncManager.instance.syncCloudAccount());
     notifyListeners();
@@ -486,6 +488,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_offline_mode', '');
     await UserRuleRepoBootstrapService.clearCloudBoundRepoBindings();
     await CloudAuthVaultStore.instance.clearSessionEntries();
+    await AppDatabase.instance.switchDatabaseForUser(null, openIfClosed: false);
     await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();
   }

@@ -188,7 +188,10 @@ class PcJarRuntimeBridge {
     try {
       rawJar = await rawJarFuture;
     } catch (e) {
-      PcJarCacheHelper.putNegativeCache(jarPathOrUrl, '$e');
+      final msg = '$e';
+      if (!msg.contains('未找到本地 Spider Jar 文件')) {
+        PcJarCacheHelper.putNegativeCache(jarPathOrUrl, msg);
+      }
       rethrow;
     }
     final extraDeps = await Future.wait(extraDepFutures);
@@ -210,6 +213,7 @@ class PcJarRuntimeBridge {
 
     final root = EngineFileSystemBridge.persistentRootDirectory ?? cacheDir.parent.path;
     final unidbgPaths = await PcUnidbgSpiderRunner.resolveUnidbgPaths(persistentRoot: root, findDex2Jar: findManagedDex2Jar, findDepsJar: findManagedDepsJar);
+    PcJarCacheHelper.appendOptionalJvmSupportJars(depPaths, root);
     final shouldUseUnidbg = unidbgPaths != null && (meta.nativeHint != null || PcJarCacheHelper.requiresUnidbg(meta.digest));
 
     if (shouldUseUnidbg) {

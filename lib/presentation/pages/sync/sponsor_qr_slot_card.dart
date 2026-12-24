@@ -247,10 +247,11 @@ class SponsorQrSlotCard extends StatelessWidget {
       );
     }
 
+    final compactPlaceholder = width < 150;
     return Container(
       width: width,
       height: width,
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.all(compactPlaceholder ? 8 : 12),
       decoration: BoxDecoration(
         color: spec.accent.withAlpha(isDark ? 20 : 10),
         borderRadius: BorderRadius.circular(14),
@@ -264,14 +265,16 @@ class SponsorQrSlotCard extends StatelessWidget {
         children: [
           Icon(
             Icons.qr_code_2_rounded,
-            size: isTv ? 72 : 56,
+            size: isTv ? 72 : (compactPlaceholder ? 36 : 56),
             color: spec.accent.withAlpha(185),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: compactPlaceholder ? 4 : 8),
           Text(
             '预留收款码位置',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: compactPlaceholder ? 11.5 : 12.5,
               fontWeight: FontWeight.bold,
               color: theme.colorScheme.onSurface.withAlpha(210),
             ),

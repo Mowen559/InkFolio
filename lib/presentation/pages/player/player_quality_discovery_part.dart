@@ -17,6 +17,10 @@ extension _PlayerQualityDiscoveryPart on _PlayerPageState {
           .fetchAndAnalyze(url, headers: _currentHeaders);
       if (!stillActive()) return;
       if (variants.isNotEmpty) {
+        _masterPlaylistUrls.add(url);
+        if (_currentTrack != null && _currentTrack!.url.isNotEmpty) {
+          _masterPlaylistUrls.add(_currentTrack!.url);
+        }
         _nativeQualityUrls.addAll(variants.map((variant) => variant.url));
         final pref = PlayerQualityMemory.instance.getCachedPreferredQuality(
             ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl);

@@ -1,9 +1,14 @@
 part of '../player_page.dart';
 
+final Expando<int> _playerSlotBridgeTokens = Expando<int>('playerSlotBridgeToken');
+
 /// 播放器「一起看」同步桥接与成员播控只读拦截切片
 extension _PlayerTogetherBridgePart on _PlayerPageState {
   void _initTogetherBridge() {
     if (widget.embeddedMode) return;
+    registerTogetherPlayerOverlayAdapter();
+    _playerSlotBridgeTokens[this] =
+        PlayerSlotBridge.instance.attachHandler(_handlePlayerSlotCommand);
     _togetherSlotToken = TogetherPlaybackCoordinator.instance.registerVideoStage(
       isPlaying: () => mounted && (_isPlaying || _player.state.playing),
       currentPositionMs: () => _position.inMilliseconds,
@@ -44,8 +49,45 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
   }
 
   void _disposeTogetherBridge() {
+    PlayerSlotBridge.instance.detachHandler(_playerSlotBridgeTokens[this]);
+    _playerSlotBridgeTokens[this] = null;
     TogetherPlaybackCoordinator.instance.unregisterVideoStage(_togetherSlotToken);
     _togetherSlotToken = null;
+  }
+
+  Future<bool> _handlePlayerSlotCommand(String command, Map<String, dynamic> payload) async {
+    if (!mounted || isPlayerDisposed(_player)) return false;
+    switch (command) {
+      case 'play':
+        if (_blockIfTogetherMemberLocked()) return false;
+        _claimVideoForUserPlayback();
+        await _player.play();
+        return true;
+      case 'pause':
+        if (_blockIfTogetherMemberLocked()) return false;
+        await _player.pause();
+        return true;
+      case 'seek':
+        if (_blockIfTogetherMemberLocked()) return false;
+        final posMs = int.tryParse('${payload['positionMs'] ?? ''}');
+        if (posMs == null || posMs < 0) return false;
+        final pos = Duration(milliseconds: posMs);
+        _mutateState(() => _position = pos);
+        await _player.seek(pos);
+        return true;
+      case 'setSpeed':
+        if (_blockIfTogetherMemberLocked()) return false;
+        final rate = double.tryParse('${payload['rate'] ?? payload['speed'] ?? ''}');
+        if (rate == null || rate <= 0 || rate > 4.0) return false;
+        _playbackRate = rate;
+        await _applyPlaybackRate(rate);
+        return true;
+      case 'sendDanmaku':
+        final text = '${payload['text'] ?? payload['message'] ?? ''}'.trim();
+        return sendTogetherChatFromSlot(text);
+      default:
+        return false;
+    }
   }
 
   bool _blockIfTogetherMemberLocked([String message = '当前为成员跟随模式，仅房主可操控播放']) {
@@ -90,6 +132,28 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
 
   void _publishActiveVideoToTogether() {
     if (widget.embeddedMode || !mounted) return;
+    final extra = widget.detailExtra ?? const <String, dynamic>{};
+    final externalIds = <String, String>{};
+    for (final k in const ['tmdbId', 'doubanId', 'imdbId', 'bangumiId']) {
+      final v = '${extra[k] ?? extra['__$k'] ?? ''}'.trim();
+      if (v.isNotEmpty) externalIds[k] = v;
+    }
+    PlayerSlotBridge.instance.publishSnapshot(PlayerSlotContextSnapshot(
+      mediaType: 'video',
+      title: _displayFullTitle.isNotEmpty ? _displayFullTitle : _effectiveTitle,
+      seriesTitle: _displaySeriesTitle,
+      episodeTitle: _displayEpisodeSubtitle,
+      year: '${extra['year'] ?? extra['__year'] ?? ''}'.trim(),
+      coverUrl: '${extra['__coverUrl'] ?? extra['coverUrl'] ?? ''}'.trim(),
+      detailUrl: '${extra['__detailUrl'] ?? extra['detailUrl'] ?? ''}'.trim(),
+      externalIds: externalIds,
+      positionMs: _position.inMilliseconds,
+      durationMs: _duration.inMilliseconds,
+      paused: !_isPlaying,
+      playbackRate: _playbackRate,
+      fullscreen: _isFullscreen,
+      ruleTitle: widget.ruleTitle ?? '',
+    ));
     final shareableUrl = TogetherPlaybackCoordinator.pickShareableMediaUrl([
       _resolvedPlayUrl,
       _currentTrack?.url,

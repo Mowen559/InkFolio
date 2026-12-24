@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/dcskin_models.dart';
+import '../../../core/theme/deep_skin_palettes.dart';
+import '../../theme/app_theme.dart';
 import '../../theme/deep_ui_tokens.dart';
+import '../../theme/liquid_glass_style.dart';
 
 /// 独立主题预览沙箱：强制覆写局部 [ThemeData] 与 [DeepUiTokens]，
 /// 完全隔离宿主当前明暗与皮肤，让四套风格家族的材质、色阶与圆角差异一眼可见。
@@ -19,6 +23,36 @@ class DslKitArchetypeScope extends StatelessWidget {
     (id: 'cyber', label: '零号终端', desc: '曜石线框 · 电光青'),
     (id: 'ink', label: '砚墨宣纸', desc: '暖白留白 · 朱砂印'),
   ];
+
+  static (ThemeData theme, DeepUiTokens tokens, BoxDecoration canvas) resolveRealSkin({
+    required BuildContext context,
+    required String skinId,
+    required Brightness brightness,
+    DcSkinPackage? customPkg,
+  }) {
+    final hostTheme = Theme.of(context);
+    final hostTokens = DeepUiTokens.of(context);
+    if (skinId == 'host' && customPkg == null) {
+      return (
+        hostTheme,
+        hostTokens,
+        LiquidGlassStyle.ambientBackdropFromTokens(hostTokens),
+      );
+    }
+    final curated = DeepSkinPalettes.findCurated(skinId);
+    final toneOverride = customPkg?.palettes?.toneFor(brightness);
+    final accent = customPkg?.primaryColor ??
+        curated?.toneFor(brightness).primary ??
+        hostTokens.accent;
+    final surfaceMode = customPkg?.surfaceMode ?? curated?.recommendedSurface ?? 'glass';
+    final opacity = customPkg?.surfaceOpacity ?? curated?.recommendedOpacity ?? 0.82;
+    final control = customPkg?.controlStyle ?? curated?.recommendedControl ?? 'flat';
+    final theme = brightness == Brightness.dark
+        ? AppTheme.buildDarkTheme(accent, surfaceMode != 'solid', false, null, hostTokens.styleProfile, surfaceMode, opacity, null, control, 0.0, curated?.id ?? customPkg?.skinId ?? skinId, null, toneOverride)
+        : AppTheme.buildLightTheme(accent, surfaceMode != 'solid', false, null, hostTokens.styleProfile, surfaceMode, opacity, null, control, 0.0, curated?.id ?? customPkg?.skinId ?? skinId, null, toneOverride);
+    final tokens = theme.extension<DeepUiTokens>()!;
+    return (theme, tokens, LiquidGlassStyle.ambientBackdropFromTokens(tokens));
+  }
 
   static (ThemeData theme, DeepUiTokens tokens, BoxDecoration canvas) resolve(String id) {
     switch (id) {

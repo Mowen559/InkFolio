@@ -54,6 +54,8 @@ class CommunitySupportLinks {
   static const String qqChannelInviteText = '点击链接加入$qqChannelTitle：$qqChannelUrl';
   static const String desktopReleasesUrl = 'https://github.com/Mowen559/deepcloud-releases';
   static const String seacloudRepoUrl = 'https://github.com/Mowen559/seacloud';
+  static const String telegramUrl = 'https://t.me/+JwRkkE8riB0zNTVl';
+  static const String telegramTitle = 'TG';
 
   /// 赞赏作者付款码与发电主页配置常量
   static const String afdianQrAssetPath = 'assets/images/sponsor_afdian_qr.png';
@@ -63,37 +65,66 @@ class CommunitySupportLinks {
   static const List<CommunityLinkItem> defaultContactLinks = [
     CommunityLinkItem(
       id: 'qq_channel',
-      title: qqChannelTitle,
-      badge: '腾讯频道',
-      description: qqChannelInviteText,
+      title: 'QQ',
+      badge: '频道',
+      description: '点击跳转 QQ 频道',
       url: qqChannelUrl,
       iconType: 'qq_channel',
     ),
     CommunityLinkItem(
       id: 'desktop_releases',
-      title: 'Mowen559/deepcloud-releases',
-      badge: '桌面发行版',
-      description: 'DeepCloud 桌面客户端发行版发布仓库 (Releases & Distribution)',
+      title: '仓库1',
+      badge: 'GitHub',
+      description: '点击跳转仓库 1',
       url: desktopReleasesUrl,
       iconType: 'desktop_releases',
     ),
     CommunityLinkItem(
       id: 'seacloud_repo',
-      title: 'Mowen559/seacloud',
+      title: '仓库2',
       badge: 'GitHub',
-      description: 'DeepCloud 跨端客户端发行仓库 ($seacloudRepoUrl)',
+      description: '点击跳转仓库 2',
       url: seacloudRepoUrl,
       iconType: 'seacloud_repo',
     ),
+    CommunityLinkItem(
+      id: 'telegram',
+      title: telegramTitle,
+      badge: 'Telegram',
+      description: '点击跳转 TG',
+      url: telegramUrl,
+      iconType: 'telegram',
+    ),
   ];
+
+  /// 统一生成不含长链接/仓库全路径的极简展示文案（兼容旧云端缓存记录）
+  static String compactLabelFor(CommunityLinkItem item) {
+    final key = (item.iconType.isNotEmpty ? item.iconType : item.id).toLowerCase();
+    final id = item.id.toLowerCase();
+    if (id == 'qq_channel' || key == 'qq_channel' || key == 'qq') {
+      return item.title == qqChannelTitle ? 'QQ' : item.title;
+    }
+    if (id == 'desktop_releases' || key == 'desktop_releases') {
+      return '仓库1';
+    }
+    if (id == 'seacloud_repo' || key == 'seacloud_repo') {
+      return '仓库2';
+    }
+    if (id == 'telegram' || key == 'telegram' || key == 'tg') {
+      return 'TG';
+    }
+    final clean = item.title.replaceAll(RegExp(r'https?://\S+'), '').trim();
+    return clean.isEmpty ? '链接' : clean;
+  }
 
   static final ValueNotifier<List<CommunityLinkItem>> contactLinksNotifier =
       ValueNotifier<List<CommunityLinkItem>>(defaultContactLinks);
 
   static List<CommunityLinkItem> get contactLinks => contactLinksNotifier.value;
 
-  static String get primaryContactSummary =>
-      contactLinks.isEmpty ? qqChannelTitle : contactLinks.map((e) => e.title).join(' · ');
+  static String get primaryContactSummary => contactLinks.isEmpty
+      ? 'QQ · 仓库1 · 仓库2 · TG'
+      : contactLinks.map(compactLabelFor).join(' · ');
 
   static bool isSafeExternalUrl(String url) {
     final uri = Uri.tryParse(url.trim());

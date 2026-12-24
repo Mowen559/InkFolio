@@ -7,11 +7,13 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/history/history_display_formatter.dart';
+import '../../../core/history/history_episode_snapshot.dart';
 import '../../../core/player/danmaku_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/video_pip_manager.dart';
 import '../../../core/sync/cloud_handoff_service.dart';
 import '../../theme/system_ui_style_helper.dart';
+import 'player_orientation_helper.dart';
 
 /// 播放器跨平台窗口、全屏、亮度、画中画与退出足迹控制器
 ///
@@ -56,16 +58,15 @@ class PlayerWindowController {
         SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       }
       if (fullscreen) {
-        await SystemChrome.setPreferredOrientations([
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]);
+        await PlayerOrientationHelper.applyMobileOrientations(
+          PlayerOrientationHelper.landscapeOnly,
+          fullscreen: true,
+        );
       } else {
-        await SystemChrome.setPreferredOrientations([
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-          DeviceOrientation.portraitUp,
-        ]);
+        await PlayerOrientationHelper.applyMobileOrientations(
+          PlayerOrientationHelper.mobilePlayerAllowed,
+          fullscreen: false,
+        );
       }
     } else if (!kIsWeb && Platform.isWindows) {
       try {
@@ -102,6 +103,10 @@ class PlayerWindowController {
     required List<DanmakuItem> danmakuList,
     required bool danmakuEnabled,
     required String? resolvedPlayUrl,
+    String? sourceUrl,
+    String? seriesTitle,
+    String? detailInlineRule,
+    Map<String, dynamic>? detailExtra,
   }) async {
     if (isFullscreen) {
       await setFullscreen(false, showOsd: false);
@@ -112,9 +117,13 @@ class PlayerWindowController {
         player: player,
         controller: controller,
         videoUrl: videoUrl,
+        sourceUrl: sourceUrl,
         title: title,
+        seriesTitle: seriesTitle,
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
+        detailInlineRule: detailInlineRule,
+        detailExtra: detailExtra,
         episodes: episodes,
         currentEpIndex: currentEpIndex,
         m3u8Tracks: m3u8Tracks,
@@ -143,6 +152,9 @@ class PlayerWindowController {
     required String currentVideoUrl,
     required List<Map<String, String>>? episodes,
     required int currentEpIndex,
+    String? picUrl,
+    String? sourceUrl,
+    String? extraJson,
   }) {
     final canSave = !isResumePending &&
         position.inSeconds > 5 &&
@@ -168,7 +180,10 @@ class PlayerWindowController {
       episodeTitle: parsed.episodeTitle,
       detailUrl: detailUrl,
       videoUrl: currentVideoUrl,
+      picUrl: picUrl ?? HistoryEpisodeSnapshot.extractCoverFromExtraJson(extraJson),
       mediaType: 'video',
+      sourceUrl: sourceUrl,
+      extraJson: extraJson,
       progress: position.inSeconds,
       duration: duration.inSeconds,
     );
@@ -205,6 +220,13 @@ class PlayerWindowController {
     if (!kIsWeb && Platform.isAndroid) {
       _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
     }
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      PlayerOrientationHelper.applyMobileOrientations(
+        const [DeviceOrientation.portraitUp],
+        fullscreen: false,
+      );
+    } else {
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
   }
 }

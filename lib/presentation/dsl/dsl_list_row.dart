@@ -83,6 +83,31 @@ class DslListRow extends StatelessWidget {
         return Icons.tv_rounded;
       case 'link':
         return Icons.link_rounded;
+      case 'network':
+        return Icons.lan_rounded;
+      case 'qrcode':
+        return Icons.qr_code_2_rounded;
+      case 'key':
+        return Icons.key_rounded;
+      case 'logout':
+        return Icons.logout_rounded;
+      case 'source':
+        return Icons.source_rounded;
+      case 'code':
+        return Icons.code_rounded;
+      case 'shield':
+        return Icons.verified_user_rounded;
+      case 'settings':
+        return Icons.settings_rounded;
+      case 'terminal':
+        return Icons.terminal_rounded;
+      case 'delete':
+      case 'trash':
+        return Icons.delete_outline_rounded;
+      case 'check':
+        return Icons.check_circle_outline_rounded;
+      case 'warning':
+        return Icons.warning_amber_rounded;
       case 'swap':
         return Icons.swap_horiz_rounded;
       case 'download':
@@ -207,7 +232,7 @@ class DslListRow extends StatelessWidget {
                                 color: theme.colorScheme.onSurface)),
                         if (subMb.isNotEmpty)
                           Text(subMb,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 11.5,

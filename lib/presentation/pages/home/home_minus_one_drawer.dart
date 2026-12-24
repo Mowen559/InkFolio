@@ -33,6 +33,7 @@ class HomeMinusOneDrawer extends StatefulWidget {
     required bool canPopStack,
     required bool Function() tryInlinePlayerBack,
     required VoidCallback popFrame,
+    bool Function()? tryReturnToHomeSurface,
     required DateTime? lastPopTime,
   }) {
     if (didPop) return lastPopTime;
@@ -47,6 +48,9 @@ class HomeMinusOneDrawer extends StatefulWidget {
     if (canPopStack) {
       if (tryInlinePlayerBack()) return lastPopTime;
       popFrame();
+      return lastPopTime;
+    }
+    if (tryReturnToHomeSurface != null && tryReturnToHomeSurface()) {
       return lastPopTime;
     }
     final now = DateTime.now();

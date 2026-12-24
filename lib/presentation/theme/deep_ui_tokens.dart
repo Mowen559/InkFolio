@@ -1,6 +1,7 @@
 import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 import '../../core/device/device_style_profile.dart';
+import '../../core/theme/deep_skin_palettes.dart';
 
 /// DeepCloud 客户端统一语义设计令牌（唯一视觉事实源）。
 ///
@@ -21,6 +22,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
 
   final Brightness brightness;
   final DeviceStyleProfile styleProfile;
+  final String skinId;
+  final String effectType;
   final String surfaceMode;
   final String controlStyle;
   final double textScale;
@@ -40,6 +43,9 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
   final Color textSecondary;
   final Color textMuted;
   final Color accent;
+  final Color secondaryAccent;
+  final Color ambientGradientStart;
+  final Color ambientGradientEnd;
   final Color accentSoft;
 
   final bool liquidGlass;
@@ -66,6 +72,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
   const DeepUiTokens({
     required this.brightness,
     required this.styleProfile,
+    this.skinId = 'tokyonight',
+    this.effectType = 'none',
     required this.surfaceMode,
     required this.controlStyle,
     required this.textScale,
@@ -84,6 +92,9 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     required this.textSecondary,
     required this.textMuted,
     required this.accent,
+    required this.secondaryAccent,
+    required this.ambientGradientStart,
+    required this.ambientGradientEnd,
     required this.accentSoft,
     required this.liquidGlass,
     required this.hasWallpaper,
@@ -116,8 +127,21 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     String? density,
     String? controlStyle,
     double wallpaperDim = 0.0,
+    String? skinId,
+    String? effectType,
+    DeepSkinToneSet? customToneOverride,
   }) {
     final isDark = brightness == Brightness.dark;
+    final resolvedSkinId = (skinId == null || skinId.isEmpty) ? 'tokyonight' : skinId;
+    final tone = customToneOverride ??
+        DeepSkinPalettes.resolve(
+          skinId: resolvedSkinId,
+          brightness: brightness,
+          accent: accent,
+        );
+    final resolvedAccent = (customToneOverride != null || DeepSkinPalettes.findCurated(resolvedSkinId) != null)
+        ? tone.primary
+        : accent;
     final resolvedSurfaceMode = surfaceMode ?? (liquidGlass ? 'glass' : 'solid');
     final isGlass = resolvedSurfaceMode == 'glass' || liquidGlass;
     final isTransparent = resolvedSurfaceMode == 'transparent';
@@ -137,14 +161,17 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
         ? resolvedOpacity
         : (isTransparent ? resolvedOpacity.clamp(0.20, 0.45) : (hasWallpaper ? (isDark ? 0.72 : 0.80) : 1.0));
 
-    final baseSurface = isDark ? (isTv ? const Color(0xFF0E0E13) : const Color(0xFF121217)) : Colors.white;
-    final baseElevated = isDark ? const Color(0xFF181820) : Colors.white;
-    final baseSubtle = isDark ? const Color(0xFF1C1C24) : const Color(0xFFF1F3F8);
+    final baseSurface = tone.surface;
+    final baseElevated = tone.surfaceElevated;
+    final baseSubtle = tone.surfaceSubtle;
     final radiusDelta = isTv ? 2.0 : 0.0;
+    final resolvedFx = effectType ?? (DeepSkinPalettes.findCurated(resolvedSkinId)?.fxType ?? 'none');
 
     return DeepUiTokens(
       brightness: brightness,
       styleProfile: styleProfile,
+      skinId: resolvedSkinId,
+      effectType: resolvedFx,
       surfaceMode: resolvedSurfaceMode,
       controlStyle: resolvedControlStyle,
       textScale: isTv ? 1.12 : 1.0,
@@ -152,24 +179,27 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
       pureTextGuard: pureTextGuard,
       enableHoverFeedback: styleProfile.isDesktop,
       disableHeavyEffects: isTv || styleProfile == DeviceStyleProfile.mobilePhone,
-      bg: isDark ? (isTv ? const Color(0xFF070709) : const Color(0xFF09090B)) : const Color(0xFFF6F7FB),
+      bg: isTv && isDark ? Color.lerp(tone.bg, Colors.black, 0.28)! : tone.bg,
       surface: effectiveGlassAlpha < 1.0 ? baseSurface.withOpacity(effectiveGlassAlpha) : baseSurface,
       surfaceElevated: isGlass
           ? baseElevated.withOpacity((effectiveGlassAlpha + 0.14).clamp(0.45, 0.94))
           : (hasWallpaper ? baseElevated.withOpacity(0.88) : baseElevated),
       surfaceSubtle: hasWallpaper || isGlass || isTransparent
-          ? baseSubtle.withOpacity(isDark ? 0.64 : 0.78)
+          ? baseSubtle.withOpacity(isDark ? 0.68 : 0.82)
           : baseSubtle,
       borderSubtle: isGlass || hasWallpaper
-          ? Colors.white.withOpacity(isDark ? 0.16 : 0.86)
-          : (isDark ? Colors.white.withOpacity(isTv ? 0.14 : 0.09) : const Color(0xFFE4E6EE)),
-      borderStrong: accent.withOpacity(isDark ? 0.82 : 0.64),
-      specularHighlight: Colors.white.withOpacity(isDark ? 0.14 : 0.78),
-      textPrimary: isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B),
-      textSecondary: isDark ? const Color(0xFFA1A1AA) : const Color(0xFF3F3F46),
-      textMuted: const Color(0xFF71717A),
-      accent: accent,
-      accentSoft: accent.withOpacity(isDark ? 0.22 : 0.11),
+          ? (isDark ? Colors.white.withOpacity(0.14) : tone.borderSubtle.withOpacity(0.90))
+          : tone.borderSubtle,
+      borderStrong: resolvedAccent.withOpacity(isDark ? 0.82 : 0.64),
+      specularHighlight: Colors.white.withOpacity(isDark ? 0.14 : 0.82),
+      textPrimary: tone.textPrimary,
+      textSecondary: tone.textSecondary,
+      textMuted: tone.textMuted,
+      accent: resolvedAccent,
+      secondaryAccent: tone.secondary,
+      ambientGradientStart: resolvedAccent.withOpacity(isDark ? 0.18 : 0.11),
+      ambientGradientEnd: tone.secondary.withOpacity(isDark ? 0.13 : 0.09),
+      accentSoft: resolvedAccent.withOpacity(isDark ? 0.20 : 0.11),
       liquidGlass: isGlass,
       hasWallpaper: hasWallpaper,
       glassOpacity: resolvedOpacity,
@@ -184,7 +214,7 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
       spaceMd: 12.0 * densityScale,
       spaceLg: 16.0 * densityScale,
       spaceXl: 24.0 * densityScale,
-      shadowColor: Colors.black.withOpacity(isDark ? 0.42 : 0.07),
+      shadowColor: Colors.black.withOpacity(isDark ? 0.42 : 0.06),
       shadowCardBlur: isDark ? 18.0 : 12.0,
       shadowElevatedBlur: isDark ? 28.0 : 20.0,
     );
@@ -218,6 +248,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
         surfaceOpacity: glassOpacity,
         controlStyle: controlStyle,
         wallpaperDim: wallpaperDim,
+        skinId: skinId,
+        effectType: effectType,
       );
     }
 
@@ -286,6 +318,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
   DeepUiTokens copyWith({
     Brightness? brightness,
     DeviceStyleProfile? styleProfile,
+    String? skinId,
+    String? effectType,
     String? surfaceMode,
     String? controlStyle,
     double? textScale,
@@ -304,6 +338,9 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     Color? textSecondary,
     Color? textMuted,
     Color? accent,
+    Color? secondaryAccent,
+    Color? ambientGradientStart,
+    Color? ambientGradientEnd,
     Color? accentSoft,
     bool? liquidGlass,
     bool? hasWallpaper,
@@ -326,6 +363,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     return DeepUiTokens(
       brightness: brightness ?? this.brightness,
       styleProfile: styleProfile ?? this.styleProfile,
+      skinId: skinId ?? this.skinId,
+      effectType: effectType ?? this.effectType,
       surfaceMode: surfaceMode ?? this.surfaceMode,
       controlStyle: controlStyle ?? this.controlStyle,
       textScale: textScale ?? this.textScale,
@@ -344,6 +383,9 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
       textSecondary: textSecondary ?? this.textSecondary,
       textMuted: textMuted ?? this.textMuted,
       accent: accent ?? this.accent,
+      secondaryAccent: secondaryAccent ?? this.secondaryAccent,
+      ambientGradientStart: ambientGradientStart ?? this.ambientGradientStart,
+      ambientGradientEnd: ambientGradientEnd ?? this.ambientGradientEnd,
       accentSoft: accentSoft ?? this.accentSoft,
       liquidGlass: liquidGlass ?? this.liquidGlass,
       hasWallpaper: hasWallpaper ?? this.hasWallpaper,
@@ -371,6 +413,8 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     return DeepUiTokens(
       brightness: t < 0.5 ? brightness : other.brightness,
       styleProfile: t < 0.5 ? styleProfile : other.styleProfile,
+      skinId: t < 0.5 ? skinId : other.skinId,
+      effectType: t < 0.5 ? effectType : other.effectType,
       surfaceMode: t < 0.5 ? surfaceMode : other.surfaceMode,
       controlStyle: t < 0.5 ? controlStyle : other.controlStyle,
       textScale: lerpDouble(textScale, other.textScale, t)!,
@@ -389,6 +433,9 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textMuted: Color.lerp(textMuted, other.textMuted, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      secondaryAccent: Color.lerp(secondaryAccent, other.secondaryAccent, t)!,
+      ambientGradientStart: Color.lerp(ambientGradientStart, other.ambientGradientStart, t)!,
+      ambientGradientEnd: Color.lerp(ambientGradientEnd, other.ambientGradientEnd, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       liquidGlass: t < 0.5 ? liquidGlass : other.liquidGlass,
       hasWallpaper: t < 0.5 ? hasWallpaper : other.hasWallpaper,

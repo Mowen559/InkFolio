@@ -11,13 +11,15 @@ import '../pages/rules/rule_manager_more_sheet.dart';
 import '../pages/sync/cloud_sidebar_invite_pane.dart';
 import '../pages/sync/feedback_dialog.dart';
 import '../pages/sync/sponsor_author_page.dart';
-import '../toolkits/capability_registry_sidebar_pane.dart';
+import '../toolkits/capability_registry_tabbed_pane.dart';
 import 'compact_filter_dropdown.dart';
 import 'guide/tutorial_guide_sidebar_pane.dart';
-import 'hiker_curved_rule_picker.dart';
+import 'sidebar_apps_explorer.dart';
+import 'sidebar_apps_tabbed_pane.dart';
+import 'sidebar_rule_actions_menu.dart';
 
 /// 第一栏功能导航枚举：首位为「最近浏览」，其次为「我的程序」「源管理」「离线缓存」等核心入口。
-enum SidebarNavSection { history, apps, sources, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
+enum SidebarNavSection { history, apps, sources, slots, downloads, repo, capabilities, share, invite, more, guide, feedback, sponsor, settings }
 
 typedef SidebarGroupOption = ({String id, String label, int count});
 
@@ -87,8 +89,13 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     switch (section) {
       case SidebarNavSection.apps:
-        return _buildAppsExplorer(context, theme, isDark);
+        return SidebarAppsTabbedPane(
+          installedChild: _buildAppsExplorer(context, theme, isDark),
+          onRefreshRules: onRefreshRules,
+          onOpenRule: onLaunchRule,
+        );
       case SidebarNavSection.sources:
+      case SidebarNavSection.slots:
         return const SizedBox.shrink();
       case SidebarNavSection.history:
         return FavoritesHistoryPage(
@@ -106,11 +113,10 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
           onOpenRule: onLaunchRule,
         );
       case SidebarNavSection.capabilities:
-        return CapabilityRegistrySidebarPane(
+        return CapabilityRegistryTabbedPane(
           allRawRules: allRawRules.isNotEmpty ? allRawRules : allRules,
           onRefreshRules: onRefreshRules,
           onOpenRule: onLaunchRule,
-          onOpenMarketCapabilities: onOpenMarketCapabilities,
         );
       case SidebarNavSection.share:
         return MarketPlazaTabView(
@@ -134,28 +140,29 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
   }
 
   Widget _buildAppsExplorer(BuildContext context, ThemeData theme, bool isDark) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-          child: _buildSearchRow(context, theme, isDark),
-        ),
-        _divider(isDark),
-        Expanded(
-          child: HikerCurvedRulePicker(
-            rules: filteredRules,
-            groupName: groupName,
-            currentRule: currentRule,
-            onActivate: onLaunchRule,
-            showHeader: false,
-            focusNode: pickerFocusNode,
-          ),
-        ),
-      ],
+    return SidebarAppsExplorer(
+      allRules: allRules,
+      filteredRules: filteredRules,
+      groupName: groupName,
+      currentRule: currentRule,
+      onLaunchRule: onLaunchRule,
+      onRefreshRules: onRefreshRules,
+      pickerFocusNode: pickerFocusNode,
+      searchBarBuilder: (onEnterBatchMode) => _buildSearchRow(
+        context,
+        theme,
+        isDark,
+        onEnterBatchMode: onEnterBatchMode,
+      ),
     );
   }
 
-  Widget _buildSearchRow(BuildContext context, ThemeData theme, bool isDark) {
+  Widget _buildSearchRow(
+    BuildContext context,
+    ThemeData theme,
+    bool isDark, {
+    VoidCallback? onEnterBatchMode,
+  }) {
     final isTv = DeviceProfile.isTv(context);
     final isMobileTouch = !isTv &&
         (Theme.of(context).platform == TargetPlatform.iOS ||
@@ -167,85 +174,91 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
         return Row(
           children: [
             Expanded(
-              child: FeatureGuideAnchor(
-                anchorId: FeatureGuideAnchors.sidebarAppsSearch,
-                child: Container(
-                  height: barHeight,
+              child: Container(
+                height: barHeight,
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surfaceContainerHighest.withOpacity(isDark ? 0.42 : 0.62),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: section == SidebarNavSection.apps
-                        ? theme.colorScheme.primary.withOpacity(0.32)
+                        ? theme.colorScheme.primary.withOpacity(0.28)
                         : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
                   ),
                 ),
-                padding: EdgeInsets.symmetric(horizontal: isTv ? 12 : 8),
                 child: Row(
                   children: [
-                    Icon(Icons.search_rounded, size: isTv ? 20 : 15, color: theme.hintColor),
-                    const SizedBox(width: 5),
                     Expanded(
-                      child: Focus(
-                        onKeyEvent: (_, event) {
-                          if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
-                              event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                            pickerFocusNode.requestFocus();
-                            return KeyEventResult.handled;
-                          }
-                          return KeyEventResult.ignored;
-                        },
-                        child: TextField(
-                          controller: searchController,
-                          focusNode: searchFocusNode,
-                          autofocus: autofocus && !isMobileTouch && section == SidebarNavSection.apps,
-                          textAlignVertical: TextAlignVertical.center,
-                          style: TextStyle(fontSize: isTv ? 15 : 12.5),
-                          decoration: InputDecoration(
-                            hintText: '搜索小程序、作者或分组',
-                            hintStyle: TextStyle(fontSize: isTv ? 14 : 11.5, color: theme.hintColor),
-                            filled: false,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                      child: FeatureGuideAnchor(
+                        anchorId: FeatureGuideAnchors.sidebarAppsSearch,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: isTv ? 12 : 8, right: 4),
+                          child: Row(
+                            children: [
+                              Icon(Icons.search_rounded, size: isTv ? 20 : 15, color: theme.hintColor),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Focus(
+                                  onKeyEvent: (_, event) {
+                                    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                                        event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                                      pickerFocusNode.requestFocus();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                  child: TextField(
+                                    controller: searchController,
+                                    focusNode: searchFocusNode,
+                                    autofocus: autofocus && !isMobileTouch && section == SidebarNavSection.apps,
+                                    textAlignVertical: TextAlignVertical.center,
+                                    style: TextStyle(fontSize: isTv ? 15 : 12.5),
+                                    decoration: InputDecoration(
+                                      hintText: '搜索小程序、作者或分组',
+                                      hintStyle: TextStyle(fontSize: isTv ? 14 : 11.5, color: theme.hintColor),
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                                    ),
+                                    onChanged: onSearchChanged,
+                                  ),
+                                ),
+                              ),
+                              if (searchQuery.isNotEmpty)
+                                GestureDetector(
+                                  onTap: onClearSearch,
+                                  child: Icon(Icons.close_rounded, size: 15, color: theme.hintColor),
+                                ),
+                            ],
                           ),
-                          onChanged: onSearchChanged,
                         ),
                       ),
                     ),
-                    if (searchQuery.isNotEmpty)
-                      GestureDetector(
-                        onTap: onClearSearch,
-                        child: Icon(Icons.close_rounded, size: 15, color: theme.hintColor),
+                    Container(
+                      width: 1,
+                      height: isTv ? 20 : 16,
+                      color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.10),
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: tight ? 84 : 116),
+                      child: FeatureGuideAnchor(
+                        anchorId: FeatureGuideAnchors.sidebarAppsGroup,
+                        child: _buildGroupDropdown(height: barHeight),
                       ),
+                    ),
                   ],
                 ),
               ),
             ),
-            ),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: tight ? 92 : 136),
-              child: FeatureGuideAnchor(
-                anchorId: FeatureGuideAnchors.sidebarAppsGroup,
-                child: _buildGroupDropdown(height: barHeight),
-              ),
-            ),
             const SizedBox(width: 2),
-            FeatureGuideAnchor(
-              anchorId: FeatureGuideAnchors.sidebarAppsManage,
-              child: IconButton(
-                key: const ValueKey('sidebar_apps_manage_btn'),
-                icon: Icon(Icons.dashboard_customize_outlined, size: isTv ? 21 : 17),
-                tooltip: '小程序管理',
-                onPressed: onOpenManage ?? onRefreshRules,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(minWidth: isTv ? 36 : 28, minHeight: barHeight),
-                style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-              ),
+            SidebarAppsMoreMenuButton(
+              allRules: allRules,
+              onRefreshRules: onRefreshRules,
+              onEnterBatchMode: onEnterBatchMode,
+              height: barHeight,
+              isTv: isTv,
             ),
           ],
         );
@@ -264,13 +277,10 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
       prefix: '',
       showPrefix: false,
       showCount: false,
+      borderless: true,
       height: height,
       tooltip: '切换规则分组',
       onSelected: onSelectGroup,
     );
   }
-
-
-  Widget _divider(bool isDark) =>
-      Container(height: 1, color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.04));
 }

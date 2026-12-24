@@ -479,7 +479,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     });
     _syncAutoPipPolicy();
     _clock.reset();
-    _skipController.resetForNewEpisode();
+    _skipController.resetForNewEpisode(); _extMediaController.resetForNewEpisode(); unawaited(_prepareExternalMedia());
     _avTrackController.resetForNewEpisode();
     _pendingRuleSubtitles = const [];
     _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');

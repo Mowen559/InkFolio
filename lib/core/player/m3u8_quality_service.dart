@@ -176,18 +176,25 @@ class M3u8QualityService {
     }
   }
 
-  /// 基于解码像素宽高映射标准画质标签（兼容宽银幕电影纵横比）
+  /// 基于解码像素宽高映射标准画质标签（兼容宽银幕 2.39:1 电影裁黑边，避免 3440x1440 超宽屏误判 4K）
   static String? formatResolutionLabel(int? width, int? height) {
     final w = width ?? 0;
     final h = height ?? 0;
     if (w <= 0 && h <= 0) return null;
-    if (w >= 3200 || h >= 1900) return '4K';
-    if (w >= 2300 || h >= 1300) return '2K';
-    if (w >= 1700 || h >= 950) return '1080P';
-    if (w >= 1150 || h >= 650) return '720P';
-    if (w >= 780 || h >= 440) return '480P';
+    if (h >= 1900 || w >= 3600) return '4K';
+    if (h >= 1300 || w >= 2300) return '2K';
+    if (h >= 950 || w >= 1700) return '1080P';
+    if (h >= 650 || w >= 1150) return '720P';
+    if (h >= 440 || w >= 780) return '480P';
     return '360P';
   }
+
+  static final RegExp _q4kRegex = RegExp(r'(?:^|[^a-z0-9])(?:4k|2160p?|uhd)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q2kRegex = RegExp(r'(?:^|[^a-z0-9])(?:2k|1440p?|qhd)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q1080Regex = RegExp(r'(?:^|[^a-z0-9])(?:1080p?|fhd)(?:[^a-z0-9]|$)|蓝光', caseSensitive: false);
+  static final RegExp _q720Regex = RegExp(r'(?:^|[^a-z0-9])720p?(?:[^a-z0-9]|$)|超清', caseSensitive: false);
+  static final RegExp _q480Regex = RegExp(r'(?:^|[^a-z0-9])(?:540p?|480p?)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q360Regex = RegExp(r'(?:^|[^a-z0-9])360p?(?:[^a-z0-9]|$)', caseSensitive: false);
 
   static final RegExp _genericRouteLabelRegex = RegExp(
     r'^(?:默认线路|默认|自动|自动画质|原画直链|原画|备用线路|备用|(?:线路|专线|路线|通道|源)\s*\d*)$',
@@ -226,12 +233,12 @@ class M3u8QualityService {
       }
     }
     final combined = '${label ?? ''} ${url ?? ''}'.toLowerCase();
-    if (RegExp(r'(?:4k|2160p|2160|uhd)').hasMatch(combined)) return '4K';
-    if (RegExp(r'(?:2k|1440p|1440)').hasMatch(combined)) return '2K';
-    if (RegExp(r'(?:1080p|1080|蓝光|fhd)').hasMatch(combined)) return '1080P';
-    if (RegExp(r'(?:720p|720|超清)').hasMatch(combined)) return '720P';
-    if (RegExp(r'(?:540p|480p)').hasMatch(combined)) return '480P';
-    if (RegExp(r'(?:360p|360)').hasMatch(combined)) return '360P';
+    if (_q4kRegex.hasMatch(combined)) return '4K';
+    if (_q2kRegex.hasMatch(combined)) return '2K';
+    if (_q1080Regex.hasMatch(combined)) return '1080P';
+    if (_q720Regex.hasMatch(combined)) return '720P';
+    if (_q480Regex.hasMatch(combined)) return '480P';
+    if (_q360Regex.hasMatch(combined)) return '360P';
     if (bandwidth >= 10000000) return '4K';
     if (bandwidth >= 6500000) return '2K';
     if (bandwidth >= 2800000) return '1080P';

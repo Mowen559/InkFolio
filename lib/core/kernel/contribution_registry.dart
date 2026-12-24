@@ -139,6 +139,18 @@ class ContributionRegistry extends ChangeNotifier {
 
   ContributionBundle? bundleFor(String providerId) => _bundles[providerId];
 
+  /// 动态查找声明了 `replaces` 替代 [targetAppId] 且当前已启用的微应用包 ID
+  String? findActiveReplacementId(String targetAppId) {
+    final clean = targetAppId.trim();
+    if (clean.isEmpty) return null;
+    for (final b in _bundles.values) {
+      if (!_disabledPackages.contains(b.providerId) && b.replacedAppIds.contains(clean)) {
+        return b.providerId;
+      }
+    }
+    return null;
+  }
+
   List<ContributionBundle> get registeredBundles => List.unmodifiable(_bundles.values);
 
   void notifyContributionChanged() => notifyListeners();

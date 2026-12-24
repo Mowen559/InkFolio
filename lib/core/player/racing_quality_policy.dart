@@ -30,21 +30,26 @@ class RacingQualityPolicy {
     final lowerLabel = label.toLowerCase();
     final lowerUrl = url.toLowerCase();
     final combined = '$lowerLabel $lowerUrl';
+    final inferred = M3u8QualityService.inferQualityFromHint(
+      label: label,
+      url: url,
+      bandwidth: bandwidth,
+    );
 
     int tierScore;
-    if (combined.contains('4k') || combined.contains('2160') || combined.contains('uhd')) {
+    if (inferred == '4K') {
       tierScore = 1000;
-    } else if (combined.contains('2k') || combined.contains('1440')) {
+    } else if (inferred == '2K') {
       tierScore = 800;
-    } else if (combined.contains('1080') || combined.contains('蓝光') || combined.contains('fhd')) {
+    } else if (inferred == '1080P') {
       tierScore = 600;
     } else if (combined.contains('master')) {
       tierScore = 500;
-    } else if (combined.contains('720') || combined.contains('超清')) {
+    } else if (inferred == '720P') {
       tierScore = 400;
-    } else if (combined.contains('540') || combined.contains('480')) {
+    } else if (inferred == '480P') {
       tierScore = 200;
-    } else if (combined.contains('360') || combined.contains('标清') || combined.contains('流畅')) {
+    } else if (inferred == '360P' || combined.contains('标清') || combined.contains('流畅')) {
       tierScore = 50;
     } else {
       tierScore = 150;

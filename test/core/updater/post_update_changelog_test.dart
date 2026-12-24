@@ -21,12 +21,21 @@ void main() {
     test('按周大周期与天小周期正确解析一句话更新条目', () {
       final content = File('assets/CHANGELOG.md').readAsStringSync();
       final weeks = ChangelogParser.parse(content);
-      expect(weeks.length, greaterThanOrEqualTo(3));
-      expect(weeks.first.weekLabel, contains('第2周'));
-      expect(weeks.first.days.first.dateLabel, '12-12');
-      expect(weeks.first.days.any((d) => d.dateLabel == '12-08'), isTrue);
-      expect(weeks.first.days.first.entries.first.title, isNotEmpty);
-      expect(weeks.first.days.first.entries.first.summary, isNotEmpty);
+      expect(weeks.length, greaterThanOrEqualTo(4));
+      expect(weeks.first.weekLabel, contains('第4周'));
+      expect(weeks.first.days.first.dateLabel, '12-22');
+      expect(weeks.any((w) => w.days.any((d) => d.dateLabel == '12-08')), isTrue);
+      for (final week in weeks) {
+        expect(week.days, isNotEmpty);
+        for (final day in week.days) {
+          expect(day.dateLabel, isNotEmpty);
+          expect(day.entries, isNotEmpty);
+          for (final entry in day.entries) {
+            expect(entry.title, isNotEmpty);
+            expect(entry.summary, isNotEmpty);
+          }
+        }
+      }
     });
   });
 

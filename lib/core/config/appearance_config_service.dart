@@ -3,64 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../database/app_database.dart';
 import '../theme/dcskin_adapter.dart';
+import '../theme/deep_skin_palettes.dart';
+import '../theme/local_skin_library_service.dart';
+import 'appearance_config_types.dart';
 
-/// 全局背景模式
-enum AppThemeModePref {
-  auto('auto', '跟随系统', ThemeMode.system),
-  light('light', '日间', ThemeMode.light),
-  dark('dark', '黑夜', ThemeMode.dark);
-
-  final String key;
-  final String label;
-  final ThemeMode themeMode;
-  const AppThemeModePref(this.key, this.label, this.themeMode);
-
-  static AppThemeModePref fromKey(String? raw) {
-    for (final v in values) {
-      if (v.key == raw) return v;
-    }
-    return AppThemeModePref.auto;
-  }
-}
-
-/// 系统状态栏模式
-enum AppStatusBarMode {
-  auto('auto', '自动适配'),
-  lightIcons('lightIcons', '浅色图标'),
-  darkIcons('darkIcons', '深色图标'),
-  hidden('hidden', '沉浸隐藏');
-
-  final String key;
-  final String label;
-  const AppStatusBarMode(this.key, this.label);
-
-  static AppStatusBarMode fromKey(String? raw) {
-    for (final v in values) {
-      if (v.key == raw) return v;
-    }
-    return AppStatusBarMode.auto;
-  }
-}
-
-/// 预设主题强调色
-class AppearanceAccentPreset {
-  final String id;
-  final String label;
-  final int colorValue;
-
-  const AppearanceAccentPreset(this.id, this.label, this.colorValue);
-
-  Color get color => Color(colorValue);
-}
-
-const List<AppearanceAccentPreset> kAppearanceAccentPresets = [
-  AppearanceAccentPreset('indigo', '极光靛', 0xFF4F46E5),
-  AppearanceAccentPreset('rose', '玫瑰红', 0xFFE11D48),
-  AppearanceAccentPreset('cyan', '青碧蓝', 0xFF06B6D4),
-  AppearanceAccentPreset('emerald', '翡翠绿', 0xFF10B981),
-  AppearanceAccentPreset('amber', '琥珀金', 0xFFF59E0B),
-  AppearanceAccentPreset('violet', '紫罗兰', 0xFF8B5CF6),
-];
+export 'appearance_config_types.dart';
 
 /// 原生 4+3 维外观与本地皮肤配置服务（仅本地持久化，严禁云端同步）
 class AppearanceConfigService extends ChangeNotifier {
@@ -82,6 +29,12 @@ class AppearanceConfigService extends ChangeNotifier {
   String _controlStyle = 'flat';
   double _wallpaperDim = 0.36;
   double _radiusCard = 14.0;
+  String _effectType = 'auto';
+  DcSkinPalettes? _customPalettes;
+  DcSkinFxConfig? _customFxConfig;
+  Color? _customBadgeColor;
+  String? _customTagline;
+  String? _customSkinName;
   AppStatusBarMode _statusBarMode = AppStatusBarMode.auto;
   String _customBackgroundPath = '';
   bool _customBackgroundBlur = false;
@@ -106,6 +59,16 @@ class AppearanceConfigService extends ChangeNotifier {
   String get controlStyle => _controlStyle;
   double get wallpaperDim => _wallpaperDim;
   double get radiusCard => _radiusCard;
+  String get effectType => _effectType;
+  DcSkinPalettes? get activeCustomPalettes => _customPalettes;
+  DcSkinFxConfig? get activeFxConfig => _customFxConfig ?? DeepSkinPalettes.findCurated(_skinId)?.defaultFxConfig;
+  Color? get activeBadgeColor => _customBadgeColor ?? DeepSkinPalettes.findCurated(_skinId)?.badgeColor;
+  String? get activeTagline => _customTagline ?? DeepSkinPalettes.findCurated(_skinId)?.tagline;
+  DeepSkinToneSet? activeToneFor(Brightness brightness) => _customPalettes?.toneFor(brightness);
+  String get effectiveEffectType {
+    if (_effectType != 'auto') return _effectType;
+    return DeepSkinPalettes.findCurated(_skinId)?.fxType ?? 'none';
+  }
   bool get pureTextGuard => _surfaceOpacity < 0.40 || _surfaceMode == 'transparent';
   AppStatusBarMode get statusBarMode => _statusBarMode;
   String get customBackgroundPath => _customBackgroundPath;
@@ -123,6 +86,9 @@ class AppearanceConfigService extends ChangeNotifier {
   String get surfaceLabel => _surfaceMode;
 
   String get accentLabel {
+    if (_customSkinName != null && _customSkinName!.isNotEmpty) return _customSkinName!;
+    final curated = DeepSkinPalettes.findCurated(_skinId);
+    if (curated != null) return curated.label;
     for (final preset in kAppearanceAccentPresets) {
       if (preset.colorValue == _accentColorValue) return preset.label;
     }
@@ -135,6 +101,7 @@ class AppearanceConfigService extends ChangeNotifier {
       accentLabel,
       if (hasCustomBackground) '自定义背景',
       if (_liquidGlassEnabled) '液态玻璃',
+      if (effectiveEffectType != 'none') '微特效',
       if (_statusBarMode != AppStatusBarMode.auto) _statusBarMode.label,
     ];
     return parts.join(' · ');
@@ -143,6 +110,7 @@ class AppearanceConfigService extends ChangeNotifier {
   Future<void> init({bool force = false}) async {
     if (_initialized && !force) return;
     _initialized = true;
+    await LocalSkinLibraryService.instance.init(force: force);
     try {
       final raw = await _readVar(storageKey);
       if (raw != null && raw.trim().isNotEmpty) {
@@ -194,10 +162,45 @@ class AppearanceConfigService extends ChangeNotifier {
 
   Future<void> setSkinId(String id) async {
     final preset = DcSkinAdapter.findPreset(id);
-    if (!_followOsAccent && _skinId == preset.id && _accentColorValue == preset.primaryColorValue) return;
+    if (!_followOsAccent && _customPalettes == null && _skinId == preset.id && _accentColorValue == preset.primaryColorValue) return;
     _followOsAccent = false;
+    _clearCustomPayload();
     _skinId = preset.id;
     _accentColorValue = preset.primaryColorValue;
+    await _persistAndNotify();
+  }
+
+  void _clearCustomPayload() {
+    _customPalettes = null;
+    _customFxConfig = null;
+    _customBadgeColor = null;
+    _customTagline = null;
+    _customSkinName = null;
+  }
+
+  Future<void> setEffectType(String value) async {
+    const allowed = {'auto', 'none', 'snow', 'sakura', 'sunbeam', 'maple', 'ink-wash', 'particles', 'stars'};
+    if (!allowed.contains(value) || _effectType == value) return;
+    _effectType = value;
+    if (value == 'none') _customFxConfig = null;
+    await _persistAndNotify();
+  }
+
+  /// 一键套用典藏套组推荐参数（四季 + 水墨丹青：色盘 + 材质 + 透明度 + 控件质感 + 氛围微特效）。
+  Future<void> applySeasonalSuite(String skinId) async {
+    final palette = DeepSkinPalettes.findCurated(skinId);
+    final preset = DcSkinAdapter.findPreset(skinId);
+    _followOsAccent = false;
+    _clearCustomPayload();
+    _skinId = preset.id;
+    _accentColorValue = preset.primaryColorValue;
+    if (palette != null) {
+      _surfaceMode = palette.recommendedSurface;
+      _liquidGlassEnabled = palette.recommendedSurface != 'solid';
+      _surfaceOpacity = palette.recommendedOpacity;
+      _controlStyle = palette.recommendedControl;
+      _effectType = palette.fxType;
+    }
     await _persistAndNotify();
   }
 
@@ -273,7 +276,7 @@ class AppearanceConfigService extends ChangeNotifier {
   }
 
   /// 导入本地 `.dcskin` 2.0 皮肤包并应用（经 WCAG 对比度归一化，绝不联网或云同步）。
-  Future<DcSkinPackage?> applyDcSkinJson(String rawJson) async {
+  Future<DcSkinPackage?> applyDcSkinJson(String rawJson, {bool saveToLibrary = true}) async {
     final pkg = DcSkinAdapter.importFromJson(rawJson);
     if (pkg == null) return null;
     _followOsAccent = false;
@@ -286,6 +289,16 @@ class AppearanceConfigService extends ChangeNotifier {
     _controlStyle = pkg.controlStyle;
     _wallpaperDim = pkg.wallpaperDim;
     _radiusCard = pkg.radiusCard;
+    _customPalettes = pkg.palettes;
+    _customFxConfig = pkg.fxConfig;
+    _customBadgeColor = pkg.badgeColor;
+    _customTagline = pkg.tagline;
+    _customSkinName = pkg.name;
+    if (pkg.effectType != null && pkg.effectType!.isNotEmpty) {
+      _effectType = pkg.effectType!;
+    } else if (pkg.fxConfig != null) {
+      _effectType = 'auto';
+    }
     if (pkg.appearance == 'light') {
       _themeModePref = AppThemeModePref.light;
     } else if (pkg.appearance == 'dark') {
@@ -293,23 +306,42 @@ class AppearanceConfigService extends ChangeNotifier {
     } else if (pkg.appearance == 'system') {
       _themeModePref = AppThemeModePref.auto;
     }
+    if (saveToLibrary) {
+      await LocalSkinLibraryService.instance.upsertFromJson(rawJson);
+    }
     await _persistAndNotify();
     return pkg;
   }
 
-  /// 导出当前本地 4+3 皮肤配置为 `.dcskin` 2.0 JSON。
-  String exportDcSkinJson({String name = '墨海本地皮肤'}) => DcSkinAdapter.exportToJson(
-        name: name,
-        primaryColor: accentColor,
-        skinId: _skinId,
-        appearance: _themeModePref.key == 'auto' ? 'system' : _themeModePref.key,
-        surfaceMode: _surfaceMode,
-        surfaceOpacity: _surfaceOpacity,
-        density: _density,
-        controlStyle: _controlStyle,
-        wallpaperDim: _wallpaperDim,
-        radiusCard: _radiusCard,
-      );
+  /// 导出当前本地 4+3 皮肤配置为完整自包含的 `.dcskin` 2.0 JSON。
+  String exportDcSkinJson({String name = '墨海本地皮肤'}) {
+    final curated = DeepSkinPalettes.findCurated(_skinId);
+    final exportPalettes = _customPalettes ??
+        (curated != null
+            ? DcSkinPalettes(light: curated.light, dark: curated.dark)
+            : DcSkinPalettes(
+                light: DeepSkinPalettes.resolve(skinId: _skinId, brightness: Brightness.light, accent: accentColor),
+                dark: DeepSkinPalettes.resolve(skinId: _skinId, brightness: Brightness.dark, accent: accentColor),
+              ));
+    return DcSkinAdapter.exportToJson(
+      id: _skinId,
+      name: name,
+      tagline: activeTagline,
+      badgeColor: activeBadgeColor,
+      primaryColor: accentColor,
+      skinId: _skinId,
+      appearance: _themeModePref.key == 'auto' ? 'system' : _themeModePref.key,
+      surfaceMode: _surfaceMode,
+      surfaceOpacity: _surfaceOpacity,
+      density: _density,
+      controlStyle: _controlStyle,
+      wallpaperDim: _wallpaperDim,
+      radiusCard: _radiusCard,
+      effectType: effectiveEffectType,
+      palettes: exportPalettes,
+      fxConfig: activeFxConfig,
+    );
+  }
 
   Future<void> resetDefaults() async {
     _themeModePref = AppThemeModePref.auto;
@@ -323,6 +355,8 @@ class AppearanceConfigService extends ChangeNotifier {
     _controlStyle = 'flat';
     _wallpaperDim = 0.36;
     _radiusCard = 14.0;
+    _effectType = 'auto';
+    _clearCustomPayload();
     _statusBarMode = AppStatusBarMode.auto;
     _customBackgroundPath = '';
     _customBackgroundBlur = false;
@@ -341,6 +375,12 @@ class AppearanceConfigService extends ChangeNotifier {
         'controlStyle': _controlStyle,
         'wallpaperDim': _wallpaperDim,
         'radiusCard': _radiusCard,
+        'effectType': _effectType,
+        if (_customPalettes != null) 'customPalettes': _customPalettes!.toJsonMap(),
+        if (_customFxConfig != null) 'customFxConfig': _customFxConfig!.toJsonMap(),
+        if (_customBadgeColor != null) 'customBadgeColor': dcSkinColorToHex(_customBadgeColor!),
+        if (_customTagline != null) 'customTagline': _customTagline,
+        if (_customSkinName != null) 'customSkinName': _customSkinName,
         'statusBarMode': _statusBarMode.key,
         'customBackgroundPath': _customBackgroundPath,
         'customBackgroundBlur': _customBackgroundBlur,
@@ -375,6 +415,16 @@ class AppearanceConfigService extends ChangeNotifier {
     _controlStyle = (rawCtrl == 'flat' || rawCtrl == 'glass' || rawCtrl == 'glow') ? rawCtrl! : 'flat';
     _wallpaperDim = (double.tryParse('${raw['wallpaperDim'] ?? ''}') ?? 0.36).clamp(0.0, 0.75);
     _radiusCard = (double.tryParse('${raw['radiusCard'] ?? ''}') ?? 14.0).clamp(4.0, 26.0);
+    final rawEffect = raw['effectType']?.toString().trim();
+    const allowedEffects = {'auto', 'none', 'snow', 'sakura', 'sunbeam', 'maple', 'ink-wash', 'particles', 'stars'};
+    _effectType = (rawEffect != null && allowedEffects.contains(rawEffect)) ? rawEffect : 'auto';
+    _customPalettes = DcSkinPalettes.tryParse(raw['customPalettes']);
+    _customFxConfig = DcSkinFxConfig.tryParse(raw['customFxConfig']);
+    _customBadgeColor = parseStrictDcSkinHex(raw['customBadgeColor']);
+    final rawTag = raw['customTagline']?.toString().trim();
+    _customTagline = (rawTag != null && rawTag.isNotEmpty) ? rawTag : null;
+    final rawNm = raw['customSkinName']?.toString().trim();
+    _customSkinName = (rawNm != null && rawNm.isNotEmpty) ? rawNm : null;
     _statusBarMode = AppStatusBarMode.fromKey(raw['statusBarMode']?.toString());
     _customBackgroundPath = raw['customBackgroundPath']?.toString().trim() ?? '';
     _customBackgroundBlur = raw['customBackgroundBlur'] == true;

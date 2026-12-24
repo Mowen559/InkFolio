@@ -42,16 +42,19 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     DeviceProfile.playerFullscreenNotifier.value = fullscreen;
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      await SystemChrome.setEnabledSystemUIMode(
-        fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      await SystemChrome.setEnabledSystemUIMode(fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      _iosLandscapeFallbackTimer?.cancel();
+      if (!fullscreen) _iosNativeRotationBlocked = false;
+      final rotated = await PlayerOrientationHelper.applyMobileOrientations(
+        fullscreen ? PlayerOrientationHelper.landscapeOnly : PlayerOrientationHelper.mobilePlayerAllowed,
+        fullscreen: fullscreen,
       );
-      await SystemChrome.setPreferredOrientations(
-        fullscreen
-            ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-            : [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp],
-      );
-      if (Platform.isAndroid) {
-        _PlayerPageState._windowChannel.invokeMethod('setFullscreen', {'fullscreen': fullscreen}).catchError((_) {});
+      if (fullscreen && Platform.isIOS && !rotated && mounted) {
+        _iosLandscapeFallbackTimer = Timer(const Duration(milliseconds: 350), () {
+          if (!mounted || !_isFullscreen || widget.embeddedMode) return;
+          final sz = MediaQuery.sizeOf(context);
+          if (sz.width < sz.height) _mutateState(() => _iosNativeRotationBlocked = true);
+        });
       }
     } else if (!kIsWeb && Platform.isWindows) {
       try {
@@ -144,8 +147,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS) && _isFullscreen) {
       DeviceProfile.playerFullscreenNotifier.value = false;
+      _iosLandscapeFallbackTimer?.cancel(); _iosNativeRotationBlocked = false;
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-      unawaited(DeviceProfile.restoreDefaultOrientations(context));
+      unawaited(PlayerOrientationHelper.applyMobileOrientations(DeviceProfile.preferredOrientationsFor(DeviceProfile.getFormFactor(context)), fullscreen: false));
     }
     if (widget.embeddedMode) {
       widget.onEmbeddedClose?.call();
@@ -393,7 +397,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       detailUrl: widget.detailUrl,
       fallbackVideoUrl: widget.videoUrl,
     );
-    if (mounted) _mutateState(() => _skipController.rule = loaded);
+    if (mounted) { _mutateState(() => _skipController.rule = loaded); unawaited(_prepareExternalMedia()); }
   }
 
   Future<void> _updateSeriesSkipRule(SeriesSkipRule? next) async {
@@ -455,7 +459,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   void _evaluateSkipIntroOutro(Duration pos) {
-    if (widget.detailExtra?['__isLiveChannelQueue'] == true) return;
+    if (widget.detailExtra?['__isLiveChannelQueue'] == true) return; _tickExternalMedia(pos);
     final introTarget = _skipController.evaluateAutoSkipIntro(
       position: pos,
       duration: _duration,

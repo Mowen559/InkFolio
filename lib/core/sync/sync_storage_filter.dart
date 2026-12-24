@@ -22,6 +22,7 @@ class SyncStorageFilter {
     'sys_last_push_timestamp',
     'sys_last_pull_timestamp',
     'sys_appearance_config_v1',
+    'sys_installed_skins_v1',
     '__system_active_rule_id__',
     '__hiker_native_java_compatibility__',
     '__hiker_android_rhino_mode__',

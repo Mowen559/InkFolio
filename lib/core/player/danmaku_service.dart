@@ -20,9 +20,13 @@ class DanmakuItem {
     required this.text,
   });
 
+  /// 归一化弹幕模式：仅保留滚动(1)、底部静止(4)、顶部静止(5)，其余异常模式统一回退为滚动(1)
+  static int normalizeMode(int rawMode) => (rawMode == 4 || rawMode == 5) ? rawMode : 1;
+
   factory DanmakuItem.fromDdpList(List<dynamic> list) {
     final time = (list.isNotEmpty && list[0] is num) ? (list[0] as num).toDouble() : 0.0;
-    final mode = (list.length > 1 && list[1] is num) ? (list[1] as num).toInt() : 1;
+    final rawMode = (list.length > 1 && list[1] is num) ? (list[1] as num).toInt() : 1;
+    final mode = normalizeMode(rawMode);
     final colorVal = (list.length > 2 && list[2] is num) ? (list[2] as num).toInt() : 0xFFFFFF;
     final text = list.length > 4 ? list[4].toString() : (list.length > 1 ? list.last.toString() : '');
 
@@ -47,7 +51,7 @@ class DanmakuItem {
 
       final parts = pStr.split(',');
       final time = parts.isNotEmpty ? (double.tryParse(parts[0]) ?? 0.0) : 0.0;
-      final mode = parts.length > 1 ? (int.tryParse(parts[1]) ?? 1) : 1;
+      final mode = normalizeMode(parts.length > 1 ? (int.tryParse(parts[1]) ?? 1) : 1);
       final colorVal = parts.length > 3 ? (int.tryParse(parts[3]) ?? 0xFFFFFF) : 0xFFFFFF;
       final text = DanmakuMatcherUtils.unescapeXmlEntities(rawText);
 
@@ -256,7 +260,7 @@ class DanmakuService {
             if (c is Map && c['p'] != null && c['m'] != null) {
               final pParts = c['p'].toString().split(',');
               final time = double.tryParse(pParts.isNotEmpty ? pParts[0] : '0') ?? 0.0;
-              final mode = int.tryParse(pParts.length > 1 ? pParts[1] : '1') ?? 1;
+              final mode = DanmakuItem.normalizeMode(int.tryParse(pParts.length > 1 ? pParts[1] : '1') ?? 1);
               final colorVal = int.tryParse(pParts.length > 2 ? pParts[2] : '16777215') ?? 16777215;
               final text = c['m'].toString().trim();
               if (text.isEmpty) continue;

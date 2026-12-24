@@ -31,6 +31,33 @@ class PlayerTrackQualityEnricher {
     return ua.isNotEmpty && ua == ub;
   }
 
+  /// 过滤掉已被子清晰度展开的冗余 Master 入口，避免菜单出现重复画质标签
+  static List<M3u8Track> filterVisibleMenuTracks(
+    List<M3u8Track> tracks, {
+    Set<String> masterUrls = const {},
+  }) {
+    if (tracks.length <= 1 || masterUrls.isEmpty) return tracks;
+    final normMasters = masterUrls.map(_normUrl).where((e) => e.isNotEmpty).toSet();
+    final filtered = tracks.where((t) => !normMasters.contains(_normUrl(t.url))).toList();
+    return filtered.isNotEmpty ? filtered : tracks;
+  }
+
+  /// 判断候选列表是否包含至少 2 个不同的有效画质档位（用于区分“选画质”与“换线路”）
+  static bool hasMultipleQualityTiers(List<M3u8Track> tracks) {
+    final tiers = <String>{};
+    for (final t in tracks) {
+      final q = M3u8QualityService.inferQualityFromHint(
+        label: t.label,
+        url: t.url,
+        bandwidth: t.bandwidth,
+        resolution: t.resolution,
+      );
+      if (q != null) tiers.add(q.toUpperCase());
+      if (tiers.length >= 2) return true;
+    }
+    return false;
+  }
+
   /// 为清晰度二级菜单生成展示标签：尽量仅展示画质（4K/1080P/720P/360P）；仅当多个通道同为同一画质时才附加精简区分标识
   static List<String> formatMenuLabels(List<M3u8Track> tracks) {
     final baseQualities = tracks

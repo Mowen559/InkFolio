@@ -74,7 +74,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar_group_share')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_group_tools')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_group_settings')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_search')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_history')), findsOneWidget);
@@ -107,7 +107,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sidebar_apps_manage_btn')), findsOneWidget);
     expect(find.byTooltip('重新读取规则'), findsNothing);
-    expect(find.byKey(const ValueKey('sidebar_nav_repo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_repo')), findsNothing);
+    expect(find.byKey(const ValueKey('apps_mode_tabs')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_more')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_group_dropdown')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('sidebar_group_dropdown')), matching: find.text('全部')), findsOneWidget);
@@ -153,17 +154,21 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('downloads_type_dropdown')), matching: find.text('全部')), findsOneWidget);
     expect(find.text('全部 (0)'), findsOneWidget);
 
-    // 6. 点击「我的程序」顶栏右侧「管理」按钮直接触发跳转独立管理页（先切回「我的程序」页签再点管理）
+    // 6. 点击「我的程序」顶栏右上角竖向三点按钮原地弹出「管理分组」菜单，不再跳转独立管理页
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byKey(const ValueKey('sidebar_apps_manage_btn')));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(openedImport, isTrue);
+    expect(openedImport, isFalse);
+    expect(find.byKey(const ValueKey('sidebar_apps_menu_manage_groups')), findsOneWidget);
     expect(find.byKey(const ValueKey('manage_group_dropdown')), findsNothing);
+    // 关闭弹窗菜单再继续后续页签切换
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
-    // 7. 切换拆出的「规则仓库」与精简去重后的「更多」：第二栏同步切换内嵌仓库(分类下拉)与精简工具菜单
-    await tester.tap(find.byKey(const ValueKey('sidebar_nav_repo')));
+    // 7. 规则仓库已拆分进「我的程序 → 获取更多」与「能力底座 → 仓库获取」，切换验证内嵌仓库(分类下拉)与精简工具菜单
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('apps_mode_tabs')), matching: find.text('获取更多')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('搜索精选小程序、规则作者...'), findsOneWidget);
     expect(find.byKey(const ValueKey('market_category_dropdown')), findsOneWidget);

@@ -18,6 +18,14 @@ on:
         description: 'Flutter SDK Version'
         required: false
         default: '3.29.3'
+      include_apple_jvm:
+        description: '是否注入预构建的 iOS 15.5 Zero JVM 运行时（默认关闭，保持常规 IPA 体积）'
+        type: boolean
+        default: false
+      apple_jvm_asset_url:
+        description: '可选：TVAppleRuntime-iphoneos-iOS15.5.tar.gz 下载地址（include_apple_jvm=true 时必填）'
+        required: false
+        default: ''
 
 jobs:
   build-ios:
@@ -71,6 +79,25 @@ jobs:
           flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
           cd ios && pod install && cd ..
 
+      - name: Optionally Prepare Prebuilt Zero JVM (iOS 15.5)
+        if: ${{ github.event.inputs.include_apple_jvm == 'true' && github.event.inputs.apple_jvm_asset_url != '' }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/AppleRuntime
+          curl -fL --retry 2 "${{ github.event.inputs.apple_jvm_asset_url }}" -o "${RUNNER_TEMP}/apple-jvm.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/apple-jvm.tar.gz" -C ios/Frameworks/AppleRuntime
+          LIB_PATH="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework" -name 'libTVAppleRuntime.a' | head -n 1)"
+          INC_PATH="$(dirname "${LIB_PATH}")/Headers"
+          if [ -z "${LIB_PATH}" ]; then
+            echo "libTVAppleRuntime.a not found in archive" >&2
+            exit 1
+          fi
+          cat >> ios/Flutter/Release.xcconfig <<EOF
+          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
+          HEADER_SEARCH_PATHS = \$(inherited) "${INC_PATH}"
+          EOF
+          echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
+
       - name: Build iOS App (Release, No Codesign)
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
@@ -88,6 +115,11 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           mkdir -p build/ios/iphoneos/Payload dist-ios
           cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Payload/
+          if [ "${APPLE_JVM_ENABLED:-false}" = "true" ]; then
+            cp -r ios/Frameworks/AppleRuntime/Resources/* build/ios/iphoneos/Payload/Runner.app/
+            echo "Injected Apple Zero JVM resources:"
+            du -sh ios/Frameworks/AppleRuntime/Resources ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework
+          fi
           (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-${TAG}.ipa" Payload)
           ls -lh dist-ios
 

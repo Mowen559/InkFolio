@@ -107,6 +107,11 @@ class ContributedSlotDescriptor {
   final List<Map<String, dynamic>> actions;
   final Map<String, dynamic>? component;
   final String? entryPage;
+  final String carrier;
+  final String source;
+  final Map<String, dynamic> target;
+  final List<String> permissions;
+  final String presentation;
 
   const ContributedSlotDescriptor({
     required this.id,
@@ -120,6 +125,11 @@ class ContributedSlotDescriptor {
     this.actions = const [],
     this.component,
     this.entryPage,
+    this.carrier = 'action',
+    this.source = 'author',
+    this.target = const {},
+    this.permissions = const [],
+    this.presentation = 'sidePanel',
   });
 
   String get uniqueKey => '$providerId::$id';
@@ -198,6 +208,7 @@ class ContributionBundle {
   final List<ContributedProviderDescriptor> providers;
   final List<ContributedThemeDescriptor> themes;
   final List<ContributedMcpToolDescriptor> mcpTools;
+  final Set<String> replacedAppIds;
   final bool hasUiPages;
 
   const ContributionBundle({
@@ -209,6 +220,7 @@ class ContributionBundle {
     this.providers = const [],
     this.themes = const [],
     this.mcpTools = const [],
+    this.replacedAppIds = const {},
     this.hasUiPages = false,
   });
 
@@ -301,9 +313,54 @@ class ContributionBundle {
                   ? Map<String, dynamic>.from(m['component'] as Map)
                   : null,
               entryPage: m['entryPage']?.toString(),
+              carrier: () {
+                final explicit = '${m['carrier'] ?? ''}'.trim();
+                if (explicit.isNotEmpty) return explicit;
+                final ep = '${m['entryPage'] ?? ''}'.trim();
+                return ep.isNotEmpty ? 'dsl' : 'action';
+              }(),
+              source: 'author',
+              target: m['target'] is Map
+                  ? Map<String, dynamic>.from(m['target'] as Map)
+                  : const {},
+              permissions: (m['permissions'] is List
+                      ? m['permissions'] as List
+                      : const [])
+                  .map((e) => '$e'.trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList(),
+              presentation: '${m['presentation'] ?? 'sidePanel'}'.trim().isEmpty
+                  ? 'sidePanel'
+                  : '${m['presentation'] ?? 'sidePanel'}'.trim(),
             ))
         .where((s) => s.slot.isNotEmpty)
         .toList();
+
+    if (_hasBrowserShellCapability(pkg)) {
+      final declaredSlots = slots.map((s) => s.slot).toSet();
+      final defaults = <(String id, String slot, int order, String? when)>[
+        ('browser_home_surface', 'home.surface', 20, null),
+        ('browser_sidebar_panel', 'sidebar.panel', 20, null),
+        ('browser_player_side_panel', 'player.sidePanel', 30, "mediaType == 'video'"),
+      ];
+      for (final d in defaults) {
+        if (!declaredSlots.contains(d.$2)) {
+          slots.add(ContributedSlotDescriptor(
+            id: d.$1,
+            providerId: pkg.id,
+            slot: d.$2,
+            label: pkg.name,
+            icon: 'public',
+            when: d.$4,
+            order: d.$3,
+            entryPage: pkg.entryPage,
+            carrier: 'dsl',
+            source: 'author',
+            target: {'appId': pkg.id, 'entryPage': pkg.entryPage},
+          ));
+        }
+      }
+    }
 
     final providers = <ContributedProviderDescriptor>[];
     final seenProviders = <String>{};
@@ -391,7 +448,23 @@ class ContributionBundle {
       providers: providers,
       themes: themes,
       mcpTools: mcpTools,
+      replacedAppIds: pkg.replaces.keys.toSet(),
       hasUiPages: pkg.pages.isNotEmpty,
     );
+  }
+
+  static bool _nodeHasQuarkWebEmbed(DeepNodeDefinition node) {
+    if (node.type == 'WebEmbed' &&
+        '${node.props['chrome'] ?? ''}'.trim().toLowerCase() == 'quark') {
+      return true;
+    }
+    return node.children.any(_nodeHasQuarkWebEmbed);
+  }
+
+  static bool _hasBrowserShellCapability(DeepAppPackage pkg) {
+    for (final page in pkg.pages.values) {
+      if (_nodeHasQuarkWebEmbed(page.root)) return true;
+    }
+    return false;
   }
 }

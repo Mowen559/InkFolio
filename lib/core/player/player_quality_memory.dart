@@ -95,16 +95,18 @@ class PlayerQualityMemory {
   String? getCachedPreferredQuality({String? ruleTitle, String? detailUrl}) =>
       _seriesPreferredQuality[_seriesKey(ruleTitle, detailUrl)] ?? _globalPreferredQuality;
 
-  /// 记忆用户主动选择的画质偏好（会话内按剧集记忆 + 持久化至本地设置）
+  /// 记忆用户主动选择的画质偏好（仅在真实多画质选择场景持久化全局偏好，避免换线路污染）
   Future<void> rememberUserSelectedQuality(
     M3u8Track track, {
     String? ruleTitle,
     String? detailUrl,
+    bool persistGlobal = true,
   }) async {
     final quality = detectTrackQuality(track);
     if (quality == null) return;
     final normQ = quality.toUpperCase();
     _seriesPreferredQuality[_seriesKey(ruleTitle, detailUrl)] = normQ;
+    if (!persistGlobal) return;
     _globalPreferredQuality = normQ;
     _loadedFromDb = true;
     try {

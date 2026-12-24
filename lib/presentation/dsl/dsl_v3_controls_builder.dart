@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../kernel/dsl_extension_slot_widget.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_v3_widgets.dart';
 import 'dsl_web_embed_widget.dart';
@@ -26,10 +27,16 @@ class DslV3ControlsBuilder {
     required DslActionCallback onTrigger,
     DslWebEmbedRegistry? webRegistry,
     bool boundedViewport = false,
+    String hostAppId = '',
     Map<String, dynamic>? item,
     int? index,
   }) {
     switch (node.type) {
+      case 'ExtensionSlot':
+        return DslExtensionSlotWidget(
+          hostAppId: hostAppId,
+          props: props,
+        );
       case 'TopTabs':
       case 'BottomNav':
         final isBottom = node.type == 'BottomNav';

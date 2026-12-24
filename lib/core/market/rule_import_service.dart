@@ -5,6 +5,8 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../toolkits/capability_base_registry.dart';
+import '../toolkits/source_pool_share_codec.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -83,6 +85,15 @@ class RuleImportService {
         success: true,
         rules: const [],
         message: '已识别并导入${adblock.label}（共 ${adblock.rules.length} 条）',
+      );
+    }
+
+    final sourceShare = await SourcePoolShareCodec.tryImportPlazaSourceShare(text);
+    if (sourceShare != null) {
+      return RuleImportResult(
+        success: sourceShare.ok,
+        rules: const [],
+        message: sourceShare.message,
       );
     }
 
@@ -225,6 +236,7 @@ class RuleImportService {
         mergedRules.add(await RuleMediaExternalizer.externalizeIfNeeded(effectiveRule));
       }
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
+      final registeredBases = <String>[];
       for (final r in mergedRules) {
         HikerIsolateWarmPool.instance.invalidateRule(r.title);
         if (r.isDeepApp && (r.sourceJson?.trim().isNotEmpty ?? false)) {
@@ -234,6 +246,26 @@ class RuleImportService {
               final rawMap = Map<String, dynamic>.from(decoded);
               if (DeepAppPackage.isValidJson(rawMap)) {
                 await MarketIndexCache.syncDeepAppIfApplicable(rawMap);
+              }
+              final appMap = rawMap['app'] is Map ? rawMap['app'] as Map : const {};
+              final typeLower = (r.type ?? '').trim().toLowerCase();
+              final isCap = rawMap['capabilityBase'] == true ||
+                  appMap['capabilityBase'] == true ||
+                  appMap['hiddenInLauncher'] == true ||
+                  '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability' ||
+                  typeLower == 'capability' ||
+                  typeLower == 'capability_base';
+              if (isCap) {
+                final roles = rawMap['roles'] is List
+                    ? (rawMap['roles'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+                    : const <String>[];
+                await CapabilityBaseRegistry.instance.registerRule(
+                  r,
+                  extraRoles: roles,
+                  description: '${appMap['description'] ?? rawMap['description'] ?? ''}'.trim(),
+                  source: 'import',
+                );
+                registeredBases.add(r.title);
               }
             }
           } catch (_) {}
@@ -256,7 +288,9 @@ class RuleImportService {
       final warnSuffix = warnings.isNotEmpty ? '（另有 ${warnings.length} 条解析失败）' : '';
       final String summaryMsg;
       if (mergedRules.length == 1 && importedInterfaces.isEmpty) {
-        summaryMsg = '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
+        summaryMsg = registeredBases.isNotEmpty
+            ? '成功导入并注册能力底座: ${mergedRules.first.title}$warnSuffix'
+            : '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
       } else {
         summaryMsg = '成功批量导入 ${allImported.length} 个规则/接口$warnSuffix';
       }

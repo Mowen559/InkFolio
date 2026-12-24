@@ -139,6 +139,7 @@ class DslManagedSourceRow extends StatelessWidget {
     final isOverridden =
         entry.overriddenUrl.trim().isNotEmpty || entry.backupUrls.isNotEmpty || entry.proxyEnabled;
     final isShared = entry.isAppContributed && entry.sharedToPool;
+    final missingPlatforms = entry.kind == 'audio_custom_script' && entry.supportedPlatforms.isEmpty;
 
     Widget microBadge(String text, Color color) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
@@ -193,7 +194,7 @@ class DslManagedSourceRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (displayBadges.isNotEmpty || isOverridden || isShared) ...[
+                    if (displayBadges.isNotEmpty || isOverridden || isShared || missingPlatforms) ...[
                       const SizedBox(height: 3),
                       Wrap(
                         spacing: 4,
@@ -201,6 +202,7 @@ class DslManagedSourceRow extends StatelessWidget {
                         children: [
                           for (final lbl in displayBadges)
                             microBadge(lbl, lbl == '直播' ? Colors.teal.shade600 : (lbl == '解析' ? Colors.deepPurple.shade400 : accent)),
+                          if (missingPlatforms) microBadge('未探测到平台', Colors.amber.shade800),
                           if (isOverridden) microBadge('已覆写', Colors.amber.shade700),
                           if (isShared) microBadge('已共享', Colors.teal.shade600),
                         ],

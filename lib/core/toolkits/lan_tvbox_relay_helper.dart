@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../sync/lan_sync_service.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'pc_jar_runtime_bridge.dart';
 import 'toolkit_models.dart';
@@ -51,6 +52,9 @@ class LanTvboxRelayHelper {
       if (support['supported'] == true) {
         return (handled: false, data: null, hasPeer: false, error: null);
       }
+    }
+    if (!forceRelay && isIosOrRestricted && entry.kind == 'tvbox_jar' && IosJarRuntimeBridge.isSupported) {
+      return (handled: false, data: null, hasPeer: false, error: null);
     }
     if (!forceRelay && isIosOrRestricted && entry.kind == 'tvbox_py') {
       return (handled: false, data: null, hasPeer: false, error: null);
@@ -118,6 +122,15 @@ class LanTvboxRelayHelper {
     return false;
   }
 
+  static bool isLocalAssetError(String? message) {
+    final m = (message ?? '').trim();
+    if (m.isEmpty) return false;
+    return m.contains('未找到本地 Spider Jar 文件') ||
+        m.contains('Spider jar MD5 校验失败') ||
+        m.contains('未找到本地 Python 脚本') ||
+        m.contains('未找到 Python 脚本文件');
+  }
+
   /// 生成桌面/iOS 端未配对或本地受限时的结构化引导提示（避免静默返回空列表）
   static dynamic buildDesktopGuidance({
     required String stage,
@@ -130,26 +143,36 @@ class LanTvboxRelayHelper {
   }) {
     final errHint = (remoteError ?? '').trim();
     final localHint = (localError ?? '').trim();
+    final localAssetIssue = !hasConfiguredPeer && isLocalAssetError(localHint);
     final msg = hasConfiguredPeer
         ? (errHint.isNotEmpty ? '局域网协同返回异常: $errHint' : '局域网协同节点暂不可达，请确认手机/电脑端已开启协同服务')
-        : (isIos
-            ? (localHint.isNotEmpty
-                ? '$localHint（请配对局域网协同节点）'
-                : 'iOS 沙箱禁止运行未签名二进制（JAR/Node/部分原生 Python），请配对局域网节点协同执行')
-            : (localHint.isNotEmpty ? localHint : '此 JAR 源需要受管外置 JRE 环境或局域网 Android 协同节点'));
+        : (localAssetIssue
+            ? localHint
+            : (isIos
+                ? (localHint.isNotEmpty
+                    ? '$localHint（请配对局域网协同节点）'
+                    : 'iOS 沙箱禁止运行未签名二进制（JAR/Node/部分原生 Python），请配对局域网节点协同执行')
+                : (localHint.isNotEmpty ? localHint : '此 JAR 源需要受管外置 JRE 环境或局域网 Android 协同节点')));
     final sub = hasConfiguredPeer
         ? '请前往「同步 → 局域网互传与协同」重新扫描或检查节点在线状态'
-        : '在同局域网 Android 或桌面端开启「算力协同节点」，并在「同步 → 局域网协同」一键配对';
+        : (localAssetIssue
+            ? '请将订阅压缩包中的 jar/ 或脚本文件一并解压到订阅同级目录，或直接整包导入 ZIP'
+            : '在同局域网 Android 或桌面端开启「算力协同节点」，并在「同步 → 局域网协同」一键配对');
 
     if (stage == 'categories') {
       return [
-        {'label': hasConfiguredPeer ? '协同节点暂不可达' : '需连接局域网手机节点', 'value': '__lan_guide__'},
+        {
+          'label': localAssetIssue
+              ? '缺少本地文件'
+              : (hasConfiguredPeer ? '协同节点暂不可达' : '需连接局域网手机节点'),
+          'value': localAssetIssue ? '__local_asset_err__' : '__lan_guide__',
+        },
       ];
     }
     if (stage == 'detail') {
       return {
         'id': itemId,
-        'title': title.isNotEmpty ? title : '需要局域网协同节点',
+        'title': title.isNotEmpty ? title : (localAssetIssue ? '缺少本地文件' : '需要局域网协同节点'),
         'description': '$msg\n$sub',
         'playlists': const <Map<String, dynamic>>[],
       };
@@ -159,10 +182,10 @@ class LanTvboxRelayHelper {
     }
     return [
       {
-        'id': '__lan_guide__',
+        'id': localAssetIssue ? '__local_asset_err__' : '__lan_guide__',
         'title': msg,
         'subtitle': sub,
-        'badge': hasConfiguredPeer ? '节点离线' : '需局域网协同',
+        'badge': localAssetIssue ? '缺少文件' : (hasConfiguredPeer ? '节点离线' : '需局域网协同'),
       },
     ];
   }

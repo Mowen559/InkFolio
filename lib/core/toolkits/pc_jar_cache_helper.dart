@@ -66,38 +66,38 @@ class PcJarCacheHelper {
   }
 
   static Future<String?> cachedJava(Future<String?> Function() probe) async {
-    if (_javaProbed && (_cachedJavaExe == null || File(_cachedJavaExe!).existsSync())) {
+    if (_javaProbed && _cachedJavaExe != null && File(_cachedJavaExe!).existsSync()) {
       return _cachedJavaExe;
     }
     _cachedJavaExe = await probe();
-    _javaProbed = true;
+    _javaProbed = _cachedJavaExe != null;
     return _cachedJavaExe;
   }
 
   static Future<String?> cachedShims(Future<String?> Function() probe) async {
-    if (_shimsProbed && (_cachedShimsJar == null || File(_cachedShimsJar!).existsSync())) {
+    if (_shimsProbed && _cachedShimsJar != null && File(_cachedShimsJar!).existsSync()) {
       return _cachedShimsJar;
     }
     _cachedShimsJar = await probe();
-    _shimsProbed = true;
+    _shimsProbed = _cachedShimsJar != null;
     return _cachedShimsJar;
   }
 
   static Future<String?> cachedDeps(Future<String?> Function() probe) async {
-    if (_depsProbed && (_cachedDepsJar == null || File(_cachedDepsJar!).existsSync())) {
+    if (_depsProbed && _cachedDepsJar != null && File(_cachedDepsJar!).existsSync()) {
       return _cachedDepsJar;
     }
     _cachedDepsJar = await probe();
-    _depsProbed = true;
+    _depsProbed = _cachedDepsJar != null;
     return _cachedDepsJar;
   }
 
   static Future<String?> cachedDex2Jar(Future<String?> Function() probe) async {
-    if (_d2jProbed && (_cachedDex2Jar == null || File(_cachedDex2Jar!).existsSync())) {
+    if (_d2jProbed && _cachedDex2Jar != null && File(_cachedDex2Jar!).existsSync()) {
       return _cachedDex2Jar;
     }
     _cachedDex2Jar = await probe();
-    _d2jProbed = true;
+    _d2jProbed = _cachedDex2Jar != null;
     return _cachedDex2Jar;
   }
 
@@ -106,6 +106,34 @@ class PcJarCacheHelper {
   }
 
   static bool requiresUnidbg(String digest) => _requiresUnidbgDigests.contains(digest);
+
+  /// 追加已安装的轻量 Android 桩与 `org.json` 依赖 JAR（不改动 `tvbox-jar-shims.jar`，解决无 `.so` 源缺 `android.os.Handler` / `org.json.JSONTokener`）
+  static void appendOptionalJvmSupportJars(List<String> depPaths, String? persistentRoot) {
+    final root = persistentRoot?.trim() ?? '';
+    if (root.isEmpty) return;
+    final packDir = Directory(p.join(root, 'tvbox_runtime', 'tvbox-unidbg-pack'));
+    if (!packDir.existsSync()) return;
+    final seen = depPaths.map((e) => e.toLowerCase()).toSet();
+    final stubsJar = File(p.join(packDir.path, 'android-stubs.jar'));
+    if (stubsJar.existsSync() && seen.add(stubsJar.path.toLowerCase())) {
+      depPaths.add(stubsJar.path);
+    }
+    final depsDir = Directory(p.join(packDir.path, 'deps'));
+    if (!depsDir.existsSync()) return;
+    final jsonJars = depsDir
+        .listSync()
+        .whereType<File>()
+        .where((f) {
+          final name = p.basename(f.path).toLowerCase();
+          return name.startsWith('json-') && name.endsWith('.jar');
+        })
+        .map((f) => f.path)
+        .toList()
+      ..sort();
+    for (final j in jsonJars) {
+      if (seen.add(j.toLowerCase())) depPaths.add(j);
+    }
+  }
 
   static String? getNegativeCache(String key, {bool forceRetry = false}) {
     if (forceRetry) {

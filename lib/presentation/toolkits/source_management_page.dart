@@ -20,7 +20,7 @@ import '../../domain/models/rule.dart';
 import 'dsl_resource_edit_dialog.dart';
 import 'dsl_resource_manage_rows.dart';
 import 'dsl_resource_pack_widgets.dart';
-import 'grouped_source_list.dart';
+import 'role_grouped_source_view.dart';
 import 'source_adapter_workspace.dart';
 import 'source_app_scope_helper.dart';
 import 'source_grant_dialog.dart';
@@ -399,6 +399,7 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
     final split = SourceAppScopeHelper.splitByOwnership(app, _allEntries, grantPolicy: policy);
     final own = split.ownChannels;
     final ext = split.externalSources;
+    final scoped = <ToolkitResourceEntry>[...own, ...ext];
     final packs = SourceAppScopeHelper.filterPacksForEntries(_allPacks, ext);
     final cardBg = theme.brightness == Brightness.dark ? const Color(0xFF21242D) : theme.colorScheme.surfaceContainerLow;
     final grantLabel = switch (policy.mode) {
@@ -407,8 +408,9 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
       SourceGrantMode.custom => '按包/源精确授权',
     };
 
-    Widget buildRow(List<ToolkitResourceEntry> list, int idx, {required bool isExternal}) {
+    Widget buildRow(List<ToolkitResourceEntry> list, int idx) {
       final entry = list[idx];
+      final isExternal = !entry.isAppContributed;
       return DslManagedSourceRow(
         entry: entry,
         index: idx,
@@ -464,33 +466,14 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: (own.isEmpty && ext.isEmpty)
+          child: scoped.isEmpty
               ? Center(child: Text(policy.mode == SourceGrantMode.deny ? '当前未授权外部源，可点击「授权策略」开启' : '「${app.title}」暂未配置数据源，可点击右上角添加', style: TextStyle(color: theme.hintColor)))
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                  children: [
-                    if (own.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text('程序自带通道（仅启停与排序）', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: theme.hintColor)),
-                      ),
-                      for (var i = 0; i < own.length; i++) ...[if (i > 0) const SizedBox(height: 8), buildRow(own, i, isExternal: false)],
-                    ],
-                    if (own.isNotEmpty && ext.isNotEmpty) const SizedBox(height: 16),
-                    if (ext.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text('已授权外部源（公共源池 · 可取消授权）', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: theme.hintColor)),
-                      ),
-                      GroupedSourceListView(
-                        entries: ext,
-                        packs: packs,
-                        onChanged: _loadData,
-                        onProbeGroup: _probing ? null : _batchProbeEntries,
-                        rowBuilder: (list, i) => buildRow(list, i, isExternal: true),
-                      ),
-                    ],
-                  ],
+              : RoleGroupedSourceView(
+                  entries: scoped,
+                  packs: packs,
+                  onChanged: _loadData,
+                  onProbeGroup: _probing ? null : _batchProbeEntries,
+                  rowBuilder: buildRow,
                 ),
         ),
       ],

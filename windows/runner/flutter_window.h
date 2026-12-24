@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "desktop_drop_clipboard_bridge.h"
 #include "desktop_lyric_window.h"
 #include "os_controls_channel.h"
 #include "win32_window.h"
@@ -38,6 +39,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> os_controls_channel_;
   std::unique_ptr<DesktopLyricWindow> desktop_lyric_window_;
+  std::unique_ptr<DesktopDropClipboardBridge> drop_clipboard_bridge_;
   std::unique_ptr<WindowsSmtcBridge> smtc_bridge_;
   bool is_fullscreen_ = false;
   LONG saved_style_ = 0;

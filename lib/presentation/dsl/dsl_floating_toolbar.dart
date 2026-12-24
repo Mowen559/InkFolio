@@ -257,9 +257,27 @@ class DslActionIconButton extends StatelessWidget {
       case 'home':
         return Icons.home_rounded;
       case 'back':
+      case 'arrow_back':
         return Icons.arrow_back_rounded;
+      case 'forward':
+      case 'arrow_forward':
+        return Icons.arrow_forward_rounded;
       case 'close':
         return Icons.close_rounded;
+      case 'bookmark_add':
+        return Icons.bookmark_add_outlined;
+      case 'cleaning_services':
+        return Icons.cleaning_services_outlined;
+      case 'smartphone':
+        return Icons.smartphone_rounded;
+      case 'desktop_windows':
+        return Icons.desktop_windows_rounded;
+      case 'star':
+        return Icons.star_rounded;
+      case 'star_border':
+        return Icons.star_border_rounded;
+      case 'tab':
+        return Icons.tab_rounded;
       case 'delete':
       case 'delete_outline':
       case 'clear':
@@ -279,14 +297,17 @@ class DslActionIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final iconOnly = props['iconOnly'] == true || variant == 'icon';
+    final label = props['label']?.toString() ?? '';
+    final tooltipText = props['tooltip']?.toString().trim() ?? '';
+    final iconOnly = props['iconOnly'] == true ||
+        variant == 'icon' ||
+        (node.type == 'IconButton' && props['showLabel'] != true);
     final isPrimary = variant == 'primary';
     final isDanger = variant == 'danger' || props['tone'] == 'danger';
     final isTonal = variant == 'tonal' || variant == 'soft';
     final isGhost = variant == 'ghost';
     final isDisabled = props['disabled'] == true;
     final isActive = props['active'] == true || props['checked'] == true;
-    final label = props['label']?.toString() ?? '';
     final rawIcon = '${props['icon'] ?? ''}';
     final iconData = (isActive && rawIcon == 'favorite')
         ? Icons.favorite_rounded
@@ -299,7 +320,7 @@ class DslActionIconButton extends StatelessWidget {
     return Opacity(
       opacity: isDisabled ? 0.42 : 1,
       child: Tooltip(
-        message: iconOnly ? label : '',
+        message: iconOnly ? (tooltipText.isNotEmpty ? tooltipText : label) : tooltipText,
         child: TvFocusable(
           scaleMultiplier: 1.04,
           borderRadius: BorderRadius.circular(999),

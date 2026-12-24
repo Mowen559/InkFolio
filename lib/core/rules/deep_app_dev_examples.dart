@@ -1,4 +1,4 @@
-/// 墨海原生 DeepPage DSL v1 中立开发示例与管道算子说明（零真实站点脚本）
+/// 墨海原生 DeepPage DSL v1 / v2 / v3 中立开发示例与管道算子说明（零真实站点脚本）
 class DeepAppDevExamples {
   DeepAppDevExamples._();
 
@@ -243,32 +243,208 @@ class DeepAppDevExamples {
     },
   };
 
+  /// 完整可校验的 DSL v2 强契约应用示例（appState + paramsSchema + route.* + SidebarShell.onChange + pagination）
+  static const Map<String, dynamic> minimalV2ContractApp = {
+    'kind': 'DeepApp',
+    'schemaVersion': '1.0',
+    'dslContract': 'v2',
+    'app': {
+      'id': 'example.v2.contract',
+      'name': '示例 DSL v2 强契约应用',
+      'version': 1,
+      'entryPage': 'home',
+      'author': 'dev',
+    },
+    'appState': {'activeView': 'discover', 'page': 1},
+    'styleRecipe': {'preset': 'cinema', 'chrome': 'app-shell'},
+    'pipelines': {
+      'fetchList': {
+        'cachePolicy': 'swr-disk',
+        'steps': [
+          {
+            'op': 'http',
+            'url': 'https://example.invalid/api/v2/items?pg=\${state.page}',
+            'method': 'GET',
+          },
+          {
+            'op': 'jsonExtract',
+            'path': 'data.list',
+            'fields': {'id': 'id', 'title': 'name', 'cover': 'pic'},
+          },
+        ],
+      },
+    },
+    'pages': {
+      'home': {
+        'title': '首页',
+        'state': {'page': 1, 'items': []},
+        'onEnter': [
+          {'type': 'fetchPipeline', 'pipeline': 'fetchList', 'assign': 'items'},
+        ],
+        'onResume': [
+          {'type': 'setState', 'patch': {'page': 1}},
+        ],
+        'root': {
+          'id': 'v2_shell',
+          'type': 'SidebarShell',
+          'props': {'activeKey': '\${appState.activeView}'},
+          'onChange': [
+            {'type': 'setAppState', 'patch': {'activeView': '\${event.value}'}},
+          ],
+          'children': [
+            {
+              'id': 'v2_views',
+              'type': 'ViewSwitch',
+              'props': {'activeKey': '\${appState.activeView}'},
+              'children': [
+                {
+                  'id': 'v2_grid',
+                  'type': 'Grid',
+                  'bind': '\${state.items}',
+                  'pagination': {'pipeline': 'fetchList', 'assignTo': 'items', 'mode': 'page'},
+                  'itemTemplate': {
+                    'id': 'v2_card',
+                    'type': 'MediaCard',
+                    'onClick': [
+                      {
+                        'type': 'navigate',
+                        'page': 'detail',
+                        'mode': 'push',
+                        'params': {'itemId': '\${item.id}', 'title': '\${item.title}'},
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+      'detail': {
+        'title': '详情',
+        'paramsSchema': {'required': ['itemId']},
+        'state': {'currentId': '\${route.itemId}'},
+        'root': {
+          'id': 'v2_detail_page',
+          'type': 'Page',
+          'children': [
+            {'id': 'v2_detail_title', 'type': 'Text', 'props': {'text': '\${route.title}'}},
+            {'id': 'v2_back_btn', 'type': 'ActionButton', 'props': {'label': '返回'}, 'onClick': [{'type': 'navigateBack'}]},
+          ],
+        },
+      },
+    },
+  };
+
+  /// 完整可校验的 DSL v3 自由布局与纯声明式六算子示例（If/Match/Repeat + style + emitEvent）
+  static const Map<String, dynamic> minimalV3FreeformApp = {
+    'kind': 'DeepApp',
+    'schemaVersion': '1.0',
+    'dslContract': 'v3',
+    'app': {
+      'id': 'example.v3.freeform',
+      'name': '示例 DSL v3 自由布局应用',
+      'version': 1,
+      'entryPage': 'home',
+      'author': 'dev',
+    },
+    'styleRecipe': {'preset': 'bento', 'brandAccent': 'indigo'},
+    'components': {
+      'TagPill': {
+        'events': ['picked'],
+        'propsSchema': {'required': ['label']},
+        'root': {
+          'id': 'tag_box',
+          'type': 'Badge',
+          'props': {'text': '\${props.label}'},
+          'onClick': [{'type': 'emitEvent', 'event': 'picked', 'payload': {'label': '\${props.label}'}}],
+        },
+      },
+    },
+    'pipelines': {
+      'curateList': {
+        'steps': [
+          {'op': 'http', 'url': 'https://example.invalid/api/v3/feed', 'method': 'GET'},
+          {'op': 'jsonExtract', 'path': 'items', 'fields': {'id': 'id', 'title': 'title', 'status': 'status', 'score': 'score'}},
+          {'op': 'filter', 'where': {'field': 'status', 'cmp': 'eq', 'value': 'active'}},
+          {'op': 'dedup', 'by': 'id', 'keep': 'first'},
+          {'op': 'sort', 'by': 'score', 'order': 'desc'},
+          {'op': 'slice', 'offset': 0, 'limit': 20},
+        ],
+      },
+    },
+    'pages': {
+      'home': {
+        'title': '精选',
+        'state': {'tab': 'all', 'items': []},
+        'onEnter': [
+          {'type': 'fetchPipeline', 'pipeline': 'curateList', 'assign': 'items'},
+        ],
+        'root': {
+          'id': 'v3_page',
+          'type': 'Page',
+          'children': [
+            {
+              'id': 'v3_tabs',
+              'type': 'TopTabs',
+              'props': {'activeKey': '\${state.tab}', 'items': [{'key': 'all', 'label': '全部'}, {'key': 'top', 'label': '榜单'}]},
+              'onChange': [{'type': 'setState', 'patch': {'tab': '\${event.value}'}}],
+            },
+            {
+              'id': 'v3_if_empty',
+              'type': 'If',
+              'props': {'condition': '\${state.items}'},
+              'thenChild': {
+                'id': 'v3_repeat',
+                'type': 'Repeat',
+                'bind': '\${state.items}',
+                'itemTemplate': {
+                  'id': 'v3_item_row',
+                  'type': 'ListRow',
+                  'props': {'title': '\${item.title}'},
+                },
+              },
+              'elseChild': {
+                'id': 'v3_empty',
+                'type': 'Empty',
+                'props': {'title': '暂无内容'},
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+
   static const Map<String, dynamic> pipelineOperatorGuide = {
-    'http': '{ op: "http", url: "https://...", method: "GET|POST", headers?: {}, body?: {} }',
+    'http': '{ op: "http", url: "https://example.invalid/...", method: "GET|POST", headers?: {}, body?: {} }',
     'htmlExtract': '{ op: "htmlExtract", list?: "css", single?: bool, baseUrl?: "...", fields: { key: "sel@attr|absUrl" } }',
     'jsonExtract': '{ op: "jsonExtract", path?: "data.list", single?: bool, fields: { key: "fieldA|fieldB" } }',
     'parsePlaylists': '{ op: "parsePlaylists", sourceField?: "rawPlaylists" }',
-    'filter': '{ op: "filter", where: { field: "status", eq: "active" } }',
+    'filter': '{ op: "filter", where: { field: "status", cmp: "eq", value: "active" } } // cmp 枚举校验，支持最多两层 all/any',
     'sort': '{ op: "sort", by: "score", order: "desc|asc" }',
     'mapFields': '{ op: "mapFields", fields: { id: "\${item.id}", title: "\${item.name}" } }',
-    'slice': '{ op: "slice", start: 0, end: 20 }',
-    'dedup': '{ op: "dedup", by: "id" }',
-    'merge': '{ op: "merge", sources: ["\${state.a}", "\${state.b}"] }',
-    'hostQuery': '{ op: "hostQuery", target: "installedRules|favorites|history|lanRpc|resourceStore" }',
+    'slice': '{ op: "slice", offset: 0, limit: 20 }',
+    'dedup': '{ op: "dedup", by: "id", keep: "first|last" }',
+    'merge': '{ op: "merge", mode: "concat|objectMerge", inputs: ["\${state.a}", "\${state.b}"] }',
+    'hostQuery': '{ op: "hostQuery", target: "mediaCatalog|localVault|installedRules|favorites|history|lanRpc|resourceStore" }',
     'callRole': '{ op: "callRole", role: "catalog-provider|stream-resolver", pipeline: "...", params?: {} }',
   };
 
   static const List<String> commonPitfalls = [
     'app.id 仅允许 2~64 位小写字母、数字、点、下划线或连字符（如 example.portal.demo）。',
     'app.version 必须为 >= 1 的整数；app.entryPage 必须在 pages 中存在。',
-    'pages.<key>.root 及所有子组件节点必须包含 id 和 type 字段。',
-    'pipelines.<name>.steps 不能为空，且每步 op 必须在 pipelineOperators 允许集合内。',
-    '表达式 \${...} 的首段根名称必须属于 expressionRoots（如 state/item/params/env/event）。',
+    'v2/v3 UI 节点绑定禁止使用 \${params.*}，请改用 \${route.*} / \${state.*} / \${appState.*}。',
+    'SidebarShell 导航事件必须使用 onChange（而非已废弃的 onSelect），且 setState/setAppState 必须带非空 patch。',
+    'v3 声明式算子严格契约：filter 使用 where.{field,cmp,value}、slice 使用 offset/limit、merge 使用 mode + inputs。',
+    'style 禁止像素偏移/zIndex/裸色值/嵌套 scrollable；components.<name>.root 隔离域禁止读取外部 state/appState/vault。',
     '试跑管道请调用 test_rule_draft(rule=..., pipeline="fetchHome")，真机热预览请调用 preview_deep_app。',
   ];
 
   static Map<String, dynamic> toExamplesMap() => {
         'minimalHtmlPortalApp': minimalHtmlPortalApp,
+        'minimalV2ContractApp': minimalV2ContractApp,
+        'minimalV3FreeformApp': minimalV3FreeformApp,
         'minimalTemplateApp': minimalTemplateApp,
         'pipelineOperatorGuide': pipelineOperatorGuide,
         'commonPitfalls': commonPitfalls,

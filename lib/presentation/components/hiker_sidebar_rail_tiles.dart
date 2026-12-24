@@ -9,6 +9,7 @@ IconData resolveDynamicSidebarSlotIcon(String? icon) => switch (icon?.trim()) {
       'headphones' || 'headset' || 'music_note' => Icons.headphones_rounded,
       'groups' || 'group' || 'together' || 'cast' => Icons.groups_2_outlined,
       'chat' || 'forum' => Icons.forum_outlined,
+      'public' || 'globe' || 'browser' || 'web' => Icons.public_rounded,
       _ => Icons.extension_outlined,
     };
 
@@ -95,8 +96,8 @@ List<Widget> buildSidebarRailWidgets({
 }) {
   final groupedOrder = <({String key, String title, Set<SidebarNavSection> sections})>[
     (key: 'watch', title: '常看', sections: {SidebarNavSection.history, SidebarNavSection.downloads}),
-    (key: 'apps', title: '应用', sections: {SidebarNavSection.apps, SidebarNavSection.sources, SidebarNavSection.repo, SidebarNavSection.capabilities}),
-    (key: 'share', title: '共享', sections: {SidebarNavSection.share, SidebarNavSection.invite}),
+    (key: 'apps', title: '应用', sections: {SidebarNavSection.apps, SidebarNavSection.sources, SidebarNavSection.capabilities, SidebarNavSection.slots}),
+    (key: 'share', title: '共享', sections: {SidebarNavSection.share}),
     (key: 'tools', title: '工具', sections: {SidebarNavSection.more, SidebarNavSection.guide, SidebarNavSection.feedback, SidebarNavSection.sponsor}),
     (key: 'settings', title: '设置', sections: {SidebarNavSection.settings}),
   ];

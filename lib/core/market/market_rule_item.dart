@@ -46,6 +46,8 @@ class MarketRuleItem {
   final String? classUrl;
   final List<String> roles;
   final List<String> protocols;
+  final List<String> replaces;
+  final bool removeReplaced;
   final bool capabilityBase;
   final String recommendTier;
   final int sortOrder;
@@ -70,6 +72,8 @@ class MarketRuleItem {
     this.classUrl,
     this.roles = const [],
     this.protocols = const [],
+    this.replaces = const [],
+    this.removeReplaced = false,
     this.capabilityBase = false,
     this.recommendTier = 'standard',
     this.sortOrder = 500,
@@ -100,6 +104,8 @@ class MarketRuleItem {
         classUrl: classUrl,
         roles: roles,
         protocols: protocols,
+        replaces: replaces,
+        removeReplaced: removeReplaced,
         capabilityBase: capabilityBase,
         recommendTier: recommendTier,
         sortOrder: sortOrder,
@@ -155,6 +161,14 @@ class MarketRuleItem {
     return raw.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList();
   }
 
+  static List<String> _parseReplaces(dynamic raw) {
+    if (raw is List) return _parseStringList(raw);
+    if (raw is Map) {
+      return raw.keys.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList();
+    }
+    return const [];
+  }
+
   static List<MarketRuleVersion> _parseVersions(dynamic raw) {
     if (raw is! List) return const [];
     return raw
@@ -187,6 +201,8 @@ class MarketRuleItem {
       classUrl: json['classUrl']?.toString() ?? json['class_url']?.toString(),
       roles: _parseStringList(json['roles']),
       protocols: _parseStringList(json['protocols']),
+      replaces: _parseReplaces(json['replaces']),
+      removeReplaced: json['removeReplaced'] == true,
       capabilityBase: json['capabilityBase'] == true || rawCat.trim().toLowerCase() == 'capability',
       recommendTier: (rawTier == 'core' || rawTier == 'recommended') ? rawTier : 'standard',
       sortOrder: sortRaw is num ? sortRaw.toInt() : (int.tryParse('$sortRaw') ?? 500),

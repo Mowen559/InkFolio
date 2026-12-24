@@ -1,22 +1,30 @@
 import 'package:deepcloud_mobile/core/config/appearance_config_service.dart';
 import 'package:deepcloud_mobile/core/sync/sync_storage_filter.dart';
+import 'package:deepcloud_mobile/core/theme/local_skin_library_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final service = AppearanceConfigService.instance;
+  final library = LocalSkinLibraryService.instance;
   final memStore = <String, String>{};
 
   setUp(() async {
     memStore.clear();
     service.debugVarReaderOverride = (key) async => memStore[key];
     service.debugVarWriterOverride = (key, value) async => memStore[key] = value;
+    library.debugVarReaderOverride = (key) async => memStore[key];
+    library.debugVarWriterOverride = (key, value) async => memStore[key] = value;
+    await library.clear();
     await service.resetDefaults();
   });
 
   tearDown(() async {
+    await library.clear();
     await service.resetDefaults();
     service.debugVarReaderOverride = null;
     service.debugVarWriterOverride = null;
+    library.debugVarReaderOverride = null;
+    library.debugVarWriterOverride = null;
   });
 
   test('persists 4+3 dimensions and triggers pureTextGuard under low opacity', () async {

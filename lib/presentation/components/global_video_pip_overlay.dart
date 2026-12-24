@@ -166,6 +166,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
       episodeTitle: parsed.episodeTitle,
       detailUrl: session.detailUrl!,
       videoUrl: session.currentTrack?.url ?? session.videoUrl,
+      picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(session.detailExtra ?? const {}),
       mediaType: 'video',
       sourceUrl: epSourceUrl,
       extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(

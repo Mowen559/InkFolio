@@ -60,6 +60,14 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="deepcloud" android:host="agent"/>
             </intent-filter>
+            <!-- 注册为可选网络链接打开方式（墨海浏览器，绝不强制接管系统默认浏览器） -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="http"/>
+                <data android:scheme="https"/>
+            </intent-filter>
             <!-- 注册规则包 / 归档扩展名关联（支持 file:// 与 content:// 用其他应用打开） -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -71,6 +79,7 @@
                 <data android:mimeType="*/*"/>
                 <data android:pathPattern=".*\\.hkzip"/>
                 <data android:pathPattern=".*\\.HKZIP"/>
+                <data android:pathPattern=".*\\..*\\.hkzip"/>
                 <data android:pathPattern=".*\\.hiker"/>
                 <data android:pathPattern=".*\\.HIKER"/>
                 <data android:pathPattern=".*\\.hkpkg"/>
@@ -78,10 +87,31 @@
                 <data android:pathPattern=".*\\.dcbackup"/>
                 <data android:pathPattern=".*\\.DCBACKUP"/>
                 <data android:pathPattern=".*\\.dcskin"/>
+                <data android:pathPattern=".*\\.DCSKIN"/>
                 <data android:pathPattern=".*\\.dcapp"/>
+                <data android:pathPattern=".*\\.DCAPP"/>
                 <data android:pathPattern=".*\\.dcsnap"/>
+                <data android:pathPattern=".*\\.DCSNAP"/>
+                <data android:pathPattern=".*\\.zip"/>
+                <data android:pathPattern=".*\\.ZIP"/>
+                <data android:pathPattern=".*\\..*\\.zip"/>
+                <data android:pathPattern=".*\\..*\\..*\\.zip"/>
+                <data android:pathPattern=".*\\.py"/>
+                <data android:pathPattern=".*\\.PY"/>
+                <data android:pathPattern=".*\\.m3u"/>
+                <data android:pathPattern=".*\\.M3U"/>
+                <data android:pathPattern=".*\\.m3u8"/>
+                <data android:pathPattern=".*\\.M3U8"/>
+                <data android:pathPattern=".*\\.json"/>
+                <data android:pathPattern=".*\\.JSON"/>
+                <data android:pathPattern=".*\\..*\\.json"/>
+                <data android:pathPattern=".*\\.txt"/>
+                <data android:pathPattern=".*\\.TXT"/>
+                <data android:pathPattern=".*\\.epub"/>
+                <data android:pathPattern=".*\\.cbz"/>
+                <data android:pathPattern=".*\\.lrc"/>
             </intent-filter>
-            <!-- 注册自定义规则 MIME 与本地音视频直接播放入口 -->
+            <!-- 注册规则 / 归档 / 脚本 / 通用 MIME 与本地音视频直接打开入口（兼容无后缀 content:// URI） -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -91,6 +121,18 @@
                 <data android:mimeType="application/x-hiker-rule"/>
                 <data android:mimeType="application/x-deepcloud-hkpkg"/>
                 <data android:mimeType="application/x-deepcloud-backup"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/x-mpegurl"/>
+                <data android:mimeType="application/vnd.apple.mpegurl"/>
+                <data android:mimeType="application/epub+zip"/>
+                <data android:mimeType="application/x-cbz"/>
+                <data android:mimeType="application/vnd.comicbook+zip"/>
+                <data android:mimeType="audio/x-mpegurl"/>
+                <data android:mimeType="text/x-python"/>
+                <data android:mimeType="text/plain"/>
                 <data android:mimeType="video/*"/>
                 <data android:mimeType="audio/*"/>
             </intent-filter>

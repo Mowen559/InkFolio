@@ -117,6 +117,7 @@ class EmbeddedWebviewLazyActionRunner {
     required BuildContext Function() contextProvider,
     required bool Function() isMounted,
     required String currentUrl,
+    String Function()? currentUrlProvider,
     String? ruleTitle,
     void Function(String playlistJson)? onPlayVideos,
     void Function(bool refresh)? onBackRequested,
@@ -183,7 +184,7 @@ class EmbeddedWebviewLazyActionRunner {
       handlerName: 'hikerBridgeParseLazyRule',
       callback: (args) => evaluateFbaLazyRule(
         args.isNotEmpty ? args[0].toString() : '',
-        currentUrl: currentUrl,
+        currentUrl: currentUrlProvider?.call() ?? currentUrl,
         inputOverride: args.length > 1 ? args[1]?.toString() : null,
         ruleTitle: ruleTitle,
         onBackRequested: onBackRequested,

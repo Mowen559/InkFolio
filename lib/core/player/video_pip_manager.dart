@@ -265,6 +265,7 @@ class VideoPipManager extends ChangeNotifier {
           episodeTitle: parsed.episodeTitle,
           detailUrl: s.detailUrl!,
           videoUrl: s.currentTrack?.url ?? s.videoUrl,
+          picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(s.detailExtra ?? const {}),
           mediaType: 'video',
           sourceUrl: epSourceUrl,
           extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(

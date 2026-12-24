@@ -20,6 +20,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _resolvedPlayUrl = prepared.url;
     if (!prepared.proxied) _currentHeaders = prepared.headers;
     _nativeQualityUrls.clear();
+    _masterPlaylistUrls.clear();
     if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
     if (!_isCurrentEpisode(request)) return false;
     await configurePlayerExternalAudio(_player, audioUrl: null);
@@ -334,11 +335,21 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<void> _switchTrack(M3u8Track track) async {
+    if (PlayerQualityBadgeHelper.isNativeTrackUrl(track.url)) {
+      if (await PlayerQualityBadgeHelper.trySwitchNativeTrack(_player, track)) {
+        _manualQualityLocked = true;
+        _showOsd(text: '已切换至: ${track.label}', icon: Icons.high_quality);
+      }
+      return;
+    }
     final prevRequest = _episodeRequest;
     if (prevRequest == null || !_isCurrentEpisode(prevRequest) || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
     _stallWatchdog.resetRecoveryExhausted();
     _manualQualityLocked = true;
-    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl));
+    final hasMultiQuality = PlayerTrackQualityEnricher.hasMultipleQualityTiers(
+      PlayerTrackQualityEnricher.filterVisibleMenuTracks(_m3u8Tracks, masterUrls: _masterPlaylistUrls));
+    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(
+      track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, persistGlobal: hasMultiQuality));
     final badge = M3u8QualityService.isGenericRouteLabel(track.label)
         ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url)
         : M3u8QualityService.sanitizeRouteLabel(track.label);
@@ -347,6 +358,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!_isCurrentEpisode(prevRequest) || epoch != _qualitySwitchEpoch) return;
     if (native) {
       _mutateState(() => _currentTrack = track);
+      _rememberCurrentEpisodeTracks();
       _showOsd(text: '已无缝切换至: $badge', icon: Icons.high_quality);
       return;
     }
@@ -371,11 +383,12 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     final nextReq = _episodeRequest = Completer<void>();
     final cutPos = prep.isLive ? null : (_position > Duration.zero ? _position : null);
-    _currentHeaders = prep.chosen.headers; _resolvedPlayUrl = prep.chosen.url;
     _mutateState(() { _playbackError = null; _resolvingSource = true; _clearResumeGuard(); });
     final ok = await _configureAndOpenMedia(prep.chosen.url, prep.chosen.headers, cutPos, nextReq, audioUrl: prep.audioUrl);
     if (!_isCurrentEpisode(nextReq)) return;
     if (ok) {
+      _currentHeaders = prep.chosen.headers;
+      _resolvedPlayUrl = prep.chosen.url;
       _mutateState(() { _m3u8Tracks = prep.mergedTracks; _currentTrack = prep.chosen; });
       _syncDecodedVideoDimensionsToTracks();
       _rememberCurrentEpisodeTracks();
@@ -389,6 +402,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       _currentHeaders = prevHeaders; _resolvedPlayUrl = prevUrl;
       _mutateState(() { _m3u8Tracks = rollbackTracks; _currentTrack = prevTrack; });
       restoredPrev = await _configureAndOpenMedia(prevUrl, prevHeaders, cutPos, nextReq, audioUrl: prevTrack?.audioUrl);
+      if (restoredPrev && mounted && _isCurrentEpisode(nextReq)) {
+        _syncDecodedVideoDimensionsToTracks();
+      }
     }
     if (!mounted || !_isCurrentEpisode(nextReq)) return;
     if (!restoredPrev) _mutateState(() { _resolvingSource = false; _isBuffering = false; _playbackError = '切换线路失败，请重试或选择其他线路'; });

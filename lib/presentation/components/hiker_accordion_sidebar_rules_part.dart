@@ -164,16 +164,16 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
         badge: null
       ),
       (
-        id: SidebarNavSection.repo,
-        label: '规则仓库',
-        icon: Icons.cloud_download_outlined,
-        badge: null
-      ),
-      (
         id: SidebarNavSection.capabilities,
         label: '能力底座',
         icon: Icons.extension_outlined,
         badge: capabilityCount > 0 ? '$capabilityCount' : null,
+      ),
+      (
+        id: SidebarNavSection.slots,
+        label: '插槽管理',
+        icon: Icons.widgets_outlined,
+        badge: null,
       ),
       (
         id: SidebarNavSection.share,
@@ -181,13 +181,6 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
         icon: Icons.share_outlined,
         badge: null
       ),
-      if (!offlineOnly)
-        (
-          id: SidebarNavSection.invite,
-          label: '我的邀请',
-          icon: Icons.confirmation_number_outlined,
-          badge: null
-        ),
       (
         id: SidebarNavSection.more,
         label: '工具管理',

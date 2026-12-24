@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../market/market_rule_item.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'runtime_env_detector_service.dart';
 
@@ -102,10 +103,12 @@ class PlatformCapabilityMatrix {
     required String platform,
     RuntimeEnvReport? envReport,
     String lanEndpoint = '',
+    bool? iosZeroJvmAvailable,
   }) {
     final plat = detectPlatform(platform);
     final hasRelay = lanEndpoint.trim().isNotEmpty;
     final isApple = plat == 'ios' || plat == 'macos';
+    final iosZeroJvm = iosZeroJvmAvailable ?? (plat == 'ios' && IosJarRuntimeBridge.isSupported);
     final py = envReport?.byId('python');
     final node = envReport?.byId('node');
     final java = envReport?.byId('java');
@@ -120,7 +123,7 @@ class PlatformCapabilityMatrix {
       ),
       _evalPython(plat, py),
       _evalNode(plat, node, hasRelay),
-      _evalJava(plat, java, hasRelay),
+      _evalJava(plat, java, hasRelay, iosZeroJvm: iosZeroJvm),
       _evalMagnet(plat, magnet, hasRelay),
       const PlatformCapabilityItem(
         id: 'audio_media_playback',
@@ -227,13 +230,24 @@ class PlatformCapabilityMatrix {
     );
   }
 
-  static PlatformCapabilityItem _evalJava(String plat, RuntimeEnvItem? java, bool hasRelay) {
+  static PlatformCapabilityItem _evalJava(String plat, RuntimeEnvItem? java, bool hasRelay, {bool iosZeroJvm = false}) {
     if (java?.available == true) {
       return const PlatformCapabilityItem(
         id: 'java_jar_sandbox',
         title: 'Java / TVBox JAR 爬虫沙箱',
         level: CapabilitySupportLevel.native,
         summary: '本地 Java / JAR 沙箱已就绪',
+      );
+    }
+    if (plat == 'ios' && iosZeroJvm) {
+      return PlatformCapabilityItem(
+        id: 'java_jar_sandbox',
+        title: 'Java / TVBox JAR 爬虫沙箱',
+        level: CapabilitySupportLevel.degradedFallback,
+        summary: hasRelay
+            ? '已启用 iOS 进程内 Zero JVM，并绑定局域网协同兜底原生 .so 壳'
+            : '已启用 iOS 进程内无 JIT Zero JVM（支持纯 Java/DEX JAR）',
+        fallbackHint: '含 Android 原生 .so 加密壳或低内存机型可配对局域网节点加速',
       );
     }
     if (plat == 'ios' || plat == 'ohos' || plat == 'web') {

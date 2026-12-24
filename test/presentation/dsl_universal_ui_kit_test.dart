@@ -87,10 +87,18 @@ void main() {
     expect(find.text('提示标题'), findsNothing);
   });
 
-  testWidgets('DslKitGalleryPage 可完整渲染并切换开源组件库与独立风格家族', (tester) async {
+  testWidgets('DslKitGalleryPage 可完整渲染12分类、切换真实皮肤与独立开源对照页签', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: DslKitGalleryPage()));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Flutter 通用 DSL 组件库'), findsOneWidget);
+    expect(find.text('展示与媒体 · 海报'), findsOneWidget);
+    expect(find.text('水墨丹青'), findsOneWidget);
+
+    await tester.tap(find.text('水墨丹青'));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.tap(find.text('开源对照'));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('已装包开源组件库 · 原厂实时渲染'), findsOneWidget);
 
     await tester.tap(find.text('forui'));

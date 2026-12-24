@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/sync/sync_manager.dart';
+import '../../theme/deep_ui_primitives.dart';
+import '../../theme/deep_ui_tokens.dart';
 
-/// 云端超轻漫游 + WebDAV V2 分域同步实时状态看板（零巨石页臃肿）
+/// 云端与 WebDAV 同步状态卡（精简直观、跟肤渲染）
 class SyncDomainStatusCard extends StatelessWidget {
   final bool showCloudRow;
   final VoidCallback? onSyncNow;
@@ -16,14 +18,13 @@ class SyncDomainStatusCard extends StatelessWidget {
   });
 
   String _formatStats(Map<String, int> stats) {
-    if (stats.isEmpty) return '尚未完成分域对齐';
-    return '源 ${stats['sources'] ?? 0} · 规则 ${stats['rules'] ?? 0} · 历史 ${stats['history'] ?? 0} · 收藏 ${stats['favorites'] ?? 0} · 断点 ${stats['play_progress'] ?? 0}';
+    if (stats.isEmpty) return '未同步';
+    return '源 ${stats['sources'] ?? 0} · 规则 ${stats['rules'] ?? 0} · 历史 ${stats['history'] ?? 0} · 收藏 ${stats['favorites'] ?? 0} · 进度 ${stats['play_progress'] ?? 0}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
     final mgr = SyncManager.instance;
     final auth = CloudAuthService.instance;
     final stats = mgr.syncState.lastV2Stats;
@@ -32,23 +33,21 @@ class SyncDomainStatusCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? theme.colorScheme.surface : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? Colors.white12 : Colors.grey.withAlpha(55),
-        ),
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
+        border: Border.all(color: tokens.borderSubtle, width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.sync_lock_rounded, size: 18, color: theme.colorScheme.primary),
+              Icon(Icons.sync_rounded, size: 18, color: tokens.accent),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '多端同步分工与实时状态',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  '同步状态',
+                  style: DeepTypography.title(tokens, size: 14),
                 ),
               ),
               if (onSyncNow != null)
@@ -66,27 +65,28 @@ class SyncDomainStatusCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               auth.isLoggedIn
-                  ? '云端账号（${auth.username ?? "已登录"}）：仅轻量漫游「核心能力 / 收藏 / 设置」，不传历史记录'
-                  : '云端账号：未登录（登录后可跨端漫游核心能力、收藏与设置）',
-              style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurface.withAlpha(170)),
+                  ? '云端（${auth.username ?? "已登录"}）· 同步收藏与设置'
+                  : '云端 · 未登录',
+              style: DeepTypography.caption(tokens, color: tokens.textSecondary),
             ),
             if (cloudMsg != null && cloudMsg.isNotEmpty) ...[
               const SizedBox(height: 3),
               Text(
                 cloudMsg,
-                style: TextStyle(fontSize: 11.5, color: theme.colorScheme.primary),
+                style: DeepTypography.caption(tokens, color: tokens.accent),
               ),
             ],
           ],
           const SizedBox(height: 6),
           Text(
-            'WebDAV V2 分域树：${_formatStats(stats)}',
-            style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurface.withAlpha(190)),
+            'WebDAV · ${_formatStats(stats)}',
+            style: DeepTypography.caption(tokens, color: tokens.textSecondary)
+                .copyWith(fontFeatures: DeepTypography.tabular),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
           Text(
-            '说明：完整源目录、历史、断点进度与规则文件通过私有 WebDAV 按域增量同步，互不覆盖。',
-            style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withAlpha(130)),
+            '历史与规则仅走 WebDAV 同步',
+            style: DeepTypography.caption(tokens, size: 11),
           ),
         ],
       ),

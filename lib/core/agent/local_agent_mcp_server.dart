@@ -27,6 +27,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
   String _pairingToken = '';
   bool _starting = false;
   List<String> _lanIps = const [];
+  VoidCallback? onUnexpectedClose;
 
   LocalAgentMcpServer({
     required this.bus,
@@ -152,9 +153,19 @@ class LocalAgentMcpServer extends ChangeNotifier {
         throw const SocketException('无法绑定可用的本地 MCP 端口');
       }
       _server = bound;
-      bound.listen(_handleRequest, onError: (e) {
-        debugPrint('[LocalAgentMcpServer] HTTP 连接异常: $e');
-      });
+      bound.listen(
+        _handleRequest,
+        onError: (e) {
+          debugPrint('[LocalAgentMcpServer] HTTP 连接异常: $e');
+        },
+        onDone: () {
+          if (identical(_server, bound)) {
+            _server = null;
+            notifyListeners();
+            onUnexpectedClose?.call();
+          }
+        },
+      );
       if (allowLan) {
         await refreshLanIps();
       } else {

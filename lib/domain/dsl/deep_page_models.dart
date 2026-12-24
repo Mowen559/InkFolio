@@ -307,6 +307,7 @@ class DeepAppPackage {
   final DeepStyleRecipe styleRecipe;
   final List<String> roles;
   final List<String> protocols;
+  final Map<String, ({String pipelinePrefix, String pagePrefix})> replaces;
   final Map<String, dynamic> exports;
   final Map<String, dynamic> contributes;
   final Map<String, CompositeComponentDef> components;
@@ -326,6 +327,7 @@ class DeepAppPackage {
     this.styleRecipe = const DeepStyleRecipe(),
     this.roles = const [],
     this.protocols = const [],
+    this.replaces = const {},
     this.exports = const {},
     this.contributes = const {},
     this.components = const {},
@@ -391,6 +393,7 @@ class DeepAppPackage {
       styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
       protocols: (json['protocols'] is List) ? (json['protocols'] as List).map((e) => e.toString()).toList() : const [],
+      replaces: _parsePackageReplaces(json['replaces']),
       exports: _coerceJsonMap(json['exports']),
       contributes: _coerceJsonMap(json['contributes']),
       components: comps,
@@ -411,10 +414,18 @@ class DeepAppPackage {
   Map<String, DeepPageDefinition> get mobilePages =>
       Map.fromEntries(pages.entries.where((e) => e.value.supportsMobile));
 
+  bool get isViewportBrowserShell {
+    final entry = pages[entryPage];
+    if (entry == null || entry.root.type != 'Page') return false;
+    return entry.root.children.any((c) =>
+        c.type == 'WebEmbed' &&
+        '${c.props['chrome'] ?? ''}'.trim().toLowerCase() == 'quark');
+  }
+
   bool get isAppShell {
     if (styleRecipe.chrome == 'app-shell') return true;
     final entry = pages[entryPage];
-    return entry?.root.type == 'SidebarShell';
+    return entry?.root.type == 'SidebarShell' || isViewportBrowserShell;
   }
 
   static bool isAppShellSourceJson(String? raw) {

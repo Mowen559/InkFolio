@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/theme/dcskin_adapter.dart';
 
 void main() {
-  group('DcSkinAdapter & 17 Presets', () {
-    test('provides all 17 cross-platform presets', () {
-      expect(kDeepSkinPresets.length, 17);
+  group('DcSkinAdapter & Presets', () {
+    test('provides all 21 cross-platform presets (4 seasonal + 17 classic)', () {
+      expect(kDeepSkinPresets.length, 21);
+      expect(DcSkinAdapter.findPreset('spring-breeze').id, 'spring-breeze');
+      expect(DcSkinAdapter.findPreset('winter-snow').id, 'winter-snow');
       expect(DcSkinAdapter.findPreset('cyberpunk').id, 'cyberpunk');
       expect(DcSkinAdapter.findPreset('ink-wash').id, 'ink-wash');
     });

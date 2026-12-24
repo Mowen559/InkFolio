@@ -146,30 +146,42 @@ class McpRuleDevResources {
     final buf = StringBuffer()
       ..writeln('# 墨海原生 DeepPage DSL (v1/v2/v3) 快速上手与示例')
       ..writeln()
-      ..writeln(
-          '## 1. 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')
+      ..writeln('## 1. v1 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')
       ..writeln('```json')
       ..writeln(_prettyJson(DeepAppDevExamples.minimalHtmlPortalApp))
       ..writeln('```')
       ..writeln()
-      ..writeln('## 2. 内置数据连接器模板极简示例')
+      ..writeln('## 2. v2 强契约应用示例（appState + paramsSchema + route.* + SidebarShell.onChange）')
+      ..writeln('```json')
+      ..writeln(_prettyJson(DeepAppDevExamples.minimalV2ContractApp))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 3. v3 自由布局与纯声明式六算子示例（If/Repeat + emitEvent + filter/dedup/sort/slice）')
+      ..writeln('```json')
+      ..writeln(_prettyJson(DeepAppDevExamples.minimalV3FreeformApp))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 4. 内置数据连接器模板极简示例')
       ..writeln('```json')
       ..writeln(_prettyJson(DeepAppDevExamples.minimalTemplateApp))
       ..writeln('```')
       ..writeln()
-      ..writeln('## 3. 常用管道算子参数格式')
+      ..writeln('## 5. 常用管道算子参数格式（与 v3-style-validator.js 对齐）')
       ..writeln();
     DeepAppDevExamples.pipelineOperatorGuide.forEach((k, v) {
       buf.writeln('- **$k**: `$v`');
     });
     buf
       ..writeln()
-      ..writeln('## 4. 可用组件与动作速查')
+      ..writeln('## 6. 可用组件、指令与插槽速查')
       ..writeln('- 原子组件: ${DeepAppDevGuide.atomicComponents.join(", ")}')
       ..writeln('- 核心组件: ${DeepAppDevGuide.coreComponents.join(", ")}')
+      ..writeln('- 无头原语: ${DeepAppDevGuide.headlessPrimitiveComponents.join(", ")}')
       ..writeln('- 动作类型: ${DeepAppDevGuide.actionTypes.join(", ")}')
+      ..writeln('- webCommand: ${DeepAppDevGuide.webCommands.join(", ")}')
+      ..writeln('- contributes.slots: ${DeepAppDevGuide.contributionSlots.join(", ")}')
       ..writeln()
-      ..writeln('## 5. 常见校验错误排查')
+      ..writeln('## 7. 常见校验错误排查')
       ..writeln();
     for (final tip in DeepAppDevExamples.commonPitfalls) {
       buf.writeln('- $tip');

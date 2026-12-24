@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:deepcloud_mobile/core/config/appearance_config_service.dart';
 import 'package:deepcloud_mobile/core/market/os_file_open_coordinator.dart';
 import 'package:deepcloud_mobile/core/theme/dcskin_adapter.dart';
+import 'package:deepcloud_mobile/core/theme/local_skin_library_service.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/appearance_settings_sheet.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/appearance_skin_sections.dart';
 import 'package:flutter/material.dart';
@@ -9,20 +10,27 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final service = AppearanceConfigService.instance;
+  final library = LocalSkinLibraryService.instance;
   final memStore = <String, String>{};
 
   setUp(() async {
     memStore.clear();
     service.debugVarReaderOverride = (key) async => memStore[key];
     service.debugVarWriterOverride = (key, value) async => memStore[key] = value;
+    library.debugVarReaderOverride = (key) async => memStore[key];
+    library.debugVarWriterOverride = (key, value) async => memStore[key] = value;
+    await library.clear();
     await service.resetDefaults();
   });
 
   tearDown(() async {
     OsFileOpenCoordinator.instance.dcSkinImportOverride = null;
+    await library.clear();
     await service.resetDefaults();
     service.debugVarReaderOverride = null;
     service.debugVarWriterOverride = null;
+    library.debugVarReaderOverride = null;
+    library.debugVarWriterOverride = null;
   });
 
   testWidgets('AppearanceSettingsSheet renders 17 skins, 4+3 sections, and pureTextGuard badge', (tester) async {
@@ -34,9 +42,12 @@ void main() {
     await tester.tap(find.text('外观与主题'));
     await tester.pumpAndSettle();
 
+    expect(find.text('典藏高定主题'), findsOneWidget);
+    expect(find.text('春日和煦'), findsOneWidget);
+    expect(find.text('冬日风雪'), findsOneWidget);
+    expect(find.text('水墨丹青'), findsOneWidget);
     expect(find.text('东京夜蓝'), findsOneWidget);
-    expect(find.text('墨韵青灰'), findsOneWidget);
-    expect(kDeepSkinPresets.length, 17);
+    expect(kDeepSkinPresets.length, 21);
     expect(find.text('表面材质'), findsOneWidget);
     expect(find.text('通透'), findsOneWidget);
     expect(find.text('布局密度'), findsOneWidget);
@@ -44,6 +55,8 @@ void main() {
     expect(find.text('导入皮肤'), findsOneWidget);
     expect(find.text('导出皮肤'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('通透'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('通透'));
     await tester.pumpAndSettle();
     expect(service.surfaceMode, 'transparent');

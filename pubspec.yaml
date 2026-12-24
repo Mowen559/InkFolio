@@ -120,7 +120,8 @@ msix_config:
   capabilities: internetClient, privateNetworkClientServer
   install_certificate: false
   languages: zh-CN, en-US
-  file_extension: hkzip, hiker, hkpkg, dcbackup, db, mp4, mkv, mp3, flac
+  # MSIX 仅声明墨海云笈自有专属格式，绝不抢占 .json/.py/.mp4/.mp3 等系统默认打开方式
+  file_extension: hkzip, hiker, hkpkg, dcbackup, dcskin, dcapp, dcsnap
   output_path: dist
   output_name: 墨海云笈_Windows_v1.1.0
 

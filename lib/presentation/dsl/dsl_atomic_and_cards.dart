@@ -78,7 +78,7 @@ class DslAtomicAndCards {
     switch (node.type) {
       case 'Box':
         final boxContent = Container(
-          padding: EdgeInsets.symmetric(horizontal: tokens.spaceMd + 2, vertical: tokens.spaceSm + 1),
+          padding: EdgeInsets.symmetric(horizontal: tokens.spaceMd + 4, vertical: tokens.spaceMd),
           decoration: BoxDecoration(
             color: tokens.surfaceSubtle,
             borderRadius: BorderRadius.circular(tokens.radiusCard),
@@ -127,7 +127,7 @@ class DslAtomicAndCards {
               gap: gap,
               renderChild: (c) => buildChild(c, item: item, index: index),
             ) ??
-            (props['justify'] == 'between' && node.children.length == 2
+            ((props['justify'] == 'between' || props['justify'] == 'space-between') && node.children.length == 2
                 ? (isNarrow
                     ? wrapBetweenNarrow()
                     : Row(

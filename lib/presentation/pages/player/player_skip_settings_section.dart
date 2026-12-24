@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/player/player_skip_intro_outro.dart';
+import 'external_media_integration_sheet.dart';
 
 String _formatSkipSecs(int totalSeconds) {
   final clamped = totalSeconds < 0 ? 0 : totalSeconds;
@@ -300,11 +301,26 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
               : null,
         ),
         const SizedBox(height: 4),
-        Text(
-          '按剧集《${widget.seriesName}》自动记忆，后续分集连播与换源均自动生效',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: theme.hintColor),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '按剧集《${widget.seriesName}》自动记忆，后续分集连播与换源均自动生效',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: theme.hintColor),
+              ),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onPressed: () => ExternalMediaIntegrationSheet.show(context),
+              icon: const Icon(Icons.cloud_sync_outlined, size: 14),
+              label: const Text('TMDB / Trakt', style: TextStyle(fontSize: 11)),
+            ),
+          ],
         ),
       ],
     );

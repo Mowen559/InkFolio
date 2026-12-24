@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../core/device/device_style_profile.dart';
+import '../../core/theme/deep_skin_palettes.dart';
 import 'deep_ui_tokens.dart';
 
 /// DeepCloud 移动端与大屏现代化设计系统 (Design System Tokens)
@@ -38,6 +39,9 @@ class AppTheme {
   /// 构建与 `DeepUiTokens` 同步的 `shadcn_ui` 主题，供全局组件直接消费。
   static ShadThemeData buildShadTheme(DeepUiTokens tokens) {
     final isDark = tokens.brightness == Brightness.dark;
+    final primaryFg = tokens.accent.computeLuminance() > 0.50
+        ? const Color(0xFF0B1117)
+        : Colors.white;
     final scheme = isDark
         ? ShadZincColorScheme.dark(
             background: tokens.bg,
@@ -47,7 +51,7 @@ class AppTheme {
             popover: tokens.surfaceElevated,
             popoverForeground: tokens.textPrimary,
             primary: tokens.accent,
-            primaryForeground: Colors.white,
+            primaryForeground: primaryFg,
             secondary: tokens.surfaceSubtle,
             secondaryForeground: tokens.textPrimary,
             muted: tokens.surfaceSubtle,
@@ -66,7 +70,7 @@ class AppTheme {
             popover: tokens.surfaceElevated,
             popoverForeground: tokens.textPrimary,
             primary: tokens.accent,
-            primaryForeground: Colors.white,
+            primaryForeground: primaryFg,
             secondary: tokens.surfaceSubtle,
             secondaryForeground: tokens.textPrimary,
             muted: tokens.surfaceSubtle,
@@ -107,6 +111,9 @@ class AppTheme {
     String? density,
     String? controlStyle,
     double wallpaperDim = 0.0,
+    String? skinId,
+    String? effectType,
+    DeepSkinToneSet? customToneOverride,
   ]) {
     final tokens = DeepUiTokens.fromAppearance(
       brightness: Brightness.light,
@@ -119,6 +126,9 @@ class AppTheme {
       density: density,
       controlStyle: controlStyle,
       wallpaperDim: wallpaperDim,
+      skinId: skinId,
+      effectType: effectType,
+      customToneOverride: customToneOverride,
     ).mergeTokenMap(tokenOverrides);
     return _buildTheme(tokens);
   }
@@ -138,6 +148,9 @@ class AppTheme {
     String? density,
     String? controlStyle,
     double wallpaperDim = 0.0,
+    String? skinId,
+    String? effectType,
+    DeepSkinToneSet? customToneOverride,
   ]) {
     final tokens = DeepUiTokens.fromAppearance(
       brightness: Brightness.dark,
@@ -150,6 +163,9 @@ class AppTheme {
       density: density,
       controlStyle: controlStyle,
       wallpaperDim: wallpaperDim,
+      skinId: skinId,
+      effectType: effectType,
+      customToneOverride: customToneOverride,
     ).mergeTokenMap(tokenOverrides);
     return _buildTheme(tokens);
   }
@@ -157,19 +173,25 @@ class AppTheme {
   static ThemeData _buildTheme(DeepUiTokens tokens) {
     final isDark = tokens.brightness == Brightness.dark;
     final transparentBg = tokens.hasWallpaper;
+    final primaryFg = tokens.accent.computeLuminance() > 0.50
+        ? const Color(0xFF0B1117)
+        : Colors.white;
     final colorScheme = ColorScheme.fromSeed(
       seedColor: tokens.accent,
       brightness: tokens.brightness,
       primary: tokens.accent,
-      secondary: secondaryColor,
-      surface: isDark ? darkSurface : lightSurface,
-      surfaceContainerHighest: isDark ? darkSurfaceVariant : lightSurfaceVariant,
+      onPrimary: primaryFg,
+      secondary: tokens.secondaryAccent,
+      surface: tokens.surface,
+      surfaceContainerHighest: tokens.surfaceSubtle,
       outlineVariant: tokens.borderSubtle,
+      onSurface: tokens.textPrimary,
+      onSurfaceVariant: tokens.textSecondary,
     );
 
     final navBg = tokens.liquidGlass
-        ? (isDark ? darkSurface : Colors.white).withOpacity(tokens.glassOpacity * 0.88)
-        : (isDark ? darkSurface : Colors.white);
+        ? tokens.surfaceElevated.withOpacity((tokens.glassOpacity * 0.90).clamp(0.45, 0.94))
+        : tokens.surfaceElevated;
 
     return ThemeData(
       useMaterial3: true,
@@ -229,7 +251,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: tokens.accent,
-          foregroundColor: Colors.white,
+          foregroundColor: primaryFg,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(tokens.radiusCard),
@@ -297,6 +319,55 @@ class AppTheme {
         color: tokens.borderSubtle,
         thickness: 0.8,
         space: 1,
+      ),
+      textTheme: TextTheme(
+        displaySmall: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.18, color: tokens.textPrimary),
+        headlineSmall: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.3, height: 1.25, color: tokens.textPrimary),
+        titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.2, height: 1.3, color: tokens.textPrimary),
+        titleMedium: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1.35, color: tokens.textPrimary),
+        bodyLarge: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w400, height: 1.5, color: tokens.textPrimary),
+        bodyMedium: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w400, height: 1.5, color: tokens.textSecondary),
+        bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.4, color: tokens.textMuted),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tokens.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: tokens.borderSubtle,
+        dragHandleSize: const Size(38, 4),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(tokens.radiusLg + 4)),
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: tokens.accent,
+        inactiveTrackColor: tokens.borderSubtle,
+        thumbColor: tokens.accent,
+        overlayColor: tokens.accent.withOpacity(0.14),
+        trackHeight: 4.0,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: tokens.accent,
+        linearTrackColor: tokens.surfaceSubtle,
+        circularTrackColor: tokens.surfaceSubtle,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: tokens.surfaceSubtle,
+        selectedColor: tokens.accentSoft,
+        side: BorderSide(color: tokens.borderSubtle, width: 0.8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+        labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tokens.textPrimary),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? primaryFg : tokens.textMuted),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? tokens.accent : tokens.surfaceSubtle),
+        trackOutlineColor: WidgetStateProperty.all(tokens.borderSubtle),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: tokens.textSecondary,
+        textColor: tokens.textPrimary,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(tokens.radiusMd)),
       ),
     );
   }

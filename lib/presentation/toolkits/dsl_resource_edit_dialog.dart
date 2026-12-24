@@ -1,10 +1,10 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/toolkits/dsl_resource_pack_store.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
+import '../../core/toolkits/source_pool_share_codec.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import 'dsl_resource_pack_edit_sheet.dart';
+import 'source_pool_export_dialog.dart';
 
 /// 影客 / 自由壳单个本地资源编辑弹窗（支持改名、改接口地址/路径、分组与扩展配置）
 class DslResourceEditDialog {
@@ -174,13 +174,20 @@ class _DslResourceEditDialogBodyState extends State<_DslResourceEditDialogBody> 
       actions: [
         TextButton(
           onPressed: () async {
-            final payload = const JsonEncoder.withIndent('  ').convert(entry.toJson(redactSecret: true));
-            await Clipboard.setData(ClipboardData(text: payload));
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('已复制「${entry.title}」配置')),
-              );
-            }
+            final packs = _parentPack != null ? [_parentPack!] : const <DslResourcePack>[];
+            final payload = SourcePoolShareCodec.encodeSourcePoolJson([entry], packs: packs);
+            final domain = entry.effectiveDomain;
+            final category = (domain == 'audio' || domain == 'audiobook')
+                ? 'audio'
+                : (domain == 'novel' || domain == 'comic' ? 'comic' : 'video');
+            await SourcePoolExportDialog.show(
+              context,
+              title: entry.title,
+              itemCount: 1,
+              jsonPayload: payload,
+              suggestedFileName: '${entry.id}.json',
+              plazaCategory: category,
+            );
           },
           child: const Text('导出/分享'),
         ),

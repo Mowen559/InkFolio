@@ -343,7 +343,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                   children: [
                     Icon(Icons.cloud_off_rounded, size: 48, color: theme.hintColor),
                     const SizedBox(height: 12),
-                    const Text('尚未登录云端通行证', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    const Text('未登录账号', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     Text(
                       '登录云端通行证后可上传、管理并跨端同步您的个人规则云空间。',

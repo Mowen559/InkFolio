@@ -64,7 +64,21 @@ public class PcSpiderRunner {
         }
     }
 
-    private static Object invoke(String jarPath, List<String> depJars, List<String> classCandidates, String methodName, String ext, List<Object> args) throws Exception {
+    static synchronized Map<String, Object> trimIdleLoaders() {
+        int closed = 0;
+        for (URLClassLoader loader : LOADERS.values()) {
+            try { loader.close(); closed++; } catch (Exception ignored) {}
+        }
+        LOADERS.clear();
+        INSTANCES.clear();
+        System.gc();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("trimmed", Boolean.TRUE);
+        summary.put("closedLoaders", closed);
+        return summary;
+    }
+
+    static Object invoke(String jarPath, List<String> depJars, List<String> classCandidates, String methodName, String ext, List<Object> args) throws Exception {
         File jar = new File(jarPath);
         if (!jar.isFile()) throw new IllegalArgumentException("Jar not found: " + jarPath);
         List<URL> urls = new ArrayList<>();
@@ -158,7 +172,7 @@ public class PcSpiderRunner {
         System.out.flush();
     }
 
-    private static String toJson(Object o) {
+    static String toJson(Object o) {
         if (o == null) return "null";
         if (o instanceof Boolean || o instanceof Number) return String.valueOf(o);
         if (o instanceof Map) {
@@ -184,7 +198,7 @@ public class PcSpiderRunner {
         return jsonStr(String.valueOf(o));
     }
 
-    private static String jsonStr(String s) {
+    static String jsonStr(String s) {
         StringBuilder sb = new StringBuilder("\"");
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -200,7 +214,7 @@ public class PcSpiderRunner {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> parseSimpleJson(String json) {
+    static Map<String, Object> parseSimpleJson(String json) {
         return (Map<String, Object>) new JsonParser(json).parse();
     }
 

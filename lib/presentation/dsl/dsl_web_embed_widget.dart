@@ -7,6 +7,7 @@ import '../../core/auth/oidc_webview_bridge.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../components/browser/quark_browser_shell.dart';
 import '../components/webview/embedded_webview_bridge.dart';
 import '../components/webview/embedded_webview_config.dart';
 import '../components/webview/embedded_webview_content_resolver.dart';
@@ -44,6 +45,7 @@ class DslWebEmbedWidget extends StatefulWidget {
   final String? tabId;
   final bool isTabActive;
   final bool tabMuted;
+  final bool lightweight;
 
   @visibleForTesting
   static DslWebViewTestBuilder? debugWebViewBuilder;
@@ -60,6 +62,7 @@ class DslWebEmbedWidget extends StatefulWidget {
     this.tabId,
     this.isTabActive = true,
     this.tabMuted = false,
+    this.lightweight = false,
   });
 
   @override
@@ -72,11 +75,9 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   String _activeUrl = '';
   String _lastRequestedPropUrl = '';
   String _uaMode = 'desktop';
-  bool _loading = false;
+  bool _loading = false, _blocked = false, _muted = false, _canGoBack = false, _disposed = false;
   int _progress = 0;
   String? _errorMsg;
-  bool _blocked = false;
-  bool _muted = false;
 
   String get _slotKey => widget.tabId != null && widget.tabId!.isNotEmpty
       ? '${widget.node.id}::${widget.tabId}'
@@ -97,6 +98,9 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
     if (prevTabId != null) reg.unregister(prevNodeId, this);
   }
 
+  bool get _usesQuarkChrome =>
+      widget.tabId == null && '${widget.props['chrome'] ?? ''}'.trim().toLowerCase() == 'quark';
+
   bool get _delegatesToPool =>
       widget.tabId == null && widget.props['tabs'] is List && (widget.props['tabs'] as List).isNotEmpty;
 
@@ -104,6 +108,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   void initState() {
     super.initState();
     _muted = widget.tabMuted;
+    if (_usesQuarkChrome) return;
     if (_delegatesToPool) return;
     _uaMode = widget.props['ua']?.toString().trim().isNotEmpty == true
         ? widget.props['ua'].toString().trim()
@@ -116,6 +121,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   @override
   void didUpdateWidget(covariant DslWebEmbedWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_usesQuarkChrome) return;
     if (_delegatesToPool) return;
     if (oldWidget.registry != widget.registry ||
         oldWidget.node.id != widget.node.id ||
@@ -136,7 +142,8 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
 
   @override
   void dispose() {
-    if (!_delegatesToPool) {
+    _disposed = true;
+    if (!_usesQuarkChrome && !_delegatesToPool) {
       _unregisterFrom(widget.registry, widget.node.id, widget.tabId);
       _controller = null;
     }
@@ -181,6 +188,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
     try {
       final back = await ctrl.canGoBack();
       final forward = await ctrl.canGoForward();
+      _canGoBack = back;
       _emit('onNavigationChange', {'canGoBack': back, 'canGoForward': forward});
     } catch (_) {}
   }
@@ -205,26 +213,16 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   }
 
   @override
-  Future<void> goBack() async {
-    final ctrl = _controller;
-    if (ctrl != null && await ctrl.canGoBack()) await ctrl.goBack();
-  }
+  Future<void> goBack() async { final c = _controller; if (c != null && await c.canGoBack()) await c.goBack(); }
 
   @override
-  Future<void> goForward() async {
-    final ctrl = _controller;
-    if (ctrl != null && await ctrl.canGoForward()) await ctrl.goForward();
-  }
+  Future<void> goForward() async { final c = _controller; if (c != null && await c.canGoForward()) await c.goForward(); }
 
   @override
-  Future<void> reload() async {
-    await _controller?.reload();
-  }
+  Future<void> reload() async => _controller?.reload();
 
   @override
-  Future<void> stopLoading() async {
-    await _controller?.stopLoading();
-  }
+  Future<void> stopLoading() async => _controller?.stopLoading();
 
   @override
   Future<void> setUa(String ua) async {
@@ -297,14 +295,8 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
 
   @override
   Widget build(BuildContext context) {
-    if (_delegatesToPool) {
-      return DslWebTabPoolWidget(
-        node: widget.node,
-        props: widget.props,
-        registry: widget.registry,
-        onEmitEvent: widget.onEmitEvent,
-      );
-    }
+    if (_usesQuarkChrome) return QuarkBrowserShell(node: widget.node, props: widget.props, registry: widget.registry, onEmitEvent: widget.onEmitEvent);
+    if (_delegatesToPool) return DslWebTabPoolWidget(node: widget.node, props: widget.props, registry: widget.registry, onEmitEvent: widget.onEmitEvent);
     final theme = Theme.of(context);
     final emptyText = widget.props['emptyText']?.toString().trim().isNotEmpty == true
         ? widget.props['emptyText'].toString().trim()
@@ -316,14 +308,8 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
         constraints: BoxConstraints(minHeight: minH),
         child: testBuilder(
           context,
-          nodeId: widget.node.id,
-          initialUrl: _activeUrl,
-          uaMode: _uaMode,
-          handle: this,
-          emitUrlChange: (u) {
-            _activeUrl = u;
-            _emit('onUrlChange', {'url': u});
-          },
+          nodeId: widget.node.id, initialUrl: _activeUrl, uaMode: _uaMode, handle: this,
+          emitUrlChange: (u) { _activeUrl = u; _emit('onUrlChange', {'url': u}); },
           emitTitleChange: (t) => _emit('onTitleChange', {'title': t}),
           emitProgress: (p) => _emit('onProgress', {'progress': p, 'loading': p < 100}),
           emitNavigationChange: (b, f) => _emit('onNavigationChange', {'canGoBack': b, 'canGoForward': f}),
@@ -347,68 +333,84 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
         if (widget.props['blockRules'] is List) 'blockRules': widget.props['blockRules'],
       },
     );
+    final lightweight = widget.lightweight;
     final allowNewTabs = widget.props['allowNewTabs'] != false;
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: minH),
-      child: Stack(
+    return EmbeddedWebviewContentResolver.wrapCanBackPopScope(
+      canBackEnabled: widget.isTabActive,
+      webCanGoBack: _canGoBack,
+      controller: _controller,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: minH),
+        child: Stack(
         fit: StackFit.expand,
         children: [
           InAppWebView(
             key: ValueKey('dsl_web_$_slotKey'),
             initialUrlRequest: URLRequest(url: WebUri(_activeUrl)),
-            initialUserScripts: DslWebEmbedBridgeWiring.buildUserScripts(_activeUrl),
+            initialUserScripts: lightweight ? null : DslWebEmbedBridgeWiring.buildUserScripts(_activeUrl),
             initialSettings: DslWebEmbedBridgeWiring.buildSettings(cfg: cfg, allowNewTabs: allowNewTabs),
             onWebViewCreated: (ctrl) {
+              if (_disposed || !mounted) return;
               _controller = ctrl;
-              DslWebEmbedBridgeWiring.registerAllHandlers(
-                controller: ctrl,
-                bridge: _bridge,
-                contextProvider: () => context,
-                isMounted: () => mounted,
-                currentUrlProvider: () => _activeUrl,
-                onMediaDetected: (u, mediaType, headers) =>
-                    _emit('onMediaDetected', {'url': u, 'mediaType': mediaType, 'headers': headers}),
-                onOpenMedia: (u) => unawaited(openMedia(url: u)),
-                onLoadNextUrl: (u) => loadUrl(u),
-              );
-              unawaited(OidcWebviewBridge.instance.syncSessionCookie(hasActiveWebView: true));
+              if (!lightweight) {
+                DslWebEmbedBridgeWiring.registerAllHandlers(
+                  controller: ctrl,
+                  bridge: _bridge,
+                  contextProvider: () => context,
+                  isMounted: () => mounted && !_disposed,
+                  currentUrlProvider: () => _activeUrl,
+                  onMediaDetected: (u, mediaType, headers) =>
+                      _emit('onMediaDetected', {'url': u, 'mediaType': mediaType, 'headers': headers}),
+                  onOpenMedia: (u) => unawaited(openMedia(url: u)),
+                  onLoadNextUrl: (u) => loadUrl(u),
+                );
+              }
             },
             onLoadStart: (ctrl, uri) {
+              if (_disposed || !mounted) return;
               final next = uri?.toString() ?? '';
               if (next.isNotEmpty) {
                 _activeUrl = next;
                 _emit('onUrlChange', {'url': next});
               }
-              if (mounted) setState(() { _loading = true; _errorMsg = null; _progress = 10; });
+              setState(() { _loading = true; _errorMsg = null; _progress = 10; });
               _emit('onProgress', {'progress': 10, 'loading': true});
-              unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
+              if (!lightweight) {
+                unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
+              }
               _syncNavState(ctrl);
             },
             onProgressChanged: (_, p) {
-              if (mounted) setState(() { _progress = p; _loading = p < 100; });
+              if (_disposed || !mounted) return;
+              setState(() { _progress = p; _loading = p < 100; });
               _emit('onProgress', {'progress': p, 'loading': p < 100});
             },
             onTitleChanged: (_, title) {
+              if (_disposed || !mounted) return;
               final t = title?.trim() ?? '';
               if (t.isNotEmpty) _emit('onTitleChange', {'title': t});
             },
             onLoadStop: (ctrl, uri) {
+              if (_disposed || !mounted) return;
               final next = uri?.toString() ?? '';
               if (next.isNotEmpty) {
                 _activeUrl = next;
                 _emit('onUrlChange', {'url': next});
               }
-              if (mounted) setState(() { _loading = false; _progress = 100; });
+              setState(() { _loading = false; _progress = 100; });
               _emit('onProgress', {'progress': 100, 'loading': false});
-              unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
-              unawaited(EmbeddedWebviewCookieSync.syncFromController(
-                controller: ctrl,
-                effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
-                uri: uri,
-                ruleTitle: 'dsl_browser',
-                bridge: _bridge,
-              ));
+              if (!lightweight) {
+                unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
+                unawaited(OidcWebviewBridge.instance.syncSessionCookie(hasActiveWebView: true));
+                unawaited(EmbeddedWebviewCookieSync.syncFromController(
+                  controller: ctrl,
+                  effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
+                  uri: uri,
+                  ruleTitle: 'dsl_browser',
+                  bridge: _bridge,
+                ));
+              }
               _syncNavState(ctrl);
             },
             onUpdateVisitedHistory: (ctrl, uri, _) {
@@ -443,21 +445,19 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               navAction.request.url,
               currentUrl: _activeUrl,
               context: context,
+              controller: _controller,
+              onBackRequested: (_) => unawaited(goBack()),
             ),
             shouldInterceptRequest: (_, req) async {
               if (Platform.isWindows) return null;
               final reqUrl = req.url.toString();
               if (HikerAdBlocker.instance.shouldBlock(reqUrl)) {
-                return WebResourceResponse(
-                  contentType: 'text/plain',
-                  data: Uint8List(0),
-                  statusCode: 204,
-                  reasonPhrase: 'Blocked',
-                );
+                return WebResourceResponse(contentType: 'text/plain', data: Uint8List(0), statusCode: 204, reasonPhrase: 'Blocked');
               }
               DslWebEmbedBridgeWiring.checkAndReportUrlIfMedia(
                 reqUrl,
                 (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),
+                pageUrl: _activeUrl,
               );
               return null;
             },
@@ -465,6 +465,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               DslWebEmbedBridgeWiring.checkAndReportUrlIfMedia(
                 resource.url.toString(),
                 (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),
+                pageUrl: _activeUrl,
               );
             },
             onReceivedError: (_, req, err) {
@@ -489,6 +490,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               onClearSiteData: () => clearSiteData(),
             ),
         ],
+      ),
       ),
     );
   }

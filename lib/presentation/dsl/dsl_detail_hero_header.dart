@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import '../../core/device/deep_breakpoints.dart';
 import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
+import '../components/media_detail_primitives.dart';
 import '../components/tv_focusable_card.dart';
 import '../theme/cover_ambient_palette.dart';
+import '../theme/deep_ui_primitives.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'dsl_editorial_theme_scope.dart';
 
 /// 电影级详情幕布头部（顶部剧照自然渐变融合宿主主题 + 竖版海报 + 玻璃标签 + TMDB 评分徽章）
@@ -27,8 +30,9 @@ class DslDetailHeroHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accent = theme.colorScheme.primary;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
+    final accent = tokens.accent;
     final topInset = fullBleed ? MediaQuery.viewPaddingOf(context).top : 0.0;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -92,28 +96,7 @@ class DslDetailHeroHeader extends StatelessWidget {
                         ),
                       ),
                     ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.38, 0.85, 1.0],
-                          colors: isDark
-                              ? [
-                                  Colors.black.withOpacity(0.22),
-                                  Colors.black.withOpacity(0.48),
-                                  Colors.black.withOpacity(0.80),
-                                  Colors.black.withOpacity(0.92),
-                                ]
-                              : [
-                                  Colors.black.withOpacity(0.14),
-                                  Colors.white.withOpacity(0.50),
-                                  Colors.white.withOpacity(0.82),
-                                  Colors.white.withOpacity(0.92),
-                                ],
-                        ),
-                      ),
-                    ),
+                    const Positioned.fill(child: DetailBackdropScrim()),
                   ],
                 ),
               ),
@@ -172,12 +155,10 @@ class DslDetailHeroHeader extends StatelessWidget {
                                 title,
                                 maxLines: isWide ? 2 : 3,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurface,
-                                  fontSize: isWide ? 26 : 18.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.3,
-                                  height: 1.2,
+                                style: DeepTypography.display(
+                                  tokens,
+                                  size: isWide ? 26 : 19,
+                                  color: tokens.textPrimary,
                                 ),
                               ),
                           if (genreTags.isNotEmpty || year.isNotEmpty || region.isNotEmpty) ...[
@@ -222,10 +203,11 @@ class DslDetailHeroHeader extends StatelessWidget {
                                   const SizedBox(width: 3),
                                   Text(
                                     ratingNum.toStringAsFixed(1),
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: theme.colorScheme.onSurface,
+                                    style: DeepTypography.numeric(
+                                      tokens,
+                                      size: 13.5,
+                                      weight: FontWeight.w800,
+                                      color: tokens.textPrimary,
                                     ),
                                   ),
                                 ],
@@ -277,32 +259,40 @@ class DslDetailHeroHeader extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (onQuickPlayFirst != null)
-          TvFocusable(
-            scaleMultiplier: 1.04,
-            borderRadius: BorderRadius.circular(999),
-            onTap: onQuickPlayFirst,
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 16, vertical: 9),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
-                borderRadius: BorderRadius.circular(999),
-                boxShadow: [
-                  BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
-                ],
+          Builder(builder: (_) {
+            final fg = DeepTypography.onColor(accent);
+            return TvFocusable(
+              scaleMultiplier: 1.04,
+              borderRadius: BorderRadius.circular(999),
+              onTap: onQuickPlayFirst,
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 16, vertical: 9),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: [
+                    BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_arrow_rounded, color: fg, size: 19),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        (quickPlayLabel?.trim().isNotEmpty ?? false) ? quickPlayLabel!.trim() : '立即播放正片',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
+                        style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
-                  const SizedBox(width: 5),
-                  Text(
-                    (quickPlayLabel?.trim().isNotEmpty ?? false) ? quickPlayLabel!.trim() : '立即播放正片',
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-            ),
-          ),
+            );
+          }),
         ...actionButtons,
       ],
     );
@@ -312,15 +302,16 @@ class DslDetailHeroHeader extends StatelessWidget {
     return DslGlassSurface(
       borderRadius: BorderRadius.circular(8),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-      tintColor: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
-      borderColor: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+      tintColor: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.04),
+      borderColor: isDark ? Colors.white.withOpacity(0.14) : Colors.black.withOpacity(0.06),
       boxShadow: const [],
       child: Text(
         text,
         style: TextStyle(
-          color: theme.colorScheme.onSurface.withOpacity(0.84),
+          color: theme.colorScheme.onSurface.withOpacity(0.86),
           fontSize: 11.5,
           fontWeight: FontWeight.w600,
+          fontFeatures: DeepTypography.tabular,
         ),
       ),
     );

@@ -10,6 +10,7 @@ class CompactFilterDropdown<T> extends StatelessWidget {
   final String prefix;
   final bool showPrefix;
   final bool showCount;
+  final bool borderless;
   final double height;
   final IconData icon;
   final String tooltip;
@@ -26,6 +27,7 @@ class CompactFilterDropdown<T> extends StatelessWidget {
     required this.prefix,
     this.showPrefix = true,
     this.showCount = true,
+    this.borderless = false,
     this.height = 31,
     this.icon = Icons.folder_open_rounded,
     this.tooltip = '切换筛选选项',
@@ -96,14 +98,16 @@ class CompactFilterDropdown<T> extends StatelessWidget {
               ],
               child: Container(
                 height: height,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHighest.withOpacity(isDark ? 0.36 : 0.56),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-                  ),
-                ),
+                padding: EdgeInsets.symmetric(horizontal: borderless ? 6 : 8),
+                decoration: borderless
+                    ? null
+                    : BoxDecoration(
+                        color: colors.surfaceContainerHighest.withOpacity(isDark ? 0.36 : 0.56),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                        ),
+                      ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

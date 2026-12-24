@@ -8,6 +8,7 @@ import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
 import 'pc_jar_runtime_bridge.dart';
@@ -273,6 +274,19 @@ class NeutralWorkerRuntimeBridge {
                 ));
       }
       return PcJarRuntimeBridge.checkSupport();
+    }
+    if (IosJarRuntimeBridge.isSupported) {
+      if (action == 'invoke') {
+        return _invokeJarWithCredentialFallback(
+            step,
+            (ext, creds, reset) => IosJarRuntimeBridge.invoke(
+                  dio ?? Dio(), jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
+                  depJars: rawDepJars, className: '${step['className'] ?? ''}', classCandidates: rawCandidates,
+                  method: '${step['method'] ?? ''}', ext: ext, args: step['args'] is List ? step['args'] as List : const [],
+                  driveCredentials: creds, resetInstance: reset, forceRetry: step['forceRetry'] == true, cancelToken: cancelToken,
+                ));
+      }
+      return IosJarRuntimeBridge.checkSupport();
     }
     return {
       'supported': false,

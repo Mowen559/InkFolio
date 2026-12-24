@@ -118,9 +118,9 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                   final showBack = !widget.embeddedMode || widget.showEmbeddedBack || _isFullscreen;
                   final showActions = topBarBox.maxWidth >= 220;
                   final showWindowControls = !widget.embeddedMode && showActions;
-                  final reservedLeftAndWindow = (showBack ? 72.0 : 0.0) + (showWindowControls ? 140.0 : 0.0);
+                  final reservedLeftAndWindow = (showBack ? 116.0 : 0.0) + (showWindowControls ? 140.0 : 0.0);
                   final maxActionsWidth = (topBarBox.maxWidth - reservedLeftAndWindow)
-                      .clamp(0.0, topBarBox.maxWidth * 0.65);
+                      .clamp(0.0, topBarBox.maxWidth * 0.72);
                   return Row(
                     children: [
                       if (showBack) ...[
@@ -165,12 +165,13 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                           child: ShaderMask(
                             shaderCallback: (bounds) => const LinearGradient(
                               colors: [Colors.transparent, Colors.white, Colors.white],
-                              stops: [0.0, 0.06, 1.0],
+                              stops: [0.0, 0.025, 1.0],
                             ).createShader(bounds),
                             blendMode: BlendMode.dstIn,
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               reverse: true,
+                              padding: const EdgeInsets.only(left: 10),
                               child: _buildTopBarActions(isSmallScreen, topBarBox.maxWidth),
                             ),
                           ),
@@ -230,56 +231,31 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       );
 
   Widget _buildTopBarActions(bool isSmallScreen, double effectiveWidth) {
-    final isCompactTopBar = effectiveWidth < 460 ||
-        (widget.embeddedMode && effectiveWidth < DeepBreakpoints.mediumMax);
+    final isCompactTopBar = effectiveWidth < 460 || (widget.embeddedMode && effectiveWidth < 560);
+    final menuInfo = PlayerQualityBadgeHelper.resolveMenuTracks(
+      m3u8Tracks: _m3u8Tracks,
+      currentTrack: _currentTrack,
+      masterUrls: _masterPlaylistUrls,
+      nativeVideoTracks: _player.state.tracks.video,
+      activeNativeTrack: _player.state.track.video,
+      currentHeaders: _currentHeaders,
+    );
     final hasQualityOrTracks =
-        _m3u8Tracks.isNotEmpty || (_player.state.width ?? 0) > 0 || (_player.state.height ?? 0) > 0;
+        menuInfo.tracks.isNotEmpty || (_player.state.width ?? 0) > 0 || (_player.state.height ?? 0) > 0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (hasQualityOrTracks) ...[
-          TvFocusable(
+          PlayerQualityBadgeHelper.buildBadge(
+            badgeKey: _qualityButtonKey,
             focusNode: _qualityFocusNode,
             onCustomKeyEvent: _handleTopBarKeyEvent,
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => _handleTopBarTrackTap(context),
-            onLongPress: _cycleQualityTrack,
-            child: Container(
-              key: _qualityButtonKey,
-              constraints: BoxConstraints(
-                minHeight: 34,
-                maxWidth: isCompactTopBar ? 114 : (isSmallScreen ? 106 : 136),
-              ),
-              padding: EdgeInsets.symmetric(
-                horizontal: isSmallScreen ? 8 : 10,
-                vertical: 5,
-              ),
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      _displayQualityBadgeText,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: isSmallScreen ? 11.5 : 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (_m3u8Tracks.length > 1) ...[
-                    const SizedBox(width: 2),
-                    const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white70, size: 15),
-                  ],
-                ],
-              ),
-            ),
+            label: _displayQualityBadgeText,
+            canSwitch: menuInfo.tracks.length > 1,
+            isSmallScreen: isSmallScreen,
+            isCompactTopBar: isCompactTopBar,
+            onTap: () => _handleTopBarTrackTap(context, menuInfo.tracks, menuInfo.active),
+            onLongPress: menuInfo.tracks.length > 1 ? _cycleQualityTrack : null,
           ),
           const SizedBox(width: 4),
         ],
@@ -305,6 +281,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         ],
         const SizedBox(width: 4),
         KernelSlotBar(slotName: 'player.controlBar', evalContext: const {'mediaType': 'video'}, foregroundColor: Colors.white, compactIconOnly: isCompactTopBar),
+        const PlayerSidePanelToggleButton(evalContext: {'mediaType': 'video'}),
         const SizedBox(width: 4),
         TvFocusable(
           focusNode: _topCastFocusNode,
@@ -397,34 +374,31 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     );
   }
 
-  void _handleTopBarTrackTap(BuildContext context) {
-    if (_m3u8Tracks.isEmpty) {
-      _showOsd(text: '当前画质: $_displayQualityBadgeText', icon: Icons.hd_rounded);
-      _startHideTimer();
-      return;
-    }
-    if (_m3u8Tracks.length == 1) {
-      _showOsd(
-        text: '当前画质: $_displayQualityBadgeText',
-        icon: Icons.hd_rounded,
-      );
-      _startHideTimer();
-      return;
-    }
-    if (DeviceProfile.isTv(context)) { _showTvQualityPicker(); return; }
-    _hideControlsTimer?.cancel();
-    PlayerTrackPickerSheet.showAnchoredMenu(
+  void _handleTopBarTrackTap(
+    BuildContext context, [
+    List<M3u8Track>? visibleTracks,
+    M3u8Track? activeTrack,
+  ]) {
+    final menuTracks = visibleTracks ??
+        PlayerTrackQualityEnricher.filterVisibleMenuTracks(_m3u8Tracks, masterUrls: _masterPlaylistUrls);
+    final effectiveActive = activeTrack ?? _currentTrack;
+    PlayerQualityBadgeHelper.handleBadgeTap(
       context: context,
       anchorKey: _qualityButtonKey,
-      tracks: _m3u8Tracks,
-      currentTrack: _currentTrack,
-      onSelectTrack: (track) {
-        _switchTrack(track);
-        _startHideTimer();
+      qualityLabel: _displayQualityBadgeText,
+      menuTracks: menuTracks,
+      activeTrack: effectiveActive,
+      width: _player.state.width,
+      height: _player.state.height,
+      bandwidth: effectiveActive?.bandwidth ?? 0,
+      isTv: DeviceProfile.isTv(context),
+      onShowTvPicker: _showTvQualityPicker,
+      onCancelHideTimer: () => _hideControlsTimer?.cancel(),
+      onRestartHideTimer: () {
+        if (mounted) _startHideTimer();
       },
-    ).whenComplete(() {
-      if (mounted) _startHideTimer();
-    });
+      onSelectTrack: _switchTrack,
+    );
   }
 
   List<Widget> _buildPlayerOverlayWidgets(
@@ -442,7 +416,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         PlayerStateViews.buildBufferingIndicator(label: _resolvingSource ? '正在切换线路...' : '正在缓冲...'),
       if (!widget.embeddedMode && !_inSystemPip)
         Positioned.fill(
-          child: TogetherPartyOverlay(overDarkVideo: true, showTopStatusPill: false, controlsVisible: _showControls && !_isLocked),
+          child: PlayerOverlaySlotHost(mediaType: 'video', overDarkVideo: true, showTopStatusPill: false, controlsVisible: _showControls && !_isLocked),
         ),
       if (_playbackError != null) _buildPlaybackErrorCard(compact),
       if (_osdPrompt != null) PlayerStateViews.buildOsdPrompt(text: _osdPrompt!, icon: _osdIcon, isTv: isTv),

@@ -5,6 +5,7 @@ import '../../../core/theme/dcskin_adapter.dart';
 import '../../components/tv_focusable_card.dart';
 import '../../theme/deep_ui_tokens.dart';
 import '../../theme/liquid_glass_style.dart';
+import 'appearance_seasonal_showcase.dart';
 import 'appearance_skin_sections.dart';
 import 'appearance_wallpaper_section.dart';
 
@@ -177,7 +178,9 @@ class AppearanceSettingsSheet extends StatelessWidget {
                             const SizedBox(height: 8),
                             _buildThemeModeRow(theme, accent, service),
                             const SizedBox(height: 18),
-                            _buildSectionTitle(theme, '主题强调色'),
+                            AppearanceSeasonalShowcase(service: service),
+                            const SizedBox(height: 18),
+                            _buildSectionTitle(theme, '经典色盘'),
                             const SizedBox(height: 10),
                             _buildAccentGrid(theme, service),
                             const SizedBox(height: 18),
@@ -255,11 +258,12 @@ class AppearanceSettingsSheet extends StatelessWidget {
   }
 
   Widget _buildAccentGrid(ThemeData theme, AppearanceConfigService service) {
+    final presets = kDeepSkinPresets.where((e) => !e.isSeasonal);
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
-        for (final preset in kDeepSkinPresets)
+        for (final preset in presets)
           TvFocusable(
             borderRadius: BorderRadius.circular(14),
             scaleMultiplier: 1.03,
@@ -268,15 +272,15 @@ class AppearanceSettingsSheet extends StatelessWidget {
               duration: const Duration(milliseconds: 160),
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
               decoration: BoxDecoration(
-                color: service.accentColorValue == preset.primaryColorValue
+                color: service.skinId == preset.id
                     ? preset.color.withOpacity(0.14)
                     : theme.cardColor,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: service.accentColorValue == preset.primaryColorValue
+                  color: service.skinId == preset.id
                       ? preset.color
                       : theme.dividerColor,
-                  width: service.accentColorValue == preset.primaryColorValue ? 1.5 : 0.8,
+                  width: service.skinId == preset.id ? 1.5 : 0.8,
                 ),
               ),
               child: Row(
@@ -286,7 +290,7 @@ class AppearanceSettingsSheet extends StatelessWidget {
                     width: 15,
                     height: 15,
                     decoration: BoxDecoration(color: preset.color, shape: BoxShape.circle),
-                    child: service.accentColorValue == preset.primaryColorValue
+                    child: service.skinId == preset.id
                         ? const Icon(Icons.check_rounded, size: 10, color: Colors.white)
                         : null,
                   ),
@@ -295,7 +299,7 @@ class AppearanceSettingsSheet extends StatelessWidget {
                     preset.label,
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight: service.accentColorValue == preset.primaryColorValue
+                      fontWeight: service.skinId == preset.id
                           ? FontWeight.w700
                           : FontWeight.w500,
                     ),

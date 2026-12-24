@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/toolkits/dsl_resource_pack_store.dart';
 import '../../core/toolkits/dsl_resource_pack_sync_service.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
+import '../../core/toolkits/source_pool_share_codec.dart';
 import 'dsl_resource_pack_widgets.dart';
+import 'source_pool_export_dialog.dart';
 
 /// 对齐移动端的「编辑资源」订阅包面板（支持主/备订阅地址编辑、重拉同步、代理/分类/优先级、导出分享与整包删除）
 class DslResourcePackEditSheet extends StatefulWidget {
@@ -145,9 +146,19 @@ class _DslResourcePackEditSheetState extends State<DslResourcePackEditSheet> {
   Future<void> _exportPack() async {
     final all = await DslResourceSourceStore.loadAll();
     final members = all.where((e) => e.packId == widget.pack.id).toList();
-    final payload = DslResourcePackSyncService.buildSharePayload(_buildDraft(), members);
-    await Clipboard.setData(ClipboardData(text: payload));
-    _toast('已复制「${_titleCtrl.text.trim()}」资源包配置 (${members.length} 个条目)');
+    if (!mounted) return;
+    final draft = _buildDraft();
+    final title = draft.title.trim().isNotEmpty ? draft.title.trim() : '订阅资源包';
+    final payload = SourcePoolShareCodec.encodeSourcePoolJson(members, packs: [draft]);
+    final category = draft.kind == 'live' ? 'video' : (draft.kind == 'tvbox' || draft.kind == 'catvod' ? 'video' : 'tool');
+    await SourcePoolExportDialog.show(
+      context,
+      title: title,
+      itemCount: members.length,
+      jsonPayload: payload,
+      suggestedFileName: '${draft.id}.json',
+      plazaCategory: category,
+    );
   }
 
   Future<void> _saveOnly() async {

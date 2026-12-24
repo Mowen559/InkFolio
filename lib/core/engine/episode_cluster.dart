@@ -3,6 +3,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'netdisk_episode_cleaner.dart';
 import 'series_analyzer.dart';
+import '../history/history_episode_sanitizer.dart';
 import '../player/line_aggregator_helpers.dart';
 import '../player/multi_line_aggregator.dart';
 import '../player/multi_line_tab_extractor.dart';
@@ -94,6 +95,8 @@ class EpisodeCluster {
     final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
     if (title.isEmpty ||
         isNonEpisodeControlItem(item) ||
+        HistoryEpisodeSanitizer.isSynopsisTitle(item.title) ||
+        HistoryEpisodeSanitizer.isRangeOrSeasonDividerTitle(item.title, url: url) ||
         LineAggregatorHelpers.isSeasonSectionSummaryItem(item) ||
         LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
@@ -273,34 +276,29 @@ class EpisodeCluster {
     bool isEpisodeSibling(RuleItem it) {
       final url = (it.url ?? '').trim();
       if (url.isEmpty || url == 'hiker://empty') return false;
-      final isCardBoundary = it.colType == ArticleColType.text1 ||
-          it.colType == ArticleColType.pic1Card;
-      if ((isCardBoundary && (it.colType != anchorItem.colType || !isPlayableEpisode(it))) ||
-          it.colType == ArticleColType.line ||
-          it.colType == ArticleColType.lineBlank ||
-          it.colType == ArticleColType.blankBlock ||
-          it.colType == ArticleColType.input) {
-        return false;
-      }
+      if (HistoryEpisodeSanitizer.isPollutedSnapshotEntry(it.title, url: url)) return false;
       if (isNonEpisodeControlItem(it) || isLineHeaderItem(it)) return false;
-      return isPlayableEpisode(it) || it.colType == anchorItem.colType;
+      return isPlayableEpisode(it);
     }
-
     final cluster = <RuleItem>[frameItems[anchorIdx]];
     int anchorPosInCluster = 0;
-
     for (int i = anchorIdx - 1; i >= 0; i--) {
-      if (isEpisodeSibling(frameItems[i])) {
-        cluster.insert(0, frameItems[i]);
+      final it = frameItems[i];
+      if (isEpisodeSibling(it)) {
+        cluster.insert(0, it);
         anchorPosInCluster++;
+      } else if (HistoryEpisodeSanitizer.isToleratedPlaylistGap(it) && !isLineHeaderItem(it)) {
+        continue;
       } else {
         break;
       }
     }
-
     for (int i = anchorIdx + 1; i < frameItems.length; i++) {
-      if (isEpisodeSibling(frameItems[i])) {
-        cluster.add(frameItems[i]);
+      final it = frameItems[i];
+      if (isEpisodeSibling(it)) {
+        cluster.add(it);
+      } else if (HistoryEpisodeSanitizer.isToleratedPlaylistGap(it) && !isLineHeaderItem(it)) {
+        continue;
       } else {
         break;
       }
@@ -422,6 +420,7 @@ class EpisodeCluster {
     if (title.isEmpty) return false;
     final clean = SeriesAnalyzer.stripHtmlAndDecorations(title);
     if (LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(clean)) return false;
+    if (HistoryEpisodeSanitizer.isRouteHeaderTitle(clean)) return true;
 
     // 含有典型线路/播放源标识
     final lineKeywords = RegExp(

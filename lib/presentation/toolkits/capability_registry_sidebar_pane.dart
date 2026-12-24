@@ -6,6 +6,7 @@ import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
 import '../dsl/deep_app_host_page.dart';
 import '../pages/market/market_capability_tags.dart';
+import '../kernel/slot_assembly_manager_sheet.dart';
 import 'capability_base_onboarding_dialog.dart';
 import 'capability_registry_dialogs.dart';
 import 'data_bootstrap_wizard_page.dart';
@@ -185,6 +186,7 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                           padding: EdgeInsets.zero,
                           onPressed: () => PlatformCapabilityMatrixSheet.show(context),
                         ),
+                        IconButton(key: const ValueKey('cap_slot_assembly_btn'), icon: const Icon(Icons.extension_outlined, size: 17), tooltip: '插槽装配管理', visualDensity: VisualDensity.compact, constraints: const BoxConstraints(minWidth: 30, minHeight: 30), padding: EdgeInsets.zero, onPressed: () => SlotAssemblyManagerSheet.show(context)),
                         IconButton(
                           icon: const Icon(Icons.refresh_rounded, size: 18),
                           tooltip: '刷新能力列表',

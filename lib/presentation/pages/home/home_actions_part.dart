@@ -83,10 +83,10 @@ extension _HomeActionsPart on _HomePageState {
       _rules = List<HikerRule>.from(rules);
 
       if (_rules.isNotEmpty) {
+        await UserSlotMountStore.instance.ensureLoaded();
         final activeId = await AppDatabase.instance.getActiveRuleId();
-        final selectedMeta = (activeId != null && _rules.any((r) => r.id == activeId))
-            ? _rules.firstWhere((r) => r.id == activeId)
-            : _rules.first;
+        final homeRule = resolveActiveHomeSurfaceRule(_rules);
+        final selectedMeta = homeRule ?? ((activeId != null && _rules.any((r) => r.id == activeId)) ? _rules.firstWhere((r) => r.id == activeId) : _rules.first);
         _currentRule = await _hydrateRuleIfNeeded(selectedMeta);
         if (!mounted) return;
         if (_currentRule != null) {
@@ -113,7 +113,7 @@ extension _HomeActionsPart on _HomePageState {
     }
   }
 
-  void _switchRule(HikerRule rule) {
+  void _switchRule(HikerRule rule, {bool asHomeSurface = false}) {
     final selectionEpoch = ++_ruleSelectionEpoch;
     _focusMemory.capture();
     final prevRule = _currentRule;
@@ -125,11 +125,12 @@ extension _HomeActionsPart on _HomePageState {
     if (isSameRule && !hasRuleUpdated && _isExecutingRule) return;
     if (rule.findRule == null && rule.pages == null && rule.sourceJson == null) {
       unawaited(_hydrateRuleIfNeeded(rule).then((full) {
-        if (mounted && selectionEpoch == _ruleSelectionEpoch) _switchRule(full);
+        if (mounted && selectionEpoch == _ruleSelectionEpoch) _switchRule(full, asHomeSurface: asHomeSurface);
       }));
       return;
     }
-    if (tryOpenCapabilityBaseHost(context, rule)) return;
+    final isConfiguredHomeSurface = asHomeSurface || resolveActiveHomeSurfaceRule(_rules)?.id == rule.id;
+    if (!isConfiguredHomeSurface && tryOpenCapabilityBaseHost(context, rule)) return;
     if (!isSameRule && prevRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(prevRule.title));
 
     AppDatabase.instance.setActiveRuleId(rule.id);

@@ -3,9 +3,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/together/together_models.dart';
 import '../../../core/together/together_room_service.dart';
+import '../../kernel/player_slot_hosts.dart';
 import 'together_live_chat_window.dart';
 
 export 'together_live_chat_bottom_composer.dart';
+
+/// 注册「一起听 · 一起看」播放器浮层适配器（仅在 `together-room` 已安装时挂载）
+void registerTogetherPlayerOverlayAdapter() {
+  PlayerOverlayAdapterRegistry.instance.register(
+    'together.partyOverlay',
+    (_, {required overDarkVideo, required showTopStatusPill, required controlsVisible, required evalContext}) =>
+        TogetherPartyOverlay(
+      overDarkVideo: overDarkVideo,
+      showTopStatusPill: showTopStatusPill,
+      controlsVisible: controlsVisible,
+    ),
+    fallbackWhenProviderId: 'together-room',
+    legacyActive: (_) => true,
+  );
+}
+
+/// 供 `PlayerSlotBridge` 调用的房间消息发送辅助（未入房时返回 false）
+Future<bool> sendTogetherChatFromSlot(String text) async {
+  final svc = TogetherRoomService.instance;
+  if (!svc.isInRoom || text.trim().isEmpty) return false;
+  await svc.sendChat(text.trim());
+  return true;
+}
 
 class _DanmakuFlight {
   final TogetherChatMessage message;

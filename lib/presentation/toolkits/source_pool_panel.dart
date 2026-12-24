@@ -3,6 +3,7 @@ import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/toolkits/dsl_resource_pack_store.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
 import '../../core/toolkits/source_grant_store.dart';
+import '../../core/toolkits/source_pool_share_codec.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import 'ad_rule_import_dialog.dart';
 import 'dsl_resource_edit_dialog.dart';
@@ -10,6 +11,7 @@ import 'dsl_resource_manage_rows.dart';
 import 'dsl_resource_pack_widgets.dart';
 import 'grouped_source_list.dart';
 import 'host_channel_create_dialog.dart';
+import 'source_pool_export_dialog.dart';
 
 /// 公共源池独立视图：仅管理用户导入的外部源（按域筛选、全局启停、彻底删除触发级联清理）
 class SourcePoolPanel extends StatefulWidget {
@@ -92,6 +94,12 @@ class _SourcePoolPanelState extends State<SourcePoolPanel> {
               onTap: () => Navigator.pop(ctx, 'adRule'),
             ),
             ListTile(
+              leading: const Icon(Icons.qr_code_2_rounded),
+              title: const Text('从口令 / JSON 批量导入'),
+              subtitle: const Text('支持云6oooole短口令、￥source_pool_v1￥ 与源包 JSON'),
+              onTap: () => Navigator.pop(ctx, 'shareImport'),
+            ),
+            ListTile(
               leading: const Icon(Icons.inventory_2_outlined),
               title: const Text('完整导入 / 添加源向导'),
               subtitle: const Text('导入订阅包、脚本文件、网盘或目录'),
@@ -107,10 +115,59 @@ class _SourcePoolPanelState extends State<SourcePoolPanel> {
       changed = (await HostChannelCreateDialog.show(context, initialDomain: _domainFilter.isNotEmpty ? _domainFilter : 'audio')) != null;
     } else if (choice == 'adRule') {
       changed = (await AdRuleImportDialog.show(context)) > 0;
+    } else if (choice == 'shareImport') {
+      changed = await _importFromShareDialog();
     } else {
       changed = await DslHostBridge.handleOpenHost(context, 'toolkitAddResourceSheet');
     }
     if (changed) await widget.onChanged();
+  }
+
+  Future<void> _openExport(List<ToolkitResourceEntry> visible) async {
+    final targets = _selectedIds.isNotEmpty
+        ? visible.where((e) => _selectedIds.contains(e.id)).toList(growable: false)
+        : visible;
+    if (targets.isEmpty) return;
+    final label = _selectedIds.isNotEmpty ? '已选源' : (_domainFilter.isNotEmpty ? '$_domainFilter 源池' : '公共源池');
+    final jsonPayload = SourcePoolShareCodec.encodeSourcePoolJson(targets, packs: widget.allPacks);
+    await SourcePoolExportDialog.show(
+      context,
+      title: label,
+      itemCount: targets.length,
+      jsonPayload: jsonPayload,
+      suggestedFileName: 'mohai_sources_${DateTime.now().millisecondsSinceEpoch}.json',
+      plazaCategory: _domainFilter == 'audio' ? 'audio' : (_domainFilter == 'video' ? 'video' : 'tool'),
+    );
+  }
+
+  Future<bool> _importFromShareDialog() async {
+    final ctrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('口令 / JSON 批量导入'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            hintText: '粘贴 云6oooole/... 短口令、离线口令或脱敏 JSON',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('导入')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (raw == null || raw.isEmpty) return false;
+    final res = await SourcePoolShareCodec.importFromText(raw);
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(res.message)));
+    }
+    return res.ok;
   }
 
   @override
@@ -183,6 +240,11 @@ class _SourcePoolPanelState extends State<SourcePoolPanel> {
                 onTap: (!widget.probing && visible.isNotEmpty)
                     ? () => widget.onProbe(hasSel ? visible.where((e) => _selectedIds.contains(e.id)).toList() : visible)
                     : null,
+              ),
+              DslManageActionPill(
+                label: hasSel ? '导出 (${_selectedIds.length})' : '导出',
+                icon: Icons.ios_share_rounded,
+                onTap: visible.isNotEmpty ? () => _openExport(visible) : null,
               ),
               DslManageActionPill(
                 label: hasSel ? '彻底删除 (${_selectedIds.length})' : '彻底删除',

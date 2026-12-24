@@ -1,19 +1,32 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'dcskin_models.dart';
 
-/// 跨端对齐的 17 套预设色盘定义（与 Web `theme-types.ts` 一一对应）。
+export 'dcskin_models.dart';
+
+/// 跨端对齐的预设色盘定义（与 Web `theme-types.ts` 一一对应，含五套典藏与 16 套经典色盘）。
 @immutable
 class DeepSkinPreset {
   final String id;
   final String label;
   final int primaryColorValue;
+  final bool isSeasonal;
 
-  const DeepSkinPreset(this.id, this.label, this.primaryColorValue);
+  const DeepSkinPreset(
+    this.id,
+    this.label,
+    this.primaryColorValue, {
+    this.isSeasonal = false,
+  });
 
   Color get color => Color(primaryColorValue);
 }
 
 const List<DeepSkinPreset> kDeepSkinPresets = [
+  DeepSkinPreset('spring-breeze', '春日和煦', 0xFF2F7D64, isSeasonal: true),
+  DeepSkinPreset('summer-heat', '夏日炎炎', 0xFF0A7EA4, isSeasonal: true),
+  DeepSkinPreset('autumn-gale', '秋风飒飒', 0xFFB8512A, isSeasonal: true),
+  DeepSkinPreset('winter-snow', '冬日风雪', 0xFF3B6FA0, isSeasonal: true),
   DeepSkinPreset('neutral', '极简中性', 0xFF52525B),
   DeepSkinPreset('blue', '晴空蓝', 0xFF2563EB),
   DeepSkinPreset('violet', '极光紫', 0xFF7C3AED),
@@ -30,38 +43,8 @@ const List<DeepSkinPreset> kDeepSkinPresets = [
   DeepSkinPreset('tokyonight', '东京夜蓝', 0xFF4F46E5),
   DeepSkinPreset('synthwave', '合成波粉', 0xFFD946EF),
   DeepSkinPreset('starry', '星空深蓝', 0xFF3B82F6),
-  DeepSkinPreset('ink-wash', '墨韵青灰', 0xFF475569),
+  DeepSkinPreset('ink-wash', '水墨丹青', 0xFF3F6A85, isSeasonal: true),
 ];
-
-/// 解析后的 `.dcskin` 2.0 本地皮肤载荷（经 WCAG 对比度归一化）。
-@immutable
-class DcSkinPackage {
-  final String name;
-  final String schemaVersion;
-  final Color primaryColor;
-  final double radiusCard;
-  final double surfaceOpacity;
-  final double wallpaperDim;
-  final String surfaceMode;
-  final String controlStyle;
-  final String density;
-  final String? skinId;
-  final String? appearance;
-
-  const DcSkinPackage({
-    required this.name,
-    this.schemaVersion = '2.0.0',
-    required this.primaryColor,
-    required this.radiusCard,
-    required this.surfaceOpacity,
-    required this.wallpaperDim,
-    required this.surfaceMode,
-    required this.controlStyle,
-    required this.density,
-    this.skinId,
-    this.appearance,
-  });
-}
 
 /// `.dcskin` 2.0 本地皮肤包解析、WCAG 对比度归一化与导出适配器。
 class DcSkinAdapter {
@@ -89,9 +72,14 @@ class DcSkinAdapter {
       final rawName = '${map['name'] ?? '自定义皮肤'}'.trim();
       final name = rawName.isEmpty ? '自定义皮肤' : rawName;
 
-      final parsedPrimary = _parseHexColor('${map['primary'] ?? ''}');
+      final parsedPrimary = parseStrictDcSkinHex('${map['primary'] ?? ''}');
       if (parsedPrimary == null) return null;
       final safePrimary = normalizeContrastColor(parsedPrimary);
+      final badgeColor = parseStrictDcSkinHex(map['badgeColor']);
+      final palettes = DcSkinPalettes.tryParse(map['palettes'], fallbackPrimary: safePrimary);
+      final fxConfig = DcSkinFxConfig.tryParse(map['fxConfig']);
+      final rawId = map['id']?.toString().trim();
+      final rawTagline = map['tagline']?.toString().trim();
 
       final rawRadius = double.tryParse('${map['radius'] ?? ''}');
       final radiusCard = rawRadius != null
@@ -119,11 +107,15 @@ class DcSkinAdapter {
 
       final skinId = map['skin']?.toString().trim();
       final appearance = map['appearance']?.toString().trim();
+      final effectType = map['effectType']?.toString().trim();
 
       return DcSkinPackage(
+        id: (rawId != null && rawId.isNotEmpty) ? rawId : null,
         name: name,
+        tagline: (rawTagline != null && rawTagline.isNotEmpty) ? rawTagline : null,
         schemaVersion: '${map['schemaVersion'] ?? '2.0.0'}',
         primaryColor: safePrimary,
+        badgeColor: badgeColor,
         radiusCard: radiusCard,
         surfaceOpacity: surfaceOpacity,
         wallpaperDim: wallpaperDim,
@@ -134,6 +126,9 @@ class DcSkinAdapter {
         appearance: (appearance == 'light' || appearance == 'dark' || appearance == 'system')
             ? appearance
             : null,
+        effectType: (effectType != null && effectType.isNotEmpty) ? effectType : null,
+        palettes: palettes,
+        fxConfig: fxConfig,
       );
     } catch (_) {
       return null;
@@ -152,16 +147,24 @@ class DcSkinAdapter {
     required String controlStyle,
     required double wallpaperDim,
     double radiusCard = 14.0,
+    String? effectType,
+    String? id,
+    String? tagline,
+    Color? badgeColor,
+    DcSkinPalettes? palettes,
+    DcSkinFxConfig? fxConfig,
   }) {
     final safePrimary = normalizeContrastColor(primaryColor);
-    final hex =
-        '#${(safePrimary.value & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    final hex = dcSkinColorToHex(safePrimary);
     final payload = <String, dynamic>{
       'schemaVersion': '2.0.0',
+      if (id != null && id.trim().isNotEmpty) 'id': id.trim(),
       'name': name.trim().isEmpty ? '墨海本地皮肤' : name.trim(),
+      if (tagline != null && tagline.trim().isNotEmpty) 'tagline': tagline.trim(),
       'appearance': appearance,
       'skin': skinId,
       'primary': hex,
+      if (badgeColor != null) 'badgeColor': dcSkinColorToHex(badgeColor),
       'primaryForeground': safePrimary.computeLuminance() > 0.55 ? '#09090B' : '#FFFFFF',
       'radius': double.parse((radiusCard / 16.0).toStringAsFixed(2)),
       'surface': surfaceMode,
@@ -170,6 +173,9 @@ class DcSkinAdapter {
       'density': density,
       'buttonVariant': controlStyle,
       'wallpaperDim': double.parse(wallpaperDim.clamp(0.0, 0.75).toStringAsFixed(2)),
+      if (effectType != null && effectType.isNotEmpty) 'effectType': effectType,
+      if (palettes != null) 'palettes': palettes.toJsonMap(),
+      if (fxConfig != null) 'fxConfig': fxConfig.toJsonMap(),
       'wallpaper': '',
       'exportedAt': DateTime.now().millisecondsSinceEpoch,
     };
@@ -182,16 +188,5 @@ class DcSkinAdapter {
     final safeLightness = hsl.lightness.clamp(0.28, 0.68);
     final safeSat = hsl.saturation.clamp(0.18, 0.92);
     return hsl.withLightness(safeLightness).withSaturation(safeSat).toColor();
-  }
-
-  static Color? _parseHexColor(String raw) {
-    final clean = raw.trim().replaceFirst('#', '');
-    if (clean.length == 6 && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(clean)) {
-      return Color(int.parse('FF$clean', radix: 16));
-    }
-    if (clean.length == 8 && RegExp(r'^[0-9a-fA-F]{8}$').hasMatch(clean)) {
-      return Color(int.parse(clean, radix: 16));
-    }
-    return null;
   }
 }

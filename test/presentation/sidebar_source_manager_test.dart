@@ -188,9 +188,9 @@ void main() {
           ),
         ),
       );
-      for (var i = 0; i < 12; i++) {
-        await tester.pump(const Duration(milliseconds: 80));
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         if (find.byType(SourceManagementPage).evaluate().isNotEmpty &&
             find.byType(CircularProgressIndicator).evaluate().isEmpty) {
           break;
@@ -213,11 +213,15 @@ void main() {
       expect(find.text('枕音 · 酷我音乐通道'), findsNothing);
       expect(find.text('示例盘搜'), findsNothing);
 
-      // 2) 枕音分区展示：程序自带通道 vs 已授权外部源，且无重复「来自规则 · 来自」文案
+      // 2) 枕音按通用四角色分组展示（搜索通道 / 解析能力），并显示未探测平台提示
       await tester.tap(find.byKey(const ValueKey('source_app_item_zhenyin-music')));
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.text('程序自带通道（仅启停与排序）'), findsOneWidget);
-      expect(find.text('已授权外部源（公共源池 · 可取消授权）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('source_role_group_search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('source_role_group_resolve')), findsOneWidget);
+      expect(find.byKey(const ValueKey('source_role_group_discover')), findsNothing);
+      expect(find.text('搜索通道'), findsOneWidget);
+      expect(find.text('解析能力'), findsOneWidget);
+      expect(find.text('未探测到平台'), findsOneWidget);
       expect(find.text('枕音 · 酷我音乐通道'), findsOneWidget);
       expect(find.text('开源自定义音源脚本'), findsOneWidget);
       expect(find.textContaining('来自规则 · 来自'), findsNothing);

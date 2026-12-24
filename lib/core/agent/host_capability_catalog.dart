@@ -151,13 +151,13 @@ class HostCapabilityCatalog {
       'category': 'dsl_primitive',
       'summary': '支持 filter / sort / mapFields / slice / dedup / merge 跨端离线管道变换',
       'snippet':
-          '[{"op":"filter","where":{"field":"ok","eq":true}},{"op":"sort","by":"score","order":"desc"},{"op":"dedup","by":"id"}]'
+          '[{"op":"filter","where":{"field":"ok","cmp":"eq","value":true}},{"op":"sort","by":"score","order":"desc"},{"op":"dedup","by":"id","keep":"first"},{"op":"slice","offset":0,"limit":20}]'
     },
     {
       'id': 'prim_web_embed_cmd',
       'title': 'WebEmbed + webCommand 浏览器运行时指令',
       'category': 'dsl_primitive',
-      'summary': '在自由页内嵌 WebEmbed 视图并通过 webCommand 下发 navigate/reload/back/forward',
+      'summary': '在自由页内嵌 WebEmbed 并下发 loadUrl/goBack/goForward/reload/stop/setUa/openMedia/clearSiteData/syncCookie/setTabMuted/closeTab',
       'snippet':
           '{"type":"webCommand","targetId":"browser_view","command":"navigate","url":"https://example.invalid"}'
     },

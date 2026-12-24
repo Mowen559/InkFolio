@@ -9,6 +9,7 @@ import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../components/browser/quark_browser_shell.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_capability_providers_panel.dart';
 import 'dsl_atomic_and_cards.dart';
@@ -318,6 +319,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       onTrigger: scopedTrigger,
       webRegistry: widget.webRegistry,
       boundedViewport: boundedViewport,
+      hostAppId: widget.pkg.id,
       item: item,
       index: index,
     );

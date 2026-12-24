@@ -6,6 +6,7 @@ import '../../../core/config/appearance_config_service.dart';
 import '../../../core/platform/os_theme_bridge.dart';
 import '../../../core/theme/dcskin_adapter.dart';
 import '../../components/tv_focusable_card.dart';
+import 'installed_skins_section.dart';
 
 /// 展示 `.dcskin` 2.0 本地皮肤预览并由用户显式确认应用（供面板导入与 `OsFileOpenCoordinator` 共用）。
 Future<bool> showDcSkinPreviewAndConfirmDialog(
@@ -44,8 +45,20 @@ Future<bool> showDcSkinPreviewAndConfirmDialog(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (pkg.tagline != null && pkg.tagline!.isNotEmpty)
+              Text(pkg.tagline!, style: TextStyle(fontSize: 12, color: theme.hintColor)),
             if (fileName != null && fileName.isNotEmpty)
-              Text(fileName, style: TextStyle(fontSize: 12, color: theme.hintColor)),
+              Text(fileName, style: TextStyle(fontSize: 11, color: theme.hintColor)),
+            if (pkg.palettes != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _MiniPaletteStrip(label: '亮', tone: pkg.palettes!.light),
+                  const SizedBox(width: 8),
+                  _MiniPaletteStrip(label: '暗', tone: pkg.palettes!.dark),
+                ],
+              ),
+            ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,
@@ -55,6 +68,8 @@ Future<bool> showDcSkinPreviewAndConfirmDialog(
                 _SkinTag('质感 · ${_controlLabel(pkg.controlStyle)}'),
                 _SkinTag('密度 · ${_densityLabel(pkg.density)}'),
                 _SkinTag('不透明 · ${(pkg.surfaceOpacity * 100).round()}%'),
+                if (pkg.palettes != null) const _SkinTag('双模全色阶'),
+                if (pkg.fxConfig != null) _SkinTag('粒子 · ${pkg.fxConfig!.shape}'),
               ],
             ),
           ],
@@ -218,6 +233,7 @@ class AppearanceSkinSections extends StatelessWidget {
             ),
           ],
         ),
+        InstalledSkinsSection(service: service),
       ],
     );
   }
@@ -263,6 +279,34 @@ class _SkinTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
       child: Text(text, style: const TextStyle(fontSize: 12)),
+    );
+  }
+}
+
+class _MiniPaletteStrip extends StatelessWidget {
+  final String label;
+  final dynamic tone;
+  const _MiniPaletteStrip({required this.label, required this.tone});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: tone.bg as Color,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tone.borderSubtle as Color, width: 0.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: TextStyle(fontSize: 11, color: tone.textPrimary as Color)),
+          const SizedBox(width: 5),
+          CircleAvatar(radius: 5, backgroundColor: tone.primary as Color),
+          const SizedBox(width: 3),
+          CircleAvatar(radius: 5, backgroundColor: tone.secondary as Color),
+        ],
+      ),
     );
   }
 }

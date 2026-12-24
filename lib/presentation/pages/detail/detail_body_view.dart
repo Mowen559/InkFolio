@@ -24,6 +24,7 @@ class DetailBodyView extends StatelessWidget {
   final List<ClusteredEpisode> clusteredEpisodes;
   final int maxLineCount;
   final bool isSeriesDetailMode;
+  final bool isSnapshotFallback;
   final bool isFavorite;
   final bool isNovel;
   final bool isComic;
@@ -68,6 +69,7 @@ class DetailBodyView extends StatelessWidget {
     required this.clusteredEpisodes,
     required this.maxLineCount,
     required this.isSeriesDetailMode,
+    this.isSnapshotFallback = false,
     required this.isFavorite,
     required this.isNovel,
     required this.isComic,
@@ -113,7 +115,7 @@ class DetailBodyView extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(rule.title);
 
-    if (isSeriesDetailMode && aggEnabled) {
+    if (isSeriesDetailMode && (aggEnabled || isSnapshotFallback)) {
       return Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -180,7 +182,7 @@ class DetailBodyView extends StatelessWidget {
                   );
                 },
               ),
-              _buildRemainingGrid(context, activePlaybackUrl),
+              if (!isSnapshotFallback) _buildRemainingGrid(context, activePlaybackUrl),
             ],
           ),
         ),

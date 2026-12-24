@@ -2,6 +2,7 @@ import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
+import 'runtime_env_python_helper.dart';
 
 /// 跨平台运行时压缩包解压器（支持 .zip 与 .tar.gz / .tgz / .tar，含 Android 多 ABI 过滤与 macOS Quarantine 清理）
 class RuntimeEnvArchiveExtractor {
@@ -86,6 +87,9 @@ class RuntimeEnvArchiveExtractor {
         await _markExecutableAndUnquarantine(outFile.path);
       }
       extractedPaths.add(outFile.path);
+    }
+    if (runtimeId == 'python') {
+      await RuntimeEnvPythonHelper.enableEmbeddableSitePackages(targetDir);
     }
     return pickPrimaryBinary(runtimeId, extractedPaths, targetDir.path, targetAbi: targetAbi);
   }

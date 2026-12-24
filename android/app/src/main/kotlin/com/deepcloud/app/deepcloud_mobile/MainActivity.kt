@@ -232,15 +232,29 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "startKeepalive" -> {
                     val port = call.argument<Int>("port") ?: 19898
+                    val owner = call.argument<String>("owner") ?: LanKeepaliveService.DEFAULT_OWNER
                     requestPostNotificationIfNeeded()
-                    LanKeepaliveService.start(this, port)
+                    LanKeepaliveService.start(this, port, owner)
                     result.success(LanKeepaliveService.isRunning)
                 }
                 "stopKeepalive" -> {
-                    LanKeepaliveService.stop(this)
+                    val owner = call.argument<String>("owner") ?: LanKeepaliveService.DEFAULT_OWNER
+                    LanKeepaliveService.stop(this, owner)
                     result.success(true)
                 }
                 "isKeepaliveRunning" -> result.success(LanKeepaliveService.isRunning)
+                "isIgnoringBatteryOptimizations" -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm?.isIgnoringBatteryOptimizations(packageName) == true else true
+                    result.success(ignoring)
+                }
+                "openBatteryOptimizationSettings" -> {
+                    val opened = try {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        startActivity(intent); true
+                    } catch (_: Throwable) { false }
+                    result.success(opened)
+                }
                 "isForeground" -> result.success(isActivityResumed)
                 "notifyPairingRequest" -> {
                     val clientName = call.argument<String>("clientName") ?: "局域网设备"

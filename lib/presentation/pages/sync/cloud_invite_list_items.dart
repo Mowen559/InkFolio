@@ -7,7 +7,16 @@ String formatInviteBytes(int bytes) {
   return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
 }
 
-bool isInviteCodeAvailable(InviteCodeEntry c) => c.status == 1 && c.usedCount < c.maxUses;
+bool isInviteCodeExpired(InviteCodeEntry c, {DateTime? now}) {
+  final raw = c.expireAt?.trim() ?? '';
+  if (raw.isEmpty) return false;
+  final parsed = DateTime.tryParse(raw.replaceFirst(' ', 'T'));
+  if (parsed == null) return false;
+  return !parsed.isAfter(now ?? DateTime.now());
+}
+
+bool isInviteCodeAvailable(InviteCodeEntry c, {DateTime? now}) =>
+    c.status == 1 && c.usedCount < c.maxUses && !isInviteCodeExpired(c, now: now);
 
 class InviteSectionCard extends StatelessWidget {
   final String title;
@@ -71,9 +80,12 @@ class InviteCodeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final expired = isInviteCodeExpired(code);
     final available = isInviteCodeAvailable(code);
     final disabled = code.status != 1;
-    final statusLabel = disabled ? '已停用' : (available ? '可用' : '已用完');
+    final statusLabel = disabled ? '已停用' : (expired ? '已过期' : (available ? '可用' : '已用完'));
+    final rawExpire = code.expireAt?.trim() ?? '';
+    final shortExpire = rawExpire.length >= 10 ? rawExpire.substring(0, 10) : rawExpire;
     final ratio = code.maxUses > 0 ? (code.usedCount / code.maxUses).clamp(0.0, 1.0) : 0.0;
 
     return InkWell(
@@ -148,6 +160,13 @@ class InviteCodeRow extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (shortExpire.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      expired ? '已于 $shortExpire 过期' : '有效期至 $shortExpire',
+                      style: TextStyle(fontSize: 10, color: expired ? colors.error : theme.hintColor),
+                    ),
+                  ],
                 ],
               ),
             ),

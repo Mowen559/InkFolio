@@ -12,38 +12,30 @@ class LiquidGlassStyle {
   static const double barBlurSigma = 24.0;
   static const double pillBlurSigma = 28.0;
 
-  /// 页面环境氛围光洗底渐变（直接基于上下文 `DeepUiTokens` 构建）。
+  /// 页面环境氛围光洗底渐变（直接基于上下文 `DeepUiTokens` 双极柔和渐变构建）。
   static BoxDecoration ambientBackdropFromTokens(
     DeepUiTokens tokens, {
     Color? baseColor,
   }) {
     final isDark = tokens.brightness == Brightness.dark;
     final resolvedBase = baseColor ?? tokens.bg;
-    if (!tokens.liquidGlass) {
-      return BoxDecoration(
-        color: baseColor,
-        gradient: RadialGradient(
-          center: const Alignment(-0.82, -0.88),
-          radius: 1.45,
-          colors: [
-            tokens.accent.withOpacity(isDark ? 0.12 : 0.08),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.72],
-        ),
-      );
-    }
+    final primaryGlow = tokens.liquidGlass
+        ? tokens.accent.withOpacity(isDark ? 0.20 : 0.13)
+        : tokens.ambientGradientStart;
+    final secondaryGlow = tokens.liquidGlass
+        ? tokens.secondaryAccent.withOpacity(isDark ? 0.15 : 0.10)
+        : tokens.ambientGradientEnd;
     return BoxDecoration(
       color: resolvedBase,
-      gradient: RadialGradient(
-        center: const Alignment(-0.78, -0.92),
-        radius: 1.55,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
         colors: [
-          tokens.accent.withOpacity(isDark ? 0.18 : 0.12),
-          Color.lerp(resolvedBase, tokens.accent, isDark ? 0.05 : 0.025)!,
+          Color.lerp(resolvedBase, primaryGlow, isDark ? 0.90 : 0.85)!,
           resolvedBase,
+          Color.lerp(resolvedBase, secondaryGlow, isDark ? 0.85 : 0.80)!,
         ],
-        stops: const [0.0, 0.45, 1.0],
+        stops: const [0.0, 0.52, 1.0],
       ),
     );
   }
@@ -105,8 +97,8 @@ class LiquidGlassStyle {
       borderRadius: radius,
       border: Border.all(
         color: isDark
-            ? Colors.white.withOpacity(elevated ? 0.18 : 0.14)
-            : Colors.white.withOpacity(elevated ? 0.92 : 0.86),
+            ? Colors.white.withOpacity(elevated ? 0.18 : 0.12)
+            : Color.lerp(Colors.white, tokens.borderSubtle, 0.35)!.withOpacity(elevated ? 0.95 : 0.88),
         width: borderWidth,
       ),
       boxShadow: [

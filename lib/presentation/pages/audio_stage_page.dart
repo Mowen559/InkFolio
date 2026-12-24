@@ -16,6 +16,7 @@ import '../components/audio/playlist_drawer.dart';
 import '../components/audio/vinyl_turntable.dart';
 import '../components/player/together_party_overlay.dart';
 import '../components/tv_focusable_card.dart';
+import '../kernel/player_slot_hosts.dart';
 
 enum AudioStageMode { record, lyric, split }
 
@@ -40,16 +41,23 @@ class _AudioStagePageState extends State<AudioStagePage> {
   );
   final FocusScopeNode _lyricScopeNode = FocusScopeNode(debugLabel: 'audio_lyric_scope');
 
+  int? _slotBridgeToken;
+
   @override
   void initState() {
     super.initState();
+    registerTogetherPlayerOverlayAdapter();
+    _slotBridgeToken = PlayerSlotBridge.instance.attachHandler(_handleAudioSlotCommand);
     TogetherPlaybackCoordinator.instance.syncAudioSnapshot(GlobalAudioService.instance);
+    _publishAudioSnapshot(force: true);
     GlobalAudioService.instance.isStageOpen = true;
     GlobalAudioService.instance.addListener(_onAudioUpdate);
   }
 
   @override
   void dispose() {
+    PlayerSlotBridge.instance.detachHandler(_slotBridgeToken);
+    _slotBridgeToken = null;
     GlobalAudioService.instance.isStageOpen = false;
     GlobalAudioService.instance.removeListener(_onAudioUpdate);
     _closeFocusNode.dispose();
@@ -64,7 +72,55 @@ class _AudioStagePageState extends State<AudioStagePage> {
   }
 
   void _onAudioUpdate() {
+    _publishAudioSnapshot();
     if (mounted) setState(() {});
+  }
+
+  void _publishAudioSnapshot({bool force = false}) {
+    final audio = GlobalAudioService.instance;
+    final track = audio.currentTrack;
+    if (track == null) return;
+    PlayerSlotBridge.instance.publishSnapshot(
+      PlayerSlotContextSnapshot(
+        mediaType: 'audio',
+        title: track.title,
+        artist: track.artist,
+        album: track.album ?? '',
+        coverUrl: track.coverUrl ?? '',
+        positionMs: audio.position.inMilliseconds,
+        durationMs: audio.duration.inMilliseconds,
+        paused: !audio.isPlaying,
+        playbackRate: audio.playbackRate,
+      ),
+      force: force,
+    );
+  }
+
+  Future<bool> _handleAudioSlotCommand(String command, Map<String, dynamic> payload) async {
+    final audio = GlobalAudioService.instance;
+    switch (command) {
+      case 'play':
+        if (!audio.isPlaying) await audio.togglePlayPause();
+        return true;
+      case 'pause':
+        if (audio.isPlaying) await audio.togglePlayPause();
+        return true;
+      case 'seek':
+        final ms = int.tryParse('${payload['positionMs'] ?? ''}');
+        if (ms == null || ms < 0) return false;
+        await audio.seek(Duration(milliseconds: ms));
+        return true;
+      case 'setSpeed':
+        final rate = double.tryParse('${payload['rate'] ?? payload['speed'] ?? ''}');
+        if (rate == null || rate <= 0 || rate > 4.0) return false;
+        await audio.setPlaybackRate(rate);
+        return true;
+      case 'sendDanmaku':
+        final text = '${payload['text'] ?? payload['message'] ?? ''}'.trim();
+        return sendTogetherChatFromSlot(text);
+      default:
+        return false;
+    }
   }
 
   void _openMoreSheet(BuildContext context, AudioService audio, AudioTrack track) {
@@ -291,11 +347,13 @@ class _AudioStagePageState extends State<AudioStagePage> {
                     ? _buildWideSplitLayout(audio, track, isTv)
                     : _buildCompactLayout(activeMode, audio, track, isTv),
                 const Positioned.fill(
-                  child: TogetherPartyOverlay(
+                  child: PlayerOverlaySlotHost(
+                    mediaType: 'audio',
                     overDarkVideo: false,
                     showTopStatusPill: false,
                   ),
                 ),
+                const PlayerDanmakuFloatingLayer(),
               ],
             ),
           ),

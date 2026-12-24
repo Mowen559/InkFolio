@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/toolkits/file_json_source_adapter.dart';
+import '../../core/toolkits/source_pool_share_codec.dart';
 import 'dsl_resource_pack_widgets.dart';
 import 'source_app_scope_helper.dart';
+import 'source_pool_export_dialog.dart';
 
 /// 通用集合型老海阔规则（云深 / 聚阅 / 悦动漫等）原地 JSON 文件治理工作区
 class SourceAdapterWorkspace extends StatelessWidget {
@@ -30,13 +32,13 @@ class SourceAdapterWorkspace extends StatelessWidget {
     final rawJson = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('导入${app.title}源规则 (JSON)'),
+        title: Text('导入${app.title}源规则 (口令 / JSON)'),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           maxLines: 6,
           decoration: InputDecoration(
-            hintText: '粘贴规则 JSON（数组或对象，需含 $nameKey 字段）',
+            hintText: '粘贴 云6oooole/... 短口令、离线口令或规则 JSON（需含 $nameKey 字段）',
             border: const OutlineInputBorder(),
           ),
         ),
@@ -49,6 +51,15 @@ class SourceAdapterWorkspace extends StatelessWidget {
     ctrl.dispose();
     if (rawJson == null || rawJson.isEmpty) return;
     try {
+      if (SourcePoolShareCodec.looksLikeSourceShareText(rawJson) ||
+          RegExp(r'云[0-9]+[o0]+le\/|pasteme|cmd\.im|netcut\.cn|textdb\.online', caseSensitive: false).hasMatch(rawJson)) {
+        final res = await SourcePoolShareCodec.importFromText(rawJson, adapterOverride: adapter);
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(res.message)));
+        }
+        if (res.ok) await onChanged();
+        return;
+      }
       await adapter.importRawJson(rawJson);
       await onChanged();
     } catch (e) {
@@ -56,6 +67,22 @@ class SourceAdapterWorkspace extends StatelessWidget {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('导入 JSON 失败: $e')));
       }
     }
+  }
+
+  Future<void> _exportAdapterSources(BuildContext context) async {
+    if (items.isEmpty) return;
+    final payload = SourcePoolShareCodec.encodeAdapterSourcesJson(
+      appId: app.id,
+      title: app.title,
+      items: items,
+    );
+    await SourcePoolExportDialog.show(
+      context,
+      title: app.title,
+      itemCount: items.length,
+      jsonPayload: payload,
+      suggestedFileName: '${app.id}_sources_${DateTime.now().millisecondsSinceEpoch}.json',
+    );
   }
 
   @override
@@ -85,6 +112,13 @@ class SourceAdapterWorkspace extends StatelessWidget {
                 ),
               ]),
             ),
+            OutlinedButton.icon(
+              key: ValueKey('adapter_export_btn_${app.id}'),
+              icon: const Icon(Icons.ios_share_rounded, size: 17),
+              label: const Text('导出'),
+              onPressed: items.isEmpty ? null : () => _exportAdapterSources(context),
+            ),
+            const SizedBox(width: 8),
             FilledButton.icon(
               key: ValueKey('adapter_import_json_btn_${app.id}'),
               icon: const Icon(Icons.add_rounded, size: 17),
