@@ -265,12 +265,87 @@ class DslV3ControlsBuilder {
             items: items, stacked: props['layout'] == 'stacked');
 
       case 'WebEmbed':
+      case 'WebSurface':
         return DslWebEmbedWidget(
           node: node,
           props: props,
           registry: webRegistry,
           onEmitEvent: (acts, {event}) =>
               onTrigger(acts, item: item, index: index, event: event),
+        );
+
+      case 'VideoSurface':
+      case 'AudioSurface':
+        final isVideo = node.type == 'VideoSurface';
+        final mediaUrl = '${props['url'] ?? props['src'] ?? ''}'.trim();
+        final mediaTitle = '${props['title'] ?? (isVideo ? '视频播放' : '音频播放')}'.trim();
+        final mediaSub = '${props['subtitle'] ?? props['artist'] ?? ''}'.trim();
+        return Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            return Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.dividerColor.withOpacity(0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    isVideo ? Icons.videocam_rounded : Icons.headphones_rounded,
+                    color: theme.colorScheme.primary,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          mediaTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        if (mediaSub.isNotEmpty)
+                          Text(
+                            mediaSub,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (mediaUrl.isNotEmpty || node.onClick.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        if (node.onClick.isNotEmpty) {
+                          onTrigger(node.onClick, item: item, index: index);
+                        } else {
+                          onTrigger(
+                            [
+                              {
+                                'type': 'playMedia',
+                                'mediaType': isVideo ? 'video' : 'audio',
+                                'url': mediaUrl,
+                                'title': mediaTitle,
+                              },
+                            ],
+                            item: item,
+                            index: index,
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: const Text('播放'),
+                    ),
+                ],
+              ),
+            );
+          },
         );
 
       default:

@@ -68,6 +68,8 @@ class UnifiedSourceDomain {
         'tvbox_env_deps' => '环境',
         'tvbox_repo_bookmarks' => '仓库',
         'tvbox_py' => 'Py源',
+        'tvbox_js' => 'JS源',
+        'tvbox_jar' => 'JAR源',
         'tvbox_cat' => '猫源',
         'tvbox_cms' => 'CMS',
         'hls_ad_rule' => '去广',

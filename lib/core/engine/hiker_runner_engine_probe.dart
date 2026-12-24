@@ -90,7 +90,6 @@ class HikerRunnerEngineProbe {
     bool? isAndroidOverride,
     Future<bool> Function()? pcJvmAvailableOverride,
   }) async {
-    final isAndroid = isAndroidOverride ?? Platform.isAndroid;
     final perRuleMode = await HikerJavaPolicy.getRuleRhinoOverride(rule.title);
     await HikerJavaPolicy.loadRhinoMode();
     final effectiveMode = perRuleMode ?? HikerJavaPolicy.rhinoMode;
@@ -111,11 +110,8 @@ class HikerRunnerEngineProbe {
     final source = collectRuleSource(rule, filesDirectory: filesDirectory);
     final cacheKey = '${rule.id}:${rule.version}:${source.length}';
     final report = RuleExecutionRouter.classifyCached(cacheKey, source);
-    final autoEnable = report.prefersNativeRhino &&
-        (isAndroid || await hasLocalPcJvm(pcJvmAvailableOverride: pcJvmAvailableOverride));
-    if (autoEnable) {
-      rule.nativeJavaCompatibility = true;
-    }
+    // Keep auto mode strictly opt-in per OpenSpec: do not silently switch rules to enhanced native reflection.
+    const autoEnable = false;
     debugPrint(
       '[EngineRouter][${rule.title}] engine=quickJsWithShims mode=${effectiveMode.wireValue} '
       'tier=${report.tier.name} x5=${report.needsX5WebView} javaEnhanced=$autoEnable '

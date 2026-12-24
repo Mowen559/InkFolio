@@ -149,6 +149,7 @@
         <service
             android:name=".PipTaskMonitorService"
             android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
         <service
             android:name=".LanKeepaliveService"

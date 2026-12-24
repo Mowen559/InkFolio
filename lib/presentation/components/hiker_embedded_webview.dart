@@ -17,6 +17,7 @@ import 'webview/embedded_webview_lazy_action_runner.dart';
 import 'webview/embedded_webview_scroll_support.dart';
 import 'webview/embedded_webview_sniff_hook.dart';
 import 'webview/embedded_webview_tv_focus.dart';
+import 'webview/webview_image_long_press_helper.dart';
 import 'webview/hiker_x5_bridge_script.dart';
 import 'player/immersive_back_button.dart';
 
@@ -412,6 +413,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             final resUrl = resource.url.toString();
             if (_isMediaStream(resUrl)) _onMediaFound(resUrl);
           },
+          onLongPressHitTestResult: (ctrl, hit) =>
+              WebviewImageLongPressHelper.handleHitTest(context, ctrl, hit),
         ),
         if (_config.showProgress)
           Positioned(

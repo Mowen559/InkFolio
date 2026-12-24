@@ -11,6 +11,7 @@ import 'dsl_resource_source_store.dart';
 import 'ios_jar_runtime_bridge.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_drpy_local_helper.dart';
 import 'pc_jar_runtime_bridge.dart';
 import 'toolkit_models.dart';
 
@@ -494,4 +495,5 @@ class NeutralWorkerRuntimeBridge {
   }
 
   static String diagnosticText(dynamic result) => _jarDiagnosticText(result);
+  static Future<dynamic> executeDrpyLocal(Map<String, dynamic> step) => NeutralDrpyLocalHelper.execute(step);
 }

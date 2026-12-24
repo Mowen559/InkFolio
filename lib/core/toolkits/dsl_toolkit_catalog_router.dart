@@ -16,6 +16,7 @@ import 'live_playlist_catalog_helper.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_catalog_helper.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_drpy_local_helper.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
@@ -147,6 +148,10 @@ class DslToolkitCatalogRouter {
     final cover = '${step['cover'] ?? ''}'.trim();
 
     if (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_js') {
+      final drpyHit = await NeutralDrpyLocalHelper.tryRunCatalogStage(entry, stage: stage, step: step, dio: dio);
+      if (drpyHit.handled) {
+        return TvBoxParseResolver.finalizeIfPlayStage(stage, drpyHit.data, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
+      }
       final relay = await LanTvboxRelayHelper.tryRelayOnDesktop(
         entry,
         stage: stage,

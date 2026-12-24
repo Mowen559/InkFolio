@@ -206,8 +206,10 @@ class TvBoxLiveParser {
         final rawSiteJar = '${rawSite['jar'] ?? ''}'.trim();
         final siteJar = rawSiteJar.isNotEmpty ? resolveJar(rawSiteJar) : globalSpider;
 
-        if (api.toLowerCase().endsWith('.py') ||
-            api.toLowerCase().contains('.py?') ||
+        final lowerApi = api.toLowerCase();
+        final lowerExt = extStr.toLowerCase();
+        if (lowerApi.endsWith('.py') ||
+            lowerApi.contains('.py?') ||
             typeInt == 3 && localPyFilesByName.containsKey(p.basename(api))) {
           final pyName = p.basename(api.split('?').first);
           final resolvedPath = localPyFilesByName[pyName] ?? api;
@@ -219,7 +221,21 @@ class TvBoxLiveParser {
             ext: extStr,
             group: sourceLabel,
           ));
-        } else if (api.toLowerCase().contains('.js') &&
+        } else if (lowerApi.endsWith('.js.md5') ||
+            lowerApi.contains('.js.md5?') ||
+            lowerExt.endsWith('.js.md5') ||
+            lowerExt.contains('.js.md5?')) {
+          out.add(ToolkitResourceEntry(
+            id: stableId('tvbox_cat', '$sourceLabel|$key|$name|$api'),
+            kind: 'tvbox_cat',
+            title: name,
+            baseUrl: api,
+            ext: extStr,
+            group: sourceLabel,
+          ));
+        } else if ((lowerApi.contains('.js') ||
+                lowerApi.contains('drpy2') ||
+                lowerApi.contains('drpys')) &&
             (typeInt == 3 ||
                 api.startsWith('http://') ||
                 api.startsWith('https://') ||
@@ -233,7 +249,7 @@ class TvBoxLiveParser {
             ext: extStr,
             group: sourceLabel,
           ));
-        } else if ((typeInt == 0 || typeInt == 1) &&
+        } else if ((typeInt == 0 || typeInt == 1 || typeInt == 4) &&
             (api.startsWith('http://') || api.startsWith('https://'))) {
           out.add(ToolkitResourceEntry(
             id: stableId('tvbox_cms', '$key|$name|$api'),

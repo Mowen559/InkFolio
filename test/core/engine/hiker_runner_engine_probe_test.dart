@@ -21,7 +21,7 @@ void main() {
     HikerJavaPolicy.debugKvWriter = null;
   });
 
-  test('auto-enables native Java for Java/Synchronizer rules on Android', () async {
+  test('auto mode keeps native Java disabled by default for Java/Synchronizer rules on Android', () async {
     final rule = HikerRule(
       id: 'r_java',
       title: 'Java Test Rule',
@@ -32,8 +32,8 @@ void main() {
       rule,
       isAndroidOverride: true,
     );
-    expect(enabled, isTrue);
-    expect(rule.nativeJavaCompatibility, isTrue);
+    expect(enabled, isFalse);
+    expect(rule.nativeJavaCompatibility, isNull);
   });
 
   test('keeps native Java disabled for pure JS rules on Android', () async {
@@ -119,7 +119,7 @@ void main() {
     );
   });
 
-  test('auto mode enables PC enhancement only when local JVM is available', () async {
+  test('auto mode keeps PC enhancement disabled even when local JVM is available', () async {
     final javaRule = HikerRule(
       id: 'r_pc_java',
       title: 'PC Java Rule',
@@ -132,7 +132,7 @@ void main() {
         isAndroidOverride: false,
         pcJvmAvailableOverride: () async => true,
       ),
-      isTrue,
+      isFalse,
     );
     javaRule.nativeJavaCompatibility = null;
     expect(

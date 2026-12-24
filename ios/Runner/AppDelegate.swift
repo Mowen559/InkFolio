@@ -25,6 +25,7 @@ import WidgetKit
     GeneratedPluginRegistrant.register(with: self)
     if let controller = findFlutterViewController(from: window?.rootViewController) {
       AgentMethodChannelBridge.shared.register(with: controller.binaryMessenger)
+      IosNodeHostBridge.shared.register(with: controller.binaryMessenger)
       registerIosPythonEnvChannel(with: controller)
       registerWidgetSnapshotChannel(with: controller)
       registerWindowOrientationChannel(with: controller)

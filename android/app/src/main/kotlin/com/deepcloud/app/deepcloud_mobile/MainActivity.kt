@@ -96,6 +96,12 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(entered)
                 }
+                "updateKeepaliveMeta" -> {
+                    val title = call.argument<String>("title")
+                    val playing = call.argument<Boolean>("isPlaying")
+                    PipTaskMonitorService.updateMetadata(this, title, playing)
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -388,15 +394,11 @@ class MainActivity : FlutterActivity() {
     private fun startPipTaskMonitorService() {
         val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         if (!isActivityStarted && !isActivityResumed && !currentlyInPip) return
-        try {
-            startService(Intent(this, PipTaskMonitorService::class.java))
-        } catch (_: Throwable) {}
+        PipTaskMonitorService.start(this)
     }
 
     private fun stopPipTaskMonitorService() {
-        try {
-            stopService(Intent(this, PipTaskMonitorService::class.java))
-        } catch (_: Throwable) {}
+        PipTaskMonitorService.stop(this)
     }
 
     private fun syncPipTaskMonitorService() {
@@ -452,7 +454,7 @@ class MainActivity : FlutterActivity() {
         } else {
             syncPipTaskMonitorService()
             mainHandler.removeCallbacks(dismissCheckRunnable)
-            mainHandler.postDelayed(dismissCheckRunnable, 260L)
+            mainHandler.postDelayed(dismissCheckRunnable, 550L)
         }
     }
 

@@ -102,6 +102,7 @@ flutter:
     - assets/CHANGELOG.md
     - assets/images/
     - assets/shims/
+    - assets/shims/polywasm/
     - assets/shims/tvbox-jar-shim/android/content/
     - assets/shims/tvbox-jar-shim/com/deepcloud/tvbox/
     - assets/shims/tvbox-jar-shim/com/github/catvod/crawler/

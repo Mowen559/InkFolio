@@ -26,6 +26,14 @@ on:
         description: '可选：TVAppleRuntime-iphoneos-iOS15.5.tar.gz 下载地址（include_apple_jvm=true 时必填）'
         required: false
         default: ''
+      include_ios_node:
+        description: '是否注入预构建的 iOS NodeMobile 运行时（默认关闭，仅面向自签全功能包；Node.js / nodejs-mobile 为 MIT 许可）'
+        type: boolean
+        default: false
+      ios_node_asset_url:
+        description: '可选：NodeMobile-iphoneos.tar.gz 下载地址（include_ios_node=true 时必填）'
+        required: false
+        default: ''
 
 jobs:
   build-ios:
@@ -98,6 +106,22 @@ jobs:
           EOF
           echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
 
+      - name: Optionally Prepare Prebuilt NodeMobile (iOS Self-Signed)
+        if: ${{ github.event.inputs.include_ios_node == 'true' && github.event.inputs.ios_node_asset_url != '' }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/NodeMobile
+          curl -fL --retry 2 "${{ github.event.inputs.ios_node_asset_url }}" -o "${RUNNER_TEMP}/ios-node.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/ios-node.tar.gz" -C ios/Frameworks/NodeMobile
+          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 3 -name 'NodeMobile.framework' -type d | head -n 1)"
+          if [ -z "${NODE_FW}" ]; then
+            echo "NodeMobile.framework not found in archive" >&2
+            exit 1
+          fi
+          echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
+          echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
+          echo "Notice: Ensure Node.js / nodejs-mobile (MIT) and polywasm (MIT) license notices are preserved when distributing."
+
       - name: Build iOS App (Release, No Codesign)
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
@@ -119,6 +143,12 @@ jobs:
             cp -r ios/Frameworks/AppleRuntime/Resources/* build/ios/iphoneos/Payload/Runner.app/
             echo "Injected Apple Zero JVM resources:"
             du -sh ios/Frameworks/AppleRuntime/Resources ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework
+          fi
+          if [ "${IOS_NODE_ENABLED:-false}" = "true" ] && [ -n "${NODE_FW:-}" ]; then
+            mkdir -p build/ios/iphoneos/Payload/Runner.app/Frameworks
+            cp -r "${NODE_FW}" build/ios/iphoneos/Payload/Runner.app/Frameworks/
+            echo "Injected optional NodeMobile.framework:"
+            du -sh "${NODE_FW}"
           fi
           (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-${TAG}.ipa" Payload)
           ls -lh dist-ios

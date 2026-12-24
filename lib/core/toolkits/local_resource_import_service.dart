@@ -50,7 +50,7 @@ class LocalResourceImportService {
   LocalResourceImportService._();
 
   static const Set<String> _liveExts = {'.m3u', '.m3u8', '.txt'};
-  static const Set<String> _allSupportedExts = {'.py', '.jar', '.js', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
+  static const Set<String> _allSupportedExts = {'.py', '.jar', '.js', '.md5', '.json', '.txt', '.m3u', '.m3u8', '.hiker', '.zip'};
 
   static Future<LocalResourceImportSummary?> pickAndImportFiles({
     bool liveOnly = false,
@@ -187,6 +187,7 @@ class LocalResourceImportService {
   }) async {
     final toResources = <ToolkitResourceEntry>[];
     var rulesCount = 0;
+    var importedZipResources = 0;
     final notes = <String>[];
     final localPyMap = <String, String>{};
     final localJarMap = <String, String>{};
@@ -224,6 +225,7 @@ class LocalResourceImportService {
       if (ext == '.py' || ext == '.jar') continue;
       if (ext == '.zip' || ext == '.hkzip' || ext == '.hkpkg' || ext == '.dcbackup') {
         final zipRes = await importZipFile(filePath, sandboxPyDirOverride: sandboxPyDirOverride);
+        importedZipResources += zipRes.importedResources;
         rulesCount += zipRes.importedRules;
         notes.addAll(zipRes.notes);
         continue;
@@ -247,11 +249,26 @@ class LocalResourceImportService {
         }
       }
 
+      if (filePath.toLowerCase().endsWith('.js.md5')) {
+        notes.add('${p.basename(filePath)} 是 CatVod 猫源校验文件，仅含校验码；请改用「添加订阅 URL」入口粘贴其在线地址');
+        continue;
+      }
+
       if (ext == '.js') {
         final jsEntry = await UnifiedSourceIngestor.tryImportJsSource(filePath, raw);
         if (jsEntry != null) {
           toResources.add(jsEntry);
           notes.add('已识别音频脚本源：${jsEntry.title}');
+          continue;
+        }
+        final videoJsEntry = await UnifiedSourceIngestor.tryImportVideoJsSource(filePath, raw, persist: false);
+        if (videoJsEntry != null) {
+          toResources.add(videoJsEntry);
+          notes.add('已识别 JS 影视源：${videoJsEntry.title}');
+          continue;
+        }
+        if (raw.contains('catServerFactory') && raw.contains('start')) {
+          notes.add('${p.basename(filePath)} 是 CatVod 猫源程序文件，请使用「导入猫源包」导入整个目录或 .zip 压缩包');
           continue;
         }
       }
@@ -343,7 +360,7 @@ class LocalResourceImportService {
         }
       } catch (_) {}
     }
-    return LocalResourceImportSummary(importedResources: savedResources, importedRules: rulesCount, notes: notes);
+    return LocalResourceImportSummary(importedResources: savedResources + importedZipResources, importedRules: rulesCount, notes: notes);
   }
 
   static Future<LocalResourceImportSummary> importZipFile(

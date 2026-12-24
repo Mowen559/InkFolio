@@ -67,6 +67,27 @@ Future<LocalResourceImportSummary> _importZipFileImpl(
       if (copiedJar != null) {
         jarMap[p.basename(entry.name)] = copiedJar;
       }
+    } else if (lower.endsWith('.js')) {
+      final jsText = utf8.decode(data, allowMalformed: true).replaceFirst('\uFEFF', '').trim();
+      if (jsText.isNotEmpty) {
+        final audioEntry = await UnifiedSourceIngestor.tryImportJsSource(entry.name, jsText);
+        if (audioEntry != null) {
+          toResources.add(audioEntry);
+        } else if (UnifiedSourceIngestor.looksLikeDrpyOrFongMiJs(jsText)) {
+          final savedJs = await _writeAssetBytesToSandbox(
+            p.basename(entry.name),
+            data,
+            subDir: 'js',
+            sandboxPyDirOverride: sandboxPyDirOverride,
+          );
+          final videoJs = await UnifiedSourceIngestor.tryImportVideoJsSource(
+            savedJs ?? entry.name,
+            jsText,
+            persist: false,
+          );
+          if (videoJs != null) toResources.add(videoJs);
+        }
+      }
     } else if (lower.endsWith('.json')) {
       tvboxCandidates.add((name: p.basenameWithoutExtension(entry.name), text: utf8.decode(data, allowMalformed: true), bytes: data));
     } else if (lower.endsWith('.m3u') || lower.endsWith('.m3u8') || lower.endsWith('.txt')) {

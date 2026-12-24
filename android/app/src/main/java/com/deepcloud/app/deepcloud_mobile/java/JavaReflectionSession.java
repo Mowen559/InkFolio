@@ -105,8 +105,15 @@ public final class JavaReflectionSession {
             } catch (IllegalArgumentException ignored) { /* Try the next public overload. */ }
         }
         if (selected == null && enhanced) {
-            Object[] match = com.deepcloud.hiker.EnhancedJavaCalls.select(candidates, args, objects);
-            selected = match[0]; converted = (Object[]) match[1];
+            try {
+                Object[] match = com.deepcloud.hiker.EnhancedJavaCalls.select(candidates, args, objects);
+                selected = match[0]; converted = (Object[]) match[1];
+            } catch (IllegalArgumentException e) {
+                if ("NO_COMPATIBLE_MEMBER".equals(e.getMessage())) {
+                    throw new NoSuchMethodException(type.getName() + "." + name + " has no compatible public overload (args=" + args.size() + ")");
+                }
+                throw e;
+            }
         }
         if (selected == null) throw new NoSuchMethodException(type.getName() + "." + name + " has no compatible public overload");
         Object result = selected instanceof Constructor

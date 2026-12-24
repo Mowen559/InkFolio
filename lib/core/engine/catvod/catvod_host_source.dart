@@ -24,6 +24,14 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 fs.mkdirSync(process.env.NODE_PATH, { recursive: true });
+if (typeof globalThis.WebAssembly === 'undefined' && workerData.polywasmPath && fs.existsSync(workerData.polywasmPath)) {
+  try {
+    const pw = require(workerData.polywasmPath);
+    if (pw && pw.WebAssembly) globalThis.WebAssembly = pw.WebAssembly;
+  } catch (e) {
+    console.error('[CatVodHost] polywasm unavailable:', (e && e.message) || e);
+  }
+}
 globalThis.catServerFactory = (handle) => {
   const server = http.createServer((req, res) => handle(req, res));
   server.on('listening', () => parentPort.postMessage({ port: server.address().port }));
@@ -104,9 +112,10 @@ const sources = new Map();
 function load(id, dir) {
   const running = sources.get(id);
   if (running) return running.ready;
+  const polywasmPath = process.env.DEEPCLOUD_POLYWASM_PATH || require('path').join(__dirname, 'polywasm.js');
   const worker = new Worker(workerCode, {
     eval: true,
-    workerData: { dir, id, messagePort: Number(messagePort || 0), token },
+    workerData: { dir, id, messagePort: Number(messagePort || 0), token, polywasmPath },
     env: Object.assign({}, process.env, { NODE_PATH: require('path').join(dir, 'data') }),
   });
   const ready = new Promise((resolve, reject) => {

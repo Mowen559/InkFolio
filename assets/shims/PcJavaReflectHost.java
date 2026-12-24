@@ -192,9 +192,17 @@ public final class PcJavaReflectHost {
                 } catch (IllegalArgumentException ignored) {}
             }
             if (selected == null && enhancementReady()) {
-                Object[] match = (Object[]) Class.forName("com.deepcloud.hiker.EnhancedJavaCalls")
-                    .getMethod("select", List.class, List.class, Map.class).invoke(null, cands, args, objects);
-                selected = (Executable) match[0]; converted = (Object[]) match[1];
+                try {
+                    Object[] match = (Object[]) Class.forName("com.deepcloud.hiker.EnhancedJavaCalls")
+                        .getMethod("select", List.class, List.class, Map.class).invoke(null, cands, args, objects);
+                    selected = (Executable) match[0]; converted = (Object[]) match[1];
+                } catch (InvocationTargetException e) {
+                    Throwable cause = e.getTargetException();
+                    if (cause instanceof IllegalArgumentException && "NO_COMPATIBLE_MEMBER".equals(cause.getMessage())) {
+                        throw new NoSuchMethodException(type.getName() + "." + name + " has no compatible public overload (args=" + args.size() + ")");
+                    }
+                    throw cause instanceof Exception ? (Exception) cause : e;
+                }
             }
             if (selected == null) throw new NoSuchMethodException(type.getName() + "." + name);
             Object res = selected instanceof Constructor<?>

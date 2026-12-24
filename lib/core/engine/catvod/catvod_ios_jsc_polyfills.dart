@@ -4,6 +4,16 @@
 class CatVodIosJscPolyfills {
   CatVodIosJscPolyfills._();
 
+  static final RegExp _wasmUsageRe = RegExp(r'\bWebAssembly\b|\.wasm\b');
+
+  /// 检测脚本集合是否引用 WebAssembly 或 .wasm 模块（用于按需懒加载 polywasm）
+  static bool needsWebAssemblyPolyfill(Iterable<String> sources) {
+    for (final s in sources) {
+      if (_wasmUsageRe.hasMatch(s)) return true;
+    }
+    return false;
+  }
+
   static const String script = r'''
   function __utf8ToBytes(str) {
     var s = unescape(encodeURIComponent(String(str)));

@@ -13,6 +13,7 @@ import '../components/webview/embedded_webview_config.dart';
 import '../components/webview/embedded_webview_content_resolver.dart';
 import '../components/webview/embedded_webview_cookie_sync.dart';
 import '../components/webview/embedded_webview_sniff_hook.dart';
+import '../components/webview/webview_image_long_press_helper.dart';
 import 'dsl_web_embed_bridge_wiring.dart';
 import 'dsl_web_media_launcher.dart';
 import 'dsl_web_tab_pool_widget.dart';
@@ -421,6 +422,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               }
               _syncNavState(ctrl);
             },
+            onLongPressHitTestResult: (ctrl, hit) => WebviewImageLongPressHelper.handleHitTest(context, ctrl, hit),
             onDownloadStartRequest: (_, req) {
               _emit('onDownloadRequest', {
                 'url': req.url.toString(),

@@ -16,10 +16,12 @@ import '../network/http_client.dart';
 import 'dsl_core_runtime_aliases.dart';
 import 'dsl_detail_enrichment_service.dart';
 import 'dsl_resource_importer_loader.dart';
+import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_resource_import_service.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
+import 'subscription_url_classifier.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
@@ -235,7 +237,7 @@ class DslToolkitHostActions {
       'submitLabel': '拉取并解析',
       'fields': [
         {'field': 'name', 'label': '源名称（可选）', 'placeholder': isLive ? '例如：高清直播列表' : '例如：自建 TVBox 源'},
-        {'field': 'url', 'label': isLive ? '直播列表地址' : 'TVBox 单仓/多仓 JSON 或 CMS 地址', 'placeholder': 'https://...'},
+        {'field': 'url', 'label': isLive ? '直播列表地址' : 'TVBox JSON / index.js.md5 / .py / .js / CMS・T4 地址', 'placeholder': 'https://...'},
       ],
     });
     if (form == null) return false;
@@ -303,18 +305,58 @@ class DslToolkitHostActions {
         return count > 0;
       }
 
-      // 纯白盒回落：未安装订阅拆解 DSL 工具包时，仅保存直连地址
-      final kind = isLive ? 'live_playlist' : 'tvbox_cms';
-      final entry = ToolkitResourceEntry(
-        id: TvBoxLiveParser.stableId(kind, url),
-        kind: kind,
-        title: name.isNotEmpty ? name : (Uri.tryParse(url)?.host ?? '自定义源'),
-        baseUrl: url,
-        group: isLive ? '直播频道' : 'TVBox 影视源',
+      // 智能嗅探识别（支持 TVBox 单/多仓 JSON、猫源 index.js.md5、.py、.js、M3U/TXT 直播与 CMS/T4）
+      final classified = await SubscriptionUrlClassifier.fetchAndClassify(
+        url,
+        AppHttpClient.instance.directDio,
+        customName: name,
+        isLiveOnly: isLive,
       );
-      await DslResourceSourceStore.upsert(entry);
-      if (context.mounted) _snack(context, '未安装订阅解析 DSL 包，已按直连地址保存「${entry.title}」');
-      return true;
+      if (classified.mode == 'multi_repo' && classified.multiRepos.isNotEmpty && context.mounted) {
+        final pick = await DslHostBridge.showDslModal(context, {
+          'title': '检测到多仓订阅，请选择线路',
+          'submitLabel': '导入所选单仓',
+          'fields': [
+            {
+              'field': 'repoUrl',
+              'label': '仓库线路',
+              'type': 'select',
+              'defaultValue': classified.multiRepos.first['url'],
+              'options': classified.multiRepos.map((r) => {'label': '${r['name']}', 'value': '${r['url']}'}).toList(),
+            },
+          ],
+        });
+        final pickedUrl = '${pick?['repoUrl'] ?? ''}'.trim();
+        if (pickedUrl.isEmpty) return false;
+        final sub = await SubscriptionUrlClassifier.fetchAndClassify(
+          pickedUrl,
+          AppHttpClient.instance.directDio,
+          customName: name,
+        );
+        if (sub.mode == 'unsupported') {
+          if (context.mounted) _snack(context, sub.summary, isError: true);
+          return false;
+        }
+        await DslResourcePackSyncService.recordBatchImport(
+          appId: 'toolkit-tvbox-live-hub',
+          entries: sub.entries,
+          params: {'url': pickedUrl, 'customName': name},
+        );
+        if (context.mounted) _snack(context, sub.summary);
+        return sub.entries.isNotEmpty;
+      }
+      if (classified.mode == 'unsupported') {
+        if (context.mounted) _snack(context, classified.summary, isError: true);
+        return false;
+      }
+      final packAppId = classified.detectedKind == 'tvbox_cat' ? 'toolkit-catvod-host' : 'toolkit-tvbox-live-hub';
+      await DslResourcePackSyncService.recordBatchImport(
+        appId: packAppId,
+        entries: classified.entries,
+        params: {'url': url, 'customName': name, 'isLiveOnly': isLive},
+      );
+      if (context.mounted) _snack(context, classified.summary);
+      return classified.entries.isNotEmpty;
     } catch (e) {
       if (context.mounted) _snack(context, '导入失败: $e', isError: true);
       return false;

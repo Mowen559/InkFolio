@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import '../../config/app_directory_resolver.dart';
 import '../bridge/engine_filesystem_bridge.dart';
@@ -212,6 +213,11 @@ class CatVodNodeHostClient {
       if (!await rtDir.exists()) await rtDir.create(recursive: true);
       final hostFile = File(p.join(rtDir.path, 'catvod_host.js'));
       await hostFile.writeAsString(CatVodHostSource.source, flush: true);
+      try {
+        final polywasmFile = File(p.join(rtDir.path, 'polywasm.js'));
+        final wasmSrc = await rootBundle.loadString('assets/shims/polywasm/polywasm.js');
+        if (wasmSrc.isNotEmpty) await polywasmFile.writeAsString(wasmSrc, flush: true);
+      } catch (_) {}
 
       // 绑定随机空闲环回端口供 catvod_host.js 控制面使用
       final probeSocket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

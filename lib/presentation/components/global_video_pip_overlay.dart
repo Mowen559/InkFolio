@@ -27,7 +27,7 @@ class GlobalVideoPipOverlay extends StatefulWidget {
 }
 
 class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final GlobalKey _pipBoxKey = GlobalKey();
   late final AnimationController _morphCtrl;
   Rect? _morphStartRect;
@@ -39,6 +39,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
   int _cornerIndex = 0; // 0: 右下, 1: 左下, 2: 左上, 3: 右上
   bool _showControls = true;
   bool _isPlaying = true;
+  bool _resumeOnForeground = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   StreamSubscription<bool>? _playingSub;
@@ -70,13 +71,30 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
         }
       });
     FloatingOverlayFocusBridge.instance.registerPipEntryNode(_playPauseFocusNode);
+    WidgetsBinding.instance.addObserver(this);
     FloatingOverlayFocusBridge.instance.addListener(_onPipChanged);
     VideoPipManager.instance.addListener(_onPipChanged);
     _syncSessionBindings();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final session = _boundSession;
+    if (session == null) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _resumeOnForeground = _isPlaying || session.player.state.playing;
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _resumeOnForeground));
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(_resumeOnForeground));
+    } else if (state == AppLifecycleState.resumed && _resumeOnForeground) {
+      _resumeOnForeground = false;
+      if (!session.player.state.playing) unawaited(session.player.play());
+      unawaited(VideoPipManager.instance.syncSystemPipState());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _morphCtrl.dispose();
     _hideTimer?.cancel();
     _playingSub?.cancel();
@@ -112,6 +130,10 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
     _posSub?.cancel();
     _durSub?.cancel();
     _boundSession = session;
+    if (session == null) {
+      _resumeOnForeground = false;
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(false));
+    }
 
     if (session != null) {
       final morphFrom = VideoPipManager.instance.morphFromRect;
@@ -130,7 +152,11 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
 
       _playingSub = session.player.stream.playing.listen((playing) {
         if (mounted) setState(() => _isPlaying = playing);
+        unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: playing));
+        unawaited(VideoPipManager.instance.setAutoPipOnLeave(playing));
       });
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _isPlaying));
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(_isPlaying));
       int lastSavedSec = session.player.state.position.inSeconds;
       _posSub = session.player.stream.position.listen((pos) {
         if (!mounted) return;
