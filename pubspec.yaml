@@ -99,7 +99,12 @@ flutter:
     - assets/shims/tvbox-jar-shim/com/github/catvod/crawler/
     - assets/shims/skulpt/
     - assets/python/
-    - assets/shaders/
+    # 注意：assets/shaders/image_cas.frag 已在下方 shaders: 段声明，
+    # 不能再以目录形式整体声明（Flutter 会报 "Shader ... is included in the asset directory" 并中断打包/测试）。
+    - assets/shaders/CAS.glsl
+    - assets/shaders/FSRCNNX_x2_8-0-4-1.glsl
+    - assets/shaders/Anime4K_Restore_CNN_S.glsl
+    - assets/shaders/Anime4K_Deblur_DoG.glsl
   shaders:
     - assets/shaders/image_cas.frag
 

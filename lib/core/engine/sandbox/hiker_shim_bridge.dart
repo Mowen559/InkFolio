@@ -126,15 +126,57 @@ class HikerShimBridge {
           if (savedUrlEncode) { global.urlEncode = savedUrlEncode; window.urlEncode = savedUrlEncode; }
           if (savedUrlDecode) { global.urlDecode = savedUrlDecode; window.urlDecode = savedUrlDecode; }
 
-          if (savedDollar) {
-            global['\$'] = global['\$'] || {};
-            for (var k in savedDollar) {
-              if (Object.prototype.hasOwnProperty.call(savedDollar, k)) {
-                if (typeof global['\$'][k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend') {
-                  global['\$'][k] = savedDollar[k];
-                }
-              }
+          // `\$` 必须保持「可调用 + 带命名空间成员」双形态：
+          // 历史实现强制 `global['\$'] = global['\$'] || {}`，把函数形态覆盖成普通对象，
+          // 于是 `\$.require('common')` / `\$('')` 全部抛 "TypeError: \$ 非可调用（object）"。
+          if (savedDollar || global['\$']) {
+            var curDollar = global['\$'];
+            var baseDollar = (typeof curDollar === 'function') ? curDollar : savedDollar;
+            var callableDollar = baseDollar;
+            if (typeof callableDollar !== 'function') {
+              callableDollar = function(arg) {
+                // 兜底可调用语义：`\$('selector')` 返回惰性规则载体，避免整条规则短路
+                try {
+                  if (typeof global.__hkDollarCallFallback === 'function') {
+                    return global.__hkDollarCallFallback(arg);
+                  }
+                } catch (_) {}
+                return {
+                  lazyRule: function(fn) {
+                    return '@lazyRule=.' + String(fn == null ? '' : fn);
+                  },
+                  toString: function() { return String(arg == null ? '' : arg); }
+                };
+              };
             }
+            var mergeInto = function(target, source) {
+              if (!source || (typeof source !== 'object' && typeof source !== 'function')) return target;
+              for (var k in source) {
+                if (!Object.prototype.hasOwnProperty.call(source, k)) continue;
+                try {
+                  if (typeof target[k] === 'undefined' || k === 'type' || k === 'dateFormat' ||
+                      k === 'formatDate' || k === 'extend' || k === 'require') {
+                    target[k] = source[k];
+                  }
+                } catch (_) {}
+              }
+              return target;
+            };
+            mergeInto(callableDollar, savedDollar);
+            mergeInto(callableDollar, curDollar);
+            if (typeof callableDollar.require !== 'function') {
+              callableDollar.require = function(path, options) {
+                if (typeof global.require === 'function' && global.require !== callableDollar.require) {
+                  return global.require(path, options);
+                }
+                return function() { return []; };
+              };
+            }
+            if (typeof callableDollar.movie === 'undefined') {
+              callableDollar.movie = ['mp4', 'm3u8', 'flv', 'mkv', 'ts', 'avi', 'rmvb', 'wmv', 'mov', 'webm'];
+            }
+            global['\$'] = callableDollar;
+            if (typeof window !== 'undefined') window['\$'] = callableDollar;
           }
 
           global.request = global.fetch;

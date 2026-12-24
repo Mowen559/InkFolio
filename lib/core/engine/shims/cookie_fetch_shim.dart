@@ -210,6 +210,36 @@ class HikerCookieFetchShim {
         }
       }
 
+      // 1.5 同步通道分块重组：引擎侧单次返回字符串超过约 256 KiB 会被静默截断，
+      //     宿主改为返回 {"__syncChunked":true,token,len,parts} 信封，这里逐块取回并自校验长度。
+      var __assembleSyncRet = function(raw) {
+        if (typeof raw !== 'string' || raw.indexOf('{"__syncChunked"') !== 0) return raw;
+        var head = null;
+        try { head = JSON.parse(raw); } catch (_) { return raw; }
+        if (!head || head.__syncChunked !== true) return raw;
+        var token = String(head.token || '');
+        var parts = Number(head.parts || 0);
+        var expected = Number(head.len || 0);
+        var out = '';
+        for (var ci = 0; ci < parts; ci++) {
+          var piece = '';
+          try {
+            piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci }));
+          } catch (eChunk) {
+            piece = '';
+          }
+          if (piece === undefined || piece === null) piece = '';
+          out += String(piece);
+        }
+        if (out.length !== expected) {
+          var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
+          try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
+          throw new Error(diag);
+        }
+        return out;
+      };
+      global.__assembleSyncRet = __assembleSyncRet;
+
       // 2. 增强型 fetch / request 核心拦截器 (完美支持 withHeaders: true 信封协议与自动 Session 会话保持)
       global.fetch = function(url, options) {
         url = _resolveRuleRelativeUrl(String(url || ''));
@@ -403,7 +433,7 @@ class HikerCookieFetchShim {
           syncRet = '';
         }
 
-        var safeRet = (syncRet !== undefined && syncRet !== null && typeof syncRet === 'string') ? syncRet : '';
+        var safeRet = (syncRet !== undefined && syncRet !== null && typeof syncRet === 'string') ? __assembleSyncRet(syncRet) : '';
 
         // 3. 智能信封解包与 Set-Cookie 捕获
         var envelope = null;

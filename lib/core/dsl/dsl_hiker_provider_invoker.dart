@@ -41,6 +41,9 @@ class DslHikerProviderInvoker {
       ContributionRegistry.instance,
       legacy,
       providerExecutor: invoke,
+      // 关键接线：不传 mcpExecutor 时，hiker_rule_* 工具会落进 DeepApp 分支，
+      // 导致 resolveAppById('hiker:<id>') 必然为 null → StateError「未找到贡献工具所属小程序」。
+      mcpExecutor: invokeMcpTool,
     );
   }
 
@@ -57,6 +60,85 @@ class DslHikerProviderInvoker {
       return _invokeDanmakuProvider(rule, params);
     }
     return null;
+  }
+
+  /// 执行 hiker 规则投影出的 `hiker_rule_*` MCP 工具（一次函数、两套执行器分流）
+  static Future<Map<String, dynamic>> invokeMcpTool(
+    HikerRule rule,
+    Map<String, dynamic> args,
+  ) async {
+    final evalType = '${args['evalType'] ?? 'find'}'.trim().toLowerCase();
+    final keyword = '${args['keyword'] ?? args['kw'] ?? args['query'] ?? ''}'.trim();
+    final targetUrl = '${args['targetUrl'] ?? args['url'] ?? ''}'.trim();
+    final page = int.tryParse('${args['page'] ?? 1}') ?? 1;
+    final hasSearchFind = (rule.searchFind ?? '').trim().isNotEmpty;
+    final hasDetailFind = (rule.detailFindRule ?? '').trim().isNotEmpty;
+
+    String currentUrl;
+    String rawCode;
+    String myType;
+    switch (evalType) {
+      case 'search':
+        currentUrl = SearchEngineController.resolveSearchUrl(
+          rawSearchUrl: rule.searchUrl ?? '',
+          fallbackUrl: rule.url,
+          keyword: keyword,
+          hasSearchFind: hasSearchFind,
+          page: page,
+        );
+        rawCode = hasSearchFind ? rule.searchFind!.trim() : (rule.findRule ?? '').trim();
+        myType = 'search';
+        break;
+      case 'detail':
+        currentUrl = targetUrl.isNotEmpty ? targetUrl : rule.url;
+        rawCode = hasDetailFind ? rule.detailFindRule!.trim() : (rule.findRule ?? '').trim();
+        myType = 'detail';
+        break;
+      case 'sniff':
+      case 'page':
+        currentUrl = targetUrl.isNotEmpty ? targetUrl : rule.url;
+        rawCode = '';
+        myType = 'page';
+        break;
+      case 'find':
+      default:
+        currentUrl = targetUrl.isNotEmpty ? targetUrl : rule.url;
+        rawCode = (rule.findRule ?? '').trim();
+        myType = 'home';
+        break;
+    }
+
+    final items = await _executeIsolated(
+      rule: rule,
+      currentUrl: currentUrl,
+      page: page,
+      keyword: keyword,
+      codeToExecute: rawCode,
+      myType: myType,
+    );
+
+    const maxInlineItems = 120;
+    final projected = <Map<String, dynamic>>[];
+    for (final it in items) {
+      if (projected.length >= maxInlineItems) break;
+      projected.add({
+        'title': it.title,
+        'url': it.url ?? '',
+        'pic_url': it.picUrl ?? '',
+        'desc': it.desc ?? '',
+        'col_type': it.colType.name,
+      });
+    }
+    return {
+      'ok': true,
+      'entry': evalType,
+      'ruleId': rule.id,
+      'ruleTitle': rule.title,
+      'currentUrl': currentUrl,
+      'itemCount': items.length,
+      'items': projected,
+      'itemsTruncated': items.length > projected.length,
+    };
   }
 
   static Future<dynamic> _invokeDanmakuProvider(

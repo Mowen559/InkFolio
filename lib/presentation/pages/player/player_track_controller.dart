@@ -9,6 +9,7 @@ import '../../../core/dsl/dsl_episode_play_resolver.dart';
 import '../../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../../core/engine/isolate/isolate_warm_pool.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/player/external_playback_fallback.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/multi_line_racing_engine.dart';
@@ -304,9 +305,13 @@ class PlayerTrackController {
     required Future<bool> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(int newBackupIndex) onBackupIndexChanged,
     required void Function(String text, IconData? icon) showOsd,
+    Map<String, String>? headers,
+    String? title,
     bool hasRenderedFirstFrame = false,
     EpisodeRecoveryTracker? recoveryTracker,
     Future<bool> Function()? trySoftwareDecodeReopen,
+    /// 外部播放器兜底开关：内置内核彻底自愈失败后，把直链交给系统播放器
+    bool allowExternalPlayerFallback = true,
     bool? isAndroidOverride,
   }) =>
       PlayerStallRecoveryHelper.tryStallRecovery(
@@ -330,6 +335,13 @@ class PlayerTrackController {
         hasRenderedFirstFrame: hasRenderedFirstFrame,
         recoveryTracker: recoveryTracker,
         trySoftwareDecodeReopen: trySoftwareDecodeReopen,
+        fallbackToExternalPlayer: allowExternalPlayerFallback
+            ? () => ExternalPlaybackFallback.handOffOnExhausted(
+                  url: currentTrack?.url ?? resolvedPlayUrl,
+                  headers: headers,
+                  title: title,
+                )
+            : null,
         isAndroidOverride: isAndroidOverride,
       );
 
