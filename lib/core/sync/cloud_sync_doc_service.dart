@@ -5,11 +5,13 @@ import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
 import 'cloud_sync_doc_models.dart';
+import 'cloud_sync_index_helper.dart';
 import 'e2ee_sync_key_service.dart';
 import 'sync_shortcut_classifier.dart';
 
 export 'cloud_sync_doc_models.dart' show CloudSyncHealthSummary, SyncDocRequestFn;
 export 'cloud_sync_doc_vault.dart' show CloudSyncDocVault;
+export 'cloud_sync_index_helper.dart' show CloudSyncIndexHelper;
 export 'e2ee_sync_key_service.dart'
     show E2eeSyncKeyService, E2eeDecryptException, E2eeKvReader, E2eeKvWriter;
 
@@ -78,6 +80,30 @@ class CloudSyncDocService {
     if (changed) await _saveIndex(uid, next, writeKv);
   }
 
+  /// WebDAV 同步成功后，将所有 `OVERSIZED` 条目标记为 `webdavBackedUp = true`
+  Future<int> markOversizedWebDavBackedUp({
+    String? userIdOverride,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+  }) async {
+    final uid = (userIdOverride ?? CloudAuthService.instance.userId ?? '').trim();
+    if (uid.isEmpty) return 0;
+    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return 0;
+    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
+    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
+    final entries = await _loadIndex(uid, readKv);
+    var updatedCount = 0;
+    final next = entries.map((e) {
+      if (e.state == RuleSyncState.oversized && !e.webdavBackedUp) {
+        updatedCount++;
+        return e.copyWith(webdavBackedUp: true);
+      }
+      return e;
+    }).toList();
+    if (updatedCount > 0) await _saveIndex(uid, next, writeKv);
+    return updatedCount;
+  }
+
   /// 本地规则或历史变更后调用：20s 防抖合并为单次同步，不阻塞 UI
   void scheduleSync({Duration? delay, Future<void> Function()? onExecute}) {
     _dirty = true;
@@ -141,6 +167,10 @@ class CloudSyncDocService {
 
     try {
       final localEntries = localEntriesOverride ?? await _loadIndex(uid, readKv);
+      final protectedKeys = CloudSyncIndexHelper.computeProtectedKeys(
+        entries: localEntries,
+        localHistory: localHistory,
+      );
       final shortcutOut = await _syncSingleDoc(
         uid: uid, docKey: docShortcuts, req: req, readKv: readKv, writeKv: writeKv,
         buildLocalDigest: () => CloudSyncDocCodec.itemsHash(
@@ -163,6 +193,7 @@ class CloudSyncDocService {
             payload: <String, dynamic>{
               'schemaVersion': 1,
               'items': cloudItems,
+              if (protectedKeys.isNotEmpty) 'protectedKeys': protectedKeys,
               if (remoteEvicted.isNotEmpty) 'evictedKeys': remoteEvicted.toList()..sort(),
             },
             evictedFromRemote: remoteEvicted.toList(),
@@ -397,17 +428,29 @@ class CloudSyncDocService {
     );
   }
 
-  Future<List<SyncShortcutEntry>> _loadIndex(String uid, Future<String?> Function(String) readKv) async {
-    final raw = await readKv(_indexKey(uid));
-    if (raw == null || raw.trim().isEmpty) return const [];
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return decoded.whereType<Map>().map((e) => SyncShortcutEntry.fromJson(Map<String, dynamic>.from(e))).toList();
-      }
-    } catch (_) {}
-    return const [];
+  /// 公开读写本地索引供 `SyncManager` 在规则变更后增量刷新
+  Future<void> refreshLocalIndex({
+    String? userIdOverride,
+    bool hasWebDav = false,
+    Future<String?> Function(String)? kvReadOverride,
+    Future<void> Function(String, String)? kvWriteOverride,
+  }) async {
+    final uid = (userIdOverride ?? CloudAuthService.instance.userId ?? '').trim();
+    if (uid.isEmpty) return;
+    if (kvReadOverride == null && !AppDatabase.instance.isDatabaseOpen) return;
+    final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
+    final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
+    final prev = await _loadIndex(uid, readKv);
+    final next = await CloudSyncIndexHelper.rebuildFromLocalRules(
+      uid: uid,
+      existing: prev,
+      hasWebDav: hasWebDav,
+    );
+    await _saveIndex(uid, next, writeKv);
   }
+
+  Future<List<SyncShortcutEntry>> _loadIndex(String uid, Future<String?> Function(String) readKv) async =>
+      CloudSyncIndexHelper.decodeIndex(await readKv(_indexKey(uid)));
 
   Future<void> _saveIndex(
     String uid, List<SyncShortcutEntry> entries, Future<void> Function(String, String) writeKv,

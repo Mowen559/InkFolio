@@ -7,6 +7,7 @@ import '../market/rule_import_service.dart';
 import 'sync_models.dart';
 import 'cloud_account_sync_service.dart';
 import 'cloud_sync_doc_service.dart';
+import 'secret_vault_bundle_adapter.dart';
 import 'webdav_domain_sync_service.dart';
 import 'webdav_network_guard.dart';
 import 'webdav_sync_service.dart';
@@ -31,6 +32,7 @@ class SyncManager extends ChangeNotifier {
   Timer? _cloudDebounceTimer;
   bool _pendingUrgentPush = false;
   bool _pendingPushAfterSync = false;
+  bool _ruleListenerAttached = false;
   @visibleForTesting
   Duration asyncPushDebounce = const Duration(seconds: 3);
   @visibleForTesting
@@ -56,6 +58,10 @@ class SyncManager extends ChangeNotifier {
       } catch (_) {}
     }
     _syncState = await WebDavSyncState.load();
+    if (!_ruleListenerAttached) {
+      _ruleListenerAttached = true;
+      RuleImportService.changeNotifier.addListener(_handleLocalRulesChanged);
+    }
     notifyListeners();
 
     if (CloudAuthService.instance.isLoggedIn) {
@@ -69,6 +75,13 @@ class SyncManager extends ChangeNotifier {
   void _handleUserDataChanged({required bool urgent}) {
     scheduleAsyncWebDavPush(urgent: urgent);
     scheduleCloudAccountSync(urgent: urgent);
+  }
+
+  void _handleLocalRulesChanged() {
+    if (!CloudAuthService.instance.isLoggedIn) return;
+    CloudSyncDocService.instance.scheduleSync(
+      onExecute: () => _syncLightweightDocsQuietly(),
+    );
   }
 
   /// 按 Wi-Fi 守卫、自启动开关与频率冷却决定是否在启动时增量同步（优先使用 V2 分域树）
@@ -196,10 +209,8 @@ class SyncManager extends ChangeNotifier {
     if (!netCheck.allowed) {
       return;
     }
-    await pushToWebDav(forceFull: false);
-    if (_webDavConfig.url.trim().isNotEmpty && !_isSyncing) {
-      await syncDomainWebDav();
-    }
+    // 单一主写路径走 WebDAV V2.1 分域增量同步（避免同时双写 V1 + V2 造成双倍流量与游标冲突）
+    await syncDomainWebDav();
   }
 
   /// 执行一次 WebDAV V2 分域文件树双向同步（参照我的听书/Legado 按域增量合并）
@@ -254,11 +265,25 @@ class SyncManager extends ChangeNotifier {
                 'updatedAt': (r['update_time'] as num?)?.toInt() ?? 0,
               })
           .toList();
+      final uid = (CloudAuthService.instance.userId ?? '').trim();
+      final hasWebDav = _webDavConfig.url.trim().isNotEmpty;
+      if (uid.isNotEmpty) {
+        final activeRuleId = (await AppDatabase.instance.getActiveRuleId() ?? '').trim();
+        await CloudSyncDocService.instance.refreshLocalIndex(hasWebDav: hasWebDav);
+        if (activeRuleId.isNotEmpty) {
+          await CloudSyncDocService.instance.markRuleUsed(activeRuleId);
+        }
+      }
+      final e2eeActive = uid.isNotEmpty &&
+          await E2eeSyncKeyService.instance.isEnabled(uid) &&
+          await E2eeSyncKeyService.instance.loadLocalKey(uid) != null;
       final docRes = await CloudSyncDocService.instance.syncShortcutsAndHistory(
         localHistory: localHistory,
-        hasWebDav: _webDavConfig.url.trim().isNotEmpty,
+        hasWebDav: hasWebDav,
+        e2eeEnabledOverride: e2eeActive,
       );
-      if (docRes.ok && !docRes.notModified && docRes.mergedHistory.isNotEmpty) {
+      // 仅在 E2EE 开启且确实同步了云端历史时回写本地，避免短口令更新误触发本地历史全量重导入
+      if (e2eeActive && docRes.ok && !docRes.notModified && docRes.mergedHistory.isNotEmpty) {
         final snapshotRows = docRes.mergedHistory
             .map((h) => <String, dynamic>{
                   'rule_title': h['ruleTitle'] ?? '',
@@ -275,6 +300,28 @@ class SyncManager extends ChangeNotifier {
         await AppDatabase.instance.runWithoutChangeNotification(
           () => AppDatabase.instance.importSnapshot({'history': snapshotRows}),
         );
+      }
+      // 若用户已开启 E2EE 开关且本机已有派生密钥，同步加密私密金库（内部按 plainDigest 去重）
+      if (e2eeActive) {
+        try {
+          final pulled = await CloudSyncDocVault.pullAndDecrypt(
+            uid: uid,
+            keyService: E2eeSyncKeyService.instance,
+          );
+          if (pulled.ok && pulled.secrets != null && pulled.secrets!.isNotEmpty) {
+            await SecretVaultBundleAdapter.mergeDecryptedSecrets(pulled.secrets!);
+          }
+          final mergedSecrets = await SecretVaultBundleAdapter.exportLocalSecrets();
+          if (mergedSecrets.length > 1) {
+            await CloudSyncDocVault.encryptAndPush(
+              uid: uid,
+              secrets: mergedSecrets,
+              keyService: E2eeSyncKeyService.instance,
+            );
+          }
+        } catch (e) {
+          debugPrint('[SyncManager] E2EE vault sync skipped: $e');
+        }
       }
     } catch (e) {
       debugPrint('[SyncManager] lightweight doc sync skipped: $e');

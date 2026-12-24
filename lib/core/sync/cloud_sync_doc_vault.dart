@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
@@ -65,7 +66,10 @@ class CloudSyncDocVault {
     return (ok: true, exists: true, secrets: plain, version: version);
   }
 
-  /// 加密并上传网盘/Trakt/WebDAV 私密凭据至 `secret_vault_v1`（仅在开关开启且本地有密钥时执行）
+  /// 加密并上传网盘/Trakt/WebDAV 私密凭据至 `secret_vault_v1`
+  /// - 仅在开关开启且本地有密钥时执行；
+  /// - 使用明文摘要 `plainDigest` 去重，未变更时零重加密/零 PUT（避免随机 nonce 写风暴）；
+  /// - 遇 HTTP 409 时刷新远端版本号并自动重试一次。
   static Future<bool> encryptAndPush({
     required String uid,
     required Map<String, dynamic> secrets,
@@ -73,6 +77,7 @@ class CloudSyncDocVault {
     SyncDocRequestFn? requestOverride,
     E2eeKvReader? kvReadOverride,
     E2eeKvWriter? kvWriteOverride,
+    bool force = false,
   }) async {
     final readKv = kvReadOverride ?? AppDatabase.instance.getVar;
     final writeKv = kvWriteOverride ?? AppDatabase.instance.putVar;
@@ -80,32 +85,63 @@ class CloudSyncDocVault {
     final localKey = await keyService.loadLocalKey(uid, kvReadOverride: readKv);
     if (localKey == null) return false;
 
+    final plainDigest = sha256.convert(utf8.encode(jsonEncode(secrets))).toString().substring(0, 16);
+    final rawMeta = await readKv(_metaKey(uid));
+    final meta = CloudSyncDocCodec.parseMeta(rawMeta);
+    String prevDigest = '';
+    if (rawMeta != null && rawMeta.trim().isNotEmpty) {
+      try {
+        final dec = jsonDecode(rawMeta);
+        if (dec is Map) prevDigest = '${dec['plainDigest'] ?? ''}';
+      } catch (_) {}
+    }
+    if (!force && prevDigest.isNotEmpty && prevDigest == plainDigest) {
+      return false;
+    }
+
     final req = requestOverride ??
         (method, path, {data, headers}) => CloudAuthService.instance.executeAuthorizedRequest(
               method, path, data: data, extraHeaders: headers,
             );
-    final meta = CloudSyncDocCodec.parseMeta(await readKv(_metaKey(uid)));
-    final envelope = E2eeSyncKeyService.encryptJson(
-      secrets,
-      key: localKey.key,
-      salt: localKey.salt,
-      iterations: localKey.iterations,
-    );
-    try {
-      final res = await req(
-        'PUT',
-        '/api/v1/media/sync/docs/$docVault',
-        data: {'payload': envelope, 'expectedVersion': meta.version},
+    var version = meta.version;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final envelope = E2eeSyncKeyService.encryptJson(
+        secrets,
+        key: localKey.key,
+        salt: localKey.salt,
+        iterations: localKey.iterations,
       );
-      if (res != null && (res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300) {
-        final vo = CloudSyncDocCodec.unwrapData(res.data);
-        final nextVer = vo is Map ? ((vo['version'] as num?)?.toInt() ?? meta.version + 1) : meta.version + 1;
-        final nextHash = vo is Map ? '${vo['contentHash'] ?? ''}' : '';
-        await writeKv(_metaKey(uid), jsonEncode({'version': nextVer, 'hash': nextHash}));
-        return true;
+      try {
+        final res = await req(
+          'PUT',
+          '/api/v1/media/sync/docs/$docVault',
+          data: {'payload': envelope, 'expectedVersion': version},
+        );
+        final status = res?.statusCode ?? 0;
+        if (status >= 200 && status < 300) {
+          final vo = CloudSyncDocCodec.unwrapData(res?.data);
+          final nextVer = vo is Map ? ((vo['version'] as num?)?.toInt() ?? version + 1) : version + 1;
+          final nextHash = vo is Map ? '${vo['contentHash'] ?? ''}' : '';
+          await writeKv(
+            _metaKey(uid),
+            jsonEncode({'version': nextVer, 'hash': nextHash, 'plainDigest': plainDigest}),
+          );
+          return true;
+        }
+        if (status == 409 && attempt == 0) {
+          final vo = CloudSyncDocCodec.unwrapData(res?.data);
+          final freshVer = vo is Map ? (vo['version'] as num?)?.toInt() : null;
+          if (freshVer != null) {
+            version = freshVer;
+            continue;
+          }
+          break;
+        }
+      } catch (e) {
+        debugPrint('[CloudSyncDocVault] push degraded silently: $e');
+        break;
       }
-    } catch (e) {
-      debugPrint('[CloudSyncDocVault] push degraded silently: $e');
+      break;
     }
     return false;
   }

@@ -129,6 +129,19 @@ class LanSyncService extends ChangeNotifier {
   void Function(LanPlaybackHandoffPayload payload)? onHandoffReceived;
   int? Function()? lanRpcPortProvider;
   List<String> Function()? lanCapabilitiesProvider;
+  /// 局域网整库导入/导出必须显式启用并携带匹配的配对令牌（默认禁用，防同 Wi-Fi 零鉴权拖库）
+  String? syncAuthToken;
+  bool _isSyncAuthorized(HttpRequest req) {
+    final expected = (syncAuthToken ?? '').trim();
+    if (expected.isEmpty) return false;
+    final actual = (req.headers.value('x-deepcloud-sync-token') ?? '').trim();
+    if (actual.length != expected.length) return false;
+    var diff = 0;
+    for (var i = 0; i < expected.length; i++) {
+      diff |= expected.codeUnitAt(i) ^ actual.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
 
   Map<String, dynamic> _discoveryMeta() {
     final rpcPort = lanRpcPortProvider?.call();
@@ -202,18 +215,12 @@ class LanSyncService extends ChangeNotifier {
     HttpRequest request,
     Function(SyncResult result)? onSyncReceived,
   ) async {
-    request.response.headers
-      ..set('Access-Control-Allow-Origin', '*')
-      ..set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-      ..set('Access-Control-Allow-Headers', 'Content-Type');
-
+    final path = request.uri.path;
     if (request.method == 'OPTIONS') {
-      request.response.statusCode = HttpStatus.ok;
+      request.response.statusCode = HttpStatus.noContent;
       await request.response.close();
       return;
     }
-
-    final path = request.uri.path;
     try {
       if (await DslLanPreviewHandler.tryHandle(request, localDeviceName)) return;
       if (request.method == 'GET' && path == '/api/lan/ping') {
@@ -224,25 +231,27 @@ class LanSyncService extends ChangeNotifier {
         return;
       }
 
+      if (path == '/api/sync/export' || path == '/api/sync/import') {
+        if (!_isSyncAuthorized(request)) {
+          request.response.statusCode = HttpStatus.forbidden;
+          await _writeJson(request, {'code': 403, 'error': 'LAN sync requires explicit pairing token'});
+          return;
+        }
+      }
       if (request.method == 'GET' && path == '/api/sync/export') {
-        final snapshot = await AppDatabase.instance.exportSnapshot();
-        await _writeJson(request, snapshot);
+        await _writeJson(request, await AppDatabase.instance.exportSnapshot());
         return;
       }
-
       if (request.method == 'POST' && path == '/api/sync/import') {
-        final body = await utf8.decoder.bind(request).join();
-        final decoded = jsonDecode(body);
+        final decoded = jsonDecode(await utf8.decoder.bind(request).join());
         if (decoded is Map<String, dynamic>) {
           await AppDatabase.instance.importSnapshot(decoded);
-          final result = SyncResult(
-            success: true,
-            message: '已通过局域网秒级接收同步数据',
+          onSyncReceived?.call(SyncResult(
+            success: true, message: '已通过局域网秒级接收同步数据',
             ruleCount: (decoded['rules'] as List?)?.length ?? 0,
             historyCount: (decoded['history'] as List?)?.length ?? 0,
             favoriteCount: (decoded['favorites'] as List?)?.length ?? 0,
-          );
-          onSyncReceived?.call(result);
+          ));
           await _writeJson(request, {'code': 200, 'message': 'success'});
           return;
         }
@@ -415,13 +424,15 @@ class LanSyncService extends ChangeNotifier {
     }
   }
 
-  Future<SyncResult> sendToTarget(String targetHostWithPort) async {
+  Future<SyncResult> sendToTarget(String targetHostWithPort, {String? authToken}) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
       final base = _normalizeBaseUrl(targetHostWithPort);
       final snapshot = await AppDatabase.instance.exportSnapshot();
       final req = await client.postUrl(Uri.parse('$base/api/sync/import'));
       req.headers.contentType = ContentType.json;
+      final tok = (authToken ?? syncAuthToken ?? '').trim();
+      if (tok.isNotEmpty) req.headers.set('X-DeepCloud-Sync-Token', tok);
       req.add(utf8.encode(jsonEncode(snapshot)));
       final res = await req.close();
       if (res.statusCode == HttpStatus.ok) {

@@ -25,6 +25,7 @@ class WebDavSyncState {
   final Map<String, String> syncV2RuleHashes;
   final int lastV2SyncedAt;
   final Map<String, int> lastV2Stats;
+  final List<String> snapshotFiles;
 
   const WebDavSyncState({
     this.hasSyncedBefore = false,
@@ -43,6 +44,7 @@ class WebDavSyncState {
     this.syncV2RuleHashes = const {},
     this.lastV2SyncedAt = 0,
     this.lastV2Stats = const {},
+    this.snapshotFiles = const [],
   });
 
   bool get isCloudDeleted => cloudDeletedDetectedAt > 0;
@@ -74,6 +76,7 @@ class WebDavSyncState {
         'syncV2RuleHashes': syncV2RuleHashes,
         'lastV2SyncedAt': lastV2SyncedAt,
         'lastV2Stats': lastV2Stats,
+        'snapshotFiles': snapshotFiles,
       };
 
   static Map<String, String> _toStringMap(dynamic raw) {
@@ -95,6 +98,10 @@ class WebDavSyncState {
     final ids = rawIds is List
         ? rawIds.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : const <String>[];
+    final rawSnaps = map['snapshotFiles'];
+    final snaps = rawSnaps is List
+        ? rawSnaps.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
     return WebDavSyncState(
       hasSyncedBefore: map['hasSyncedBefore'] == true,
       remoteDir: normalizeRemoteDir(map['remoteDir']?.toString() ?? '/deepcloud'),
@@ -112,6 +119,7 @@ class WebDavSyncState {
       syncV2RuleHashes: _toStringMap(map['syncV2RuleHashes']),
       lastV2SyncedAt: (map['lastV2SyncedAt'] as num?)?.toInt() ?? 0,
       lastV2Stats: _toIntMap(map['lastV2Stats']),
+      snapshotFiles: snaps,
     );
   }
 
@@ -132,6 +140,7 @@ class WebDavSyncState {
     Map<String, String>? syncV2RuleHashes,
     int? lastV2SyncedAt,
     Map<String, int>? lastV2Stats,
+    List<String>? snapshotFiles,
   }) =>
       WebDavSyncState(
         hasSyncedBefore: hasSyncedBefore ?? this.hasSyncedBefore,
@@ -150,6 +159,7 @@ class WebDavSyncState {
         syncV2RuleHashes: syncV2RuleHashes ?? this.syncV2RuleHashes,
         lastV2SyncedAt: lastV2SyncedAt ?? this.lastV2SyncedAt,
         lastV2Stats: lastV2Stats ?? this.lastV2Stats,
+        snapshotFiles: snapshotFiles ?? this.snapshotFiles,
       );
 
   static Future<WebDavSyncState> load() async {

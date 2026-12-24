@@ -14,7 +14,7 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 10, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      nowMsOverride: 1000, loggedInOverride: true, uploaderOverride: upload, localSaveOverride: save,
+      nowMsOverride: 1000, loggedInOverride: true, e2eeEnabledOverride: true, uploaderOverride: upload, localSaveOverride: save,
     );
     expect(sent, [10]);
 
@@ -22,7 +22,7 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 30, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      nowMsOverride: 30000, loggedInOverride: true, uploaderOverride: upload, localSaveOverride: save,
+      nowMsOverride: 30000, loggedInOverride: true, e2eeEnabledOverride: true, uploaderOverride: upload, localSaveOverride: save,
     );
     expect(sent, [10]);
 
@@ -30,7 +30,7 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 15, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      nowMsOverride: 70000, loggedInOverride: true, uploaderOverride: upload, localSaveOverride: save,
+      nowMsOverride: 70000, loggedInOverride: true, e2eeEnabledOverride: true, uploaderOverride: upload, localSaveOverride: save,
     );
     expect(sent, [10]);
 
@@ -38,7 +38,7 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 70, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      nowMsOverride: 70000, loggedInOverride: true, uploaderOverride: upload, localSaveOverride: save,
+      nowMsOverride: 70000, loggedInOverride: true, e2eeEnabledOverride: true, uploaderOverride: upload, localSaveOverride: save,
     );
     expect(sent, [10, 70]);
 
@@ -46,7 +46,7 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 72, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      force: true, nowMsOverride: 72000, loggedInOverride: true, uploaderOverride: upload, localSaveOverride: save,
+      force: true, nowMsOverride: 72000, loggedInOverride: true, e2eeEnabledOverride: true, uploaderOverride: upload, localSaveOverride: save,
     );
     expect(sent, [10, 70, 72]);
   });
@@ -59,7 +59,7 @@ void main() {
     final first = svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 20, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      nowMsOverride: 1000, loggedInOverride: true, localSaveOverride: (_, __) async {},
+      nowMsOverride: 1000, loggedInOverride: true, e2eeEnabledOverride: true, localSaveOverride: (_, __) async {},
       uploaderOverride: (p) async {
         sent.add(p['positionSeconds'] as int);
         if (sent.length == 1) await gate.future;
@@ -68,13 +68,13 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 40, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      force: true, nowMsOverride: 2000, loggedInOverride: true, localSaveOverride: (_, __) async {},
+      force: true, nowMsOverride: 2000, loggedInOverride: true, e2eeEnabledOverride: true, localSaveOverride: (_, __) async {},
       uploaderOverride: (p) async => sent.add(p['positionSeconds'] as int),
     );
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 60, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      force: true, nowMsOverride: 3000, loggedInOverride: true, localSaveOverride: (_, __) async {},
+      force: true, nowMsOverride: 3000, loggedInOverride: true, e2eeEnabledOverride: true, localSaveOverride: (_, __) async {},
       uploaderOverride: (p) async => sent.add(p['positionSeconds'] as int),
     );
     gate.complete();
@@ -86,9 +86,23 @@ void main() {
     await svc.reportPlaybackPointer(
       seriesTitle: 'S', episodeTitle: 'E1', ruleTitle: 'R',
       positionSeconds: 100, durationSeconds: 1000, videoUrl: 'https://v/1.m3u8',
-      force: true, nowMsOverride: 100000, loggedInOverride: true, localSaveOverride: (_, __) async {},
+      force: true, nowMsOverride: 100000, loggedInOverride: true, e2eeEnabledOverride: true, localSaveOverride: (_, __) async {},
       uploaderOverride: (_) async => throw Exception('offline'),
     );
     expect(svc.consecutiveFailures, 1);
+  });
+
+  test('blocks plaintext cloud handoff upload when E2EE toggle is OFF while saving locally', () async {
+    var savedLocal = false;
+    var uploaded = false;
+    await CloudHandoffService.instance.reportPlaybackPointer(
+      seriesTitle: 'SecretShow', episodeTitle: 'E1', ruleTitle: 'R',
+      positionSeconds: 60, durationSeconds: 1000, videoUrl: 'https://secret.example/v.m3u8?token=xyz',
+      force: true, nowMsOverride: 1000, loggedInOverride: true, e2eeEnabledOverride: false,
+      localSaveOverride: (k, v) async => savedLocal = k == 'last_active_playback_pointer',
+      uploaderOverride: (_) async => uploaded = true,
+    );
+    expect(savedLocal, isTrue);
+    expect(uploaded, isFalse);
   });
 }

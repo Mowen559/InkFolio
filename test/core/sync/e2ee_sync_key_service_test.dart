@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_service.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/cloud_e2ee_sync_card.dart';
 import 'package:dio/dio.dart';
@@ -133,5 +134,84 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('密钥长度至少 8 位'), findsOneWidget);
     expect(kv['cloud_sync_e2ee_enabled_u_widget'], isNull);
+  });
+
+  testWidgets('CloudE2eeSyncCard unlocks existing remote vault and rejects wrong passphrase', (tester) async {
+    final kv = <String, String>{};
+    final salt = E2eeSyncKeyService.deriveKey(passphrase: 'salt-seed', salt: Uint8List.fromList(List.filled(16, 1)), iterations: 1).sublist(0, 16);
+    final key = E2eeSyncKeyService.deriveKey(passphrase: 'UnlockPass!9', salt: salt, iterations: 1000);
+    final envelope = E2eeSyncKeyService.encryptJson(
+      const {'schemaVersion': 1},
+      key: key,
+      salt: salt,
+      iterations: 1000,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CloudE2eeSyncCard(
+            userIdOverride: 'u_unlock',
+            kvReadOverride: (k) async => kv[k],
+            kvWriteOverride: (k, v) async => kv[k] = v,
+            requestOverride: (method, path, {data, headers}) async => _resp(
+              200,
+              {'code': '200', 'data': {'exists': true, 'version': 1, 'contentHash': 'vh1', 'payload': envelope}},
+              path,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('输入已有同步密钥'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'WrongPass!0');
+    await tester.tap(find.text('解锁并开启'));
+    await tester.pumpAndSettle();
+    expect(kv['cloud_sync_e2ee_key_u_unlock'], isNull);
+
+    await tester.enterText(find.byType(TextField), 'UnlockPass!9');
+    await tester.tap(find.text('解锁并开启'));
+    await tester.pumpAndSettle();
+    expect(kv['cloud_sync_e2ee_enabled_u_unlock'], 'true');
+    expect(kv['cloud_sync_e2ee_key_u_unlock'], isNotNull);
+  });
+
+  test('CloudSyncDocVault.encryptAndPush deduplicates via plainDigest and retries once on 409', () async {
+    final kv = <String, String>{};
+    final svc = E2eeSyncKeyService.instance;
+    await svc.enableWithNewPassphrase('u_dedup', passphrase: 'DedupPassword!1', iterations: 1000, kvWriteOverride: (k, v) async => kv[k] = v);
+    var putCalls = 0;
+
+    final first = await CloudSyncDocVault.encryptAndPush(
+      uid: 'u_dedup',
+      secrets: const {'schemaVersion': 1, 'netdisk': {'quark': {'cookie': 'abc'}}},
+      keyService: svc,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      requestOverride: (m, p, {data, headers}) async {
+        putCalls++;
+        if (putCalls == 1) {
+          return _resp(409, {'code': '409', 'data': {'version': 3}}, p);
+        }
+        return _resp(200, {'code': '200', 'data': {'version': 4, 'contentHash': 'h4'}}, p);
+      },
+    );
+    expect(first, isTrue);
+    expect(putCalls, 2);
+
+    // Same plaintext -> zero extra PUT calls (no random-nonce churn!)
+    final second = await CloudSyncDocVault.encryptAndPush(
+      uid: 'u_dedup',
+      secrets: const {'schemaVersion': 1, 'netdisk': {'quark': {'cookie': 'abc'}}},
+      keyService: svc,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      requestOverride: (m, p, {data, headers}) async => fail('Should skip PUT when plainDigest unchanged'),
+    );
+    expect(second, isFalse);
   });
 }

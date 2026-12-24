@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_service.dart';
 import 'package:deepcloud_mobile/core/sync/sync_shortcut_classifier.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
 
 Response<dynamic> _resp(int status, dynamic body, String path) => Response<dynamic>(
       requestOptions: RequestOptions(path: path),
@@ -234,5 +235,64 @@ void main() {
     );
     final updated = jsonDecode(kv['cloud_sync_doc_index_5']!) as List;
     expect((updated.single as Map)['lastUsedAt'], 99999);
+  });
+
+  test('markOversizedWebDavBackedUp flips only OVERSIZED entries', () async {
+    final kv = <String, String>{
+      'cloud_sync_doc_index_8': jsonEncode([
+        const SyncShortcutEntry(
+          key: 'big1', title: 'Big', contentHash: 'hb', state: RuleSyncState.oversized,
+          reason: RuleSyncReason.sizeLimit, webdavBackedUp: false, updatedAt: 100,
+        ).toLocalJson(),
+        const SyncShortcutEntry(
+          key: 'ref1', title: 'Ref', contentHash: 'hr', state: RuleSyncState.syncedRef,
+          originKind: 'dccloud', originCode: 'dccloud://1', webdavBackedUp: false, updatedAt: 100,
+        ).toLocalJson(),
+      ]),
+    };
+    final count = await CloudSyncDocService.instance.markOversizedWebDavBackedUp(
+      userIdOverride: '8',
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+    );
+    expect(count, 1);
+    final updated = (jsonDecode(kv['cloud_sync_doc_index_8']!) as List).cast<Map>();
+    expect(updated.firstWhere((e) => e['key'] == 'big1')['webdavBackedUp'], isTrue);
+    expect(updated.firstWhere((e) => e['key'] == 'ref1')['webdavBackedUp'], isFalse);
+  });
+
+  test('CloudSyncIndexHelper rebuilds index, tombstones removed synced rules, and derives opaque protectedKeys', () async {
+    final existing = [
+      const SyncShortcutEntry(
+        key: 'keep_1', title: 'Alpha', contentHash: 'ha', syncedHash: 'ha',
+        originKind: 'dccloud', originCode: 'dccloud://alpha', state: RuleSyncState.syncedRef, updatedAt: 100,
+      ),
+      const SyncShortcutEntry(
+        key: 'gone_1', title: 'Removed', contentHash: 'hg', syncedHash: 'hg',
+        originKind: 'dccloud', originCode: 'dccloud://gone', state: RuleSyncState.syncedRef, updatedAt: 100,
+      ),
+    ];
+    final localRules = [
+      HikerRule(id: 'keep_1', title: 'Alpha', url: 'https://a.example', findRule: 'js:setResult([]);'),
+      HikerRule(id: 'new_local', title: 'LocalNew', url: 'https://b.example', findRule: 'js:setResult([]);'),
+    ];
+    final rebuilt = await CloudSyncIndexHelper.rebuildFromLocalRules(
+      uid: 'u1',
+      existing: existing,
+      rulesOverride: localRules,
+      nowMsOverride: 500,
+    );
+    expect(rebuilt.firstWhere((e) => e.key == 'keep_1').state, RuleSyncState.syncedRef);
+    expect(rebuilt.firstWhere((e) => e.key == 'gone_1').state, RuleSyncState.deleted);
+    expect(rebuilt.firstWhere((e) => e.key == 'new_local').state, RuleSyncState.localOnly);
+
+    final protectedKeys = CloudSyncIndexHelper.computeProtectedKeys(
+      entries: rebuilt,
+      localHistory: const [
+        {'ruleTitle': 'Alpha', 'detailUrl': 'https://a.example/1'},
+        {'ruleTitle': 'Unknown', 'detailUrl': 'https://x.example/2'},
+      ],
+    );
+    expect(protectedKeys, ['keep_1']);
   });
 }

@@ -86,7 +86,7 @@ class SyncDomainStatusCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '无来源与超大规则仅留本机或走 WebDAV 同步',
+            '无来源、含密钥订阅与超大规则仅留本机或走 WebDAV 同步；收藏随账号同步',
             style: DeepTypography.caption(tokens, size: 11),
           ),
           if (showCloudRow) ...[

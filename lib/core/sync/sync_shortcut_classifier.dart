@@ -168,6 +168,15 @@ class SyncShortcutClassifier {
     caseSensitive: false,
   );
 
+  static final RegExp _sensitiveQueryPattern = RegExp(
+    r'[?&](?:token|access_token|api_?key|key|secret|password|pwd|auth|sign|cookie)=',
+    caseSensitive: false,
+  );
+
+  /// 检查来源短口令或订阅 URL 是否夹带私密鉴权参数（禁止明文写入云端 `rule_shortcuts_v1`）
+  static bool hasSensitiveQueryParam(String? rawCode) =>
+      rawCode != null && rawCode.isNotEmpty && _sensitiveQueryPattern.hasMatch(rawCode);
+
   /// 仅选取静态核心字段计算稳定哈希，剔除时间/缓存/统计字段
   static String computeStaticRuleHash(HikerRule rule) {
     final canonical = <String, dynamic>{
@@ -307,8 +316,22 @@ class SyncShortcutClassifier {
     }
 
     // 5. 自带有效来源引用（dccloud:// / market / sub_url / 原短口令）直接复用，0 次转码
+    // 若来源 URL 含私密查询参数（token/key/secret/pwd/sign/cookie 等），严禁明文上云
     final effCode = (originCode ?? previous?.originCode ?? '').trim();
     final effKind = (originKind ?? previous?.originKind ?? 'none').trim();
+    if (effCode.isNotEmpty && hasSensitiveQueryParam(effCode)) {
+      return SyncShortcutEntry(
+        key: key,
+        title: rule.title,
+        contentHash: hash,
+        state: RuleSyncState.localOnly,
+        reason: RuleSyncReason.privateOnly,
+        webdavBackedUp: hasWebDav && (previous?.webdavBackedUp ?? false),
+        pinned: previous?.pinned ?? false,
+        lastUsedAt: previous?.lastUsedAt ?? now,
+        updatedAt: now,
+      );
+    }
     if (effCode.isNotEmpty && effKind != 'none') {
       return SyncShortcutEntry(
         key: key,

@@ -1,4 +1,5 @@
 import 'package:deepcloud_mobile/core/sync/sync_shortcut_classifier.dart';
+import 'package:deepcloud_mobile/core/sync/sync_storage_filter.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -118,5 +119,44 @@ void main() {
     expect(merged.length, 200);
     expect(merged.first['title'], 'Remote 219');
     expect(merged.any((e) => '${e['picUrl'] ?? ''}'.startsWith('data:')), isFalse);
+  });
+
+  test('SyncStorageFilter blocks netdisk, vault, Trakt, handoff pointer, and @cookie keys', () {
+    const blocked = [
+      'dsl_netdisk_accounts_v1',
+      'dsl_local_vault_v1',
+      'dsl_local_vault_rules_v1',
+      'trakt_session_v1',
+      'trakt_outbox_v1',
+      'last_active_playback_pointer',
+      'agentPairingToken',
+      'quark_cookie',
+      'baiduCookie',
+      'pan123_token',
+      'pan.quark.cn@cookie',
+      'cloud_sync_e2ee_key_1001',
+    ];
+    for (final k in blocked) {
+      expect(SyncStorageFilter.isLocalOnlyStorageKey(k), isTrue, reason: 'Expected $k to be blocked');
+    }
+    expect(SyncStorageFilter.isLocalOnlyStorageKey('user_theme_custom_label'), isFalse);
+  });
+
+  test('blocks originCode URLs carrying sensitive query tokens from cloud shortcuts', () {
+    final rule = HikerRule(
+      id: 'sub_secret',
+      title: 'Private Sub',
+      url: 'https://example.com',
+      findRule: 'js:setResult([]);',
+    );
+    final entry = SyncShortcutClassifier.classifyRule(
+      rule: rule,
+      originKind: 'sub_url',
+      originCode: 'https://sub.example.com/rules.json?token=supersecret123',
+      nowMs: 100,
+    );
+    expect(entry.state, RuleSyncState.localOnly);
+    expect(entry.reason, RuleSyncReason.privateOnly);
+    expect(entry.originCode, isEmpty);
   });
 }

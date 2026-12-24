@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
+import 'e2ee_sync_key_service.dart';
 
 /// 跨端设备播放接力活动指针实体 (高价值微数据，单条仅 ~300 字节)
 class HandoffPointer {
@@ -133,6 +134,7 @@ class CloudHandoffService extends ChangeNotifier {
     int heartbeatSeconds = defaultHeartbeatSeconds,
     int? nowMsOverride,
     bool? loggedInOverride,
+    bool? e2eeEnabledOverride,
     Future<void> Function(Map<String, dynamic> payload)? uploaderOverride,
     Future<void> Function(String key, String value)? localSaveOverride,
   }) async {
@@ -164,6 +166,10 @@ class CloudHandoffService extends ChangeNotifier {
     final auth = CloudAuthService.instance;
     final isLoggedIn = loggedInOverride ?? (auth.isLoggedIn && auth.token != null);
     if (!isLoggedIn) return;
+    // 与「隐私与历史云端加密同步」开关对齐：关闭时绝不向云端 Redis 明文上报片名/videoUrl
+    final uid = (auth.userId ?? '').trim();
+    final cloudAllowed = e2eeEnabledOverride ?? (uid.isNotEmpty && await E2eeSyncKeyService.instance.isEnabled(uid));
+    if (!cloudAllowed) return;
 
     final sameVideo = videoUrl == _lastSentVideoUrl;
     final deltaPos = (positionSeconds - _lastSentPosSeconds).abs();
@@ -236,7 +242,10 @@ class CloudHandoffService extends ChangeNotifier {
     _isChecking = true;
 
     try {
-      if (auth.isLoggedIn && auth.token != null) {
+      final uid = (auth.userId ?? '').trim();
+      final cloudAllowed = auth.isLoggedIn && auth.token != null && uid.isNotEmpty &&
+          await E2eeSyncKeyService.instance.isEnabled(uid);
+      if (cloudAllowed) {
         const path = '/api/v1/media/sync/handoff';
         final response = await auth.executeAuthorizedRequest('GET', path, client: _dio);
 
