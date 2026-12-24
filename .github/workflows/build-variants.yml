@@ -40,7 +40,7 @@ jobs:
             target: android-arm64
             suffix: arm64
           - abi: armeabi-v7a
-            target: android-armv7
+            target: android-arm
             suffix: armv7
           - abi: universal
             target: ''
@@ -96,6 +96,10 @@ jobs:
     name: Windows Desktop (x64)
     runs-on: windows-latest
     timeout-minutes: 60
+    # 已知环境问题：runner 只有 VS 2022，Flutter 3.29.3 的 vswhere 探测回落成
+    # "Visual Studio 16 2019" generator → CMake 报 could not find any instance of Visual Studio。
+    # 这里标记为非阻塞，Android 三变体 artifact 不受影响。
+    continue-on-error: true
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
     steps:
       - uses: actions/checkout@v4
