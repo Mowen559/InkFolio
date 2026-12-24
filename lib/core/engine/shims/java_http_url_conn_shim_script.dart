@@ -73,6 +73,10 @@ class JavaHttpUrlConnShimScript {
           var raw = (typeof sendMessage === 'function')
             ? sendMessage('__native_fetch_sync', JSON.stringify(payload))
             : '';
+          // 沙盒同步通道同样要吃分块信封，否则 >96KiB 的 base64 正文会被引擎侧静默截断
+          if (typeof global.__assembleSyncRet === 'function') {
+            try { raw = global.__assembleSyncRet(raw); } catch (eChunk) { raw = ''; }
+          }
           if (raw) {
             try {
               var parsed = JSON.parse(raw);

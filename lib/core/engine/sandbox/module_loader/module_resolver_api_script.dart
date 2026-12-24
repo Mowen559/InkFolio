@@ -4,6 +4,19 @@ class ModuleResolverApiScript {
 
   static String build() {
     return '''
+      // 沙盒侧 `\$` 命名空间守卫：模块加载器可能在 hiker_shim_bridge 之前求值，
+      // 此时裸 `\$` 会 ReferenceError（"\$ 未定义"），或被 shim 覆盖成普通对象（"\$ 非可调用"）。
+      // 这里统一取 global.\$，缺失就建一个可调用载体，保证 `\$.require` 与 `\$('')` 两种形态都成立。
+      var \$ = (typeof global !== 'undefined' && global && global['\$'])
+        ? global['\$']
+        : (function() {
+            var _fn = function(arg) {
+              return { lazyRule: function(fn) { return '@lazyRule=.' + String(fn == null ? '' : fn); }, toString: function() { return String(arg == null ? '' : arg); } };
+            };
+            if (typeof global !== 'undefined' && global) global['\$'] = _fn;
+            return _fn;
+          })();
+
       function _isOfflineJsValid(raw) {
         if (raw === null || raw === undefined) return false;
         var s = String(raw).trim();
