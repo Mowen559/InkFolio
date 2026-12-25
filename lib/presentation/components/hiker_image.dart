@@ -302,7 +302,8 @@ class _DecryptedHikerImageState extends State<_DecryptedHikerImage> {
       () => ComicImageView.fetchAndDecryptBytes(
         rawImageUrl: widget.rawSpec,
         fallbackReferer: widget.fallbackReferer,
-      ).whenComplete(() => _inFlight.remove(widget.rawSpec)),
+      // 注意：箭头函数会把 remove 返回的 Future 本身交回 whenComplete → 自己等自己、永不完成。
+      ).whenComplete(() { _inFlight.remove(widget.rawSpec); }),
     );
     Uint8List? bytes;
     try {

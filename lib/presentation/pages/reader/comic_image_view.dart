@@ -230,7 +230,8 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
         jsCode: widget.jsCode,
         rule: widget.rule,
         fallbackReferer: widget.fallbackReferer,
-      ).whenComplete(() => _inFlight.remove(widget.rawSpec)),
+      // 箭头函数会把 remove 返回的 Future 交回 whenComplete → 自等待死锁。
+      ).whenComplete(() { _inFlight.remove(widget.rawSpec); }),
     );
 
     Uint8List? bytes;
