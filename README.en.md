@@ -1,12 +1,13 @@
 <div align="center">
 
-# InkFolio (墨海云笈)
+<img src="./docs/hero-banner-en.png" alt="InkFolio · 墨海云笈 — A Pure, Neutral, Cross-Platform Low-Code Rule Runner" width="100%" />
 
-**A Pure, Neutral, Cross-Platform Low-Code Rule Runner**
+<br />
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](./LICENSE)
+[![Official Site](https://img.shields.io/badge/Official_Site-mowen.cc.cd-2F81F7.svg)](https://mowen.cc.cd/download/)
 
-[简体中文](./README.md) | [English](./README.en.md)
+[Official Website & Downloads](https://mowen.cc.cd/download/) · [简体中文](./README.md) · [English](./README.en.md)
 
 </div>
 
@@ -15,6 +16,46 @@
 ## Overview
 
 **InkFolio** is a **cross-platform low-code rule runner and sandbox container**. It ships with zero built-in site scripts, business logic, or media links—providing only an isolated runtime sandbox, DOM/JSON parsing utilities, a hardware-accelerated media player, and cross-device data sync. Users load and execute external rules or repositories of their choice.
+
+> **Official Website**: [https://mowen.cc.cd/download/](https://mowen.cc.cd/download/)
+
+---
+
+## Screenshots
+
+### Yingke (Video Shell)
+
+| Home · Carousel & Recommendations | Detail · Metadata & Cast |
+| :---: | :---: |
+| ![Yingke Home](./docs/screenshots/yingke-home.jpg) | ![Yingke Detail](./docs/screenshots/yingke-detail.jpg) |
+
+| Player · 4K Split View & Danmaku | Sidebar · Unified Workspace |
+| :---: | :---: |
+| ![Yingke Player](./docs/screenshots/yingke-player.jpg) | ![Sidebar Recent](./docs/screenshots/sidebar-recent.jpg) |
+
+### Zhenyin (Music Shell)
+
+| Home & Playlists | Search · History & Trending |
+| :---: | :---: |
+| ![Zhenyin Home](./docs/screenshots/zhenyin-home.jpg) | ![Zhenyin Search Suggest](./docs/screenshots/zhenyin-search-suggest.jpg) |
+
+| Search Results | Vinyl Player & Synced Lyrics |
+| :---: | :---: |
+| ![Zhenyin Search Results](./docs/screenshots/zhenyin-search-results.jpg) | ![Zhenyin Player](./docs/screenshots/zhenyin-player.jpg) |
+
+| Audio Controls · 10-Band EQ & Pitch Shift |
+| :---: |
+| ![Zhenyin Equalizer](./docs/screenshots/zhenyin-equalizer.jpg) |
+
+---
+
+## Supported Rule Ecosystems
+
+- **HikerView (海阔视界)**: Compatible with classic Hiker-style scripts and package imports inside an isolated JS sandbox with sniffing and debugging tools.
+- **TVBox**: Supports TVBox JSON subscriptions and Spider JAR execution (native on Android; managed JVM runtime and optional LAN relay on desktop).
+- **CatVod (猫源)**: Supports CatVod JS and extension sources mapped to the unified catalog, detail, and playback pipeline.
+- **Python**: Direct import and execution of `.py` extension sources across category, search, detail, and play stages.
+- **Declarative DSL**: Native DeepPage DSL support with draft testing, console logs, and live preview.
 
 ---
 
@@ -32,8 +73,9 @@
 
 ## Key Capabilities
 
-- **Low-Code Rule Sandbox**: Supports both classic Hiker-compatible scripts and declarative DeepPage DSL v1, with draft testing, console logs, and live preview.
+- **Multi-Ecosystem Rule Sandbox**: Unified runtime for HikerView, TVBox, CatVod, Python, and declarative DeepPage DSL with draft testing and live preview.
 - **Unified Multi-Device Experience**: Run the same rules across touchscreens, tablets, Android TV (with Leanback launcher support, D-Pad focus navigation, and remote-friendly playback), and desktops.
+- **Media & Audio Enhancements**: 4K playback, danmaku, intro skipping, casting, Watch/Listen Together, vinyl lyrics view, and a 10-band equalizer with pitch shift.
 - **Cross-Device Sync**: Keep rules, favorites, and playback history in sync via WebDAV or local LAN transfer.
 - **MCP Integration**: Built-in local MCP server enables AI assistants to validate, test, and preview rules directly.
 
