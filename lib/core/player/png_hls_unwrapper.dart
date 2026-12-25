@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/app_log_sink.dart';
-import 'local_media_proxy_service.dart';
 
 /// PNG 伪装 HLS 解包器
 ///
@@ -104,36 +103,112 @@ class PngHlsUnwrapper {
     if (segments.isEmpty) return null;
     final limited = segments.length > _maxSegments ? segments.sublist(0, _maxSegments) : segments;
 
-    final proxy = LocalMediaProxyService.instance;
-    try {
-      if (!proxy.isRunning) await proxy.start();
-    } catch (_) {
-      return null;
-    }
-    if (proxy.port <= 0) return null;
-
-    final replacements = <String>[];
-    for (final seg in limited) {
-      try {
-        final proxyUrl = await proxy.buildProxyUrl(seg, extraHeaders: headers);
-        replacements.add('$proxyUrl${proxyUrl.contains('?') ? '&' : '?'}png2ts=1');
-      } catch (_) {
-        replacements.add(seg);
-      }
-    }
-
+    final token = _cacheKey('stream:$rawSource');
+    final port = await _ensureStreamServer();
+    if (port <= 0) return null;
+    final replacements = <String>[
+      for (var i = 0; i < limited.length; i++) 'http://127.0.0.1:$port/$token/s$i.ts',
+    ];
     final rewritten = rewritePlaylistLines(
       playlistText: playlistText,
       segmentReplacementUrls: replacements,
     );
-    final key = _cacheKey('stream:$rawSource');
+    _streamSessions[token] = _PngStreamSession(
+      segments: limited,
+      headers: Map<String, String>.from(headers),
+      cacheKey: token,
+    );
+    _streamOrder.remove(token);
+    _streamOrder.add(token);
+    while (_streamOrder.length > _maxStreamSessions) {
+      _streamSessions.remove(_streamOrder.removeAt(0));
+    }
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}${Platform.pathSeparator}rou_stream_$key.m3u8');
+    final file = File('${dir.path}${Platform.pathSeparator}rou_stream_$token.m3u8');
     await file.writeAsString(rewritten, flush: true);
     final tag = isLocalPlaylistPath(rawSource) ? 'local' : 'remote';
-    // 打一条代理+清单日志，设备端用 get_error_logs{keyword:"[PngHls]"} 核实「边解边播」是否生效
-    _log('stream playlist tag=$tag segments=${replacements.length} path=${file.path}');
+    _log('stream playlist tag=$tag segments=${limited.length} port=$port path=${file.path}');
     return file.path;
+  }
+
+  // ── 边解边播自建回环代理（1.1.14+8051） ──
+  // 1.1.12 借用 LocalMediaProxyService 的 png2ts 分支时，实测它走 stripFakeImageHeaderToTs：
+  // 从首个 0x47 同步字节截到文件尾，分片尾部仍带 PNG IEND 8 字节垃圾；且日志静音无法判定播放器
+  // 到底有没有来取分片。改为自有 127.0.0.1 代理：用经过设备验证的 extractPayload + normalizeTsPayload
+  // 取"只有 TS 载荷"，逐段落盘缓存，并打 [PngHls] proxy seg 日志便于取证。
+  static HttpServer? _streamServer;
+  static int _streamPort = 0;
+  static final Map<String, _PngStreamSession> _streamSessions = {};
+  static final List<String> _streamOrder = [];
+  static const int _maxStreamSessions = 6;
+
+  static Future<int> _ensureStreamServer() async {
+    if (_streamServer != null) return _streamPort;
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _streamServer = server;
+      _streamPort = server.port;
+      server.listen((req) {
+        unawaited(_handleStreamRequest(req));
+      }, onError: (_) {});
+      _log('stream proxy listen port=$_streamPort');
+      return _streamPort;
+    } catch (e) {
+      _log('stream proxy bind fail err=$e');
+      return 0;
+    }
+  }
+
+  static Future<void> _handleStreamRequest(HttpRequest req) async {
+    final resp = req.response;
+    final sw = Stopwatch()..start();
+    try {
+      final segs = req.uri.pathSegments;
+      if (segs.length < 2) {
+        resp.statusCode = HttpStatus.notFound;
+        await resp.close();
+        return;
+      }
+      final token = segs[0];
+      final name = segs[1];
+      final session = _streamSessions[token];
+      if (session == null) {
+        _log('proxy 404 token=$token');
+        resp.statusCode = HttpStatus.notFound;
+        await resp.close();
+        return;
+      }
+      final idx = (name.startsWith('s') && name.endsWith('.ts'))
+          ? int.tryParse(name.substring(1, name.length - 3))
+          : null;
+      if (idx == null || idx < 0 || idx >= session.segments.length) {
+        resp.statusCode = HttpStatus.notFound;
+        await resp.close();
+        return;
+      }
+      final bytes = await session.loadSegment(idx);
+      if (bytes == null) {
+        _log('proxy seg fail idx=$idx/${session.segments.length} ms=${sw.elapsedMilliseconds}');
+        resp.statusCode = HttpStatus.badGateway;
+        await resp.close();
+        return;
+      }
+      resp.statusCode = HttpStatus.ok;
+      resp.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
+      resp.headers.set(HttpHeaders.contentLengthHeader, bytes.length.toString());
+      resp.headers.set('Access-Control-Allow-Origin', '*');
+      resp.add(bytes);
+      await resp.close();
+      if (idx == 0 || idx % 10 == 0 || idx == session.segments.length - 1) {
+        _log('proxy seg idx=$idx/${session.segments.length} bytes=${bytes.length} ms=${sw.elapsedMilliseconds}');
+      }
+    } catch (e) {
+      _log('proxy err=$e');
+      try {
+        resp.statusCode = HttpStatus.internalServerError;
+        await resp.close();
+      } catch (_) {}
+    }
   }
 
   /// 纯函数：按分片出现顺序把清单里的分片行替换成代理 URL，其余标签原样保留
@@ -515,4 +590,53 @@ class PngHlsUnwrapper {
   }
 
   static void clearCache() => _cache.clear();
+}
+
+class _PngStreamSession {
+  _PngStreamSession({required this.segments, required this.headers, required this.cacheKey});
+
+  final List<String> segments;
+  final Map<String, String> headers;
+  final String cacheKey;
+  final Map<int, Future<Uint8List?>> _pending = {};
+
+  Future<Uint8List?> loadSegment(int idx) {
+    final existing = _pending[idx];
+    if (existing != null) return existing;
+    final fut = _load(idx);
+    _pending[idx] = fut;
+    return fut;
+  }
+
+  Future<Uint8List?> _load(int idx) async {
+    try {
+      File? cacheFile;
+      try {
+        final dir = await getTemporaryDirectory();
+        cacheFile = File('${dir.path}${Platform.pathSeparator}rou_seg_${cacheKey}_$idx.ts');
+        if (cacheFile.existsSync()) {
+          final cached = await cacheFile.readAsBytes();
+          if (cached.isNotEmpty && cached[0] == 0x47) return cached;
+        }
+      } catch (_) {}
+      final url = segments[idx];
+      var raw = await PngHlsUnwrapper._fetchBytes(url, headers);
+      raw ??= await PngHlsUnwrapper._fetchBytes(url, headers);
+      if (raw == null) return null;
+      // 只取 roUd 载荷并把 1 字节前缀剥成 188 对齐的纯 TS（不带 PNG IEND 尾巴）
+      final payload = PngHlsUnwrapper.normalizeTsPayload(
+        PngHlsUnwrapper.extractPayload(raw) ?? raw,
+      );
+      if (payload.isEmpty) return null;
+      final out = payload;
+      try {
+        if (cacheFile != null) {
+          await cacheFile.writeAsBytes(out, flush: false);
+        }
+      } catch (_) {}
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
 }
