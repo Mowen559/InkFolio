@@ -15,10 +15,15 @@ import '../logging/error_log_service.dart';
 /// 目录解析优先复用 [ErrorLogService.instance.logDir]（与 MCP 读取器同一路径），
 /// 未初始化时回退 [AppDirectoryResolver.resolveSupportDirectory] / logs。
 /// 解析失败不永久禁用通道——下一次调用仍会重试，避免"静默失明"。
+///
+/// 写入串行化：实测并发 `writeAsString(mode: append)` 会以同一偏移落盘互相覆盖
+/// （89B 的 `[require call]` 行截掉 149B 自检行的前缀，只剩 60B 尾巴），
+/// 所以所有 write 必须经过静态队列排队，逐条追加。
 class AppLogSink {
   AppLogSink._();
 
   static String? _dirPath;
+  static Future<void> _writeChain = Future<void>.value();
 
   /// 解析并缓存日志目录；失败返回 null（不缓存失败结果，允许重试）。
   static Future<String?> ensureDir() async {
@@ -55,9 +60,23 @@ class AppLogSink {
   /// 同步读取当前已解析的日志目录（供自检日志展示）。
   static String? get currentDir => _dirPath;
 
-  static Future<void> write(String tag, String message) async {
+  @visibleForTesting
+  static void setDirForTest(String? dir) {
+    _dirPath = dir;
+  }
+
+  @visibleForTesting
+  static Future<void> flushForTest() => _writeChain;
+
+  static Future<void> write(String tag, String message) {
     final line = '[${DateTime.now().toIso8601String()}] $tag $message';
     debugPrint(line);
+    final task = _writeChain.then((_) => _appendLine(line));
+    _writeChain = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  static Future<void> _appendLine(String line) async {
     try {
       final dir = await ensureDir();
       if (dir == null || dir.isEmpty) return;
