@@ -152,6 +152,48 @@ void main() {
       );
     });
 
+    test('handles JSON-RPC notifications with 202 Accepted and responds to ping', () async {
+      await server.start(allowLan: false, preferredPort: 18350);
+
+      for (final notif in [
+        {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+        {'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': 9}},
+      ]) {
+        final resp = await postJson(server.port, '/mcp', notif);
+        expect(resp.statusCode, 202);
+        expect(resp.body, isEmpty);
+      }
+
+      final pingResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 99,
+        'method': 'ping',
+      });
+      expect(pingResp.statusCode, 200);
+      final pingBody = jsonDecode(pingResp.body) as Map<String, dynamic>;
+      expect(pingBody['result'], equals({}));
+
+      final listResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 100,
+        'method': 'tools/list',
+      });
+      final tools = (jsonDecode(listResp.body)['result']['tools'] as List).cast<Map<String, dynamic>>();
+      final saveTool = tools.firstWhere((t) => t['name'] == 'save_rule');
+      final testTool = tools.firstWhere((t) => t['name'] == 'test_rule_draft');
+      final patchTool = tools.firstWhere((t) => t['name'] == 'patch_rule_draft');
+      expect((saveTool['inputSchema']['properties']['ops']['items']['properties'] as Map).keys, containsAll(['op', 'path', 'value']));
+      expect((patchTool['inputSchema']['properties']['ops']['items']['properties'] as Map).keys, containsAll(['op', 'path', 'value']));
+      expect(
+        (testTool['inputSchema']['properties']['assertions']['properties'] as Map).keys,
+        containsAll(['minItems', 'requiredFields', 'allowedUrlSchemes', 'contains', 'distinctFromCase', 'identityField']),
+      );
+      expect(
+        (testTool['inputSchema']['properties']['cases']['items']['properties'] as Map).keys,
+        containsAll(['id', 'entry', 'keyword', 'pipeline', 'assertions']),
+      );
+    });
+
     test('exposes error log paths in get_app_context, get_error_logs tool, and MCP resource', () async {
       final tempDir = await Directory.systemTemp.createTemp('dc_flutter_mcp_errlog_');
       final errServer = LocalAgentMcpServer(

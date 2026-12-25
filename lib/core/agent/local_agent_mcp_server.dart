@@ -324,9 +324,17 @@ class LocalAgentMcpServer extends ChangeNotifier {
     }
     final id = rpc['id'];
     final method = rpc['method']?.toString() ?? '';
+    final isNotification = !rpc.containsKey('id') || (id == null && method.startsWith('notifications/'));
+    if (isNotification) {
+      req.response.statusCode = HttpStatus.accepted;
+      unawaited(req.response.close());
+      return;
+    }
     final params = rpc['params'] is Map ? Map<String, dynamic>.from(rpc['params'] as Map) : const <String, dynamic>{};
 
     switch (method) {
+      case 'ping':
+        _writeJson(req, HttpStatus.ok, _rpcResult(id, const {}));
       case 'initialize':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
           'protocolVersion': '2024-11-05',

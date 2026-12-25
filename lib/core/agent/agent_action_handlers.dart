@@ -378,6 +378,10 @@ class _AgentUiActionHandlers {
 
     return AgentResult.ok(data: {
       ...receipt.report,
+      'ackPoll': {
+        'tool': 'get_rule_debug_logs',
+        'args': {'runId': receipt.run.runId},
+      },
       'previewing': true,
       'appId': pkg.id,
       'title': pkg.name,

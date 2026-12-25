@@ -300,6 +300,32 @@ class DeepAppRuleValidator {
       ));
     }
 
+    if (type == 'BlockRef') {
+      final props = node['props'] is Map ? node['props'] as Map : const {};
+      final blockId = props['block']?.toString().trim() ?? '';
+      if (blockId.isEmpty) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.block',
+          severity: 'error',
+          message: 'BlockRef 必须指定非空的 props.block（内置积木 ID 或 provider:<appId>:<kind>:<localId>）',
+        ));
+      } else if (blockId.startsWith('provider:')) {
+        if (!RegExp(r'^provider:[a-zA-Z0-9_.-]+:(block|component):[a-zA-Z0-9_.-]+$').hasMatch(blockId)) {
+          errors.add(HikerValidationIssue(
+            field: '$path.props.block',
+            severity: 'error',
+            message: '跨包小组件引用格式非法: "$blockId"，应为 provider:<appId>:<block|component>:<localId>',
+          ));
+        } else {
+          warnings.add(HikerValidationIssue(
+            field: '$path.props.block',
+            severity: 'warning',
+            message: '跨包引用外部小组件 "$blockId"，运行期需对应提供方已安装并启用（缺失时将展示降级占位提示）',
+          ));
+        }
+      }
+    }
+
     if (supportsMobile &&
         DeepAppDevGuide.desktopSupersetComponents.contains(type) &&
         node['mobileFallback'] == null) {

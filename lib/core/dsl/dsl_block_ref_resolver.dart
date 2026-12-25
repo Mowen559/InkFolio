@@ -78,6 +78,14 @@ DeepNodeDefinition? resolveDslBlockRefNode(
     rootProps['title'] = title;
     templateMap['props'] = rootProps;
   }
+  final extraProps = refNode.props['props'];
+  if (extraProps is Map && extraProps.isNotEmpty) {
+    final rootProps = templateMap['props'] is Map
+        ? Map<String, dynamic>.from(templateMap['props'] as Map)
+        : <String, dynamic>{};
+    rootProps.addAll(Map<String, dynamic>.from(extraProps));
+    templateMap['props'] = rootProps;
+  }
   if (refNode.variant != null && templateMap['variant'] == null) {
     templateMap['variant'] = refNode.variant;
   }

@@ -7,6 +7,7 @@ import '../../presentation/pages/search/search_engine_controller.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../kernel/contribution_registry.dart';
 import '../kernel/hiker_adapter.dart';
+import '../rules/hiker_rule_draft_runner.dart';
 import '../player/danmaku/hiker_danmaku_plugin_resolver.dart';
 import '../player/danmaku/hiker_danmaku_search_helper.dart';
 import '../player/danmaku_plugin_provider.dart';
@@ -34,6 +35,19 @@ class DslHikerProviderInvoker {
     ArticleColType.blankBlock,
   };
 
+  @visibleForTesting
+  static Future<HikerRuleDraftRunResult> Function({
+    required HikerRule rule,
+    required HikerDraftEntry entry,
+    String? targetUrl,
+    String keyword,
+    String? pagePath,
+    int page,
+    Duration timeout,
+  })? debugMcpDraftRunnerOverride;
+
+  static const int _maxMcpResultItems = 50;
+
   /// 将存量非 DeepApp 海阔规则增量投影注册至 ContributionRegistry
   static void syncHikerRules(List<HikerRule> rules) {
     final legacy = rules.where((r) => !r.isDeepApp).toList();
@@ -41,7 +55,58 @@ class DslHikerProviderInvoker {
       ContributionRegistry.instance,
       legacy,
       providerExecutor: invoke,
+      mcpExecutor: invokeMcpTool,
     );
+  }
+
+  /// 执行由 HikerAdapter 投影的海阔规则 MCP 工具调用，路由至隔离沙箱并返回有界结构化结果
+  static Future<Map<String, dynamic>> invokeMcpTool(
+    HikerRule rule,
+    Map<String, dynamic> args,
+  ) async {
+    final rawType = (args['evalType']?.toString() ?? 'find').trim().toLowerCase();
+    final HikerDraftEntry entry;
+    switch (rawType) {
+      case '':
+      case 'find':
+      case 'home':
+        entry = HikerDraftEntry.home;
+      case 'search':
+        entry = HikerDraftEntry.search;
+      case 'detail':
+        entry = HikerDraftEntry.detail;
+      case 'page':
+        entry = HikerDraftEntry.page;
+      case 'sniff':
+        throw ArgumentError('当前无头 MCP 工具暂不支持 evalType=sniff，请改用 inspect_target_page(mode="webview") 或 test_rule_draft');
+      default:
+        throw ArgumentError('不支持的 evalType: $rawType（可选: find / home / search / detail / page）');
+    }
+
+    final targetUrl = args['targetUrl']?.toString().trim();
+    final keyword = args['keyword']?.toString().trim() ?? '';
+    final pagePath = args['pagePath']?.toString().trim();
+    final page = int.tryParse('${args['page'] ?? 1}') ?? 1;
+    final runner = debugMcpDraftRunnerOverride ?? HikerRuleDraftRunner.runDraft;
+    final res = await runner(
+      rule: rule,
+      entry: entry,
+      targetUrl: (targetUrl != null && targetUrl.isNotEmpty) ? targetUrl : null,
+      keyword: keyword,
+      pagePath: (pagePath != null && pagePath.isNotEmpty) ? pagePath : null,
+      page: page > 0 ? page : 1,
+      timeout: const Duration(seconds: 14),
+    );
+    final payload = res.toJson(maxItems: _maxMcpResultItems);
+    if (res.items.length > _maxMcpResultItems) {
+      payload['itemsTruncated'] = true;
+    }
+    return {
+      'ruleId': rule.id,
+      'ruleTitle': rule.title,
+      'evalType': rawType.isEmpty ? 'find' : rawType,
+      ...payload,
+    };
   }
 
   /// 执行海阔规则投影暴露的语义角色（`icon-provider` / `danmaku-provider`）

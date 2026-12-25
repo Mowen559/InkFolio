@@ -7,6 +7,8 @@ import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../../core/ui_assets/external_ui_block_resolver.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/browser/quark_browser_shell.dart';
@@ -233,7 +235,15 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       return const SizedBox.shrink();
     }
     if (node.type == 'BlockRef') {
-      final expanded = resolveDslBlockRefNode(node);
+      final blockId = node.props['block']?.toString().trim() ?? '';
+      final nextDepth = componentDepth + 1;
+      if (nextDepth > DslV3ControlsBuilder.maxComponentDepth) {
+        return const DslV3TruncationBanner(text: 'BlockRef 引用超出嵌套深度上限');
+      }
+      final expanded = resolveDslBlockRefNode(
+        node,
+        externalBlocks: ExternalUiBlockResolver.resolve(ContributionRegistry.instance),
+      );
       if (expanded != null) {
         return _buildBoxWidget(context, expanded,
             fullBleedHero: fullBleedHero,
@@ -245,7 +255,13 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
             compProps: compProps,
             slotChildren: slotChildren,
             compEvents: compEvents,
-            componentDepth: componentDepth);
+            componentDepth: nextDepth);
+      }
+      if (blockId.startsWith('provider:')) {
+        return Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text('外部组件未就绪: $blockId', style: Theme.of(context).textTheme.bodySmall),
+        );
       }
     }
     final customOrSlot = DslV3ControlsBuilder.buildCustomOrSlot(

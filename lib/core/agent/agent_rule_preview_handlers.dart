@@ -140,6 +140,10 @@ class AgentRulePreviewHandlers {
 
     return AgentResult.ok(data: {
       ...receipt.report,
+      'ackPoll': {
+        'tool': 'get_rule_debug_logs',
+        'args': {'runId': receipt.run.runId},
+      },
       'previewing': true,
       'persisted': false,
       'revision': revision,

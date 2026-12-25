@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/agent/agent_context_registry.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/rules/authoring/authoring_preview.dart';
 import '../../../core/rules/authoring/rule_content.dart';
@@ -60,6 +61,12 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
   void initState() {
     super.initState();
     _bus.isPreviewPageActive = true;
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'hiker_draft_preview_active',
+      route: '/hiker_draft_preview',
+      ruleTitle: _bus.latest?.rule.title,
+      onBack: () async => mounted ? await Navigator.of(context).maybePop() : false,
+    ));
     _bus.addListener(_onBusChanged);
     _win.addListener(_onWindowChanged);
     _syncFromBus();
@@ -67,6 +74,7 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('hiker_draft_preview_active');
     _bus.removeListener(_onBusChanged);
     _win.removeListener(_onWindowChanged);
     _bus.isPreviewPageActive = false;
@@ -91,6 +99,7 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
         phase: 'received',
         mode: widget.draftRunner != null ? 'fixture' : 'actual');
     _draftRule = snap.rule;
+    AgentContextRegistry.instance.updateMetadata('hiker_draft_preview_active', ruleTitle: snap.rule.title);
     _entry = snap.entry;
     _pagePath = snap.pagePath;
     _targetUrl = snap.targetUrl;

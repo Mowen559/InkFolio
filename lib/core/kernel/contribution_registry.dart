@@ -77,7 +77,7 @@ class ContributionRegistry extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> get uiAssetPackages => _bundles.values
-      .where((b) => !_disabledPackages.contains(b.providerId))
+      .where((b) => !_disabledPackages.contains(b.providerId) && b.uiAssets.isNotEmpty)
       .map((b) => <String, dynamic>{
             'app': {'id': b.providerId, 'version': b.packageVersion},
             'contributes': {'uiAssets': b.uiAssets}
