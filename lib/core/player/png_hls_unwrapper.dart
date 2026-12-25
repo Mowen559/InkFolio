@@ -30,6 +30,23 @@ class PngHlsUnwrapper {
   /// 双通道日志：debugPrint（logcat）+ 落盘（MCP get_error_logs 可读）
   static void _log(String message) => AppLogSink.fire('[PngHls]', message);
 
+  static bool _sinkReadyLogged = false;
+
+  /// 自检：日志通道目录是否可解析（只打一次）。
+  /// 用于区分「播放器没走到解包」与「日志 sink 静音」两种情况。
+  static Future<void> logSinkReady() async {
+    if (_sinkReadyLogged) return;
+    _sinkReadyLogged = true;
+    final dir = await AppLogSink.ensureDir();
+    _log('sink ready dir=${dir ?? '(null)'}');
+  }
+
+  /// 入口判定日志：记录当前 mediaUrl 是否命中伪装 HLS / 本地清单分支
+  static void logBranchCheck(String mediaUrl) {
+    final shown = mediaUrl.split('#').first;
+    _log('check url=$shown disguised=${looksLikeDisguisedHls(mediaUrl)} localPlaylist=${isLocalPlaylistPath(mediaUrl)}');
+  }
+
   static final Uint8List _pngSignature = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
   /// 本地 m3u8 路径（规则已把 index.png 解成本地清单，但分片仍是 .png）

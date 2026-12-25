@@ -357,6 +357,16 @@ class ModuleEvalGuardScript {
                   try {
                     if (original.prototype) wrappedFn.prototype = original.prototype;
                   } catch (_) {}
+                  // 静态成员拷贝：Data.parseUTF8 / AES.decrypt 挂在导出函数自身上，
+                  // 只包一层新函数会丢掉这些属性（探针表现为 C.Data.parseUTF8 is not a function）。
+                  try {
+                    var _staticKeys = Object.getOwnPropertyNames(original);
+                    for (var _sk = 0; _sk < _staticKeys.length; _sk++) {
+                      var _key = _staticKeys[_sk];
+                      if (_key === 'length' || _key === 'name' || _key === 'prototype' || _key === 'arguments' || _key === 'caller') continue;
+                      try { wrappedFn[_key] = original[_key]; } catch (_) {}
+                    }
+                  } catch (_) {}
                   return wrappedFn;
                 }
                 if (prop in target) return original;
