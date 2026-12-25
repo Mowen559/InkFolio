@@ -249,6 +249,57 @@ class HikerShimBridge {
       jsRuntime.evaluate('${HikerDslBuilder.getJsDslShim()}\nnull;');
       jsRuntime.evaluate('${HikerDomBridge.getJsDomShim()}\nnull;');
       jsRuntime.evaluate('${HikerCryptoBridge.getJsCryptoShim()}\nnull;');
+      // javax.crypto.Cipher 真实现（用项目自带 CryptoJS 兜底）：bundle 里的 Cipher 是空桩，
+      // doFinal 返回 null → crypto-java.js 里 new Data(null) → .bytes 缺失，@image= 封面全白。
+      jsRuntime.evaluate('''
+        (function() {
+          var g = (typeof globalThis !== 'undefined') ? globalThis : this;
+          var C = g.CryptoJS;
+          if (!C || !C.AES) return;
+          function bytesOf(v) {
+            if (!v) return [];
+            if (typeof v.getEncoded === 'function') { try { return bytesOf(v.getEncoded()); } catch (_) {} }
+            if (v.bytes) return bytesOf(v.bytes);
+            if (v.encoded) return bytesOf(v.encoded);
+            if (typeof v.length === 'number') return Array.prototype.slice.call(v);
+            return [];
+          }
+          function CipherShim(t) { this.transformation = String(t || 'AES'); this.mode = 0; this.key = null; this.iv = null; }
+          CipherShim.ENCRYPT_MODE = 1;
+          CipherShim.DECRYPT_MODE = 2;
+          CipherShim.getInstance = function(t) { return new CipherShim(t); };
+          CipherShim.prototype.init = function(mode, key, spec) {
+            this.mode = mode;
+            this.key = key;
+            this.iv = (spec && spec.iv) ? spec.iv : ((spec && spec.getIV) ? spec.getIV() : null);
+          };
+          CipherShim.prototype.doFinal = function(data) {
+            var payload = bytesOf(data);
+            var keyBytes = bytesOf(this.key);
+            var ivBytes = this.iv ? bytesOf(this.iv) : null;
+            if (!keyBytes.length) throw new Error('Cipher: empty key');
+            var keyWA = C.lib.WordArray.create(keyBytes);
+            var opt = { padding: C.pad.Pkcs7 };
+            if (ivBytes && ivBytes.length) opt.iv = C.lib.WordArray.create(ivBytes);
+            var out;
+            if (this.mode === CipherShim.ENCRYPT_MODE) {
+              out = C.AES.encrypt(C.lib.WordArray.create(payload), keyWA, opt).ciphertext;
+            } else {
+              out = C.AES.decrypt({ ciphertext: C.lib.WordArray.create(payload) }, keyWA, opt);
+              if (out.sigBytes < 0) throw new Error('Cipher: BadPadding');
+            }
+            var words = out.words, len = out.sigBytes, arr = [];
+            for (var i = 0; i < len; i++) { arr.push((words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff); }
+            return arr;
+          };
+          g.javax = g.javax || {};
+          g.javax.crypto = g.javax.crypto || {};
+          g.javax.crypto.Cipher = CipherShim;
+          if (typeof window !== 'undefined') { window.javax = g.javax; }
+        })();
+        null;
+      ''');
+
       final resEnv = jsRuntime.evaluate('${HikerJsShims.getCookieAndFetchEnvelopeShim()}\nnull;');
       if (resEnv.isError) {
         debugPrint('[HikerShimBridge] CookieAndFetchEnvelopeShim 异常: ${resEnv.stringResult}');

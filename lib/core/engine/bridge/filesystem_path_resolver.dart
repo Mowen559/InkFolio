@@ -276,7 +276,19 @@ class FilesystemPathResolver {
     final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
     if (segments.isEmpty) return null;
 
-    return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+    // hiker://files 直挂目录优先：规则文件实际写在 <root>/deepcloud_hiker_files/ 下，
+    // 只用 rootPath/<rel> 会漏掉该子目录，表现就是 readFile 返回空串。
+    final relJoined = segments.join(Platform.pathSeparator);
+    final sep = Platform.pathSeparator;
+    final candidates = <String>[
+      '$rootPath${sep}deepcloud_hiker_files$sep$relJoined',
+      '$rootPath${sep}rules$sep$relJoined',
+      '$rootPath${sep}deepcloud_hiker_files${sep}rules$sep$relJoined',
+    ];
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) return File(candidate);
+    }
+    return File('$rootPath$sep$relJoined');
   }
 
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询）

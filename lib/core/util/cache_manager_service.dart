@@ -160,6 +160,23 @@ class CacheManagerService {
     PaintingBinding.instance.imageCache.clearLiveImages();
     PaintingBinding.instance.imageCache.clear();
     HikerImageFallbackFetcher.instance.clearCache();
+    await clearHikerFilesCache();
+  }
+
+  /// 落盘缓存清理：`hiker://files/cache/`
+  ///
+  /// 规则侧把图片/视频等大文件落到这里（约定见 mohai-rule-authoring 技能），
+  /// 清理时直接整目录删，保证「图片缓存-清理」按钮真的把落盘体积清掉。
+  Future<void> clearHikerFilesCache() async {
+    final root = FilesystemPathResolver.persistentRootDirectory;
+    if (root == null || root.isEmpty) return;
+    for (final sub in ['cache', 'image_cache', 'video_cache']) {
+      final dir = Directory(p.join(root, 'deepcloud_hiker_files', sub));
+      if (!dir.existsSync()) continue;
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   Future<List<Directory>> _imageCacheDirs() async {
