@@ -27,6 +27,52 @@ class PngHlsUnwrapper {
 
   static final Uint8List _pngSignature = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
+  /// 本地 m3u8 路径（规则已把 index.png 解成本地清单，但分片仍是 .png）
+  static bool isLocalPlaylistPath(String? src) {
+    final s = (src ?? '').trim();
+    if (s.isEmpty) return false;
+    final core = s.replaceFirst(RegExp(r'#isVideo=true#$'), '').split('#').first;
+    final path = core.toLowerCase().split(RegExp(r'[?#]')).first;
+    return path.endsWith('.m3u8') &&
+        (s.startsWith('file://') || (!s.contains('://') && path.startsWith('/')));
+  }
+
+  /// 清单文本里是否引用了伪装图片分片
+  static bool playlistReferencesDisguisedSegments(String playlist) {
+    for (final raw in const LineSplitter().convert(playlist)) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final path = line.toLowerCase().split(RegExp(r'[?#]')).first;
+      if (path.endsWith('.png') ||
+          path.endsWith('.jpg') ||
+          path.endsWith('.jpeg') ||
+          path.endsWith('.webp')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 把「规则已解出的本地 m3u8」里的 .png 分片再解成单个本地 TS
+  ///
+  /// 实测链路：play() 返回 file:///.../rou_xxx.m3u8#isVideo=true#，
+  /// 但清单里的分片仍是 C-000.png，播放器照样只播第一段就停。
+  static Future<String?> localizeLocalPlaylist({
+    required String playlistPath,
+    required Map<String, String> headers,
+  }) async {
+    final raw = playlistPath.replaceFirst(RegExp(r'#isVideo=true#$'), '').split('#').first;
+    final filePath = raw.startsWith('file://') ? raw.substring(7) : raw;
+    final key = _cacheKey('local:$filePath');
+    final cached = _cache[key];
+    if (cached != null && File(cached).existsSync()) return cached;
+    final file = File(filePath);
+    if (!file.existsSync()) return null;
+    final text = await file.readAsString();
+    if (!playlistReferencesDisguisedSegments(text)) return null;
+    return _assembleFromPlaylist(text, baseUrl: playlistPath, headers: headers, cacheKey: key);
+  }
+
   /// 是否疑似 PNG 伪装 HLS（清单或分片以 .png/.jpg 结尾）
   static bool looksLikeDisguisedHls(String? url) {
     final lower = (url ?? '').trim().toLowerCase();
@@ -170,6 +216,38 @@ class PngHlsUnwrapper {
     if (written == 0) return null;
     _cache[key] = target.path;
     debugPrint('[PngHlsUnwrapper] 解包完成 segments=${segmentUrls.length} bytes=$written → ${target.path}');
+    return target.path;
+  }
+
+  static Future<String?> _assembleFromPlaylist(
+    String playlistText, {
+    required String baseUrl,
+    required Map<String, String> headers,
+    required String cacheKey,
+  }) async {
+    final segments = _parseSegmentUrls(playlistText, baseUrl: baseUrl);
+    if (segments.isEmpty) return null;
+    final dir = await getTemporaryDirectory();
+    final target = File('${dir.path}${Platform.pathSeparator}rou_$cacheKey.ts');
+    final sink = target.openWrite();
+    var written = 0;
+    try {
+      for (var i = 0; i < segments.length && i < _maxSegments; i++) {
+        final bytes = await _fetchBytes(segments[i], headers);
+        if (bytes == null) return null;
+        final rawPayload = extractPayload(bytes) ?? bytes;
+        final payload = normalizeTsPayload(rawPayload);
+        sink.add(payload);
+        written += payload.length;
+        if (written > _maxBytes) break;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    if (written == 0) return null;
+    _cache[cacheKey] = target.path;
+    debugPrint('[PngHlsUnwrapper] 本地清单解包完成 segments=${segments.length} bytes=$written → ${target.path}');
     return target.path;
   }
 

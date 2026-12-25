@@ -13,8 +13,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   Future<bool> _configureAndOpenMedia(String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false, String? audioUrl}) async {
     // PNG 伪装 HLS（index.png 清单 + C-xxx.png 分片）：libmpv 会把 PNG 当图片解，只播开头几秒。
     // 先把清单与分片全部解 roUd 落成本地 TS，再交给内置播放器；解包失败保留原 URL 走外部兜底。
-    if (PngHlsUnwrapper.looksLikeDisguisedHls(mediaUrl)) {
-      final localized = await PngHlsUnwrapper.localizeToTs(url: mediaUrl, headers: headers);
+    if (PngHlsUnwrapper.looksLikeDisguisedHls(mediaUrl) || PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)) {
+      final localized = PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)
+          ? await PngHlsUnwrapper.localizeLocalPlaylist(playlistPath: mediaUrl, headers: headers)
+          : await PngHlsUnwrapper.localizeToTs(url: mediaUrl, headers: headers);
       if (localized != null) {
         debugPrint('[PlayerPage] PNG 伪装 HLS 已解包: $mediaUrl → $localized');
         mediaUrl = localized;
