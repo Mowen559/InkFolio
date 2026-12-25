@@ -200,12 +200,17 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(_player.stream.completed.listen((completed) {
       if (!completed || !_ownsVideo || !mounted || _handedOffToPip || _resolvingSource || _dismissAutoNext) return;
+      final activeUrl = _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl;
+      if (PngHlsUnwrapper.isStreamProxyPlaylistUrl(activeUrl)) {
+        PngHlsUnwrapper.logEvent(
+          'player completed pos=${_position.inSeconds}s dur=${_duration.inSeconds}s live=$_isEffectiveLivePlayback url=$activeUrl',
+        );
+      }
       final isLive = _isEffectiveLivePlayback;
       if (isLive) {
         unawaited(_handleLiveStreamEof());
         return;
       }
-      final activeUrl = _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl;
       final isStream = activeUrl.startsWith('http://') || activeUrl.startsWith('https://');
       if (PlayerEofAndProgressGuard.shouldInterceptPrematureEof(isStream: isStream, position: _position, duration: _duration, isLiveStream: isLive, lastValidPosition: _progressGuard.lastValidPosition)) {
         final jumpTo = _duration > const Duration(seconds: 30) ? _progressGuard.nextJumpTargetOnPrematureEof(position: _position, duration: _duration) : null;
@@ -232,6 +237,12 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       final request = _episodeRequest;
       final errText = err.toString();
       if (_resolvingSource || _recoveringPlayback || request == null || !_isCurrentEpisode(request)) return;
+      final errProxyUrl = _resolvedPlayUrl ?? '';
+      if (PngHlsUnwrapper.isStreamProxyPlaylistUrl(errProxyUrl)) {
+        PngHlsUnwrapper.logEvent(
+          'player error=$errText pos=${_position.inSeconds}s dur=${_duration.inSeconds}s playing=$_isPlaying',
+        );
+      }
       if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
         errorText: errText,
         hasRenderedFirstFrame: _hasRenderedFirstFrame,

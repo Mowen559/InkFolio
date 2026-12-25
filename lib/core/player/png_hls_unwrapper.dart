@@ -118,6 +118,7 @@ class PngHlsUnwrapper {
       segments: limited,
       headers: Map<String, String>.from(headers),
       cacheKey: token,
+      playlistText: rewritten,
     );
     _streamSessions[token] = session;
     session.prefetchFrom(-1);
@@ -126,12 +127,14 @@ class PngHlsUnwrapper {
     while (_streamOrder.length > _maxStreamSessions) {
       _streamSessions.remove(_streamOrder.removeAt(0));
     }
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}${Platform.pathSeparator}rou_stream_$token.m3u8');
-    await file.writeAsString(rewritten, flush: true);
+    // 1.1.18+8055：清单也改由回环 HTTP 下发（不再写本地 .m3u8 文件）。
+    // 本地文件路径会被应用当成 isLocalFile（mpv 侧清空 demuxer-lavf-o/stream-lavf-o、cache=auto），
+    // 且 _resolvedPlayUrl 不是 http(s) 时「早产 EOF 拦截」不生效、出错也不留痕；
+    // 改成 http://127.0.0.1:<port>/<token>/index.m3u8 后，与普通远程 HLS 走完全同一条播放/恢复链路。
+    final playlistUrl = 'http://127.0.0.1:$port/$token/index.m3u8';
     final tag = isLocalPlaylistPath(rawSource) ? 'local' : 'remote';
-    _log('stream playlist tag=$tag segments=${limited.length} port=$port path=${file.path}');
-    return file.path;
+    _log('stream playlist tag=$tag segments=${limited.length} port=$port url=$playlistUrl');
+    return playlistUrl;
   }
 
   // ── 边解边播自建回环代理（1.1.14+8051） ──
@@ -165,6 +168,7 @@ class PngHlsUnwrapper {
   static Future<void> _handleStreamRequest(HttpRequest req) async {
     final resp = req.response;
     final sw = Stopwatch()..start();
+    final isHead = req.method == 'HEAD';
     try {
       final segs = req.uri.pathSegments;
       if (segs.length < 2) {
@@ -176,16 +180,37 @@ class PngHlsUnwrapper {
       final name = segs[1];
       final session = _streamSessions[token];
       if (session == null) {
-        _log('proxy 404 token=$token');
+        _log('proxy 404 token=$token name=$name');
         resp.statusCode = HttpStatus.notFound;
         await resp.close();
+        return;
+      }
+      if (name == 'index.m3u8') {
+        final body = utf8.encode(session.playlistText);
+        resp.statusCode = HttpStatus.ok;
+        resp.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
+        resp.headers.set(HttpHeaders.contentLengthHeader, body.length.toString());
+        resp.headers.set('Cache-Control', 'no-store');
+        if (!isHead) resp.add(body);
+        await resp.close();
+        _log('proxy playlist hit token=$token bytes=${body.length}');
         return;
       }
       final idx = (name.startsWith('s') && name.endsWith('.ts'))
           ? int.tryParse(name.substring(1, name.length - 3))
           : null;
       if (idx == null || idx < 0 || idx >= session.segments.length) {
+        _log('proxy 404 seg token=$token name=$name');
         resp.statusCode = HttpStatus.notFound;
+        await resp.close();
+        return;
+      }
+      if (isHead) {
+        // 画质探测会用 HEAD 探首片码率：不触发真实下载，直接 200 空体（Content-Length: 0）
+        resp.statusCode = HttpStatus.ok;
+        resp.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
+        resp.headers.set(HttpHeaders.contentLengthHeader, '0');
+        resp.headers.set('Accept-Ranges', 'bytes');
         await resp.close();
         return;
       }
@@ -196,14 +221,43 @@ class PngHlsUnwrapper {
         await resp.close();
         return;
       }
-      resp.statusCode = HttpStatus.ok;
+      var start = 0;
+      var end = bytes.length - 1;
+      var partial = false;
+      final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+      if (rangeHeader != null) {
+        final m = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(rangeHeader);
+        if (m != null) {
+          final sText = m.group(1) ?? '';
+          final eText = m.group(2) ?? '';
+          if (sText.isNotEmpty) start = int.tryParse(sText) ?? 0;
+          if (eText.isNotEmpty) end = int.tryParse(eText) ?? end;
+          if (start < 0) start = 0;
+          if (end >= bytes.length) end = bytes.length - 1;
+          if (start > end || start >= bytes.length) {
+            resp.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+            resp.headers.set(HttpHeaders.contentRangeHeader, 'bytes */${bytes.length}');
+            await resp.close();
+            return;
+          }
+          partial = true;
+        }
+      }
+      final slice = (start == 0 && end == bytes.length - 1)
+          ? bytes
+          : Uint8List.sublistView(bytes, start, end + 1);
+      resp.statusCode = partial ? HttpStatus.partialContent : HttpStatus.ok;
       resp.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
-      resp.headers.set(HttpHeaders.contentLengthHeader, bytes.length.toString());
+      resp.headers.set('Accept-Ranges', 'bytes');
+      if (partial) {
+        resp.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/${bytes.length}');
+      }
+      resp.headers.set(HttpHeaders.contentLengthHeader, slice.length.toString());
       resp.headers.set('Access-Control-Allow-Origin', '*');
-      resp.add(bytes);
+      resp.add(slice);
       await resp.close();
       if (idx <= 4 || idx % 5 == 0 || idx == session.segments.length - 1) {
-        _log('proxy seg idx=$idx/${session.segments.length} bytes=${bytes.length} ms=${sw.elapsedMilliseconds}');
+        _log('proxy seg idx=$idx/${session.segments.length} bytes=${bytes.length} slice=${slice.length} partial=$partial ms=${sw.elapsedMilliseconds}');
       }
     } catch (e) {
       _log('proxy err=$e');
@@ -593,19 +647,38 @@ class PngHlsUnwrapper {
   }
 
   static void clearCache() => _cache.clear();
+
+  /// 当前播放地址是否指向 PngHls 回环清单代理（http://127.0.0.1:<port>/<token>/index.m3u8）
+  static bool isStreamProxyPlaylistUrl(String? url) {
+    final s = (url ?? '').trim();
+    if (s.isEmpty) return false;
+    final uri = Uri.tryParse(s);
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return (host == '127.0.0.1' || host == 'localhost') && uri.path.endsWith('/index.m3u8');
+  }
+
+  /// 播放端关键事件（完成/报错）写入 [PngHls] 日志，便于 MCP 取证
+  static void logEvent(String message) => _log(message);
 }
 
 class _PngStreamSession {
-  _PngStreamSession({required this.segments, required this.headers, required this.cacheKey});
+  _PngStreamSession({
+    required this.segments,
+    required this.headers,
+    required this.cacheKey,
+    required this.playlistText,
+  });
 
   /// 预取窗口：设备实测单段拉取 2.7~3.3 秒，按需单段取会"播完第 0 段（~8s）就等不到下一段"。
-  /// 播放器每取一段，就把它后面 [prefetchAhead] 段排进后台并发队列（4 路），提前解好落盘。
-  static const int prefetchAhead = 8;
-  static const int _prefetchWorkers = 4;
+  /// 播放器每取一段，就把它后面 [prefetchAhead] 段排进后台并发队列（6 路），提前解好落盘。
+  static const int prefetchAhead = 12;
+  static const int _prefetchWorkers = 6;
 
   final List<String> segments;
   final Map<String, String> headers;
   final String cacheKey;
+  final String playlistText;
   final Map<int, Future<Uint8List?>> _pending = {};
   final Set<int> _completed = <int>{};
   final Queue<int> _prefetchQueue = Queue<int>();
