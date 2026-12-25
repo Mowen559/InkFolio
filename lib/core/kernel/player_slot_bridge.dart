@@ -93,6 +93,9 @@ class PlayerSlotBridge {
     'play',
     'pause',
     'seek',
+    'seekStep',
+    'next',
+    'previous',
     'sendDanmaku',
     'setSpeed',
   };
@@ -100,6 +103,25 @@ class PlayerSlotBridge {
   static const Set<String> allowedCaptureFormats = {
     'image/jpeg',
     'image/png',
+  };
+
+  static const Set<String> allowedLoopModes = {
+    'sequence',
+    'listLoop',
+    'singleLoop',
+    'shuffle',
+  };
+
+  static const Set<String> allowedReaderThemes = {
+    'parchment',
+    'green',
+    'white',
+    'dark',
+  };
+
+  static const Set<String> allowedReadingModes = {
+    'scroll',
+    'flip',
   };
 
   static const Set<String> allowedHwdecModes = {
@@ -123,6 +145,16 @@ class PlayerSlotBridge {
     'subtitleTrack',
     'aspectMode',
     'overlayHidden',
+    'loopMode',
+    'sleepTimerMinutes',
+    'stopAfterChapters',
+    'eqPreset',
+    'pitchRate',
+    'lyricOffsetDeltaMs',
+    'fontSize',
+    'readerTheme',
+    'pageFlipMode',
+    'readingMode',
   };
 
   static const int maxCapturedFrameBytes = 1024 * 1024;
@@ -327,12 +359,38 @@ class PlayerSlotBridge {
         return (n != null && n >= -5000 && n <= 5000) ? n : null;
       case 'muted':
       case 'overlayHidden':
+      case 'pageFlipMode':
         return val is bool ? val : null;
+      case 'fontSize':
+        final n = double.tryParse('${val ?? ''}');
+        return (n != null && n.isFinite && n >= 12.0 && n <= 36.0) ? n : null;
+      case 'readerTheme':
+        final s = '${val ?? ''}'.trim();
+        return allowedReaderThemes.contains(s) ? s : null;
+      case 'readingMode':
+        final s = '${val ?? ''}'.trim();
+        return allowedReadingModes.contains(s) ? s : null;
       case 'audioTrack':
       case 'subtitleTrack':
       case 'aspectMode':
+      case 'eqPreset':
         final s = '${val ?? ''}'.trim();
         return s.isNotEmpty ? s : null;
+      case 'loopMode':
+        final s = '${val ?? ''}'.trim();
+        return allowedLoopModes.contains(s) ? s : null;
+      case 'sleepTimerMinutes':
+        final n = int.tryParse('${val ?? ''}');
+        return (n != null && n >= 0 && n <= 240) ? n : null;
+      case 'stopAfterChapters':
+        final n = int.tryParse('${val ?? ''}');
+        return (n != null && n >= 0 && n <= 20) ? n : null;
+      case 'pitchRate':
+        final n = double.tryParse('${val ?? ''}');
+        return (n != null && n.isFinite && n >= 0.50 && n <= 1.50) ? n : null;
+      case 'lyricOffsetDeltaMs':
+        final n = int.tryParse('${val ?? ''}');
+        return (n != null && n >= -10000 && n <= 10000) ? n : null;
       default:
         return null;
     }

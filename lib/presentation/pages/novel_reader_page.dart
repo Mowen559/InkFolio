@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
+import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/navigation/safe_navigator.dart';
@@ -12,6 +13,7 @@ import '../components/hiker_rich_text.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/novel_reader_panels.dart';
 import 'reader/reader_offline_actions.dart';
+import 'reader/reader_slot_bridge_helper.dart';
 import 'reader/reader_tv_helper.dart';
 
 typedef NovelThemeMode = ReaderThemeMode;
@@ -62,6 +64,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   late PageController _pageController;
   final _chapterLoader = HikerReaderChapterLoader();
   int _chapterRequest = 0;
+  int? _slotBridgeToken;
 
   @override
   void initState() {
@@ -71,6 +74,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     _currentContent = widget.initialContent;
     _pageController = PageController(initialPage: _currentIndex);
 
+    _attachNovelSlotBridge();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     if (widget.chapters.isEmpty) {
       _recordHistory();
@@ -79,8 +83,25 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     }
   }
 
+  void _attachNovelSlotBridge() {
+    _slotBridgeToken = ReaderSlotBridgeHelper.attachNovel(
+      title: widget.bookTitle, chapterTitle: _currentChapterTitle,
+      detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+      chapterIndex: () => _currentIndex, totalChapters: widget.chapters.length,
+      fontSize: () => _fontSize, themeMode: () => _themeMode,
+      pageFlipMode: () => _isPageFlipMode, showControls: () => _showControls,
+      onSelectChapter: _loadChapter,
+      onFontSize: (s) { if (mounted) setState(() => _fontSize = s); },
+      onThemeMode: (m) { if (mounted) setState(() => _themeMode = m); },
+      onPageFlipMode: (f) { if (mounted) setState(() => _isPageFlipMode = f); },
+      onOverlayHidden: (h) { if (mounted) setState(() => _showControls = !h); },
+    );
+  }
+
   @override
   void dispose() {
+    PlayerSlotBridge.instance.detachHandler(_slotBridgeToken);
+    _slotBridgeToken = null;
     SystemUiStyleHelper.restoreFromPlatformBrightness();
     _readerFocusNode.dispose();
     _topBackFocusNode.dispose();

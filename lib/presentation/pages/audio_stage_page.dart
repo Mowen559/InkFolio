@@ -17,6 +17,7 @@ import '../components/audio/vinyl_turntable.dart';
 import '../components/player/together_party_overlay.dart';
 import '../components/tv_focusable_card.dart';
 import '../kernel/player_slot_hosts.dart';
+import 'audio/audio_slot_bridge_helper.dart';
 
 enum AudioStageMode { record, lyric, split }
 
@@ -41,13 +42,25 @@ class _AudioStagePageState extends State<AudioStagePage> {
   );
   final FocusScopeNode _lyricScopeNode = FocusScopeNode(debugLabel: 'audio_lyric_scope');
 
+  final AudioSlotBridgeHelper _slotBridgeHelper = AudioSlotBridgeHelper();
   int? _slotBridgeToken;
 
   @override
   void initState() {
     super.initState();
     registerTogetherPlayerOverlayAdapter();
-    _slotBridgeToken = PlayerSlotBridge.instance.attachHandler(_handleAudioSlotCommand);
+    _slotBridgeToken = PlayerSlotBridge.instance.attachHandler(
+      (cmd, payload) => _slotBridgeHelper.handleCommand(
+        cmd,
+        payload,
+        audio: GlobalAudioService.instance,
+        onSendDanmaku: sendTogetherChatFromSlot,
+      ),
+      capabilitiesProvider: () =>
+          _slotBridgeHelper.readCapabilities(audio: GlobalAudioService.instance),
+      configApplier: (patch) =>
+          _slotBridgeHelper.applyConfig(patch, audio: GlobalAudioService.instance),
+    );
     TogetherPlaybackCoordinator.instance.syncAudioSnapshot(GlobalAudioService.instance);
     _publishAudioSnapshot(force: true);
     GlobalAudioService.instance.isStageOpen = true;
@@ -94,33 +107,6 @@ class _AudioStagePageState extends State<AudioStagePage> {
       ),
       force: force,
     );
-  }
-
-  Future<bool> _handleAudioSlotCommand(String command, Map<String, dynamic> payload) async {
-    final audio = GlobalAudioService.instance;
-    switch (command) {
-      case 'play':
-        if (!audio.isPlaying) await audio.togglePlayPause();
-        return true;
-      case 'pause':
-        if (audio.isPlaying) await audio.togglePlayPause();
-        return true;
-      case 'seek':
-        final ms = int.tryParse('${payload['positionMs'] ?? ''}');
-        if (ms == null || ms < 0) return false;
-        await audio.seek(Duration(milliseconds: ms));
-        return true;
-      case 'setSpeed':
-        final rate = double.tryParse('${payload['rate'] ?? payload['speed'] ?? ''}');
-        if (rate == null || rate <= 0 || rate > 4.0) return false;
-        await audio.setPlaybackRate(rate);
-        return true;
-      case 'sendDanmaku':
-        final text = '${payload['text'] ?? payload['message'] ?? ''}'.trim();
-        return sendTogetherChatFromSlot(text);
-      default:
-        return false;
-    }
   }
 
   void _openMoreSheet(BuildContext context, AudioService audio, AudioTrack track) {
