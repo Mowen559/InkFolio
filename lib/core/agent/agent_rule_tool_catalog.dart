@@ -450,7 +450,8 @@ class AgentRuleToolCatalog {
                   'role_provider',
                   'authoring',
                   'ui_assets',
-                  'external_ui_blocks'
+                  'external_ui_blocks',
+                  'oss_widgets'
                 ]
               },
           }

@@ -26,6 +26,7 @@ import 'dsl_shell_widgets.dart';
 import 'dsl_v3_controls_builder.dart';
 import 'dsl_v3_style_tokens.dart';
 import 'dsl_v3_widgets.dart';
+import 'kit/oss_widgets_registry.g.dart';
 
 export 'dsl_controls_and_host.dart' show DeepAppHostPage;
 
@@ -33,6 +34,12 @@ part 'dsl_freeform_builder_part.dart';
 part 'dsl_page_build_part.dart';
 part 'dsl_sliver_builder_part.dart';
 
+/// DeepPage DSL 核心渲染器。
+///
+/// 架构冻结守卫（P3）：存量组件保留兼容，禁止在此文件或手写胶水中继续新增重型第三方
+/// UI 库代理。新增开源 Flutter 控件请通过 `packages/deep-page-dsl/src/oss-widgets-manifest.json`
+/// + `npm run sync:oss-widgets`（轨道 B `oss:<lib>:<Widget>`）；自定义 Web 生态请走
+/// `WebBundle` + `packages/mohai-web-bridge/`（轨道 C）。
 class DeepPageRenderer extends StatefulWidget {
   final DeepAppPackage pkg;
   final DeepNodeDefinition root;
@@ -340,6 +347,22 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       index: index,
     );
     if (v3Widget != null) return wrapStyle(v3Widget);
+
+    if (node.type.startsWith('oss:')) {
+      return wrapStyle(DslOssWidgetRegistry.build(
+        context: context,
+        type: node.type,
+        props: props,
+        bound: bound,
+        onClick: node.onClick.isNotEmpty
+            ? () => scopedTrigger(node.onClick, item: item, index: index)
+            : null,
+        onChange: node.onChange.isNotEmpty
+            ? (val) => scopedTrigger(node.onChange,
+                item: item, index: index, event: {'value': val})
+            : null,
+      ));
+    }
 
     switch (node.type) {
       case 'FilterBar':

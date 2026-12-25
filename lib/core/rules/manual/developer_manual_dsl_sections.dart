@@ -76,6 +76,34 @@ class DeveloperManualDslSections {
         '可通过 MCP Resources 读取 deepcloud://docs/rule-dev-workflow、hiker-rule-quickstart、deep-app-dsl-quickstart、ui-components-kit、host-capabilities、ui-asset-catalog。',
       ],
     ),
+    const ManualSection(
+      id: 'ov_three_track_ui',
+      title: '五、三轨 UI 选型指南与手写代理冻结',
+      badge: '3 Tracks',
+      summary: '根据跨端一致性、原生组件质感与生态自由度在三条轨道间按需选择；DeepPageRenderer 已冻结新增手写重型 UI 代理。',
+      rows: [
+        ManualTableRow(
+          name: '轨道 A · 声明式积木',
+          detail: 'DeepPage DSL v3 + BlockRef("provider:*")，跨端/TV 焦点友好、零构建成本',
+          example: 'external_ui_blocks',
+        ),
+        ManualTableRow(
+          name: '轨道 B · 开源库直通',
+          detail: '构建期代码生成 oss:<lib>:<Widget>（shadcn / forui / fluent / cupertino），原厂主题隔离',
+          example: 'oss_widgets / sync:oss-widgets',
+        ),
+        ManualTableRow(
+          name: '轨道 C · WebBundle 直驱',
+          detail: '静态前端包 + mohai-web-bridge 薄桥 SDK，直跑 React/Vue/Tailwind/shadcn Web 生态',
+          example: 'host.themeTokens / host.callRole / host.navigate',
+        ),
+      ],
+      bullets: [
+        '新增 Flutter 开源 UI 库控件统一走 oss-widgets-manifest.json + scripts/sync-oss-widgets.js，严禁在 DeepPageRenderer 手写单组件代理。',
+        '说明：macos_ui 2.2.0 需 Flutter 3.27+（Color.withValues），当前由 SDK CupertinoTheme 直通替代。',
+        'WebBundle 需在 mohai-slot.json 声明最小权限集（role.invoke / host.navigate / player.control 等）。',
+      ],
+    ),
   ];
 
   static final List<ManualSection> dslV1Sections = [

@@ -1,4 +1,5 @@
 import 'package:deepcloud_mobile/core/agent/host_capability_catalog.dart';
+import 'package:deepcloud_mobile/core/agent/mcp_prompt_catalog.dart';
 import 'package:deepcloud_mobile/core/agent/mcp_rule_dev_resources.dart';
 import 'package:deepcloud_mobile/core/rules/deep_app_dev_examples.dart';
 import 'package:deepcloud_mobile/core/rules/deep_app_dev_guide.dart';
@@ -122,5 +123,16 @@ void main() {
     expect(md, contains('minimalV2ContractApp'.replaceAll('minimalV2ContractApp', 'example.v2.contract')));
     expect(md, contains('example.v3.freeform'));
     expect(md, contains('webCommand'));
+    expect(md, contains('oss_widgets'));
+    expect(md, contains('mohai-web-bridge'));
+    expect(md, contains('冻结'));
+
+    expect(McpPromptCatalog.serverInstructions, contains('oss_widgets'));
+    expect(McpPromptCatalog.serverInstructions, contains('mohai-web-bridge'));
+    expect(McpPromptCatalog.serverInstructions, contains('冻结'));
+
+    final threeTrack = DeveloperManualDslSections.overviewSections
+        .firstWhere((s) => s.id == 'ov_three_track_ui');
+    expect(threeTrack.rows, hasLength(3));
   });
 }

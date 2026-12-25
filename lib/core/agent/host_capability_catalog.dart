@@ -4,6 +4,7 @@ import '../ui_assets/ui_asset_query.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
 import '../rules/deep_app_dev_guide.dart';
+import 'generated_oss_widgets.g.dart';
 import 'generated_ui_kit_blocks.g.dart';
 
 /// 墨海统一能力字典与场景 UI 积木源（单一事实源，供 MCP / Web IDE / 客户端编辑器共用）
@@ -261,12 +262,19 @@ class HostCapabilityCatalog {
     final externalBlocks = (includeAll || cat == 'external_ui_blocks')
         ? listInstalledExternalUiBlocks(registry: registry).where(match).toList()
         : const [];
+    final ossWidgets = (includeAll || cat == 'oss_widgets')
+        ? kGeneratedOssWidgets
+            .where((w) => q.isEmpty || '${w['type']} ${w['library']} ${w['widget']} ${w['summary']}'.toLowerCase().contains(q))
+            .toList()
+        : const [];
 
     return {
       'category': cat.isEmpty ? 'all' : cat,
       'ecosystemRoles': DeepAppDevGuide.ecosystemRoles,
       'uiBlocks': blocks,
       'externalUiBlocks': externalBlocks,
+      'ossLibraries': (includeAll || cat == 'oss_widgets') ? kGeneratedOssLibraries : const [],
+      'ossWidgets': ossWidgets,
       'hikerHostApis': hiker,
       'dslPrimitives': dsl,
       'installedRoleProviders': providers,

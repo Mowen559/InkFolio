@@ -1,3 +1,4 @@
+import '../agent/generated_oss_widgets.g.dart';
 import '../ui_assets/ui_asset_data.dart';
 import '../ui_assets/ui_asset_providers.dart';
 import 'dart:convert';
@@ -292,6 +293,14 @@ class DeepAppRuleValidator {
           field: '$path.type',
           severity: 'error',
           message: '引用了未在 components 中定义的自定义复合组件 "$type"',
+        ));
+      }
+    } else if (type.startsWith('oss:')) {
+      if (!kGeneratedOssWidgetIds.contains(type)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.type',
+          severity: 'error',
+          message: '未知的开源直通组件类型 "$type"',
         ));
       }
     } else if (!DeepAppDevGuide.allBuiltinComponents.contains(type)) {
