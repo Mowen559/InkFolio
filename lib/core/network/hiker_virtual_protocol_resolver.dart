@@ -355,10 +355,18 @@ class HikerVirtualProtocolResolver {
       if (globalVar != null && globalVar.isNotEmpty) {
         return (handled: true, body: globalVar, statusCode: 200);
       }
-      final file = EngineFileSystemBridge.resolveHikerFile(filePath);
-      if (file != null && file.existsSync()) {
+      // 真实沙箱文件优先（含旧目录兼容回读）；历史实现只用 resolveHikerFile，
+      // 未命中 deepcloud_hiker_files 直挂文件时返回空串，规则侧表现为「文件读到空但无报错」。
+      final direct = EngineFileSystemBridge.resolveReadableHikerFile(filePath);
+      if (direct != null && direct.existsSync()) {
         try {
-          return (handled: true, body: file.readAsStringSync(), statusCode: 200);
+          return (handled: true, body: direct.readAsStringSync(), statusCode: 200);
+        } catch (_) {}
+      }
+      final scopedFile = EngineFileSystemBridge.resolveReadableHikerFile('rules/$filePath');
+      if (scopedFile != null && scopedFile.existsSync()) {
+        try {
+          return (handled: true, body: scopedFile.readAsStringSync(), statusCode: 200);
         } catch (_) {}
       }
       return (handled: true, body: '', statusCode: 200);
