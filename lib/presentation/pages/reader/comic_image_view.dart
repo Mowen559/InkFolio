@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
+import '../../../core/util/app_log_sink.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_image.dart';
 import 'comic_network_image_view.dart';
@@ -339,6 +340,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
       );
       final rawBytes = downloaded?.bytes;
       final respHeaders = downloaded?.headers ?? const <String, List<String>>{};
+      AppLogSink.fire('[CoverDecrypt]', 'download bytes=${rawBytes?.length ?? -1}');
       if (script.isEmpty) return rawBytes;
 
       final runner = HikerIsolateRunner.acquire(
@@ -354,6 +356,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
               : '',
           prefetchUrl: false,
         );
+        AppLogSink.fire('[CoverDecrypt]', 'sandbox init done');
         final wrapper = ComicImageDecryptor.buildImageJsWrapper(
           script,
           responseHeaders: respHeaders,
@@ -361,9 +364,11 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
         final items = await runner
             .executeCode('js:$wrapper', fromAction: true)
             .timeout(const Duration(seconds: 20));
+        AppLogSink.fire('[CoverDecrypt]', 'exec done items=${items.length} firstLen=${(items.isEmpty ? '' : (items.first.url ?? items.first.title)).length}');
         if (items.isEmpty) return null;
         final out = (items.first.url ?? items.first.title).trim();
         final decoded = ComicImageDecryptor.parseDecryptedOutput(out);
+        AppLogSink.fire('[CoverDecrypt]', 'parsed bytes=${decoded.bytes?.length ?? -1} remote=${decoded.remoteUrl != null}');
         if (decoded.bytes != null) return decoded.bytes;
         if (decoded.remoteUrl != null) {
           return await HikerImageFallbackFetcher.instance
@@ -372,6 +377,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
         return null;
       } catch (e) {
         debugPrint('[ComicImageView] @js 解密图片失败: $e');
+        AppLogSink.fire('[CoverDecrypt]', 'err: ${e.toString().split('\n').first}');
         return null;
       } finally {
         runner.recycleOrDispose();
