@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -113,11 +114,13 @@ class PngHlsUnwrapper {
       playlistText: playlistText,
       segmentReplacementUrls: replacements,
     );
-    _streamSessions[token] = _PngStreamSession(
+    final session = _PngStreamSession(
       segments: limited,
       headers: Map<String, String>.from(headers),
       cacheKey: token,
     );
+    _streamSessions[token] = session;
+    session.prefetchFrom(-1);
     _streamOrder.remove(token);
     _streamOrder.add(token);
     while (_streamOrder.length > _maxStreamSessions) {
@@ -199,7 +202,7 @@ class PngHlsUnwrapper {
       resp.headers.set('Access-Control-Allow-Origin', '*');
       resp.add(bytes);
       await resp.close();
-      if (idx == 0 || idx % 10 == 0 || idx == session.segments.length - 1) {
+      if (idx <= 4 || idx % 5 == 0 || idx == session.segments.length - 1) {
         _log('proxy seg idx=$idx/${session.segments.length} bytes=${bytes.length} ms=${sw.elapsedMilliseconds}');
       }
     } catch (e) {
@@ -595,16 +598,59 @@ class PngHlsUnwrapper {
 class _PngStreamSession {
   _PngStreamSession({required this.segments, required this.headers, required this.cacheKey});
 
+  /// 预取窗口：设备实测单段拉取 2.7~3.3 秒，按需单段取会"播完第 0 段（~8s）就等不到下一段"。
+  /// 播放器每取一段，就把它后面 [prefetchAhead] 段排进后台并发队列（4 路），提前解好落盘。
+  static const int prefetchAhead = 8;
+  static const int _prefetchWorkers = 4;
+
   final List<String> segments;
   final Map<String, String> headers;
   final String cacheKey;
   final Map<int, Future<Uint8List?>> _pending = {};
+  final Set<int> _completed = <int>{};
+  final Queue<int> _prefetchQueue = Queue<int>();
+  int _prefetchScheduledUpTo = -1;
+  int _activeWorkers = 0;
 
-  Future<Uint8List?> loadSegment(int idx) {
+  /// 把 idx 之后的窗口排进预取队列（线程安全：单 isolate 内同步调度）
+  void prefetchFrom(int idx) {
+    final end = (idx + prefetchAhead) < segments.length - 1 ? idx + prefetchAhead : segments.length - 1;
+    for (var i = _prefetchScheduledUpTo + 1; i <= end; i++) {
+      if (i <= idx) continue;
+      if (!_pending.containsKey(i) && !_completed.contains(i)) _prefetchQueue.add(i);
+    }
+    if (end > _prefetchScheduledUpTo) _prefetchScheduledUpTo = end;
+    while (_activeWorkers < _prefetchWorkers && _prefetchQueue.isNotEmpty) {
+      _activeWorkers++;
+      unawaited(_runWorker());
+    }
+  }
+
+  Future<void> _runWorker() async {
+    try {
+      while (_prefetchQueue.isNotEmpty) {
+        final i = _prefetchQueue.removeFirst();
+        await loadSegment(i, scheduleAhead: false);
+      }
+    } finally {
+      _activeWorkers--;
+    }
+  }
+
+  Future<Uint8List?> loadSegment(int idx, {bool scheduleAhead = true}) {
     final existing = _pending[idx];
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (scheduleAhead) prefetchFrom(idx);
+      return existing;
+    }
     final fut = _load(idx);
     _pending[idx] = fut;
+    // 完成后立刻从 _pending 移除：字节已落盘（rou_seg_<token>_<i>.ts），避免 60 段 × ~1MB 常驻内存
+    fut.whenComplete(() {
+      _completed.add(idx);
+      if (identical(_pending[idx], fut)) _pending.remove(idx);
+    });
+    if (scheduleAhead) prefetchFrom(idx);
     return fut;
   }
 
