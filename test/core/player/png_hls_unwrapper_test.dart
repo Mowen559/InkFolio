@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:deepcloud_mobile/core/player/png_hls_unwrapper.dart';
@@ -62,5 +63,73 @@ void main() {
     expect(PngHlsUnwrapper.looksLikeDisguisedHls('https://x/a/C-000.png?v=6&auth=1'), isTrue);
     expect(PngHlsUnwrapper.looksLikeDisguisedHls('https://x/a/index.m3u8'), isFalse);
     expect(PngHlsUnwrapper.looksLikeDisguisedHls(''), isFalse);
+  });
+
+  test('并发拼装：保序落盘且并发度受限（修复 95 秒串行卡「正在解析线路」）', () async {
+    final dir = Directory.systemTemp.createTempSync('png_hls_conc_');
+    try {
+      final segments = List.generate(20, (i) => 'https://x.example/seg_$i.png');
+      var active = 0;
+      var maxActive = 0;
+      Future<Uint8List?> fetcher(String url, Map<String, String> headers) async {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        active--;
+        final idx = int.parse(RegExp(r'seg_(\d+)').firstMatch(url)!.group(1)!);
+        return _pngWithPayload(Uint8List.fromList([0x47, idx]));
+      }
+
+      final target = File('${dir.path}${Platform.pathSeparator}out.ts');
+      final res = await PngHlsUnwrapper.assembleSegmentsForTest(
+        segments: segments,
+        headers: const <String, String>{},
+        target: target,
+        fetcher: fetcher,
+      );
+      expect(res, target.path);
+      expect(maxActive, greaterThan(1));
+      expect(maxActive, lessThanOrEqualTo(PngHlsUnwrapper.segmentConcurrency));
+      final bytes = target.readAsBytesSync();
+      expect(bytes.length, 40);
+      for (var i = 0; i < 20; i++) {
+        expect(bytes[i * 2], 0x47);
+        expect(bytes[i * 2 + 1], i);
+      }
+      PngHlsUnwrapper.clearCache();
+    } finally {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  });
+
+  test('分片失败重试一次仍失败 → 返回 null 并删掉半成品 .ts', () async {
+    final dir = Directory.systemTemp.createTempSync('png_hls_fail_');
+    try {
+      final segments = List.generate(6, (i) => 'https://x.example/seg_$i.png');
+      final calls = <String, int>{};
+      Future<Uint8List?> fetcher(String url, Map<String, String> headers) async {
+        calls[url] = (calls[url] ?? 0) + 1;
+        if (url.contains('seg_3')) return null;
+        return _pngWithPayload(Uint8List.fromList([0x47, 1]));
+      }
+
+      final target = File('${dir.path}${Platform.pathSeparator}partial.ts');
+      final res = await PngHlsUnwrapper.assembleSegmentsForTest(
+        segments: segments,
+        headers: const <String, String>{},
+        target: target,
+        fetcher: fetcher,
+      );
+      expect(res, isNull);
+      expect(target.existsSync(), isFalse);
+      expect(calls['https://x.example/seg_3.png'], 2);
+      PngHlsUnwrapper.clearCache();
+    } finally {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
   });
 }

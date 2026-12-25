@@ -25,6 +25,9 @@ class PngHlsUnwrapper {
   static const int _maxBytes = 512 * 1024 * 1024;
   static const Duration _perRequestTimeout = Duration(seconds: 25);
 
+  /// 分片并发下载路数（顺序仍按清单下标落盘）
+  static const int segmentConcurrency = 8;
+
   static final Map<String, String> _cache = <String, String>{};
 
   /// 双通道日志：debugPrint（logcat）+ 落盘（MCP get_error_logs 可读）
@@ -159,8 +162,16 @@ class PngHlsUnwrapper {
     return head.contains('#EXTM3U');
   }
 
+  /// 复用的下载客户端：旧实现每取一个分片就 new HttpClient() 并 close(force:true)，
+  /// 46 个分片 = 46 次 TCP+TLS 握手，是 95 秒耗时的另一半原因。
+  static HttpClient? _sharedClient;
+  static HttpClient get _sharedHttpClient => _sharedClient ??= (HttpClient()
+    ..connectionTimeout = const Duration(seconds: 12)
+    ..idleTimeout = const Duration(seconds: 20)
+    ..maxConnectionsPerHost = segmentConcurrency);
+
   static Future<Uint8List?> _fetchBytes(String url, Map<String, String> headers) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    final client = _sharedHttpClient;
     try {
       final uri = Uri.tryParse(url);
       if (uri == null || !uri.hasScheme) return null;
@@ -183,8 +194,6 @@ class PngHlsUnwrapper {
     } catch (e) {
       debugPrint('[PngHlsUnwrapper] fetch 失败: $e');
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -216,29 +225,15 @@ class PngHlsUnwrapper {
 
     final dir = await getTemporaryDirectory();
     final target = File('${dir.path}${Platform.pathSeparator}rou_$key.ts');
-    final sink = target.openWrite();
-    var written = 0;
-    try {
-      for (var i = 0; i < segmentUrls.length && i < _maxSegments; i++) {
-        final segUrl = segmentUrls[i];
-        final bytes = (i == 0 && segmentUrls.length == 1) ? first : await _fetchBytes(segUrl, headers);
-        if (bytes == null) return null;
-        final rawPayload = extractPayload(bytes) ?? bytes;
-        // 实测真实源：roUd 载荷 = 1 字节前缀 + N×188 的 TS 包（0x47 在下标 1）；
-        // 直接把前缀写进文件会让后续每个分片的包边界错位，播放器只能放开头几秒。
-        final payload = normalizeTsPayload(rawPayload);
-        sink.add(payload);
-        written += payload.length;
-        if (written > _maxBytes) break;
-      }
-      await sink.flush();
-    } finally {
-      await sink.close();
-    }
-    if (written == 0) return null;
-    _cache[key] = target.path;
-    _log('inline done segments=${segmentUrls.length} bytes=$written path=${target.path}');
-    return target.path;
+    return _assembleSegments(
+      segments: segmentUrls,
+      headers: headers,
+      target: target,
+      label: 'inline',
+      cacheKeyIn: key,
+      // 只有「单个 PNG 就是整段 TS」时才能复用首次响应；清单响应本身不是分片
+      prefetchedFirst: segmentUrls.length == 1 ? first : null,
+    );
   }
 
   static Future<String?> _assembleFromPlaylist(
@@ -251,16 +246,83 @@ class PngHlsUnwrapper {
     if (segments.isEmpty) return null;
     final dir = await getTemporaryDirectory();
     final target = File('${dir.path}${Platform.pathSeparator}rou_$cacheKey.ts');
+    return _assembleSegments(
+      segments: segments,
+      headers: headers,
+      target: target,
+      label: 'local playlist',
+      cacheKeyIn: cacheKey,
+    );
+  }
+
+  /// 有界并发下载全部分片并按原顺序拼成一个本地 .ts
+  ///
+  /// 实测（1.1.8 设备日志）：46 段 / 39.7MB 逐段串行 + 每段新建 HttpClient 耗时
+  /// 95 秒（12:45:45 → 12:47:20），40 段也要 90 秒，期间播放器一直卡在
+  /// 「正在解析线路...」，用户当成卡死。改为 [segmentConcurrency] 路并发 +
+  /// 复用连接 + 每段失败重试一次，并把进度写进 [PngHls] 日志（每 10 段一条）。
+  /// 顺序必须严格按 index 落盘：TS 分片错位会让后续包边界全错。
+  static Future<String?> _assembleSegments({
+    required List<String> segments,
+    required Map<String, String> headers,
+    required File target,
+    required String label,
+    required String cacheKeyIn,
+    Uint8List? prefetchedFirst,
+    Future<Uint8List?> Function(String url, Map<String, String> headers)? fetcher,
+  }) async {
+    final fetch = fetcher ?? _fetchBytes;
+    final total = segments.length > _maxSegments ? _maxSegments : segments.length;
+    if (total <= 0) return null;
+    final payloads = List<Uint8List?>.filled(total, null);
+    var failedAt = -1;
+    var nextIndex = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        if (failedAt >= 0) return;
+        final i = nextIndex++;
+        if (i >= total) return;
+        Uint8List? bytes;
+        if (i == 0 && prefetchedFirst != null) {
+          bytes = prefetchedFirst;
+        } else {
+          bytes = await fetch(segments[i], headers);
+          bytes ??= await fetch(segments[i], headers);
+        }
+        if (bytes == null) {
+          if (failedAt < 0) failedAt = i;
+          return;
+        }
+        // 实测真实源：roUd 载荷 = 1 字节前缀 + N×188 的 TS 包（0x47 在下标 1）；
+        // 直接把前缀写进文件会让后续每个分片的包边界错位，播放器只能放开头几秒。
+        payloads[i] = normalizeTsPayload(extractPayload(bytes) ?? bytes);
+      }
+    }
+
+    final workers = <Future<void>>[];
+    for (var w = 0; w < segmentConcurrency && w < total; w++) {
+      workers.add(worker());
+    }
+    await Future.wait(workers);
+    if (failedAt >= 0) {
+      _log('$label seg fail idx=$failedAt/$total');
+      try {
+        if (target.existsSync()) target.deleteSync();
+      } catch (_) {}
+      return null;
+    }
+
     final sink = target.openWrite();
     var written = 0;
     try {
-      for (var i = 0; i < segments.length && i < _maxSegments; i++) {
-        final bytes = await _fetchBytes(segments[i], headers);
-        if (bytes == null) return null;
-        final rawPayload = extractPayload(bytes) ?? bytes;
-        final payload = normalizeTsPayload(rawPayload);
+      for (var i = 0; i < total; i++) {
+        final payload = payloads[i]!;
         sink.add(payload);
         written += payload.length;
+        if ((i + 1) % 10 == 0 || i + 1 == total) {
+          _log('$label progress ${i + 1}/$total bytes=$written');
+        }
         if (written > _maxBytes) break;
       }
       await sink.flush();
@@ -268,9 +330,27 @@ class PngHlsUnwrapper {
       await sink.close();
     }
     if (written == 0) return null;
-    _cache[cacheKey] = target.path;
-    _log('local playlist done segments=${segments.length} bytes=$written path=${target.path}');
+    _cache[cacheKeyIn] = target.path;
+    _log('$label done segments=$total bytes=$written path=${target.path}');
     return target.path;
+  }
+
+  /// 单测入口：用注入的 fetcher 验证并发度、顺序与失败清理
+  @visibleForTesting
+  static Future<String?> assembleSegmentsForTest({
+    required List<String> segments,
+    required Map<String, String> headers,
+    required File target,
+    required Future<Uint8List?> Function(String url, Map<String, String> headers) fetcher,
+  }) {
+    return _assembleSegments(
+      segments: segments,
+      headers: headers,
+      target: target,
+      label: 'test',
+      cacheKeyIn: 'test-assemble',
+      fetcher: fetcher,
+    );
   }
 
   static List<String> _parseSegmentUrls(String playlist, {required String baseUrl}) {
