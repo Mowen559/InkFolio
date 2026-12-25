@@ -1,13 +1,18 @@
-import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/agent/agent_models.dart';
+import '../../core/agent/app_command_bus.dart';
 import '../../core/database/app_database.dart';
+import '../../core/dsl/dsl_isolate_executor.dart';
+import '../../core/dsl/dsl_role_dispatcher.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../core/kernel/slot_registry.dart';
+import '../../core/kernel/web_bundle_bridge_dispatcher.dart';
 import '../../core/kernel/web_bundle_static_server.dart';
 import '../dsl/dsl_sidebar_panel_host.dart';
 import 'kernel_slot_bar.dart';
@@ -58,12 +63,11 @@ class SlotCarrierHost extends StatelessWidget {
       debugPrint('[SlotCarrierHost] 阻止循环或超深插槽嵌套: $chainKey (depth=${parent.depth})');
       return const SizedBox.shrink();
     }
-    final nextScope = SlotRenderScope(
+    return SlotRenderScope(
       depth: (parent?.depth ?? 0) + 1,
       activeChain: {...(parent?.activeChain ?? const <String>{}), chainKey},
       child: _buildCarrier(context),
     );
-    return nextScope;
   }
 
   Widget _buildCarrier(BuildContext context) {
@@ -174,11 +178,28 @@ class _WebBundleSlotCarrierView extends StatefulWidget {
 class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   String? _entryUrl;
   String? _error;
+  Map<String, dynamic> _themeTokens = WebBundleBridgeDispatcher.defaultThemeTokens();
 
   @override
   void initState() {
     super.initState();
     _mount();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    _themeTokens = {
+      'isDark': isDark,
+      'brightness': isDark ? 'dark' : 'light',
+      'primary': WebBundleBridgeDispatcher.hexColor(scheme.primary),
+      'background': WebBundleBridgeDispatcher.hexColor(scheme.surface),
+      'surface': WebBundleBridgeDispatcher.hexColor(scheme.surfaceContainerLow),
+      'onSurface': WebBundleBridgeDispatcher.hexColor(scheme.onSurface),
+      'border': WebBundleBridgeDispatcher.hexColor(scheme.outlineVariant),
+    };
   }
 
   Future<void> _mount() async {
@@ -204,63 +225,57 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
     }
   }
 
-  String _storageKey(String key) => 'slot_bundle:${widget.descriptor.providerId}:$key';
-
-  Future<Map<String, dynamic>> _handleProxiedHttpRequest(
-    Map<String, dynamic> payload,
-    List<String> perms,
-  ) async {
-    if (!perms.contains('net.request')) {
-      return {'ok': false, 'message': '未授权 net.request'};
-    }
-    final rawUrl = '${payload['url'] ?? ''}'.trim();
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      return {'ok': false, 'message': '仅允许 http/https 请求'};
-    }
-    final method = '${payload['method'] ?? 'GET'}'.trim().toUpperCase();
-    const allowedMethods = {'GET', 'POST', 'PUT', 'DELETE', 'HEAD'};
-    if (!allowedMethods.contains(method)) {
-      return {'ok': false, 'message': '不支持的 HTTP 方法: $method'};
-    }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 10));
-      final rawHeaders = payload['headers'];
-      if (rawHeaders is Map) {
-        rawHeaders.forEach((k, v) {
-          final key = '$k'.trim();
-          if (key.isNotEmpty) req.headers.set(key, '$v');
-        });
-      }
-      final body = payload['body'];
-      if (body != null && method != 'GET' && method != 'HEAD') {
-        req.add(utf8.encode(body is String ? body : jsonEncode(body)));
-      }
-      final resp = await req.close().timeout(const Duration(seconds: 10));
-      const maxBytes = 2 * 1024 * 1024;
-      final collected = <int>[];
-      await for (final chunk in resp) {
-        if (collected.length + chunk.length > maxBytes) {
-          return {'ok': false, 'message': '响应体超过 2MB 安全上限'};
+  WebBundleBridgeDispatcher _buildDispatcher() {
+    final perms = widget.descriptor.permissions;
+    return WebBundleBridgeDispatcher(
+      providerId: widget.descriptor.providerId,
+      permissions: perms,
+      readOnlyContextProvider: () => widget.readOnlyContext,
+      playerSnapshotProvider: () => PlayerSlotBridge.instance.snapshotNotifier.value.toJson(),
+      themeTokensProvider: () => _themeTokens,
+      storageGet: AppDatabase.instance.getVar,
+      storageSet: AppDatabase.instance.putVar,
+      storageRemove: AppDatabase.instance.clearVar,
+      playerCommand: (command, payload) => PlayerSlotBridge.instance.dispatchCommand(
+        command: command,
+        grantedPermissions: perms,
+        payload: payload,
+      ),
+      roleInvoker: ({
+        required role,
+        required pipeline,
+        required params,
+        required mode,
+        required protocol,
+      }) =>
+          DslRoleDispatcher.executeCallRole(
+        {
+          'op': 'callRole',
+          'role': role,
+          'pipeline': pipeline,
+          'params': params,
+          'mode': mode,
+          if (protocol.isNotEmpty) 'protocol': protocol,
+        },
+        DslIsolateExecutor(),
+        hostAppId: widget.descriptor.providerId,
+        appResolver: DslAppRepository.resolveAppById,
+        cancelToken: CancelToken(),
+        bypassCache: true,
+      ),
+      navigatorInvoker: (tool, args) async {
+        final res = await AppCommandBus.instance.dispatch(
+          AgentInvocation(tool: tool, args: args, channelMode: AgentChannelMode.direct),
+        );
+        return (ok: res.isOk, message: res.message ?? (res.isOk ? 'ok' : (res.errorCode ?? 'error')), data: res.data);
+      },
+      openUrl: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+      showToast: (msg) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
         }
-        collected.addAll(chunk);
-      }
-      final respHeaders = <String, String>{};
-      resp.headers.forEach((name, values) {
-        respHeaders[name] = values.join(', ');
-      });
-      return {
-        'ok': true,
-        'statusCode': resp.statusCode,
-        'headers': respHeaders,
-        'body': utf8.decode(collected, allowMalformed: true),
-      };
-    } catch (e) {
-      return {'ok': false, 'message': '请求失败: $e'};
-    } finally {
-      client.close(force: true);
-    }
+      },
+    );
   }
 
   @override
@@ -274,7 +289,7 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
     final url = _entryUrl;
     if (url == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
 
-    final perms = widget.descriptor.permissions;
+    final dispatcher = _buildDispatcher();
     return InAppWebView(
       key: ValueKey('web_bundle_${widget.descriptor.providerId}_$url'),
       initialUrlRequest: URLRequest(url: WebUri(url)),
@@ -282,57 +297,7 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
       onWebViewCreated: (controller) {
         controller.addJavaScriptHandler(
           handlerName: 'mohaiBridge',
-          callback: (args) async {
-            if (args.isEmpty || args.first is! Map) return {'ok': false, 'message': 'invalid args'};
-            final req = Map<String, dynamic>.from(args.first as Map);
-            final method = '${req['method'] ?? ''}'.trim();
-            final payload = req['payload'] is Map ? Map<String, dynamic>.from(req['payload'] as Map) : const <String, dynamic>{};
-            switch (method) {
-              case 'getContext':
-                return {
-                  'ok': true,
-                  'data': {
-                    ...widget.readOnlyContext,
-                    if (perms.contains('player.read')) 'player': PlayerSlotBridge.instance.snapshotNotifier.value.toJson(),
-                  },
-                };
-              case 'player.command':
-                final res = await PlayerSlotBridge.instance.dispatchCommand(
-                  command: '${payload['command'] ?? ''}',
-                  grantedPermissions: perms,
-                  payload: payload,
-                );
-                return {'ok': res.ok, 'message': res.message};
-              case 'storage.get':
-                if (!perms.contains('storage.isolated')) return {'ok': false, 'message': '未授权 storage.isolated'};
-                return {'ok': true, 'data': await AppDatabase.instance.getVar(_storageKey('${payload['key'] ?? ''}'))};
-              case 'storage.set':
-                if (!perms.contains('storage.isolated')) return {'ok': false, 'message': '未授权 storage.isolated'};
-                await AppDatabase.instance.putVar(_storageKey('${payload['key'] ?? ''}'), '${payload['value'] ?? ''}');
-                return {'ok': true};
-              case 'storage.remove':
-                if (!perms.contains('storage.isolated')) return {'ok': false, 'message': '未授权 storage.isolated'};
-                await AppDatabase.instance.clearVar(_storageKey('${payload['key'] ?? ''}'));
-                return {'ok': true};
-              case 'host.openUrl':
-                if (!perms.contains('host.openUrl')) return {'ok': false, 'message': '未授权 host.openUrl'};
-                final uri = Uri.tryParse('${payload['url'] ?? ''}');
-                if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  return {'ok': true};
-                }
-                return {'ok': false, 'message': '非法 URL 协议'};
-              case 'host.toast':
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${payload['message'] ?? ''}')));
-                }
-                return {'ok': true};
-              case 'http.request':
-                return _handleProxiedHttpRequest(payload, perms);
-              default:
-                return {'ok': false, 'message': '未知桥接方法: $method'};
-            }
-          },
+          callback: dispatcher.handleRawArgs,
         );
       },
     );

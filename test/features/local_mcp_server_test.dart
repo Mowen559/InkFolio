@@ -192,6 +192,50 @@ void main() {
         (testTool['inputSchema']['properties']['cases']['items']['properties'] as Map).keys,
         containsAll(['id', 'entry', 'keyword', 'pipeline', 'assertions']),
       );
+
+      final initResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 101,
+        'method': 'initialize',
+        'params': {},
+      });
+      final initResult = jsonDecode(initResp.body)['result'] as Map<String, dynamic>;
+      expect(initResult['capabilities']['prompts'], isA<Map>());
+      expect(initResult['instructions'], contains('external_ui_blocks'));
+      expect(initResult['instructions'], contains('ackPoll'));
+
+      final promptsResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 102,
+        'method': 'prompts/list',
+      });
+      final prompts = (jsonDecode(promptsResp.body)['result']['prompts'] as List).cast<Map<String, dynamic>>();
+      expect(prompts.length, 4);
+      expect(
+        prompts.map((p) => p['name']),
+        containsAll(['create_deep_app_v3', 'compose_cross_app_blocks', 'debug_hiker_rule', 'diagnose_client_errors']),
+      );
+
+      final getPromptResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 103,
+        'method': 'prompts/get',
+        'params': {
+          'name': 'compose_cross_app_blocks',
+          'arguments': {'providerId': 'toolkit-ui-blocks-hub', 'pageGoal': '看板'},
+        },
+      });
+      final promptText = jsonDecode(getPromptResp.body)['result']['messages'][0]['content']['text'] as String;
+      expect(promptText, contains('toolkit-ui-blocks-hub'));
+      expect(promptText, contains('看板'));
+
+      final badPromptResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 104,
+        'method': 'prompts/get',
+        'params': {'name': 'not_exists'},
+      });
+      expect(jsonDecode(badPromptResp.body)['error']['code'], -32602);
     });
 
     test('exposes error log paths in get_app_context, get_error_logs tool, and MCP resource', () async {

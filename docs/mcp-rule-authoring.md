@@ -12,5 +12,6 @@
 - 预览 ACK 轮询：`preview_rule_draft` / `preview_deep_app` 响应内附带 `ackPoll: { tool: "get_rule_debug_logs", args: { runId } }`，便于确认真实首帧渲染结果。
 - 跨规则小组件发现：`list_host_capabilities(category="external_ui_blocks")` 动态返回客户端已安装启用的 `provider:<appId>:<block|component>:<localId>` 小组件清单与可复制 `BlockRef` 片段；`ui_assets` 已过滤空导出规则消除噪音诊断。
 - 工具 Schema：`save_rule.ops`、`patch_rule_draft.ops`、`test_rule_draft.cases` 与 `assertions` 已按 `RuleAssertions` 与 JSON Patch 真实契约补全子字段描述。
+- 协议级引导与 Prompts：`initialize` 已返回 `instructions`（含三轨 UI 选型与 5 步闭环）并声明 `capabilities.prompts`；支持 `prompts/list` 与 `prompts/get`（`create_deep_app_v3` / `compose_cross_app_blocks` / `debug_hiker_rule` / `diagnose_client_errors`），客户端「AI 与 MCP 接入」页同步内置一键复制指令卡。
 
 实施证据：[OpenSpec 实施报告](../../openspec/changes/improve-mcp-rule-authoring-workflow/implementation-report.md)。

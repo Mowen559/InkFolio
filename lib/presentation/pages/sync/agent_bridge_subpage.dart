@@ -8,6 +8,7 @@ import '../../../core/agent/local_agent_mcp_server.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/guide/feature_guide_anchor_registry.dart';
 import 'agent_keepalive_card.dart';
+import 'mcp_quick_prompts_card.dart';
 
 /// 轻量 AI 智能体与局域网 MCP 接入设置子页面
 class AgentBridgeSubpage extends StatefulWidget {
@@ -198,6 +199,8 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
               _buildTokenCard(theme, token),
             ],
           ],
+          const SizedBox(height: 16),
+          const McpQuickPromptsCard(),
           const SizedBox(height: 16),
           _buildToolsSummaryCard(theme),
         ],

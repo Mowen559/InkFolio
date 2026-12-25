@@ -37,6 +37,8 @@ class WebBundleManifest {
     'net.request',
     'host.openUrl',
     'host.toast',
+    'role.invoke',
+    'host.navigate',
   };
 
   final int schemaVersion;

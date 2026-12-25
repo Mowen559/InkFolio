@@ -1,0 +1,296 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' show Color;
+
+/// `webBundle` 零代理直驱桥接分发器（可脱离 WebView/BuildContext 独立单测）
+class WebBundleBridgeDispatcher {
+  static const Set<String> allowedNavigateTools = {
+    'open_search',
+    'switch_rule',
+    'navigate',
+    'resume_history',
+  };
+
+  static const Set<String> allowedHttpMethods = {
+    'GET',
+    'POST',
+    'PUT',
+    'DELETE',
+    'HEAD',
+  };
+
+  static const int maxHttpResponseBytes = 2 * 1024 * 1024;
+
+  final String providerId;
+  final List<String> permissions;
+  final Map<String, dynamic> Function()? readOnlyContextProvider;
+  final Map<String, dynamic> Function()? playerSnapshotProvider;
+  final Map<String, dynamic> Function()? themeTokensProvider;
+  final Future<String?> Function(String storageKey)? storageGet;
+  final Future<void> Function(String storageKey, String value)? storageSet;
+  final Future<void> Function(String storageKey)? storageRemove;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)? httpProxy;
+  final Future<({bool ok, String message})> Function(
+    String command,
+    Map<String, dynamic> payload,
+  )? playerCommand;
+  final Future<dynamic> Function({
+    required String role,
+    required String pipeline,
+    required Map<String, dynamic> params,
+    required String mode,
+    required String protocol,
+  })? roleInvoker;
+  final Future<({bool ok, String message, dynamic data})> Function(
+    String tool,
+    Map<String, dynamic> args,
+  )? navigatorInvoker;
+  final Future<bool> Function(Uri uri)? openUrl;
+  final void Function(String message)? showToast;
+
+  const WebBundleBridgeDispatcher({
+    required this.providerId,
+    required this.permissions,
+    this.readOnlyContextProvider,
+    this.playerSnapshotProvider,
+    this.themeTokensProvider,
+    this.storageGet,
+    this.storageSet,
+    this.storageRemove,
+    this.httpProxy,
+    this.playerCommand,
+    this.roleInvoker,
+    this.navigatorInvoker,
+    this.openUrl,
+    this.showToast,
+  });
+
+  String storageKey(String key) => 'slot_bundle:$providerId:$key';
+
+  /// 将 Flutter `Color` 转为标准 `#RRGGBB` 大写十六进制字符串
+  static String hexColor(Color color) {
+    final rgb = color.value & 0xFFFFFF;
+    return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  }
+
+  /// 默认浅色主题令牌兜底（宿主注入 `themeTokensProvider` 时以实时主题为准）
+  static Map<String, dynamic> defaultThemeTokens() => const {
+        'isDark': false,
+        'brightness': 'light',
+        'primary': '#6750A4',
+        'background': '#FFFBFE',
+        'surface': '#FFFBFE',
+        'onSurface': '#1C1B1F',
+        'border': '#79747E',
+      };
+
+  Future<Map<String, dynamic>> handleRawArgs(List<dynamic> args) async {
+    if (args.isEmpty || args.first is! Map) {
+      return {'ok': false, 'message': 'invalid args'};
+    }
+    final req = Map<String, dynamic>.from(args.first as Map);
+    final method = '${req['method'] ?? ''}'.trim();
+    final payload = req['payload'] is Map
+        ? Map<String, dynamic>.from(req['payload'] as Map)
+        : const <String, dynamic>{};
+    return dispatch(method, payload);
+  }
+
+  Future<Map<String, dynamic>> dispatch(
+    String rawMethod,
+    Map<String, dynamic> payload,
+  ) async {
+    final method = rawMethod.trim();
+    switch (method) {
+      case 'getContext':
+        final base = readOnlyContextProvider?.call() ?? const <String, dynamic>{};
+        return {
+          'ok': true,
+          'data': {
+            ...base,
+            if (permissions.contains('player.read') && playerSnapshotProvider != null)
+              'player': playerSnapshotProvider!(),
+          },
+        };
+      case 'host.themeTokens':
+        return {
+          'ok': true,
+          'data': themeTokensProvider?.call() ?? defaultThemeTokens(),
+        };
+      case 'player.command':
+        final cmd = '${payload['command'] ?? ''}';
+        final fn = playerCommand;
+        if (fn == null) return {'ok': false, 'message': '播放器桥未挂载'};
+        final res = await fn(cmd, payload);
+        return {'ok': res.ok, 'message': res.message};
+      case 'media.play':
+        if (!permissions.contains('player.control')) {
+          return {'ok': false, 'message': '未授权 player.control'};
+        }
+        final fn = playerCommand;
+        if (fn == null) return {'ok': false, 'message': '播放器桥未挂载'};
+        final res = await fn('play', {...payload, 'command': 'play'});
+        return {'ok': res.ok, 'message': res.message};
+      case 'storage.get':
+        if (!permissions.contains('storage.isolated')) {
+          return {'ok': false, 'message': '未授权 storage.isolated'};
+        }
+        final reader = storageGet;
+        if (reader == null) return {'ok': false, 'message': '存储桥未挂载'};
+        return {'ok': true, 'data': await reader(storageKey('${payload['key'] ?? ''}'))};
+      case 'storage.set':
+        if (!permissions.contains('storage.isolated')) {
+          return {'ok': false, 'message': '未授权 storage.isolated'};
+        }
+        final writer = storageSet;
+        if (writer == null) return {'ok': false, 'message': '存储桥未挂载'};
+        await writer(storageKey('${payload['key'] ?? ''}'), '${payload['value'] ?? ''}');
+        return {'ok': true};
+      case 'storage.remove':
+        if (!permissions.contains('storage.isolated')) {
+          return {'ok': false, 'message': '未授权 storage.isolated'};
+        }
+        final remover = storageRemove;
+        if (remover == null) return {'ok': false, 'message': '存储桥未挂载'};
+        await remover(storageKey('${payload['key'] ?? ''}'));
+        return {'ok': true};
+      case 'host.callRole':
+        return _handleCallRole(payload);
+      case 'host.navigate':
+        return _handleNavigate(payload);
+      case 'host.openUrl':
+        if (!permissions.contains('host.openUrl')) {
+          return {'ok': false, 'message': '未授权 host.openUrl'};
+        }
+        final uri = Uri.tryParse('${payload['url'] ?? ''}');
+        if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+          return {'ok': false, 'message': '非法 URL 协议'};
+        }
+        final launcher = openUrl;
+        if (launcher == null) return {'ok': false, 'message': '外链桥未挂载'};
+        final ok = await launcher(uri);
+        return {'ok': ok, if (!ok) 'message': '打开外部链接失败'};
+      case 'host.toast':
+        showToast?.call('${payload['message'] ?? ''}');
+        return {'ok': true};
+      case 'http.request':
+        if (!permissions.contains('net.request')) {
+          return {'ok': false, 'message': '未授权 net.request'};
+        }
+        final proxy = httpProxy ?? defaultHttpRequest;
+        return proxy(payload);
+      default:
+        return {'ok': false, 'message': '未知桥接方法: $method'};
+    }
+  }
+
+  Future<Map<String, dynamic>> _handleCallRole(Map<String, dynamic> payload) async {
+    if (!permissions.contains('role.invoke')) {
+      return {'ok': false, 'message': '未授权 role.invoke'};
+    }
+    final role = '${payload['role'] ?? ''}'.trim();
+    final pipeline = '${payload['pipeline'] ?? ''}'.trim();
+    if (role.isEmpty || pipeline.isEmpty) {
+      return {'ok': false, 'message': 'host.callRole 缺少必填参数 role 或 pipeline'};
+    }
+    final invoker = roleInvoker;
+    if (invoker == null) {
+      return {'ok': false, 'message': '生态角色调度桥未挂载'};
+    }
+    final params = payload['params'] is Map
+        ? Map<String, dynamic>.from(payload['params'] as Map)
+        : const <String, dynamic>{};
+    final mode = '${payload['mode'] ?? 'first-success'}'.trim();
+    final protocol = '${payload['protocol'] ?? ''}'.trim();
+    try {
+      final data = await invoker(
+        role: role,
+        pipeline: pipeline,
+        params: params,
+        mode: mode.isEmpty ? 'first-success' : mode,
+        protocol: protocol,
+      );
+      return {'ok': true, 'data': data};
+    } catch (e) {
+      return {'ok': false, 'message': '角色调用失败: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> _handleNavigate(Map<String, dynamic> payload) async {
+    if (!permissions.contains('host.navigate')) {
+      return {'ok': false, 'message': '未授权 host.navigate'};
+    }
+    final tool = '${payload['tool'] ?? ''}'.trim();
+    if (!allowedNavigateTools.contains(tool)) {
+      return {'ok': false, 'message': '导航工具不在白名单内: $tool'};
+    }
+    final nav = navigatorInvoker;
+    if (nav == null) {
+      return {'ok': false, 'message': '宿主导航桥未挂载'};
+    }
+    final rawArgs = payload['args'];
+    final args = rawArgs is Map ? Map<String, dynamic>.from(rawArgs) : const <String, dynamic>{};
+    try {
+      final res = await nav(tool, args);
+      return {
+        'ok': res.ok,
+        'message': res.message,
+        if (res.data != null) 'data': res.data,
+      };
+    } catch (e) {
+      return {'ok': false, 'message': '导航执行失败: $e'};
+    }
+  }
+
+  /// 默认受控 HTTP 代理（仅允许 http/https，白名单方法，10s 超时，2MB 上限）
+  static Future<Map<String, dynamic>> defaultHttpRequest(
+    Map<String, dynamic> payload,
+  ) async {
+    final rawUrl = '${payload['url'] ?? ''}'.trim();
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return {'ok': false, 'message': '仅允许 http/https 请求'};
+    }
+    final method = '${payload['method'] ?? 'GET'}'.trim().toUpperCase();
+    if (!allowedHttpMethods.contains(method)) {
+      return {'ok': false, 'message': '不支持的 HTTP 方法: $method'};
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 10));
+      final rawHeaders = payload['headers'];
+      if (rawHeaders is Map) {
+        rawHeaders.forEach((k, v) {
+          final key = '$k'.trim();
+          if (key.isNotEmpty) req.headers.set(key, '$v');
+        });
+      }
+      final body = payload['body'];
+      if (body != null && method != 'GET' && method != 'HEAD') {
+        req.add(utf8.encode(body is String ? body : jsonEncode(body)));
+      }
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final collected = <int>[];
+      await for (final chunk in resp) {
+        if (collected.length + chunk.length > maxHttpResponseBytes) {
+          return {'ok': false, 'message': '响应体超过 2MB 安全上限'};
+        }
+        collected.addAll(chunk);
+      }
+      final respHeaders = <String, String>{};
+      resp.headers.forEach((name, values) {
+        respHeaders[name] = values.join(', ');
+      });
+      return {
+        'ok': true,
+        'statusCode': resp.statusCode,
+        'headers': respHeaders,
+        'body': utf8.decode(collected, allowMalformed: true),
+      };
+    } catch (e) {
+      return {'ok': false, 'message': '请求失败: $e'};
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
