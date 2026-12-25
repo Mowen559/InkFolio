@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 /// 向 `player.*` 插槽提供的脱敏只读播放上下文快照
@@ -70,6 +71,19 @@ typedef PlayerSlotCommandHandler = Future<bool> Function(
   Map<String, dynamic> payload,
 );
 
+typedef PlayerSlotFrameCapturer = Future<Uint8List?> Function({
+  String format,
+});
+
+typedef PlayerSlotCapabilitiesProvider = Map<String, dynamic> Function();
+
+typedef PlayerSlotConfigApplier = Future<({
+  bool ok,
+  String message,
+  Map<String, dynamic> applied,
+  List<String> rejected,
+})> Function(Map<String, dynamic> patch);
+
 /// 播放器插槽受控上下文桥（节流只读脱敏快照 + token 所有权守卫 + 白名单控制命令）
 class PlayerSlotBridge {
   PlayerSlotBridge._();
@@ -83,18 +97,59 @@ class PlayerSlotBridge {
     'setSpeed',
   };
 
+  static const Set<String> allowedCaptureFormats = {
+    'image/jpeg',
+    'image/png',
+  };
+
+  static const Set<String> allowedHwdecModes = {
+    'auto',
+    'auto-copy',
+    'mediacodec',
+    'mediacodec-copy',
+    'd3d11va',
+    'videotoolbox',
+    'no',
+  };
+
+  static const Set<String> allowedConfigureKeys = {
+    'hwdec',
+    'audioDelayMs',
+    'subtitleDelayMs',
+    'volume',
+    'muted',
+    'playbackRate',
+    'audioTrack',
+    'subtitleTrack',
+    'aspectMode',
+    'overlayHidden',
+  };
+
+  static const int maxCapturedFrameBytes = 1024 * 1024;
+
   final ValueNotifier<PlayerSlotContextSnapshot> snapshotNotifier =
       ValueNotifier<PlayerSlotContextSnapshot>(const PlayerSlotContextSnapshot());
 
   PlayerSlotCommandHandler? _activeHandler;
+  PlayerSlotFrameCapturer? _activeCapturer;
+  PlayerSlotCapabilitiesProvider? _activeCapsProvider;
+  PlayerSlotConfigApplier? _activeConfigApplier;
   int _nextToken = 1;
   int? _activeToken;
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
 
-  /// 绑定当前活跃播放器命令处理器，返回所有权 `token`（供安全解绑，防重叠切页误清）
-  int attachHandler(PlayerSlotCommandHandler handler) {
+  /// 绑定当前活跃播放器命令处理器与可选能力回调，返回所有权 `token`（防重叠切页误清）
+  int attachHandler(
+    PlayerSlotCommandHandler handler, {
+    PlayerSlotFrameCapturer? frameCapturer,
+    PlayerSlotCapabilitiesProvider? capabilitiesProvider,
+    PlayerSlotConfigApplier? configApplier,
+  }) {
     final token = _nextToken++;
     _activeHandler = handler;
+    _activeCapturer = frameCapturer;
+    _activeCapsProvider = capabilitiesProvider;
+    _activeConfigApplier = configApplier;
     _activeToken = token;
     return token;
   }
@@ -103,6 +158,9 @@ class PlayerSlotBridge {
   void detachHandler(int? token) {
     if (token == null || _activeToken != token) return;
     _activeHandler = null;
+    _activeCapturer = null;
+    _activeCapsProvider = null;
+    _activeConfigApplier = null;
     _activeToken = null;
   }
 
@@ -141,9 +199,151 @@ class PlayerSlotBridge {
     return (ok: ok, message: ok ? 'ok' : '命令执行被播放器拒绝');
   }
 
+  /// 受控抓取当前活跃视频播放器单帧（需 `player.capture` 权限，上限 1 MiB，不含敏感播放地址）
+  Future<({bool ok, String message, Map<String, dynamic>? data})> captureFrame({
+    required List<String> grantedPermissions,
+    String format = 'image/jpeg',
+    int timeoutMs = 3000,
+  }) async {
+    if (!grantedPermissions.contains('player.capture')) {
+      return (ok: false, message: '未授权 player.capture 权限', data: null);
+    }
+    final normalized = format.trim().toLowerCase().isEmpty
+        ? 'image/jpeg'
+        : format.trim().toLowerCase();
+    if (!allowedCaptureFormats.contains(normalized)) {
+      return (ok: false, message: '不支持的抓帧格式: $normalized', data: null);
+    }
+    final capturer = _activeCapturer;
+    if (capturer == null) {
+      return (ok: false, message: '当前没有支持视频抓帧的活跃播放器会话', data: null);
+    }
+    try {
+      final bytes = await capturer(format: normalized).timeout(
+        Duration(milliseconds: timeoutMs.clamp(500, 8000)),
+      );
+      if (bytes == null || bytes.isEmpty) {
+        return (ok: false, message: '抓帧返回为空', data: null);
+      }
+      if (bytes.length > maxCapturedFrameBytes) {
+        return (ok: false, message: '抓帧结果超过 1MB 安全上限', data: null);
+      }
+      return (
+        ok: true,
+        message: 'ok',
+        data: {
+          'mimeType': normalized,
+          'byteLength': bytes.length,
+          'base64': base64Encode(bytes),
+          'positionMs': snapshotNotifier.value.positionMs,
+        },
+      );
+    } catch (e) {
+      return (ok: false, message: '抓帧失败: $e', data: null);
+    }
+  }
+
+  /// 读取当前活跃播放器脱敏能力清单（需 `player.read` 权限，不含敏感流 URL/Headers）
+  ({bool ok, String message, Map<String, dynamic>? data}) getCapabilities({
+    required List<String> grantedPermissions,
+  }) {
+    if (!grantedPermissions.contains('player.read')) {
+      return (ok: false, message: '未授权 player.read 权限', data: null);
+    }
+    final provider = _activeCapsProvider;
+    if (provider == null) {
+      return (ok: false, message: '当前没有暴露能力探针的活跃播放器会话', data: null);
+    }
+    return (
+      ok: true,
+      message: 'ok',
+      data: {
+        ...provider(),
+        'canCaptureFrame': _activeCapturer != null,
+        'allowedConfigureKeys': allowedConfigureKeys.toList()..sort(),
+        'allowedHwdecModes': allowedHwdecModes.toList()..sort(),
+      },
+    );
+  }
+
+  /// 校验并应用白名单播放器配置补丁（需 `player.configure` 权限，严禁透传任意 mpv 属性）
+  Future<({bool ok, String message, Map<String, dynamic> data})> configure({
+    required List<String> grantedPermissions,
+    required Map<String, dynamic> patch,
+  }) async {
+    if (!grantedPermissions.contains('player.configure')) {
+      return (ok: false, message: '未授权 player.configure 权限', data: const <String, dynamic>{});
+    }
+    final applier = _activeConfigApplier;
+    if (applier == null) {
+      return (ok: false, message: '当前没有支持配置的活跃播放器会话', data: const <String, dynamic>{});
+    }
+    final sanitized = <String, dynamic>{};
+    final rejected = <String>[];
+    for (final entry in patch.entries) {
+      final k = entry.key.trim();
+      final v = entry.value;
+      if (!allowedConfigureKeys.contains(k)) {
+        rejected.add(k);
+        continue;
+      }
+      final valid = _validateConfigValue(k, v);
+      if (valid == null) {
+        rejected.add(k);
+      } else {
+        sanitized[k] = valid;
+      }
+    }
+    if (sanitized.isEmpty) {
+      return (
+        ok: false,
+        message: '无合法配置项可应用',
+        data: {'applied': const <String, dynamic>{}, 'rejected': rejected},
+      );
+    }
+    final res = await applier(sanitized);
+    final mergedRejected = [...rejected, ...res.rejected];
+    return (
+      ok: res.ok,
+      message: res.message,
+      data: {'applied': res.applied, 'rejected': mergedRejected},
+    );
+  }
+
+  static dynamic _validateConfigValue(String key, dynamic val) {
+    switch (key) {
+      case 'hwdec':
+        final s = '${val ?? ''}'.trim().toLowerCase();
+        return allowedHwdecModes.contains(s) ? s : null;
+      case 'volume':
+        final n = double.tryParse('${val ?? ''}');
+        return (n != null && n.isFinite && n >= 0 && n <= 100) ? n : null;
+      case 'playbackRate':
+        final n = double.tryParse('${val ?? ''}');
+        return (n != null && n.isFinite && n >= 0.25 && n <= 4.0) ? n : null;
+      case 'audioDelayMs':
+      case 'subtitleDelayMs':
+        final n = int.tryParse('${val ?? ''}');
+        return (n != null && n >= -5000 && n <= 5000) ? n : null;
+      case 'muted':
+      case 'overlayHidden':
+        return val is bool ? val : null;
+      case 'audioTrack':
+      case 'subtitleTrack':
+      case 'aspectMode':
+        final s = '${val ?? ''}'.trim();
+        return s.isNotEmpty ? s : null;
+      default:
+        return null;
+    }
+  }
+
   @visibleForTesting
   void resetForTest() {
     _activeHandler = null;
+    _activeCapturer = null;
+    _activeCapsProvider = null;
+    _activeConfigApplier = null;
     _activeToken = null;
     _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
     snapshotNotifier.value = const PlayerSlotContextSnapshot();

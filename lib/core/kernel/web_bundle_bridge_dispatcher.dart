@@ -34,6 +34,15 @@ class WebBundleBridgeDispatcher {
     String command,
     Map<String, dynamic> payload,
   )? playerCommand;
+  final Future<({bool ok, String message, Map<String, dynamic>? data})> Function({
+    String format,
+    int timeoutMs,
+  })? frameCapturer;
+  final ({bool ok, String message, Map<String, dynamic>? data}) Function()?
+      capabilitiesProvider;
+  final Future<({bool ok, String message, Map<String, dynamic> data})> Function(
+    Map<String, dynamic> patch,
+  )? configApplier;
   final Future<dynamic> Function({
     required String role,
     required String pipeline,
@@ -59,6 +68,9 @@ class WebBundleBridgeDispatcher {
     this.storageRemove,
     this.httpProxy,
     this.playerCommand,
+    this.frameCapturer,
+    this.capabilitiesProvider,
+    this.configApplier,
     this.roleInvoker,
     this.navigatorInvoker,
     this.openUrl,
@@ -131,6 +143,46 @@ class WebBundleBridgeDispatcher {
         if (fn == null) return {'ok': false, 'message': '播放器桥未挂载'};
         final res = await fn('play', {...payload, 'command': 'play'});
         return {'ok': res.ok, 'message': res.message};
+      case 'player.captureFrame':
+        if (!permissions.contains('player.capture')) {
+          return {'ok': false, 'message': '未授权 player.capture'};
+        }
+        final cap = frameCapturer;
+        if (cap == null) return {'ok': false, 'message': '抓帧桥未挂载'};
+        final format = '${payload['format'] ?? 'image/jpeg'}'.trim();
+        final timeoutMs = int.tryParse('${payload['timeoutMs'] ?? 3000}') ?? 3000;
+        final res = await cap(
+          format: format.isEmpty ? 'image/jpeg' : format,
+          timeoutMs: timeoutMs,
+        );
+        return {
+          'ok': res.ok,
+          'message': res.message,
+          if (res.data != null) 'data': res.data,
+        };
+      case 'player.getCapabilities':
+        if (!permissions.contains('player.read')) {
+          return {'ok': false, 'message': '未授权 player.read'};
+        }
+        final cp = capabilitiesProvider;
+        if (cp == null) return {'ok': false, 'message': '能力探针桥未挂载'};
+        final res = cp();
+        return {
+          'ok': res.ok,
+          'message': res.message,
+          if (res.data != null) 'data': res.data,
+        };
+      case 'player.configure':
+        if (!permissions.contains('player.configure')) {
+          return {'ok': false, 'message': '未授权 player.configure'};
+        }
+        final ap = configApplier;
+        if (ap == null) return {'ok': false, 'message': '播放器配置桥未挂载'};
+        final patch = payload['patch'] is Map
+            ? Map<String, dynamic>.from(payload['patch'] as Map)
+            : Map<String, dynamic>.from(payload);
+        final res = await ap(patch);
+        return {'ok': res.ok, 'message': res.message, 'data': res.data};
       case 'storage.get':
         if (!permissions.contains('storage.isolated')) {
           return {'ok': false, 'message': '未授权 storage.isolated'};

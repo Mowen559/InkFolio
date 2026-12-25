@@ -33,6 +33,8 @@ class WebBundleManifest {
   static const Set<String> allowedPermissions = {
     'player.read',
     'player.control',
+    'player.capture',
+    'player.configure',
     'storage.isolated',
     'net.request',
     'host.openUrl',

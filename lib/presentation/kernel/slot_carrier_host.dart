@@ -241,6 +241,16 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
         grantedPermissions: perms,
         payload: payload,
       ),
+      frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000}) =>
+          PlayerSlotBridge.instance.captureFrame(
+        grantedPermissions: perms,
+        format: format,
+        timeoutMs: timeoutMs,
+      ),
+      capabilitiesProvider: () =>
+          PlayerSlotBridge.instance.getCapabilities(grantedPermissions: perms),
+      configApplier: (patch) =>
+          PlayerSlotBridge.instance.configure(grantedPermissions: perms, patch: patch),
       roleInvoker: ({
         required role,
         required pipeline,

@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' show Color;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/kernel/player_slot_bridge.dart';
 import 'package:deepcloud_mobile/core/kernel/web_bundle_bridge_dispatcher.dart';
 import 'package:deepcloud_mobile/core/kernel/web_bundle_manifest.dart';
 
@@ -14,13 +17,13 @@ void main() {
         "version": "1.0.0",
         "entryHtml": "index.html",
         "slots": [{"slot": "sidebar.panel", "label": "面板"}],
-        "permissions": ["player.read", "role.invoke", "host.navigate"]
+        "permissions": ["player.read", "player.capture", "player.configure", "role.invoke", "host.navigate"]
       }
       ''';
       final ok = WebBundleManifest.parseAndValidate(validJson);
       expect(ok.errors, isEmpty);
       expect(ok.manifest, isNotNull);
-      expect(ok.manifest!.permissions, containsAll(['role.invoke', 'host.navigate']));
+      expect(ok.manifest!.permissions, containsAll(['player.capture', 'player.configure', 'role.invoke', 'host.navigate']));
 
       const badJson = '''
       {
@@ -203,6 +206,142 @@ void main() {
       expect((await dispatcher.dispatch('http.request', {'url': 'https://example.com', 'method': 'TRACE'}))['ok'], isFalse);
       expect((await dispatcher.dispatch('unknown.op', const {}))['ok'], isFalse);
       expect((await dispatcher.handleRawArgs(const []))['ok'], isFalse);
+    });
+
+    test('player.captureFrame enforces permission, format, size cap, token ownership and sanitization', () async {
+      final bridge = PlayerSlotBridge.instance;
+      bridge.resetForTest();
+      bridge.publishSnapshot(
+        const PlayerSlotContextSnapshot(title: 'Demo', positionMs: 12345),
+        force: true,
+      );
+
+      final sampleBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final token = bridge.attachHandler(
+        (cmd, payload) async => true,
+        frameCapturer: ({String format = 'image/jpeg'}) async {
+          if (format == 'image/png') return Uint8List(PlayerSlotBridge.maxCapturedFrameBytes + 1);
+          return sampleBytes;
+        },
+      );
+
+      final denied = await bridge.captureFrame(grantedPermissions: const ['player.read']);
+      expect(denied.ok, isFalse);
+
+      final badFmt = await bridge.captureFrame(grantedPermissions: const ['player.capture'], format: 'image/webp');
+      expect(badFmt.ok, isFalse);
+
+      final tooBig = await bridge.captureFrame(grantedPermissions: const ['player.capture'], format: 'image/png');
+      expect(tooBig.ok, isFalse);
+      expect(tooBig.message, contains('1MB'));
+
+      final ok = await bridge.captureFrame(grantedPermissions: const ['player.capture']);
+      expect(ok.ok, isTrue);
+      expect(ok.data!['mimeType'], 'image/jpeg');
+      expect(ok.data!['byteLength'], sampleBytes.length);
+      expect(ok.data!['base64'], base64Encode(sampleBytes));
+      expect(ok.data!['positionMs'], 12345);
+      expect(ok.data!.containsKey('playUrl'), isFalse);
+      expect(ok.data!.containsKey('headers'), isFalse);
+
+      const deniedDispatcher = WebBundleBridgeDispatcher(providerId: 'cap.a', permissions: ['player.read']);
+      expect((await deniedDispatcher.dispatch('player.captureFrame', const {}))['ok'], isFalse);
+
+      final allowedDispatcher = WebBundleBridgeDispatcher(
+        providerId: 'cap.a',
+        permissions: const ['player.capture'],
+        frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000}) => bridge.captureFrame(
+          grantedPermissions: const ['player.capture'],
+          format: format,
+          timeoutMs: timeoutMs,
+        ),
+      );
+      final viaBridge = await allowedDispatcher.dispatch('player.captureFrame', {'format': 'image/jpeg'});
+      expect(viaBridge['ok'], isTrue);
+      expect(viaBridge['data']['base64'], base64Encode(sampleBytes));
+
+      bridge.detachHandler(token + 999);
+      expect((await bridge.captureFrame(grantedPermissions: const ['player.capture'])).ok, isTrue);
+
+      bridge.detachHandler(token);
+      expect((await bridge.captureFrame(grantedPermissions: const ['player.capture'])).ok, isFalse);
+      bridge.resetForTest();
+    });
+
+    test('player.getCapabilities and player.configure enforce permissions, allowlist and bounds', () async {
+      final bridge = PlayerSlotBridge.instance;
+      bridge.resetForTest();
+      Map<String, dynamic>? forwardedPatch;
+
+      final token = bridge.attachHandler(
+        (cmd, payload) async => true,
+        capabilitiesProvider: () => {
+          'kind': 'video',
+          'hwdecMode': 'auto',
+          'volume': 75.0,
+          'audioTracks': [{'id': '1', 'title': 'ZH', 'language': 'chi'}],
+        },
+        configApplier: (patch) async {
+          forwardedPatch = patch;
+          final applied = Map<String, dynamic>.from(patch)..remove('overlayHidden');
+          final rejected = patch.containsKey('overlayHidden') ? ['overlayHidden'] : <String>[];
+          return (ok: applied.isNotEmpty, message: 'ok', applied: applied, rejected: rejected);
+        },
+      );
+
+      expect(bridge.getCapabilities(grantedPermissions: const []).ok, isFalse);
+      final caps = bridge.getCapabilities(grantedPermissions: const ['player.read']);
+      expect(caps.ok, isTrue);
+      expect(caps.data!['hwdecMode'], 'auto');
+      expect(caps.data!['allowedConfigureKeys'], contains('hwdec'));
+      expect(caps.data!['allowedHwdecModes'], contains('no'));
+
+      expect((await bridge.configure(grantedPermissions: const ['player.read'], patch: {'hwdec': 'no'})).ok, isFalse);
+
+      final cfg = await bridge.configure(
+        grantedPermissions: const ['player.configure'],
+        patch: {
+          'hwdec': 'no',
+          'volume': 80,
+          'playbackRate': 1.5,
+          'audioDelayMs': -200,
+          'muted': false,
+          'overlayHidden': true,
+          'script': 'evil.lua',
+          'log-file': '/tmp/pwn.log',
+          'demuxer-lavf-o': 'bad',
+        },
+      );
+      expect(cfg.ok, isTrue);
+      expect(forwardedPatch!.containsKey('script'), isFalse);
+      expect(forwardedPatch!.containsKey('log-file'), isFalse);
+      expect(forwardedPatch!['hwdec'], 'no');
+      expect(cfg.data['rejected'], containsAll(['script', 'log-file', 'demuxer-lavf-o', 'overlayHidden']));
+      expect((cfg.data['applied'] as Map).keys, containsAll(['hwdec', 'volume', 'playbackRate', 'audioDelayMs', 'muted']));
+
+      final badBounds = await bridge.configure(
+        grantedPermissions: const ['player.configure'],
+        patch: {'volume': 999, 'hwdec': 'arbitrary_driver'},
+      );
+      expect(badBounds.ok, isFalse);
+      expect(badBounds.data['rejected'], containsAll(['volume', 'hwdec']));
+
+      final dispatcher = WebBundleBridgeDispatcher(
+        providerId: 'cfg.a',
+        permissions: const ['player.read', 'player.configure'],
+        capabilitiesProvider: () => bridge.getCapabilities(grantedPermissions: const ['player.read']),
+        configApplier: (patch) => bridge.configure(grantedPermissions: const ['player.configure'], patch: patch),
+      );
+      expect((await dispatcher.dispatch('player.getCapabilities', const {}))['ok'], isTrue);
+      final viaBridge = await dispatcher.dispatch('player.configure', {'patch': {'hwdec': 'auto'}});
+      expect(viaBridge['ok'], isTrue);
+
+      const deniedDispatcher = WebBundleBridgeDispatcher(providerId: 'cfg.b', permissions: ['player.read']);
+      expect((await deniedDispatcher.dispatch('player.configure', {'patch': {'hwdec': 'no'}}))['ok'], isFalse);
+
+      bridge.detachHandler(token);
+      expect(bridge.getCapabilities(grantedPermissions: const ['player.read']).ok, isFalse);
+      bridge.resetForTest();
     });
   });
 }

@@ -7,8 +7,15 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
   void _initTogetherBridge() {
     if (widget.embeddedMode) return;
     registerTogetherPlayerOverlayAdapter();
-    _playerSlotBridgeTokens[this] =
-        PlayerSlotBridge.instance.attachHandler(_handlePlayerSlotCommand);
+    _playerSlotBridgeTokens[this] = PlayerSlotBridge.instance.attachHandler(
+      _handlePlayerSlotCommand,
+      frameCapturer: ({String format = 'image/jpeg'}) async {
+        if (!mounted || isPlayerDisposed(_player)) return null;
+        return _player.screenshot(format: format);
+      },
+      capabilitiesProvider: _readPlayerSlotCapabilities,
+      configApplier: _applyPlayerSlotConfig,
+    );
     _togetherSlotToken = TogetherPlaybackCoordinator.instance.registerVideoStage(
       isPlaying: () => mounted && (_isPlaying || _player.state.playing),
       currentPositionMs: () => _position.inMilliseconds,
@@ -88,6 +95,90 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
       default:
         return false;
     }
+  }
+
+  Map<String, dynamic> _readPlayerSlotCapabilities() {
+    final tracks = _player.state.tracks;
+    return {
+      'kind': 'video',
+      'hwdecMode': AppSettings.instance.tvHwdecMode,
+      'volume': _player.state.volume,
+      'playbackRate': _playbackRate,
+      'audioTracks': [
+        for (final t in tracks.audio)
+          {'id': t.id, 'title': t.title ?? '', 'language': t.language ?? ''},
+      ],
+      'subtitleTracks': [
+        for (final t in tracks.subtitle)
+          {'id': t.id, 'title': t.title ?? '', 'language': t.language ?? ''},
+      ],
+    };
+  }
+
+  Future<({bool ok, String message, Map<String, dynamic> applied, List<String> rejected})>
+      _applyPlayerSlotConfig(Map<String, dynamic> patch) async {
+    if (!mounted || isPlayerDisposed(_player)) {
+      return (ok: false, message: '播放器已关闭', applied: const <String, dynamic>{}, rejected: patch.keys.toList());
+    }
+    final applied = <String, dynamic>{};
+    final rejected = <String>[];
+    for (final entry in patch.entries) {
+      final k = entry.key;
+      final v = entry.value;
+      switch (k) {
+        case 'hwdec':
+          final mode = '$v';
+          await applyAudioDelayAndHwdec(_player, hwdecMode: mode);
+          await AppSettings.instance.setTvHwdecMode(mode);
+          applied[k] = mode;
+        case 'audioDelayMs':
+          await applyAudioDelayAndHwdec(_player, audioDelaySeconds: (v as int) / 1000.0);
+          applied[k] = v;
+        case 'subtitleDelayMs':
+          final platform = _player.platform as dynamic;
+          await platform.setProperty('sub-delay', ((v as int) / 1000.0).toStringAsFixed(2));
+          applied[k] = v;
+        case 'volume':
+          await _player.setVolume((v as num).toDouble());
+          applied[k] = v;
+        case 'muted':
+          await _player.setVolume(v == true ? 0.0 : 100.0);
+          applied[k] = v;
+        case 'playbackRate':
+          if (_blockIfTogetherMemberLocked()) {
+            rejected.add(k);
+          } else {
+            final rate = (v as num).toDouble();
+            _playbackRate = rate;
+            await _applyPlaybackRate(rate);
+            applied[k] = rate;
+          }
+        case 'audioTrack':
+          final target = _player.state.tracks.audio.where((t) => t.id == '$v').firstOrNull;
+          if (target == null) {
+            rejected.add(k);
+          } else {
+            await _player.setAudioTrack(target);
+            applied[k] = target.id;
+          }
+        case 'subtitleTrack':
+          final target = _player.state.tracks.subtitle.where((t) => t.id == '$v').firstOrNull;
+          if (target == null) {
+            rejected.add(k);
+          } else {
+            await _player.setSubtitleTrack(target);
+            applied[k] = target.id;
+          }
+        default:
+          rejected.add(k);
+      }
+    }
+    return (
+      ok: applied.isNotEmpty,
+      message: applied.isNotEmpty ? 'ok' : '没有可应用的配置项',
+      applied: applied,
+      rejected: rejected,
+    );
   }
 
   bool _blockIfTogetherMemberLocked([String message = '当前为成员跟随模式，仅房主可操控播放']) {
