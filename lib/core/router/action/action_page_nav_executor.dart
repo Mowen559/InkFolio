@@ -10,6 +10,7 @@ import '../../../presentation/components/hiker_rich_text.dart';
 import '../../../presentation/pages/detail_page.dart';
 import '../../../presentation/pages/downloads_page.dart';
 import '../../../presentation/pages/favorites_history_page.dart';
+import '../../../presentation/pages/image_viewer_page.dart';
 import '../../../presentation/pages/search_page.dart';
 import '../../../presentation/pages/subpage_page.dart';
 import '../../browser/hiker_browser_service.dart';
@@ -18,6 +19,7 @@ import '../../download/download_service.dart';
 import '../../engine/bridge/js_code_sanitizer.dart';
 import '../../engine/hiker_ui_actions.dart';
 import '../../market/import/rule_click_import_handler.dart';
+import '../../util/media_url_kind.dart';
 import '../action_script_handler.dart';
 import '../hiker_action.dart';
 import '../hiker_action_parser.dart';
@@ -420,6 +422,13 @@ class ActionPageNavExecutor {
     }
 
     final cleanNavUrl = nav.url.trim();
+    // 图片条目（含 @image=.js: 解密后缀）：直接进内置图片查看器，不要当成 JS/网页/播放源
+    if (item.colType != ArticleColType.x5WebviewSingle &&
+        isImageUrl(cleanNavUrl)) {
+      await ImageViewerPage.open(context,
+          url: cleanNavUrl, title: item.title);
+      return;
+    }
     final looksLikeJs = cleanNavUrl.startsWith('(') ||
         cleanNavUrl.startsWith('js:') ||
         cleanNavUrl.startsWith('.js:') ||

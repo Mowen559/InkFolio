@@ -119,7 +119,7 @@ class CacheManagerService {
         sandboxBytes += await _calculateDirectorySize(dir);
       }
     }
-    for (final entity in scanHikerCacheEntries(_hikerFilesRoot())) {
+    for (final entity in scanHikerCacheEntries(hikerFilesRoot())) {
       sandboxBytes += await _entityBytes(entity);
     }
 
@@ -147,10 +147,16 @@ class CacheManagerService {
     ];
   }
 
-  static Directory? _hikerFilesRoot() {
+  /// hiker://files 根目录。
+  ///
+  /// main.dart 初始化时已将 persistentRootDirectory 设为
+  /// `<appSupport>/deepcloud_hiker_files`，这里直接使用它；
+  /// 1.1.19 又多拼了一层 deepcloud_hiker_files，扫描的是不存在的嵌套目录导致空跑。
+  @visibleForTesting
+  static Directory? hikerFilesRoot() {
     final root = FilesystemPathResolver.persistentRootDirectory;
     if (root == null || root.isEmpty) return null;
-    return Directory(p.join(root, 'deepcloud_hiker_files'));
+    return Directory(root);
   }
 
   /// 判断 deepcloud_hiker_files 下的条目是否属于缓存：名称含 cache（忽略大小写）。
@@ -263,12 +269,15 @@ class CacheManagerService {
   /// 规则/播放器会把临时缓存落到 cache、_cache、cache_*、*_cache 等不同形态，
   /// 固定子目录白名单会漏删（如 _cache/hongguo_*.mp4）。这里统一按「名称含 cache（忽略大小写）」整条删除。
   Future<void> clearHikerFilesCache() async {
-    final entries = scanHikerCacheEntries(_hikerFilesRoot());
-    if (entries.isEmpty) return;
-    final stat = await purgeHikerCacheEntries(entries);
+    final root = hikerFilesRoot();
+    final entries = scanHikerCacheEntries(root);
+    final stat = entries.isEmpty
+        ? (0, 0, 0)
+        : await purgeHikerCacheEntries(entries);
     await AppLogSink.write(
       '[Cache]',
-      'clearHikerFilesCache entries=${stat.$1} files=${stat.$2} freedBytes=${stat.$3}',
+      'clearHikerFilesCache entries=${stat.$1} files=${stat.$2} freedBytes=${stat.$3} '
+      'root=${root?.path ?? 'null'}',
     );
   }
 

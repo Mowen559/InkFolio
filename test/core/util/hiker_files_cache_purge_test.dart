@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/engine/bridge/filesystem_path_resolver.dart';
 import 'package:deepcloud_mobile/core/util/cache_manager_service.dart';
 
 void main() {
@@ -52,4 +53,26 @@ void main() {
       } catch (_) {}
     }
   });
+
+  test('hikerFilesRoot 直接使用 persistentRootDirectory，不再双拼 deepcloud_hiker_files', () {
+    final tmp = Directory.systemTemp.createTempSync('hiker_root_');
+    final sep = Platform.pathSeparator;
+    final hikerRoot = Directory('${tmp.path}${sep}deepcloud_hiker_files');
+    try {
+      final cacheDir = Directory('${hikerRoot.path}${sep}_cache');
+      cacheDir.createSync(recursive: true);
+      File('${cacheDir.path}${sep}probe.bin').writeAsBytesSync([1, 2, 3]);
+      FilesystemPathResolver.setPersistentRootDirectory(hikerRoot.path);
+      final resolved = CacheManagerService.hikerFilesRoot();
+      expect(resolved?.path, hikerRoot.path);
+      final entries = CacheManagerService.scanHikerCacheEntries(resolved);
+      expect(entries.map((e) => e.path.split(sep).last), ['_cache']);
+    } finally {
+      FilesystemPathResolver.setPersistentRootDirectory(null);
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  });
 }
+
