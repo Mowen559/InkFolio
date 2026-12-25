@@ -5,8 +5,7 @@ import '../../../core/player/sleep_timer_service.dart';
 
 /// 音频舞台插槽桥接辅助（将既有 `AudioService` / `AudioSoundEffectService` / `SleepTimerService` 能力接入 `PlayerSlotBridge`）
 class AudioSlotBridgeHelper {
-  double _lastVolume = 100.0;
-  double _volumeBeforeMute = 100.0;
+  double? _volumeBeforeMute;
   bool _isMuted = false;
 
   Future<bool> handleCommand(
@@ -59,8 +58,8 @@ class AudioSlotBridgeHelper {
       'audioMode': audio.currentAudioMode.name,
       'isLiveRadio': audio.isLiveRadio,
       'playbackRate': audio.playbackRate,
-      'volume': _lastVolume,
-      'muted': _isMuted,
+      'volume': audio.volume,
+      'muted': _isMuted || audio.volume <= 0,
       'loopMode': audio.loopMode.name,
       'availableLoopModes': [for (final m in AudioLoopMode.values) m.name],
       'sleepTimerMinutes': timer.remainingMinutes,
@@ -90,7 +89,6 @@ class AudioSlotBridgeHelper {
       switch (k) {
         case 'volume':
           final nextVol = (v as num).toDouble();
-          _lastVolume = nextVol;
           _isMuted = nextVol <= 0;
           if (nextVol > 0) _volumeBeforeMute = nextVol;
           await audio.setMasterVolume(nextVol / 100.0);
@@ -98,14 +96,14 @@ class AudioSlotBridgeHelper {
         case 'muted':
           final nextMuted = v == true;
           if (nextMuted) {
-            if (_lastVolume > 0) _volumeBeforeMute = _lastVolume;
+            final curVol = audio.volume;
+            if (curVol > 0) _volumeBeforeMute = curVol;
             _isMuted = true;
-            _lastVolume = 0.0;
             await audio.setMasterVolume(0.0);
           } else {
-            final restored = _volumeBeforeMute > 0 ? _volumeBeforeMute : 80.0;
+            final saved = _volumeBeforeMute ?? 0.0;
+            final restored = saved > 0 ? saved : 80.0;
             _isMuted = false;
-            _lastVolume = restored;
             await audio.setMasterVolume(restored / 100.0);
           }
           applied[k] = nextMuted;

@@ -13,6 +13,7 @@ import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../core/kernel/slot_registry.dart';
 import '../../core/kernel/web_bundle_bridge_dispatcher.dart';
+import '../../core/kernel/web_bundle_permission_store.dart';
 import '../../core/kernel/web_bundle_static_server.dart';
 import '../dsl/dsl_sidebar_panel_host.dart';
 import 'kernel_slot_bar.dart';
@@ -178,6 +179,9 @@ class _WebBundleSlotCarrierView extends StatefulWidget {
 class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   String? _entryUrl;
   String? _error;
+  List<String> _pendingPerms = const [];
+  List<String> _effectivePerms = const [];
+  bool _permsReady = false;
   Map<String, dynamic> _themeTokens = WebBundleBridgeDispatcher.defaultThemeTokens();
 
   @override
@@ -203,6 +207,45 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   }
 
   Future<void> _mount() async {
+    await WebBundlePermissionStore.instance.ensureLoaded();
+    final pid = widget.descriptor.providerId;
+    final declared = widget.descriptor.permissions;
+    final pending = WebBundlePermissionStore.instance.pendingSensitivePermissions(pid, declared);
+    final effective = WebBundlePermissionStore.instance.effectivePermissions(pid, declared);
+    if (!mounted) return;
+    if (pending.isNotEmpty) {
+      setState(() {
+        _pendingPerms = pending;
+        _effectivePerms = effective;
+        _permsReady = false;
+      });
+      return;
+    }
+    setState(() {
+      _pendingPerms = const [];
+      _effectivePerms = effective;
+      _permsReady = true;
+    });
+    await _startStaticServer();
+  }
+
+  Future<void> _decidePermissions({required bool allow}) async {
+    final pid = widget.descriptor.providerId;
+    await WebBundlePermissionStore.instance.recordDecision(
+      providerId: pid,
+      granted: allow ? _pendingPerms : const [],
+      denied: allow ? const [] : _pendingPerms,
+    );
+    if (!mounted) return;
+    setState(() {
+      _effectivePerms = WebBundlePermissionStore.instance.effectivePermissions(pid, widget.descriptor.permissions);
+      _pendingPerms = const [];
+      _permsReady = true;
+    });
+    await _startStaticServer();
+  }
+
+  Future<void> _startStaticServer() async {
     final bundlePath = '${widget.descriptor.target['bundlePath'] ?? ''}'.trim();
     final entryHtml = '${widget.descriptor.target['entryHtml'] ?? 'index.html'}'.trim();
     if (bundlePath.isEmpty) {
@@ -226,7 +269,7 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   }
 
   WebBundleBridgeDispatcher _buildDispatcher() {
-    final perms = widget.descriptor.permissions;
+    final perms = _effectivePerms;
     return WebBundleBridgeDispatcher(
       providerId: widget.descriptor.providerId,
       permissions: perms,
@@ -241,11 +284,13 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
         grantedPermissions: perms,
         payload: payload,
       ),
-      frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000}) =>
+      frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000, maxWidth, quality = 80}) =>
           PlayerSlotBridge.instance.captureFrame(
         grantedPermissions: perms,
         format: format,
         timeoutMs: timeoutMs,
+        maxWidth: maxWidth,
+        quality: quality,
       ),
       capabilitiesProvider: () =>
           PlayerSlotBridge.instance.getCapabilities(grantedPermissions: perms),
@@ -294,6 +339,41 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
       return Padding(
         padding: const EdgeInsets.all(12),
         child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
+      );
+    }
+    if (!_permsReady && _pendingPerms.isNotEmpty) {
+      final theme = Theme.of(context);
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('前端扩展请求敏感权限', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                Text('「${widget.descriptor.label.isNotEmpty ? widget.descriptor.label : widget.descriptor.providerId}」申请：', style: theme.textTheme.bodySmall),
+                const SizedBox(height: 6),
+                for (final p in _pendingPerms)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text('• ${WebBundlePermissionStore.labelOf(p)} ($p)', style: theme.textTheme.bodySmall),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton(onPressed: () => _decidePermissions(allow: true), child: const Text('允许并加载')),
+                    OutlinedButton(onPressed: () => _decidePermissions(allow: false), child: const Text('仅基础权限')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
     final url = _entryUrl;

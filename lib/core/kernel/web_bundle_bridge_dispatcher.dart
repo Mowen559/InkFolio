@@ -20,6 +20,67 @@ class WebBundleBridgeDispatcher {
   };
 
   static const int maxHttpResponseBytes = 2 * 1024 * 1024;
+  static const int toastCooldownMs = 800;
+  static const Set<int> defaultBlockedPorts = {18100};
+  static final Map<String, DateTime> _lastToastByProvider = {};
+
+  static void resetToastThrottleForTest() => _lastToastByProvider.clear();
+
+  static bool isBlockedAddress(InternetAddress addr) {
+    final raw = addr.rawAddress;
+    if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast) return true;
+    if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final a = raw[0], b = raw[1];
+      if (a == 0 || a == 10 || a == 127) return true;
+      if (a == 169 && b == 254) return true;
+      if (a == 172 && b >= 16 && b <= 31) return true;
+      if (a == 192 && b == 168) return true;
+      return false;
+    }
+    if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final allZero = raw.every((x) => x == 0);
+      if (allZero) return true;
+      final isUla = (raw[0] & 0xFE) == 0xFC;
+      final isLinkLocal = raw[0] == 0xFE && (raw[1] & 0xC0) == 0x80;
+      return isUla || isLinkLocal;
+    }
+    return true;
+  }
+
+  static Future<String?> validateHttpUri(
+    Uri uri, {
+    Set<int> blockedPorts = defaultBlockedPorts,
+    bool allowPrivateNetwork = false,
+  }) async {
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      return '仅允许 http/https 请求';
+    }
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty) return '目标主机为空';
+    final effectivePort = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+    if (blockedPorts.contains(effectivePort)) {
+      return '出于安全策略，禁止访问宿主受保护端口: $effectivePort';
+    }
+    if (!allowPrivateNetwork) {
+      if (host == 'localhost' || host.endsWith('.localhost') || host == '0.0.0.0' || host == '::1') {
+        return '出于安全策略，禁止访问本机回环地址: $host';
+      }
+      final literal = InternetAddress.tryParse(host);
+      if (literal != null) {
+        if (isBlockedAddress(literal)) return '出于安全策略，禁止访问内网或回环地址: $host';
+      } else {
+        try {
+          final addrs = await InternetAddress.lookup(host).timeout(const Duration(seconds: 5));
+          if (addrs.any(isBlockedAddress)) {
+            return '出于安全策略，目标域名解析至内网或回环地址: $host';
+          }
+        } catch (_) {
+          // 域名暂不可解析时交由底层请求返回网络错误
+        }
+      }
+    }
+    return null;
+  }
 
   final String providerId;
   final List<String> permissions;
@@ -37,6 +98,8 @@ class WebBundleBridgeDispatcher {
   final Future<({bool ok, String message, Map<String, dynamic>? data})> Function({
     String format,
     int timeoutMs,
+    int? maxWidth,
+    int quality,
   })? frameCapturer;
   final ({bool ok, String message, Map<String, dynamic>? data}) Function()?
       capabilitiesProvider;
@@ -151,9 +214,13 @@ class WebBundleBridgeDispatcher {
         if (cap == null) return {'ok': false, 'message': '抓帧桥未挂载'};
         final format = '${payload['format'] ?? 'image/jpeg'}'.trim();
         final timeoutMs = int.tryParse('${payload['timeoutMs'] ?? 3000}') ?? 3000;
+        final maxWidth = payload['maxWidth'] == null ? null : int.tryParse('${payload['maxWidth']}');
+        final quality = int.tryParse('${payload['quality'] ?? 80}') ?? 80;
         final res = await cap(
           format: format.isEmpty ? 'image/jpeg' : format,
           timeoutMs: timeoutMs,
+          maxWidth: maxWidth,
+          quality: quality,
         );
         return {
           'ok': res.ok,
@@ -223,6 +290,15 @@ class WebBundleBridgeDispatcher {
         final ok = await launcher(uri);
         return {'ok': ok, if (!ok) 'message': '打开外部链接失败'};
       case 'host.toast':
+        if (!permissions.contains('host.toast')) {
+          return {'ok': false, 'message': '未授权 host.toast'};
+        }
+        final now = DateTime.now();
+        final prev = _lastToastByProvider[providerId];
+        if (prev != null && now.difference(prev).inMilliseconds < toastCooldownMs) {
+          return {'ok': false, 'message': 'host.toast 调用过于频繁，请稍后再试'};
+        }
+        _lastToastByProvider[providerId] = now;
         showToast?.call('${payload['message'] ?? ''}');
         return {'ok': true};
       case 'http.request':
@@ -300,8 +376,12 @@ class WebBundleBridgeDispatcher {
   ) async {
     final rawUrl = '${payload['url'] ?? ''}'.trim();
     final uri = Uri.tryParse(rawUrl);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    if (uri == null) {
       return {'ok': false, 'message': '仅允许 http/https 请求'};
+    }
+    final uriErr = await validateHttpUri(uri);
+    if (uriErr != null) {
+      return {'ok': false, 'message': uriErr};
     }
     final method = '${payload['method'] ?? 'GET'}'.trim().toUpperCase();
     if (!allowedHttpMethods.contains(method)) {

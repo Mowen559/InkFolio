@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'capture_frame_processor.dart';
 
 /// 向 `player.*` 插槽提供的脱敏只读播放上下文快照
 ///
@@ -158,6 +159,7 @@ class PlayerSlotBridge {
   };
 
   static const int maxCapturedFrameBytes = 1024 * 1024;
+  static const int minCaptureIntervalMs = 500;
 
   final ValueNotifier<PlayerSlotContextSnapshot> snapshotNotifier =
       ValueNotifier<PlayerSlotContextSnapshot>(const PlayerSlotContextSnapshot());
@@ -169,6 +171,7 @@ class PlayerSlotBridge {
   int _nextToken = 1;
   int? _activeToken;
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCaptureAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// 绑定当前活跃播放器命令处理器与可选能力回调，返回所有权 `token`（防重叠切页误清）
   int attachHandler(
@@ -231,11 +234,13 @@ class PlayerSlotBridge {
     return (ok: ok, message: ok ? 'ok' : '命令执行被播放器拒绝');
   }
 
-  /// 受控抓取当前活跃视频播放器单帧（需 `player.capture` 权限，上限 1 MiB，不含敏感播放地址）
+  /// 受控抓取当前活跃视频播放器单帧（需 `player.capture` 权限，支持 `maxWidth`/`quality` 真缩放，上限 1 MiB，不含敏感播放地址）
   Future<({bool ok, String message, Map<String, dynamic>? data})> captureFrame({
     required List<String> grantedPermissions,
     String format = 'image/jpeg',
     int timeoutMs = 3000,
+    int? maxWidth,
+    int quality = 80,
   }) async {
     if (!grantedPermissions.contains('player.capture')) {
       return (ok: false, message: '未授权 player.capture 权限', data: null);
@@ -250,23 +255,52 @@ class PlayerSlotBridge {
     if (capturer == null) {
       return (ok: false, message: '当前没有支持视频抓帧的活跃播放器会话', data: null);
     }
+    final now = DateTime.now();
+    if (now.difference(_lastCaptureAt).inMilliseconds < minCaptureIntervalMs) {
+      return (ok: false, message: '抓帧调用过于频繁（最小间隔 ${minCaptureIntervalMs}ms）', data: null);
+    }
+    _lastCaptureAt = now;
     try {
-      final bytes = await capturer(format: normalized).timeout(
+      final rawBytes = await capturer(format: normalized).timeout(
         Duration(milliseconds: timeoutMs.clamp(500, 8000)),
       );
-      if (bytes == null || bytes.isEmpty) {
+      if (rawBytes == null || rawBytes.isEmpty) {
         return (ok: false, message: '抓帧返回为空', data: null);
       }
-      if (bytes.length > maxCapturedFrameBytes) {
+      var finalBytes = rawBytes;
+      var finalMime = normalized;
+      int? width;
+      int? height;
+      var resized = false;
+      if (rawBytes.length > maxCapturedFrameBytes || maxWidth != null) {
+        final processed = await compute(downscaleCapturedFrame, {
+          'bytes': rawBytes,
+          'format': normalized,
+          'maxWidth': (maxWidth ?? 960).clamp(160, 1920),
+          'quality': quality.clamp(30, 95),
+          'maxBytes': maxCapturedFrameBytes,
+        });
+        finalBytes = processed['bytes'] as Uint8List;
+        finalMime = processed['mimeType'] as String;
+        final w = processed['width'] as int;
+        final h = processed['height'] as int;
+        if (w > 0) width = w;
+        if (h > 0) height = h;
+        resized = processed['resized'] == true;
+      }
+      if (finalBytes.length > maxCapturedFrameBytes) {
         return (ok: false, message: '抓帧结果超过 1MB 安全上限', data: null);
       }
       return (
         ok: true,
         message: 'ok',
         data: {
-          'mimeType': normalized,
-          'byteLength': bytes.length,
-          'base64': base64Encode(bytes),
+          'mimeType': finalMime,
+          'byteLength': finalBytes.length,
+          if (width != null) 'width': width,
+          if (height != null) 'height': height,
+          'resized': resized,
+          'base64': base64Encode(finalBytes),
           'positionMs': snapshotNotifier.value.positionMs,
         },
       );
@@ -404,6 +438,7 @@ class PlayerSlotBridge {
     _activeConfigApplier = null;
     _activeToken = null;
     _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastCaptureAt = DateTime.fromMillisecondsSinceEpoch(0);
     snapshotNotifier.value = const PlayerSlotContextSnapshot();
   }
 }

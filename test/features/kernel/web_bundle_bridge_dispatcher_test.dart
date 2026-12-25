@@ -173,7 +173,7 @@ void main() {
       Uri? launched;
       final dispatcher = WebBundleBridgeDispatcher(
         providerId: 'bundle.a',
-        permissions: const ['player.read', 'storage.isolated', 'host.openUrl', 'net.request'],
+        permissions: const ['player.read', 'storage.isolated', 'host.openUrl', 'host.toast', 'net.request'],
         readOnlyContextProvider: () => {'slot': 'sidebar.panel'},
         playerSnapshotProvider: () => {'title': 'Ep 1'},
         storageGet: (k) async => store[k],
@@ -199,8 +199,23 @@ void main() {
       expect((await dispatcher.dispatch('host.openUrl', {'url': 'https://example.com'}))['ok'], isTrue);
       expect(launched?.host, 'example.com');
 
+      WebBundleBridgeDispatcher.resetToastThrottleForTest();
       await dispatcher.dispatch('host.toast', {'message': 'hi'});
       expect(toasted, 'hi');
+      final throttled = await dispatcher.dispatch('host.toast', {'message': 'spam'});
+      expect(throttled['ok'], isFalse);
+
+      const noToast = WebBundleBridgeDispatcher(providerId: 'bundle.notast', permissions: []);
+      expect((await noToast.dispatch('host.toast', {'message': 'x'}))['ok'], isFalse);
+
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://127.0.0.1:18100/mcp')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://localhost/secret')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://192.168.1.10/admin')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://10.0.0.1/internal')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://172.16.0.5/x')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://169.254.169.254/latest/meta-data/')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://[::1]/mcp')), isNotNull);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('https://example.com/api')), isNull);
 
       expect((await dispatcher.dispatch('http.request', {'url': 'file:///etc/passwd'}))['ok'], isFalse);
       expect((await dispatcher.dispatch('http.request', {'url': 'https://example.com', 'method': 'TRACE'}))['ok'], isFalse);
@@ -235,6 +250,7 @@ void main() {
       expect(tooBig.ok, isFalse);
       expect(tooBig.message, contains('1MB'));
 
+      await Future<void>.delayed(const Duration(milliseconds: 550));
       final ok = await bridge.captureFrame(grantedPermissions: const ['player.capture']);
       expect(ok.ok, isTrue);
       expect(ok.data!['mimeType'], 'image/jpeg');
@@ -250,17 +266,25 @@ void main() {
       final allowedDispatcher = WebBundleBridgeDispatcher(
         providerId: 'cap.a',
         permissions: const ['player.capture'],
-        frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000}) => bridge.captureFrame(
+        frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000, maxWidth, quality = 80}) => bridge.captureFrame(
           grantedPermissions: const ['player.capture'],
           format: format,
           timeoutMs: timeoutMs,
+          maxWidth: maxWidth,
+          quality: quality,
         ),
       );
       final viaBridge = await allowedDispatcher.dispatch('player.captureFrame', {'format': 'image/jpeg'});
-      expect(viaBridge['ok'], isTrue);
-      expect(viaBridge['data']['base64'], base64Encode(sampleBytes));
+      expect(viaBridge['ok'], isFalse);
+      expect('${viaBridge['message']}', contains('频繁'));
+
+      await Future<void>.delayed(const Duration(milliseconds: 550));
+      final viaBridgeAfterWait = await allowedDispatcher.dispatch('player.captureFrame', {'format': 'image/jpeg'});
+      expect(viaBridgeAfterWait['ok'], isTrue);
+      expect(viaBridgeAfterWait['data']['base64'], base64Encode(sampleBytes));
 
       bridge.detachHandler(token + 999);
+      await Future<void>.delayed(const Duration(milliseconds: 550));
       expect((await bridge.captureFrame(grantedPermissions: const ['player.capture'])).ok, isTrue);
 
       bridge.detachHandler(token);

@@ -6,6 +6,7 @@ import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../domain/models/rule.dart';
+import '../kernel/kernel_slot_bar.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/comic_episodes_sheet.dart';
 import 'reader/comic_reader_fullscreen_controller.dart';
@@ -122,6 +123,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
           if (_mode == ComicReadingMode.flip && _pageController.hasClients) {
             _pageController.jumpToPage(idx);
           }
+          ReaderSlotBridgeHelper.publishComicSnapshot(
+            title: widget.comicTitle, episodeTitle: _currentEpisodeTitle,
+            detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+            pageIndex: idx, pageCount: _currentImages.length,
+          );
         },
       ),
       capabilitiesProvider: () => ReaderSlotBridgeHelper.buildComicCapabilities(
@@ -220,6 +226,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     if (_pageController.hasClients) _pageController.jumpToPage(0);
     _recordHistory();
+    ReaderSlotBridgeHelper.publishComicSnapshot(
+      title: widget.comicTitle, episodeTitle: _currentEpisodeTitle,
+      detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+      pageIndex: _currentPageIndex, pageCount: _currentImages.length,
+    );
     if (_showControls) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

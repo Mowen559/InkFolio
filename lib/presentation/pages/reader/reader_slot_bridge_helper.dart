@@ -5,6 +5,48 @@ import '../../../domain/models/reader_theme.dart';
 class ReaderSlotBridgeHelper {
   ReaderSlotBridgeHelper._();
 
+  static void publishNovelSnapshot({
+    required String title,
+    required String chapterTitle,
+    required String detailUrl,
+    required String ruleTitle,
+    required int chapterIndex,
+    required int chapterCount,
+  }) =>
+      PlayerSlotBridge.instance.publishSnapshot(
+        PlayerSlotContextSnapshot(
+          mediaType: 'novel',
+          title: title,
+          episodeTitle: chapterTitle,
+          detailUrl: detailUrl,
+          ruleTitle: ruleTitle,
+          positionMs: chapterIndex,
+          durationMs: chapterCount,
+        ),
+        force: true,
+      );
+
+  static void publishComicSnapshot({
+    required String title,
+    required String episodeTitle,
+    required String detailUrl,
+    required String ruleTitle,
+    required int pageIndex,
+    required int pageCount,
+  }) =>
+      PlayerSlotBridge.instance.publishSnapshot(
+        PlayerSlotContextSnapshot(
+          mediaType: 'comic',
+          title: title,
+          episodeTitle: episodeTitle,
+          detailUrl: detailUrl,
+          ruleTitle: ruleTitle,
+          positionMs: pageIndex,
+          durationMs: pageCount,
+        ),
+        force: true,
+      );
+
   static int attachNovel({
     required String title,
     required String chapterTitle,

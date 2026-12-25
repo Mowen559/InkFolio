@@ -331,10 +331,8 @@ class AudioService extends ChangeNotifier {
   }
 
   void setLoopMode(AudioLoopMode mode) { _loopMode = mode; notifyListeners(); }
-  Future<void> setMasterVolume(double ratio) async {
-    final pct = (ratio.clamp(0.0, 1.0) * 100.0).toDouble();
-    if (_player != null) await _player!.setVolume(pct);
-  }
+  double _masterVolume = 100.0; double get volume => _player?.state.volume ?? _masterVolume;
+  Future<void> setMasterVolume(double ratio) async { _masterVolume = (ratio.clamp(0.0, 1.0) * 100.0).toDouble(); if (_player != null) await _player!.setVolume(_masterVolume); }
   Future<void> setPlaybackRate(double rate) async {
     _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
     await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);

@@ -10,6 +10,7 @@ import '../../domain/models/reader_theme.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../components/hiker_rich_text.dart';
+import '../kernel/kernel_slot_bar.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/novel_reader_panels.dart';
 import 'reader/reader_offline_actions.dart';
@@ -168,6 +169,11 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     });
     if (!_isPageFlipMode && _scrollController.hasClients) _scrollController.jumpTo(0);
     _recordHistory();
+    ReaderSlotBridgeHelper.publishNovelSnapshot(
+      title: widget.bookTitle, chapterTitle: _currentChapterTitle,
+      detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+      chapterIndex: _currentIndex, chapterCount: widget.chapters.length,
+    );
   }
 
   String? _chapterContent(List<RuleItem> items) {
@@ -440,6 +446,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 ),
               ],
             ),
+          ),
+          KernelSlotBar(
+            slotName: 'player.controlBar',
+            evalContext: const {'mediaType': 'novel'},
+            foregroundColor: theme.textColor,
+            compactIconOnly: true,
           ),
           ReaderTvIconButton(
             tooltip: _isPageFlipMode ? '切换为卷轴连续滑动' : '切换为左右翻页',
