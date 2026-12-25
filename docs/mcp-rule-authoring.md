@@ -14,5 +14,6 @@
 - 工具 Schema：`save_rule.ops`、`patch_rule_draft.ops`、`test_rule_draft.cases` 与 `assertions` 已按 `RuleAssertions` 与 JSON Patch 真实契约补全子字段描述。
 - 协议级引导与 Prompts：`initialize` 已返回 `instructions`（含三轨 UI 选型与 5 步闭环）并声明 `capabilities.prompts`；支持 `prompts/list` 与 `prompts/get`（`create_deep_app_v3` / `compose_cross_app_blocks` / `debug_hiker_rule` / `diagnose_client_errors`），客户端「AI 与 MCP 接入」页同步内置一键复制指令卡。
 - 三轨 UI 选型与代理冻结：[三轨 UI 选型指南](../../docs/development/three-track-ui-guide.md)（轨道 A `BlockRef` / 轨道 B `oss:<lib>:<Widget>` 构建期直通 `list_host_capabilities(category="oss_widgets")` / 轨道 C `WebBundle` + `packages/mohai-web-bridge/`）；`DeepPageRenderer` 已冻结新增手写重型第三方 UI 代理。
+- 播放器扩展原语：`WebBundle` 薄桥已支持受控 `player.captureFrame`（需 `player.capture`，1MB 上限，脱敏 Base64）、`player.getCapabilities`（需 `player.read`）与白名单 `player.configure`（需 `player.configure`，含 `hwdec`/`audioDelayMs`/`subtitleDelayMs`/`volume`/`muted`/`playbackRate`/`audioTrack`/`subtitleTrack`，拒绝高危 `mpv` 键）。
 
 实施证据：[OpenSpec 实施报告](../../openspec/changes/improve-mcp-rule-authoring-workflow/implementation-report.md)。

@@ -135,15 +135,40 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
           await applyAudioDelayAndHwdec(_player, audioDelaySeconds: (v as int) / 1000.0);
           applied[k] = v;
         case 'subtitleDelayMs':
-          final platform = _player.platform as dynamic;
-          await platform.setProperty('sub-delay', ((v as int) / 1000.0).toStringAsFixed(2));
-          applied[k] = v;
+          try {
+            final platform = _player.platform as dynamic;
+            await platform.setProperty('sub-delay', ((v as int) / 1000.0).toStringAsFixed(2));
+            applied[k] = v;
+          } catch (_) {
+            rejected.add(k);
+          }
         case 'volume':
-          await _player.setVolume((v as num).toDouble());
-          applied[k] = v;
+          final nextVol = (v as num).toDouble();
+          _mutateState(() {
+            _volume = nextVol;
+            _isMuted = nextVol <= 0;
+            if (nextVol > 0) _volumeBeforeMute = nextVol;
+          });
+          await _player.setVolume(nextVol);
+          applied[k] = nextVol;
         case 'muted':
-          await _player.setVolume(v == true ? 0.0 : 100.0);
-          applied[k] = v;
+          final nextMuted = v == true;
+          if (nextMuted) {
+            if (_volume > 0) _volumeBeforeMute = _volume;
+            _mutateState(() {
+              _isMuted = true;
+              _volume = 0.0;
+            });
+            await _player.setVolume(0.0);
+          } else {
+            final restored = _volumeBeforeMute > 0 ? _volumeBeforeMute : 80.0;
+            _mutateState(() {
+              _isMuted = false;
+              _volume = restored;
+            });
+            await _player.setVolume(restored);
+          }
+          applied[k] = nextMuted;
         case 'playbackRate':
           if (_blockIfTogetherMemberLocked()) {
             rejected.add(k);
