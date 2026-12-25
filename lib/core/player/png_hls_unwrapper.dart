@@ -73,6 +73,18 @@ class PngHlsUnwrapper {
     return null;
   }
 
+  /// 把 roUd 载荷对齐成合法 TS：从头部 4 字节内找到 0x47 且剩余长度是 188 的整数倍处开始
+  static Uint8List normalizeTsPayload(Uint8List payload) {
+    if (payload.isEmpty) return payload;
+    if (payload[0] == 0x23) return payload; // '#EXT' 文本清单，不做 TS 对齐
+    for (var i = 0; i < 4 && i < payload.length; i++) {
+      if (payload[i] == 0x47 && (payload.length - i) % 188 == 0) {
+        return Uint8List.sublistView(payload, i);
+      }
+    }
+    return payload;
+  }
+
   static bool _looksLikePlaylist(Uint8List payload) {
     if (payload.length < 7) return false;
     final head = ascii.decode(payload.sublist(0, payload.length < 64 ? payload.length : 64), allowInvalid: true);
@@ -143,7 +155,10 @@ class PngHlsUnwrapper {
         final segUrl = segmentUrls[i];
         final bytes = (i == 0 && segmentUrls.length == 1) ? first : await _fetchBytes(segUrl, headers);
         if (bytes == null) return null;
-        final payload = extractPayload(bytes) ?? bytes;
+        final rawPayload = extractPayload(bytes) ?? bytes;
+        // 实测真实源：roUd 载荷 = 1 字节前缀 + N×188 的 TS 包（0x47 在下标 1）；
+        // 直接把前缀写进文件会让后续每个分片的包边界错位，播放器只能放开头几秒。
+        final payload = normalizeTsPayload(rawPayload);
         sink.add(payload);
         written += payload.length;
         if (written > _maxBytes) break;
