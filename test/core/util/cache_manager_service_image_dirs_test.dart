@@ -60,7 +60,7 @@ void main() {
       } catch (_) {}
     });
 
-    test('整目录删除并统计文件数与字节数，删除后目录不存在', () async {
+    test('清空目录内文件并统计文件数与字节数，保留 cache 目录本身', () async {
       final imgDir = Directory(p.join(root.path, 'hiker_image_cache'))..createSync(recursive: true);
       File(p.join(imgDir.path, 'a.jpg')).writeAsBytesSync(List<int>.filled(100, 1));
       Directory(p.join(imgDir.path, 'sub')).createSync();
@@ -74,10 +74,14 @@ void main() {
       expect(r.$2, 2);
       expect(r.$3, 350);
       expect(r.$4, isEmpty);
-      expect(imgDir.existsSync(), isFalse);
+      // 1.1.21：不整目录删除 cache 类目录，只清空其中的文件
+      expect(imgDir.existsSync(), isTrue);
+      expect(File(p.join(imgDir.path, 'a.jpg')).existsSync(), isFalse);
+      expect(File(p.join(imgDir.path, 'sub', 'b.jpg')).existsSync(), isFalse);
       expect(missing.existsSync(), isFalse);
       // 未列入清单的目录不得误删
       expect(Directory(p.join(root.path, 'libCachedImageData')).existsSync(), isTrue);
+      expect(File(p.join(legacy.path, 'c.jpg')).existsSync(), isTrue);
     });
   });
 }

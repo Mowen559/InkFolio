@@ -114,14 +114,22 @@ class CacheManagerService {
       ruleCount = await AppDatabase.instance.getRuleCacheCount();
     } catch (_) {}
 
-    for (final dir in _sandboxCacheDirs()) {
-      if (dir.existsSync()) {
-        sandboxBytes += await _calculateDirectorySize(dir);
-      }
+    final hikerRoot = hikerFilesRoot();
+    final hikerCacheMediaFiles = scanHikerCacheMediaFiles(hikerRoot);
+    var hikerMediaBytes = 0;
+    for (final f in hikerCacheMediaFiles) {
+      hikerMediaBytes += await f.length().catchError((_) => 0);
     }
-    for (final entity in scanHikerCacheEntries(hikerFilesRoot())) {
-      sandboxBytes += await _entityBytes(entity);
+    // 「图片视频缓存」口径：应用图片缓存目录 + 沙箱 cache 类文件夹里的图片/视频文件（清理对象）
+    imageBytes += hikerMediaBytes;
+    // 「规则/沙箱缓存」口径：cache 类文件夹里除图片/视频外的剩余文件（清理后仍保留）
+    var cacheFolderTotalBytes = 0;
+    for (final dir in scanHikerCacheFolders(hikerRoot)) {
+      cacheFolderTotalBytes += await _calculateDirectorySize(dir);
     }
+    sandboxBytes = cacheFolderTotalBytes > hikerMediaBytes
+        ? cacheFolderTotalBytes - hikerMediaBytes
+        : 0;
 
     try {
       dlStats = await DownloadService.instance.getStorageStatsByType();
@@ -136,15 +144,6 @@ class CacheManagerService {
       tempFilesBytes: tempBytes,
       downloadsByType: dlStats,
     );
-  }
-
-  List<Directory> _sandboxCacheDirs() {
-    final root = FilesystemPathResolver.persistentRootDirectory;
-    if (root == null || root.isEmpty) return const [];
-    return [
-      Directory(p.join(root, 'cache')),
-      Directory(p.join(root, '_cache')),
-    ];
   }
 
   /// hiker://files 根目录。
@@ -164,12 +163,27 @@ class CacheManagerService {
   static bool isHikerCacheName(String baseName) =>
       baseName.toLowerCase().contains('cache');
 
-  /// 递归扫描 deepcloud_hiker_files 下所有名称含 cache 的文件/目录。
-  /// 命中目录后不再向下展开（整目录删除即覆盖其子项）；
-  /// 规则文件（如 rules/xxx.json）只要名称不含 cache 就不会被误删。
+  /// 缓存类文件夹里按「图片 / 视频格式」清理的扩展名（按后缀判断，避免误删脚本/配置）。
+  static const Set<String> hikerCacheMediaExtensions = {
+    // 图片
+    'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif', 'jfif', 'ico',
+    // 视频（含 HLS 清单）
+    'mp4', 'm4v', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'ts', '3gp', 'mpg',
+    'mpeg', 'rmvb', 'm2ts', 'm3u8', 'm3u',
+  };
+
+  /// 文件名是否为图片 / 视频格式（只看扩展名，忽略大小写）。
+  static bool isHikerCacheMediaFileName(String baseName) {
+    final dot = baseName.lastIndexOf('.');
+    if (dot < 0 || dot == baseName.length - 1) return false;
+    return hikerCacheMediaExtensions.contains(
+        baseName.substring(dot + 1).toLowerCase());
+  }
+
+  /// 递归扫描 hiker://files 下所有「名称含 cache 的文件夹」（嵌套命中即止，不重复计子目录）。
   @visibleForTesting
-  static List<FileSystemEntity> scanHikerCacheEntries(Directory? hikerRoot) {
-    final out = <FileSystemEntity>[];
+  static List<Directory> scanHikerCacheFolders(Directory? hikerRoot) {
+    final out = <Directory>[];
     if (hikerRoot == null || !hikerRoot.existsSync()) return out;
     void walk(Directory dir) {
       List<FileSystemEntity> children;
@@ -179,10 +193,11 @@ class CacheManagerService {
         return;
       }
       for (final entity in children) {
+        if (entity is! Directory) continue;
         final name = p.basename(entity.path);
         if (isHikerCacheName(name)) {
           out.add(entity);
-        } else if (entity is Directory) {
+        } else {
           walk(entity);
         }
       }
@@ -192,37 +207,53 @@ class CacheManagerService {
     return out;
   }
 
-  static Future<int> _entityBytes(FileSystemEntity entity) async {
-    if (entity is Directory) return _calculateDirectorySize(entity);
-    if (entity is File) return entity.length().catchError((_) => 0);
-    return 0;
+  /// 扫描 cache 类文件夹内的图片/视频格式文件（只收集文件本身，不收集文件夹）。
+  ///
+  /// 1.1.20 之前是整目录删除 cache / _cache 等文件夹；1.1.21 起改为只删除其中的
+  /// 图片/视频文件，保留文件夹骨架和非媒体文件（脚本、配置、json 等）。
+  /// 同时把直接落在 hiker 根目录下、名称含 cache 的媒体文件（如 `foo_cache.mp4`）也纳入。
+  @visibleForTesting
+  static List<File> scanHikerCacheMediaFiles(Directory? hikerRoot) {
+    final out = <File>[];
+    if (hikerRoot == null || !hikerRoot.existsSync()) return out;
+    void walk(Directory dir, bool inCacheFolder) {
+      List<FileSystemEntity> children;
+      try {
+        children = dir.listSync(followLinks: false);
+      } catch (_) {
+        return;
+      }
+      for (final entity in children) {
+        final name = p.basename(entity.path);
+        if (entity is Directory) {
+          walk(entity, inCacheFolder || isHikerCacheName(name));
+        } else if (entity is File) {
+          if ((inCacheFolder || isHikerCacheName(name)) &&
+              isHikerCacheMediaFileName(name)) {
+            out.add(entity);
+          }
+        }
+      }
+    }
+
+    walk(hikerRoot, false);
+    return out;
   }
 
-  /// 删除扫描到的缓存条目，返回 (删除条目数, 删除文件数, 释放字节数)
+  /// 只删除扫描到的图片/视频缓存文件（保留文件夹），返回 (删除文件数, 释放字节数)
   @visibleForTesting
-  static Future<(int, int, int)> purgeHikerCacheEntries(
-      List<FileSystemEntity> entries) async {
-    var deletedEntries = 0;
+  static Future<(int, int)> purgeHikerCacheMediaFiles(List<File> files) async {
     var deletedFiles = 0;
     var deletedBytes = 0;
-    for (final entity in entries) {
+    for (final file in files) {
       try {
-        if (entity is Directory) {
-          final stat = await _measureDirectory(entity);
-          await entity.delete(recursive: true);
-          deletedBytes += stat.$1;
-          deletedFiles += stat.$2;
-          deletedEntries++;
-        } else if (entity is File) {
-          final len = await entity.length().catchError((_) => 0);
-          await entity.delete();
-          deletedBytes += len;
-          deletedFiles++;
-          deletedEntries++;
-        }
+        final len = await file.length().catchError((_) => 0);
+        await file.delete();
+        deletedFiles++;
+        deletedBytes += len;
       } catch (_) {}
     }
-    return (deletedEntries, deletedFiles, deletedBytes);
+    return (deletedFiles, deletedBytes);
   }
 
   /// 清理图片文件与解码内存缓存
@@ -234,7 +265,7 @@ class CacheManagerService {
   /// `IOFileSystem` 真正落盘目录是 `<getTemporaryDirectory()>/hiker_image_cache/`，
   /// 旧 `_imageCacheDirs()` 只找 `libCachedImageData`/`image_cache`，从没碰到真实目录，
   /// 于是点完「清理」后 `getCacheReport()` 的 `imageCacheBytes` 纹丝不动。
-  /// 现在：先 emptyCache() 清 DB/内存索引，再把 `_imageCacheDirs()`（含真实目录）整目录删除，
+  /// 现在：先 emptyCache() 清 DB/内存索引，再清空 `_imageCacheDirs()`（含真实目录）里的文件（保留目录本身），
   /// 并落一条 `[Cache]` 日志（freedBytes/remainBytes）供设备取证。
   Future<void> clearImageCache() async {
     var err = '';
@@ -264,20 +295,21 @@ class CacheManagerService {
     );
   }
 
-  /// 落盘缓存清理：hiker://files 沙箱（<root>/deepcloud_hiker_files/）下所有名称含 cache 的条目
+  /// 落盘缓存清理：只删 hiker://files 沙箱下「名称含 cache 的文件夹」内的图片/视频格式文件。
   ///
-  /// 规则/播放器会把临时缓存落到 cache、_cache、cache_*、*_cache 等不同形态，
-  /// 固定子目录白名单会漏删（如 _cache/hongguo_*.mp4）。这里统一按「名称含 cache（忽略大小写）」整条删除。
+  /// 1.1.21 起不再整目录删除 cache / _cache 等文件夹（保留目录骨架与其中的非媒体文件），
+  /// 只清理各类图片（jpg/png/webp/gif...）与视频（mp4/ts/m3u8...）缓存文件。
   Future<void> clearHikerFilesCache() async {
     final root = hikerFilesRoot();
-    final entries = scanHikerCacheEntries(root);
-    final stat = entries.isEmpty
-        ? (0, 0, 0)
-        : await purgeHikerCacheEntries(entries);
+    final folders = scanHikerCacheFolders(root);
+    final mediaFiles = scanHikerCacheMediaFiles(root);
+    final stat = mediaFiles.isEmpty
+        ? (0, 0)
+        : await purgeHikerCacheMediaFiles(mediaFiles);
     await AppLogSink.write(
       '[Cache]',
-      'clearHikerFilesCache entries=${stat.$1} files=${stat.$2} freedBytes=${stat.$3} '
-      'root=${root?.path ?? 'null'}',
+      'clearHikerFilesCache folders=${folders.length} files=${stat.$1} '
+      'freedBytes=${stat.$2} mediaOnly=true root=${root?.path ?? 'null'}',
     );
   }
 
@@ -338,7 +370,7 @@ class CacheManagerService {
     );
   }
 
-  /// 整目录删除给定图片缓存目录，返回 (删除目录数, 删除文件数, 释放字节数, 首条错误)
+  /// 清空给定图片缓存目录内的文件（保留目录本身），返回 (清理的目录数, 删除文件数, 释放字节数, 首条错误)
   @visibleForTesting
   static Future<(int, int, int, String)> purgeImageCacheDirs(
       List<Directory> dirs) async {
@@ -348,31 +380,29 @@ class CacheManagerService {
     var err = '';
     for (final dir in dirs) {
       if (!dir.existsSync()) continue;
+      final files = <File>[];
       try {
-        final stat = await _measureDirectory(dir);
-        await dir.delete(recursive: true);
-        deletedBytes += stat.$1;
-        deletedFiles += stat.$2;
-        deletedDirs++;
+        await for (final entity
+            in dir.list(recursive: true, followLinks: false)) {
+          if (entity is File) files.add(entity);
+        }
       } catch (e) {
         if (err.isEmpty) err = '$e';
       }
-    }
-    return (deletedDirs, deletedFiles, deletedBytes, err);
-  }
-
-  static Future<(int, int)> _measureDirectory(Directory dir) async {
-    var bytes = 0;
-    var files = 0;
-    try {
-      await for (final f in dir.list(recursive: true, followLinks: false)) {
-        if (f is File) {
-          files++;
-          bytes += await f.length().catchError((_) => 0);
+      files.sort((a, b) => a.path.compareTo(b.path));
+      for (final file in files) {
+        try {
+          final len = await file.length().catchError((_) => 0);
+          await file.delete();
+          deletedFiles++;
+          deletedBytes += len;
+        } catch (e) {
+          if (err.isEmpty) err = '$e';
         }
       }
-    } catch (_) {}
-    return (bytes, files);
+      deletedDirs++;
+    }
+    return (deletedDirs, deletedFiles, deletedBytes, err);
   }
 
   /// 清理本地弹幕缓存
@@ -382,18 +412,11 @@ class CacheManagerService {
     } catch (_) {}
   }
 
-  /// 清理规则 SWR 首页快照与沙箱规则 `_cache` / `cache` 目录
+  /// 清理规则 SWR 首页快照，以及沙箱 cache 类文件夹里的图片/视频缓存（保留文件夹本身）
   Future<void> clearRuleAndSandboxCache() async {
     try {
       await AppDatabase.instance.clearAllRuleCaches();
     } catch (_) {}
-    for (final dir in _sandboxCacheDirs()) {
-      if (dir.existsSync()) {
-        try {
-          await dir.delete(recursive: true);
-        } catch (_) {}
-      }
-    }
     await clearHikerFilesCache();
   }
 
@@ -404,8 +427,10 @@ class CacheManagerService {
       if (tempDir.existsSync()) {
         await for (final entity in tempDir.list(followLinks: false)) {
           final base = p.basename(entity.path);
+          // 不直接删除 cache 类文件夹（hiker_image_cache / libCachedImageData / 弹幕缓存等），
+          // 这些目录里的文件已由 clearImageCache 清空，保留目录本身
           if (entity is Directory &&
-              (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
+              (isHikerCacheName(base) || base == DanmakuLocalCache.dirName)) {
             continue;
           }
           if (!isAppOwnedTempEntry(base)) continue;

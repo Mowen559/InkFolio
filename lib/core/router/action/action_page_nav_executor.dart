@@ -401,6 +401,28 @@ class ActionPageNavExecutor {
     }
   }
 
+  /// 收集当前页面里所有图片条目（按页面顺序、按 url 去重），供图片查看器左右滑动连续观看。
+  static List<String> collectImageGalleryUrls(
+      List<RuleItem>? items, String clickedUrl) {
+    final out = <String>[];
+    final seen = <String>{};
+    bool add(String? raw) {
+      final u = (raw ?? '').trim();
+      if (u.isEmpty || !isImageUrl(u) || !seen.add(u)) return false;
+      out.add(u);
+      return true;
+    }
+
+    if (items != null) {
+      for (final it in items) {
+        if (it.colType == ArticleColType.x5WebviewSingle) continue;
+        add(it.url);
+      }
+    }
+    add(clickedUrl);
+    return out;
+  }
+
   static Future<void> _handleUnknownNav({
     required BuildContext context,
     required HikerNavigation nav,
@@ -422,11 +444,16 @@ class ActionPageNavExecutor {
     }
 
     final cleanNavUrl = nav.url.trim();
-    // 图片条目（含 @image=.js: 解密后缀）：直接进内置图片查看器，不要当成 JS/网页/播放源
+    // 图片条目（含 @image=.js: 解密后缀）：直接进内置图片查看器，不要当成 JS/网页/播放源；
+    // 同页其它图片一并带入，可左右滑动连续观看（左下角序号/总数，右下角原图→保存）
     if (item.colType != ArticleColType.x5WebviewSingle &&
         isImageUrl(cleanNavUrl)) {
-      await ImageViewerPage.open(context,
-          url: cleanNavUrl, title: item.title);
+      await ImageViewerPage.open(
+        context,
+        url: cleanNavUrl,
+        gallery: collectImageGalleryUrls(currentItems, cleanNavUrl),
+        title: item.title,
+      );
       return;
     }
     final looksLikeJs = cleanNavUrl.startsWith('(') ||
