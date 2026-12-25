@@ -264,6 +264,19 @@ class HikerShimBridge {
             if (typeof v.length === 'number') return Array.prototype.slice.call(v);
             return [];
           }
+          // CryptoJS 的 WordArray.create(plainArray) 会把普通数组当 32 位字数组（sigBytes = len*4）：
+          // 实测 decrypt 16 字节密文得 15 字节乱码、encrypt 11 字节明文得 48 字节密文。
+          // 这里逐字节打包并显式给出 sigBytes，Uint8Array / 普通数组都能按字节处理。
+          function bytesToWordArray(C, bytes) {
+            var src = bytes || [];
+            var len = src.length || 0;
+            var words = [];
+            for (var i = 0; i < len; i++) {
+              var b = src[i] & 0xff;
+              words[i >>> 2] = (words[i >>> 2] || 0) | (b << (24 - (i % 4) * 8));
+            }
+            return C.lib.WordArray.create(words, len);
+          }
           function CipherShim(t) { this.transformation = String(t || 'AES'); this.mode = 0; this.key = null; this.iv = null; }
           CipherShim.ENCRYPT_MODE = 1;
           CipherShim.DECRYPT_MODE = 2;
@@ -280,14 +293,14 @@ class HikerShimBridge {
             var ivBytes = this.iv ? bytesOf(this.iv) : null;
             try { sendMessage('__native_log', '[Crypto] key=' + keyBytes.length + ' iv=' + (ivBytes ? ivBytes.length : -1)); } catch (_) {}
             if (!keyBytes.length) throw new Error('Cipher: empty key');
-            var keyWA = C.lib.WordArray.create(keyBytes);
+            var keyWA = bytesToWordArray(C, keyBytes);
             var opt = { padding: C.pad.Pkcs7 };
-            if (ivBytes && ivBytes.length) opt.iv = C.lib.WordArray.create(ivBytes);
+            if (ivBytes && ivBytes.length) opt.iv = bytesToWordArray(C, ivBytes);
             var out;
             if (this.mode === CipherShim.ENCRYPT_MODE) {
-              out = C.AES.encrypt(C.lib.WordArray.create(payload), keyWA, opt).ciphertext;
+              out = C.AES.encrypt(bytesToWordArray(C, payload), keyWA, opt).ciphertext;
             } else {
-              out = C.AES.decrypt({ ciphertext: C.lib.WordArray.create(payload) }, keyWA, opt);
+              out = C.AES.decrypt({ ciphertext: bytesToWordArray(C, payload) }, keyWA, opt);
               if (out.sigBytes < 0) throw new Error('Cipher: BadPadding');
             }
             try { sendMessage('__native_log', '[Crypto] doFinal out bytes=' + out.sigBytes); } catch (_) {}

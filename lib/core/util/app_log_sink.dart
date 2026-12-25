@@ -37,9 +37,19 @@ class AppLogSink {
       if (!dir.existsSync()) dir.createSync(recursive: true);
       _dirPath = dir.path;
       return dir.path;
-    } catch (_) {
-      return null;
-    }
+    } catch (_) {}
+    // hiker-isolate 等后台 isolate 没有插件通道（path_provider 会抛 MissingPluginException），
+    // 用 Android 进程临时目录反推 <data>/files/logs（systemTemp = <data>/cache）。
+    try {
+      if (Platform.isAndroid) {
+        final dataDir = Directory.systemTemp.parent;
+        final dir = Directory('${dataDir.path}${Platform.pathSeparator}files${Platform.pathSeparator}logs');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        _dirPath = dir.path;
+        return dir.path;
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// 同步读取当前已解析的日志目录（供自检日志展示）。
