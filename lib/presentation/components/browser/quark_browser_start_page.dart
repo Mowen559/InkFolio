@@ -208,91 +208,114 @@ class _QuarkBrowserStartPageState extends State<QuarkBrowserStartPage> {
               ),
             ],
           ),
-          child: Row(
-            children: [
-              if (widget.engines.isNotEmpty)
-                PopupMenuButton<QuarkEngineOption>(
-                  tooltip: '切换引擎',
-                  onSelected: widget.onSelectEngine,
-                  itemBuilder: (_) => [
-                    for (final e in widget.engines)
-                      PopupMenuItem(
-                        value: e,
-                        child: Row(
-                          children: [
-                            Icon(
-                              e.urlTemplate == active?.urlTemplate
-                                  ? Icons.check_rounded
-                                  : Icons.search_rounded,
-                              size: 16,
-                              color: e.urlTemplate == active?.urlTemplate ? t.accent : t.textSecondary,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 90) {
+                return Center(
+                  child: Icon(Icons.search_rounded, size: 18, color: t.textSecondary),
+                );
+              }
+              final ultraCompact = constraints.maxWidth < 210;
+              final hideSubmit = constraints.maxWidth < 130;
+              return Row(
+                children: [
+                  if (widget.engines.isNotEmpty)
+                    PopupMenuButton<QuarkEngineOption>(
+                      tooltip: '切换引擎',
+                      onSelected: widget.onSelectEngine,
+                      itemBuilder: (_) => [
+                        for (final e in widget.engines)
+                          PopupMenuItem(
+                            value: e,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  e.urlTemplate == active?.urlTemplate
+                                      ? Icons.check_rounded
+                                      : Icons.search_rounded,
+                                  size: 16,
+                                  color: e.urlTemplate == active?.urlTemplate ? t.accent : t.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(child: Text(e.label, overflow: TextOverflow.ellipsis)),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            Text(e.label),
-                          ],
-                        ),
-                      ),
-                  ],
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: t.accentSoft,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          active?.label ?? '搜索',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.accent),
-                        ),
-                        Icon(Icons.expand_more_rounded, size: 15, color: t.accent),
+                          ),
                       ],
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: ultraCompact ? 7 : 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: t.accentSoft,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: ultraCompact
+                            ? Icon(Icons.search_rounded, size: 16, color: t.accent)
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 88),
+                                    child: Text(
+                                      active?.label ?? '搜索',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.accent),
+                                    ),
+                                  ),
+                                  Icon(Icons.expand_more_rounded, size: 15, color: t.accent),
+                                ],
+                              ),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: ultraCompact ? 6 : 10),
+                      child: Icon(Icons.search_rounded, size: 20, color: t.textSecondary),
+                    ),
+                  SizedBox(width: ultraCompact ? 6 : 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _ctrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _submit(),
+                      style: TextStyle(fontSize: 15, color: t.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: ultraCompact ? '搜索' : '搜索或输入网址',
+                        hintStyle: TextStyle(fontSize: 14.5, color: t.textSecondary.withOpacity(0.75)),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
                     ),
                   ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Icon(Icons.search_rounded, size: 20, color: t.textSecondary),
-                ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _ctrl,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _submit(),
-                  style: TextStyle(fontSize: 15, color: t.textPrimary),
-                  decoration: InputDecoration(
-                    hintText: '搜索或输入网址',
-                    hintStyle: TextStyle(fontSize: 14.5, color: t.textSecondary.withOpacity(0.75)),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: '前往',
-                onPressed: _submit,
-                icon: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [cs.primary, cs.primary.withOpacity(0.82)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+                  if (!hideSubmit)
+                    IconButton(
+                      tooltip: '前往',
+                      onPressed: _submit,
+                      padding: ultraCompact ? EdgeInsets.zero : const EdgeInsets.all(8),
+                      constraints: ultraCompact ? const BoxConstraints.tightFor(width: 34, height: 34) : null,
+                      icon: Container(
+                        width: ultraCompact ? 30 : 36,
+                        height: ultraCompact ? 30 : 36,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [cs.primary, cs.primary.withOpacity(0.82)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.arrow_forward_rounded, size: ultraCompact ? 16 : 18, color: Colors.white),
+                      ),
                     ),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.arrow_forward_rounded, size: 18, color: Colors.white),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),

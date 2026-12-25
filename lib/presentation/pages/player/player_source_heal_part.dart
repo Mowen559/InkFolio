@@ -72,7 +72,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (_isCurrentEpisode(request)) _handleMagnetTarget(trimmedTarget, request, inheritPosition);
       return false;
     }
-    if (DiscPlaybackResolver.isDiscTarget(trimmedTarget)) {
+    if (DiscPlaybackResolver.isDiscTarget(trimmedTarget, fileNameHint: _effectiveTitle)) {
       unawaited(_handleDiscTarget(trimmedTarget, request, inheritPosition));
       return false;
     }
@@ -170,7 +170,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_isCurrentEpisode(request)) return;
       MagnetEpisodeSheet.show(context, magnetUrl: trimmedTarget, title: _effectiveTitle,
-          onStreamReady: (s) { if (_isCurrentEpisode(request)) _initPlayer(s.streamUrl, inheritPosition: inheritPosition); });
+          onStreamReady: (s) {
+            if (!_isCurrentEpisode(request)) return;
+            if (DiscPlaybackResolver.isDiscTarget(s.streamUrl, fileNameHint: s.fileName)) { unawaited(_handleDiscTarget(s.streamUrl, request, inheritPosition)); } else { _initPlayer(s.streamUrl, inheritPosition: inheritPosition); }
+          });
     });
   }
 

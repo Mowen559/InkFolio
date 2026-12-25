@@ -14,6 +14,8 @@
 
 -keep class * extends com.github.catvod.crawler.Spider { *; }
 -keep class com.deepcloud.app.deepcloud_mobile.node.** { *; }
+-keep class com.deepcloud.app.deepcloud_mobile.thunder.** { *; }
+-keep class com.xunlei.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class com.deepcloud.app.deepcloud_mobile.java.** { *; }
 -dontwarn org.mozilla.javascript.**

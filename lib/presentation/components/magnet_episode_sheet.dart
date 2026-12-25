@@ -87,7 +87,7 @@ class _MagnetEpisodeSheetState extends State<MagnetEpisodeSheet> {
     if (res != null && res.files.isNotEmpty) {
       final videos = res.videoFiles;
       if (videos.length == 1) {
-        _playFile(res.torrentPath, videos.first.fileIndex);
+        _playFile(res.torrentPath, videos.first.fileIndex, fileName: videos.first.fileName);
         return;
       }
 
@@ -103,7 +103,7 @@ class _MagnetEpisodeSheetState extends State<MagnetEpisodeSheet> {
     }
   }
 
-  Future<void> _playFile(String torrentPath, int fileIndex) async {
+  Future<void> _playFile(String torrentPath, int fileIndex, {String? fileName}) async {
     setState(() {
       _isLoading = true;
       _statusMessage = '正在开启边下边播本地流代理...';
@@ -113,8 +113,16 @@ class _MagnetEpisodeSheetState extends State<MagnetEpisodeSheet> {
     if (!mounted) return;
 
     if (streamRes != null && streamRes.streamUrl.isNotEmpty) {
+      final enriched = (fileName != null && fileName.isNotEmpty && (streamRes.fileName ?? '').isEmpty)
+          ? MagnetStreamResult(
+              taskId: streamRes.taskId,
+              streamUrl: streamRes.streamUrl,
+              engineId: streamRes.engineId,
+              fileName: fileName,
+            )
+          : streamRes;
       Navigator.of(context).pop();
-      widget.onStreamReady(streamRes);
+      widget.onStreamReady(enriched);
     } else {
       setState(() {
         _isLoading = false;
@@ -332,7 +340,7 @@ class _MagnetEpisodeSheetState extends State<MagnetEpisodeSheet> {
                 itemBuilder: (ctx, index) {
                   final file = _metadata!.videoFiles[index];
                   return TvFocusable(
-                    onTap: () => _playFile(_metadata!.torrentPath, file.fileIndex),
+                    onTap: () => _playFile(_metadata!.torrentPath, file.fileIndex, fileName: file.fileName),
                     builder: (context, hasFocus) {
                       return Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

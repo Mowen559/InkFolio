@@ -429,8 +429,20 @@ class LocalMediaProxyService {
         }
       }
 
-      final openResult = await openWithFallback();
-      final remoteRes = openResult.response;
+      var openResult = await openWithFallback();
+      var remoteRes = openResult.response;
+      // 命中 CDN Referer ACL 拦截（如 toutiaovod 报 403 denied by Referer ACL）时，剥离 Referer/Origin 轻重试一次
+      if (remoteRes.statusCode == HttpStatus.forbidden) {
+        final cdnErr = (remoteRes.headers.value('x-tengine-error') ?? '').toLowerCase();
+        final hasRefOrOrigin = requestHeaders.keys.any((k) => const {'referer', 'origin'}.contains(k.toLowerCase()));
+        if (hasRefOrOrigin && cdnErr.contains('referer')) {
+          unawaited(remoteRes.drain<void>().catchError((_) {}));
+          requestHeaders.removeWhere((k, _) => const {'referer', 'origin'}.contains(k.toLowerCase()));
+          debugPrint('[LocalMediaProxy] 命中 Referer ACL 403，剥离 Referer/Origin 重试 | url=$targetUrl');
+          openResult = await openWithFallback();
+          remoteRes = openResult.response;
+        }
+      }
       final effectiveBaseUrl = remoteRes.redirects.isNotEmpty
           ? resolveEffectiveBaseUrl(targetUrl, remoteRes.redirects)
           : openResult.finalUri.toString();

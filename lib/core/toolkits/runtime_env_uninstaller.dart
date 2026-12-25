@@ -19,6 +19,15 @@ class RuntimeEnvUninstaller {
     'thunder'
   };
 
+  /// 磁力运行目录下由 Tracker 订阅与守护配置产生的元数据文件（不代表已安装 BT 引擎）
+  static const Set<String> _magnetMetaFiles = {
+    'trackers.txt',
+    'settings.json',
+  };
+
+  static bool _isMagnetMetaFile(String filePath) =>
+      _magnetMetaFiles.contains(p.basename(filePath).toLowerCase());
+
   static String resolveSandboxRoot([Directory? overrideRoot]) =>
       overrideRoot?.path ??
       EngineFileSystemBridge.persistentRootDirectory ??
@@ -49,10 +58,16 @@ class RuntimeEnvUninstaller {
         normC.startsWith('$normP/');
   }
 
-  static bool _dirHasEntries(Directory dir) {
+  static bool _dirHasEntries(Directory dir, {bool ignoreMagnetMeta = false}) {
     if (!dir.existsSync()) return false;
     try {
-      return dir.listSync(followLinks: false).isNotEmpty;
+      for (final entry in dir.listSync(followLinks: false)) {
+        if (ignoreMagnetMeta && entry is File && _isMagnetMetaFile(entry.path)) {
+          continue;
+        }
+        return true;
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -66,19 +81,37 @@ class RuntimeEnvUninstaller {
   }) {
     final root = resolveSandboxRoot(sandboxRootOverride);
     final runtimeDir = resolveRuntimeDir(runtimeId, sandboxRootOverride);
-    if (_dirHasEntries(runtimeDir)) return true;
+    final isMagnet = runtimeId == 'magnet';
+    if (_dirHasEntries(runtimeDir, ignoreMagnetMeta: isMagnet)) return true;
     if (runtimeId == 'java') {
       final tvboxDir = Directory(p.join(root, 'tvbox_runtime'));
       if (_dirHasEntries(tvboxDir)) return true;
     }
     final cleanBin = (binaryPath ?? '').trim();
     if (cleanBin.isEmpty) return false;
+    if (isMagnet &&
+        (_isMagnetMetaFile(cleanBin) || !File(cleanBin).existsSync())) {
+      return false;
+    }
     if (isPathInsideDir(cleanBin, runtimeDir.path)) return true;
     if (runtimeId == 'java' &&
         isPathInsideDir(cleanBin, p.join(root, 'tvbox_runtime'))) {
       return true;
     }
     return false;
+  }
+
+  static Future<int> _deleteMagnetArtifactsKeepingMeta(Directory dir) async {
+    var removed = 0;
+    for (final entry in dir.listSync(followLinks: false)) {
+      if (entry is File && _isMagnetMetaFile(entry.path)) continue;
+      await entry.delete(recursive: true);
+      removed++;
+    }
+    if (!_dirHasEntries(dir)) {
+      await dir.delete(recursive: true);
+    }
+    return removed;
   }
 
   static String _configuredBinaryPath(
@@ -144,8 +177,12 @@ class RuntimeEnvUninstaller {
     for (final dir in <Directory>[targetDir, if (id == 'java') tvboxDir]) {
       if (await dir.exists()) {
         try {
-          await dir.delete(recursive: true);
-          removedCount++;
+          if (id == 'magnet') {
+            removedCount += await _deleteMagnetArtifactsKeepingMeta(dir);
+          } else {
+            await dir.delete(recursive: true);
+            removedCount++;
+          }
         } catch (e) {
           return {
             'ok': false,
