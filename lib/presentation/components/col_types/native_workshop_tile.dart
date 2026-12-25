@@ -452,8 +452,10 @@ class _NativeCarouselRowState extends State<_NativeCarouselRow> {
           final image = pic.isNotEmpty
               ? HikerImage(
                   imageUrl: pic,
-                  width: double.infinity,
-                  height: double.infinity,
+                  width: (MediaQuery.sizeOf(context).width.isFinite
+                      ? MediaQuery.sizeOf(context).width
+                      : 360.0),
+                  height: height.isFinite ? height : 200.0,
                   fit: BoxFit.cover,
                 )
               : Container(color: theme.colorScheme.surfaceContainerHigh);
@@ -700,14 +702,15 @@ class _FloatingCategoriesBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (title.isNotEmpty)
-            SizedBox(
-              width: 40,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 88),
               child: Padding(
                 padding: const EdgeInsets.only(left: 12, right: 4),
                 child: Text(
                   title,
                   maxLines: 1,
-                  overflow: TextOverflow.clip,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -738,7 +741,6 @@ class _FloatingCategoriesBar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(16),
                     scaleMultiplier: 1.03,
                     child: Container(
-                      alignment: Alignment.center,
                       constraints: const BoxConstraints(maxWidth: 180),
                       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
                       decoration: BoxDecoration(

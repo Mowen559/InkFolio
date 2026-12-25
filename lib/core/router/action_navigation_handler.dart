@@ -17,6 +17,8 @@ import 'action/comic_context_helper.dart';
 import 'action/page_title_resolver.dart';
 import 'hiker_action_parser.dart';
 import 'hiker_media_router.dart';
+import '../util/media_url_kind.dart';
+import '../../presentation/pages/image_viewer_page.dart';
 
 /// 动作路由标准导航动作处理器 (ActionNavigationHandler)
 /// 负责 Toast、复制、分享、多媒体直开、阅读器、内嵌浏览器、原生子页面与详情页流转
@@ -325,8 +327,16 @@ class ActionNavigationHandler {
           return;
         }
 
-        // 核心防御 2：若 URL 本身为纯 JS 脚本片段或空值，坚决阻断进入详情页
         final cleanNavUrl = nav.url.trim();
+        // 图片条目（含 @image=.js: 解密后缀）：直接进内置图片查看器，不要当成 JS/网页/播放源
+        if (item.colType != ArticleColType.x5WebviewSingle &&
+            isImageUrl(cleanNavUrl)) {
+          await ImageViewerPage.open(context,
+              url: cleanNavUrl, title: item.title);
+          return;
+        }
+
+        // 核心防御 2：若 URL 本身为纯 JS 脚本片段或空值，坚决阻断进入详情页
         final looksLikeJs = cleanNavUrl.startsWith('(') ||
             cleanNavUrl.startsWith('js:') ||
             cleanNavUrl.startsWith('.js:') ||

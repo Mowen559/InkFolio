@@ -119,6 +119,9 @@ class CacheManagerService {
         sandboxBytes += await _calculateDirectorySize(dir);
       }
     }
+    for (final entity in scanHikerCacheEntries(_hikerFilesRoot())) {
+      sandboxBytes += await _entityBytes(entity);
+    }
 
     try {
       dlStats = await DownloadService.instance.getStorageStatsByType();
@@ -142,6 +145,78 @@ class CacheManagerService {
       Directory(p.join(root, 'cache')),
       Directory(p.join(root, '_cache')),
     ];
+  }
+
+  static Directory? _hikerFilesRoot() {
+    final root = FilesystemPathResolver.persistentRootDirectory;
+    if (root == null || root.isEmpty) return null;
+    return Directory(p.join(root, 'deepcloud_hiker_files'));
+  }
+
+  /// 判断 deepcloud_hiker_files 下的条目是否属于缓存：名称含 cache（忽略大小写）。
+  /// 覆盖规则/播放器实际落盘的 cache、_cache、cache_*、*_cache 等形态。
+  static bool isHikerCacheName(String baseName) =>
+      baseName.toLowerCase().contains('cache');
+
+  /// 递归扫描 deepcloud_hiker_files 下所有名称含 cache 的文件/目录。
+  /// 命中目录后不再向下展开（整目录删除即覆盖其子项）；
+  /// 规则文件（如 rules/xxx.json）只要名称不含 cache 就不会被误删。
+  @visibleForTesting
+  static List<FileSystemEntity> scanHikerCacheEntries(Directory? hikerRoot) {
+    final out = <FileSystemEntity>[];
+    if (hikerRoot == null || !hikerRoot.existsSync()) return out;
+    void walk(Directory dir) {
+      List<FileSystemEntity> children;
+      try {
+        children = dir.listSync(followLinks: false);
+      } catch (_) {
+        return;
+      }
+      for (final entity in children) {
+        final name = p.basename(entity.path);
+        if (isHikerCacheName(name)) {
+          out.add(entity);
+        } else if (entity is Directory) {
+          walk(entity);
+        }
+      }
+    }
+
+    walk(hikerRoot);
+    return out;
+  }
+
+  static Future<int> _entityBytes(FileSystemEntity entity) async {
+    if (entity is Directory) return _calculateDirectorySize(entity);
+    if (entity is File) return entity.length().catchError((_) => 0);
+    return 0;
+  }
+
+  /// 删除扫描到的缓存条目，返回 (删除条目数, 删除文件数, 释放字节数)
+  @visibleForTesting
+  static Future<(int, int, int)> purgeHikerCacheEntries(
+      List<FileSystemEntity> entries) async {
+    var deletedEntries = 0;
+    var deletedFiles = 0;
+    var deletedBytes = 0;
+    for (final entity in entries) {
+      try {
+        if (entity is Directory) {
+          final stat = await _measureDirectory(entity);
+          await entity.delete(recursive: true);
+          deletedBytes += stat.$1;
+          deletedFiles += stat.$2;
+          deletedEntries++;
+        } else if (entity is File) {
+          final len = await entity.length().catchError((_) => 0);
+          await entity.delete();
+          deletedBytes += len;
+          deletedFiles++;
+          deletedEntries++;
+        }
+      } catch (_) {}
+    }
+    return (deletedEntries, deletedFiles, deletedBytes);
   }
 
   /// 清理图片文件与解码内存缓存
@@ -183,20 +258,18 @@ class CacheManagerService {
     );
   }
 
-  /// 落盘缓存清理：`hiker://files/cache/`
+  /// 落盘缓存清理：hiker://files 沙箱（<root>/deepcloud_hiker_files/）下所有名称含 cache 的条目
   ///
-  /// 规则侧把图片/视频等大文件落到这里（约定见 mohai-rule-authoring 技能），
-  /// 清理时直接整目录删，保证「图片缓存-清理」按钮真的把落盘体积清掉。
+  /// 规则/播放器会把临时缓存落到 cache、_cache、cache_*、*_cache 等不同形态，
+  /// 固定子目录白名单会漏删（如 _cache/hongguo_*.mp4）。这里统一按「名称含 cache（忽略大小写）」整条删除。
   Future<void> clearHikerFilesCache() async {
-    final root = FilesystemPathResolver.persistentRootDirectory;
-    if (root == null || root.isEmpty) return;
-    for (final sub in ['cache', 'image_cache', 'video_cache']) {
-      final dir = Directory(p.join(root, 'deepcloud_hiker_files', sub));
-      if (!dir.existsSync()) continue;
-      try {
-        await dir.delete(recursive: true);
-      } catch (_) {}
-    }
+    final entries = scanHikerCacheEntries(_hikerFilesRoot());
+    if (entries.isEmpty) return;
+    final stat = await purgeHikerCacheEntries(entries);
+    await AppLogSink.write(
+      '[Cache]',
+      'clearHikerFilesCache entries=${stat.$1} files=${stat.$2} freedBytes=${stat.$3}',
+    );
   }
 
   /// 图片磁盘缓存候选目录（统计与清理共用同一份清单）
@@ -312,6 +385,7 @@ class CacheManagerService {
         } catch (_) {}
       }
     }
+    await clearHikerFilesCache();
   }
 
   /// 清理系统临时目录残余文件

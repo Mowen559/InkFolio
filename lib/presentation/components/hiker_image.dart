@@ -124,8 +124,15 @@ class HikerImage extends StatelessWidget {
         : FilterQuality.low;
     final double scaleMul = enhanceCfg.enabled ? 2.0 : 1.5;
     final int maxW = enhanceCfg.enabled ? 720 : 600;
-    final int cacheW = width != null ? (width! * scaleMul).toInt().clamp(120, maxW) : (enhanceCfg.enabled ? 720 : 500);
-    final int? cacheH = height != null ? (height! * scaleMul).toInt().clamp(160, 1080) : null;
+    final double? finiteW =
+        (width != null && width!.isFinite && width! > 0) ? width : null;
+    final double? finiteH =
+        (height != null && height!.isFinite && height! > 0) ? height : null;
+    final int cacheW = finiteW != null
+        ? (finiteW * scaleMul).toInt().clamp(120, maxW)
+        : (enhanceCfg.enabled ? 720 : 500);
+    final int? cacheH =
+        finiteH != null ? (finiteH * scaleMul).toInt().clamp(160, 1080) : null;
 
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
@@ -337,8 +344,10 @@ class _DecryptedHikerImageState extends State<_DecryptedHikerImage> {
   @override
   Widget build(BuildContext context) {
     if (_bytes != null) {
-      final int? cacheW = widget.width != null ? (widget.width! * 1.5).toInt().clamp(120, 600) : null;
-      final int? cacheH = widget.height != null ? (widget.height! * 1.5).toInt().clamp(160, 900) : null;
+      final double? fw = (widget.width != null && widget.width!.isFinite) ? widget.width : null;
+      final double? fh = (widget.height != null && widget.height!.isFinite) ? widget.height : null;
+      final int? cacheW = fw != null ? (fw * 1.5).toInt().clamp(120, 600) : null;
+      final int? cacheH = fh != null ? (fh * 1.5).toInt().clamp(160, 900) : null;
       return Image.memory(
         _bytes!,
         fit: widget.fit,
@@ -424,8 +433,10 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
   @override
   Widget build(BuildContext context) {
     if (_bytes != null) {
-      final int cacheW = widget.width != null ? (widget.width! * 1.5).toInt().clamp(120, 600) : 500;
-      final int? cacheH = widget.height != null ? (widget.height! * 1.5).toInt().clamp(160, 900) : null;
+      final double? fw = (widget.width != null && widget.width!.isFinite) ? widget.width : null;
+      final double? fh = (widget.height != null && widget.height!.isFinite) ? widget.height : null;
+      final int cacheW = fw != null ? (fw * 1.5).toInt().clamp(120, 600) : 500;
+      final int? cacheH = fh != null ? (fh * 1.5).toInt().clamp(160, 900) : null;
       return Image.memory(
         _bytes!,
         fit: widget.fit,

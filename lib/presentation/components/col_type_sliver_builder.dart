@@ -7,7 +7,6 @@ import '../../domain/models/rule_item.dart';
 import 'col_type_resolver.dart';
 import 'col_types/action_button_group.dart';
 import 'col_types/media_webview_tile.dart';
-import 'hiker_banner_carousel.dart';
 import 'tv_logical_rows.dart';
 
 sealed class _FlowRowEntry {
@@ -48,13 +47,6 @@ class ColTypeSliverBuilder {
   /// 原生组件工坊条目（浮动分类/轮播等）不可按空白块丢弃
   static bool _hasNativeWorkshopSpec(RuleItem item) =>
       item.extra['nativeView'] is Map || item.extra['nativeCarousel'] is Map;
-
-  static bool _isSingleBannerType(ArticleColType t) =>
-      t == ArticleColType.pic1 ||
-      t == ArticleColType.pic1Full ||
-      t == ArticleColType.pic1Card ||
-      t == ArticleColType.cardPic1 ||
-      t == ArticleColType.bannerCarousel;
 
   /// 构建虚拟化流式 SliverList（严格对齐 `ColTypeResolver.buildFlowTiles` 的跨距与分组契约）
   static Widget buildSliverList({
@@ -260,35 +252,6 @@ class ColTypeSliverBuilder {
         }
         i = nextIdx;
         continue;
-      }
-
-      if (_isSingleBannerType(item.colType) && (item.img?.isNotEmpty ?? false)) {
-        int j = i + 1;
-        final bannerGroup = <RuleItem>[item];
-        while (j < items.length && j < i + 8) {
-          final next = items[j];
-          if (_isSingleBannerType(next.colType) && (next.img?.isNotEmpty ?? false)) {
-            bannerGroup.add(next);
-            j++;
-          } else {
-            break;
-          }
-        }
-        if (bannerGroup.length >= 2) {
-          flushGridRow();
-          rows.add(
-            _FullGroupRow(
-              (_) => HikerBannerCarousel(
-                item: bannerGroup.first,
-                customSlides: bannerGroup,
-                onItemClick: onItemTap,
-                onPlayMedia: onPlayMedia,
-              ),
-            ),
-          );
-          i = j;
-          continue;
-        }
       }
 
       final span = ColTypeResolver.resolveResponsiveSpan(
