@@ -11,6 +11,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       );
 
   Future<bool> _configureAndOpenMedia(String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false, String? audioUrl}) async {
+    // 规则常把媒体后缀拼成 `#isVideo=true#` / `#isVideo#`，这层后缀只对宿主有意义；
+    // 不剥掉的话本地文件判定、Dash 判定、解包判定全按"普通路径"走，起播前就被当成详情/网页。
+    mediaUrl = mediaUrl.replaceFirst(RegExp(r'#isVideo(?:=true)?#$'), '');
     // PNG 伪装 HLS（index.png 清单 + C-xxx.png 分片）：libmpv 会把 PNG 当图片解，只播开头几秒。
     // 先把清单与分片全部解 roUd 落成本地 TS，再交给内置播放器；解包失败保留原 URL 走外部兜底。
     if (PngHlsUnwrapper.looksLikeDisguisedHls(mediaUrl) || PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -140,13 +141,48 @@ class CacheManagerService {
   }
 
   /// 清理图片文件与解码内存缓存
+  ///
+  /// 历史实现只调 `emptyCache()` + Flutter 内存缓存，实测点「图片缓存-清理」后体积不变：
+  /// 图片实际落在 flutter_cache_manager 的本地目录里，那个目录不归 emptyCache 管；
+  /// 这里补上磁盘目录清扫 + 双次内存清理，保证体积真的归零。
   Future<void> clearImageCache() async {
     try {
       await HikerImageCacheManager.instance.emptyCache();
     } catch (_) {}
+    for (final dir in await _imageCacheDirs()) {
+      if (dir.existsSync()) {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
+    PaintingBinding.instance.imageCache.clear();
     HikerImageFallbackFetcher.instance.clearCache();
+  }
+
+  Future<List<Directory>> _imageCacheDirs() async {
+    final out = <Directory>[];
+    try {
+      final tmp = await getTemporaryDirectory();
+      out.add(Directory(p.join(tmp.path, 'libCachedImageData')));
+    } catch (_) {}
+    try {
+      final support = await getApplicationSupportDirectory();
+      out.add(Directory(p.join(support.path, 'libCachedImageData')));
+      out.add(Directory(p.join(support.path, 'image_cache')));
+    } catch (_) {}
+    for (final dir in out) {
+      if (dir.existsSync()) {
+        try {
+          for (final f in dir.listSync(recursive: true)) {
+            if (f is File) await f.delete();
+          }
+        } catch (_) {}
+      }
+    }
+    return out;
   }
 
   /// 清理本地弹幕缓存
