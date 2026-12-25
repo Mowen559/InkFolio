@@ -129,6 +129,8 @@ class HikerCryptoJavaCipherShim {
         getInstance: function(algo) {
           var _buf = [];
           return {
+            // 规则 PoW 求解会连续调用 md.reset(); md.digest(...)（黄果漫剧 host 页 bgSolve），旧垫片缺 reset 直接 TypeError
+            reset: function() { _buf = []; },
             update: function(data) {
               if (!data) return;
               for (var i = 0; i < data.length; i++) _buf.push(data[i] & 0xff);

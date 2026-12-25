@@ -49,7 +49,7 @@ class HikerMicroKernelScript {
 
       }
 
-      global.getCryptoJS = global.getCryptoJS || function() { return "(typeof globalThis!=='undefined'&&globalThis.CryptoJS?globalThis.CryptoJS:(typeof global!=='undefined'?global.CryptoJS:undefined))"; };
+      global.getCryptoJS = global.getCryptoJS || function() { return (typeof globalThis!=='undefined'&&globalThis.CryptoJS) ? globalThis.CryptoJS : (typeof global!=='undefined'?global.CryptoJS:undefined); };
 
       window.getCryptoJS = global.getCryptoJS;
 

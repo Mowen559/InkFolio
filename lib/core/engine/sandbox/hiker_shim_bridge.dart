@@ -232,7 +232,8 @@ class HikerShimBridge {
           global.storage0 = storage0;
           global.storage = storage0;
 
-          global.getCryptoJS = function() { return "(typeof globalThis!=='undefined'&&globalThis.CryptoJS?globalThis.CryptoJS:(typeof global!=='undefined'?global.CryptoJS:undefined))"; };
+          // 兼容两种写法：eval(getCryptoJS())（非字符串 eval 原样返回对象）与 var CryptoJS = getCryptoJS()（直接当对象用，黄果漫剧 host 页 PoW 即此写法）
+          global.getCryptoJS = function() { return (typeof globalThis!=='undefined'&&globalThis.CryptoJS) ? globalThis.CryptoJS : (typeof global!=='undefined'?global.CryptoJS:undefined); };
           window.getCryptoJS = global.getCryptoJS;
           if (typeof CryptoJS !== 'undefined') {
             global.CryptoJS = CryptoJS;
