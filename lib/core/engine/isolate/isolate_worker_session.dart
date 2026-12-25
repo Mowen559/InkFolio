@@ -55,6 +55,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     if (_isReplySessionClosed(replyPath)) {
       throw StateError('HikerIsolateRunner session cancelled');
     }
+    String? fallbackReason;
     if (syncRpcPort > 0) {
       final syncRes = IsolateSyncRpcBridge.callSync(
         port: syncRpcPort,
@@ -66,6 +67,14 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
         throw StateError('HikerIsolateRunner session cancelled');
       }
       if (syncRes.handled) return syncRes.data;
+      fallbackReason = IsolateSyncRpcBridge.lastFailureReason;
+      if (fallbackReason == 'SESSION_CLOSED') {
+        throw StateError('HikerIsolateRunner session cancelled');
+      }
+      if (fallbackReason != null && fallbackReason.startsWith('OVERSIZED_FRAME')) {
+        debugPrint('[HikerIsolateRunner] syncRpc 响应超限中止回退轮询: op=$operation, reason=$fallbackReason');
+        return null;
+      }
       if (operation == 'native_java' && nativeJavaEnhanced) return {'ok': false, 'error': 'Java RPC interrupted; not retried'};
     }
     final id = ++hostId;
@@ -98,8 +107,12 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     if (_isReplySessionClosed(replyPath)) {
       throw StateError('HikerIsolateRunner session cancelled');
     }
+    final rawUrl = payload is Map ? '${payload['url'] ?? payload['rawUrl'] ?? ''}' : '';
+    final hostHint = rawUrl.isNotEmpty ? (Uri.tryParse(rawUrl)?.host ?? '') : '';
+    final target = hostHint.isNotEmpty ? ', host=$hostHint' : '';
+    final via = fallbackReason != null ? ', fallback=$fallbackReason' : ', fallback=no_sync_rpc';
     debugPrint(
-      '[HikerIsolateRunner] askHost 等待宿主响应超时: op=$operation, id=$id, 耗时: ${watch.elapsedMilliseconds}ms',
+      '[HikerIsolateRunner] askHost 等待宿主响应超时: op=$operation, id=$id$target$via, 耗时: ${watch.elapsedMilliseconds}ms',
     );
     return null;
   }

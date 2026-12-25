@@ -1,4 +1,4 @@
-import 'dart:async'; import 'dart:io';
+import 'dart:async'; import 'dart:io'; import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -313,7 +313,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   String get _effectiveVideoUrl => _videoUrlOverride ?? widget.videoUrl;
 
   void _mutateState(VoidCallback fn) {
-    if (mounted) setState(fn);
+    if (!mounted) return; final p = WidgetsBinding.instance.schedulerPhase;
+    (p == SchedulerPhase.persistentCallbacks || p == SchedulerPhase.midFrameMicrotasks) ? WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(fn); }) : setState(fn);
   }
 
   Future<void> _applyPlaybackRate([double? rate]) =>

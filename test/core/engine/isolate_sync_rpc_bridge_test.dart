@@ -66,15 +66,17 @@ void main() {
     receive.close();
 
     IsolateSyncRpcBridge.unregisterSession(token);
-    final closedHandled = await Isolate.run(() {
-      return IsolateSyncRpcBridge.callSync(
+    final closed = await Isolate.run(() {
+      final res = IsolateSyncRpcBridge.callSync(
         port: port,
         token: token,
         op: 'http_fetch',
         payload: const {'url': 'https://example.com'},
-      ).handled;
+      );
+      return (res.handled, IsolateSyncRpcBridge.lastFailureReason);
     });
-    expect(closedHandled, isFalse);
+    expect(closed.$1, isFalse);
+    expect(closed.$2, 'SESSION_CLOSED');
   });
 
   test('IsolateSyncRpcBridge.unregisterSession unblocks actively stalled callSync socket immediately', () async {
