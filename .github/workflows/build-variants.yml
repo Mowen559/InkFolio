@@ -86,9 +86,17 @@ jobs:
           set -euo pipefail
           TARGET='${{ matrix.target }}'
           if [ -n "$TARGET" ]; then
-            flutter build apk --release --target-platform "$TARGET"
+            flutter build apk --release --target-platform "$TARGET" || {
+              echo "::error::flutter build 失败，转 gradlew --stacktrace 抓堆栈"
+              (cd android && ./gradlew assembleRelease --stacktrace --info) || true
+              exit 1
+            }
           else
-            flutter build apk --release
+            flutter build apk --release || {
+              echo "::error::universal flutter build 失败，转 gradlew --stacktrace 抓堆栈"
+              (cd android && ./gradlew assembleRelease --stacktrace --info) || true
+              exit 1
+            }
           fi
           OUT="build/app/outputs/flutter-apk/app-release.apk"
           VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/')
