@@ -45,6 +45,10 @@ class ColTypeSliverBuilder {
       t == ArticleColType.bigBlankBlock ||
       t == ArticleColType.bigBigBlankBlock;
 
+  /// 原生组件工坊条目（浮动分类/轮播等）不可按空白块丢弃
+  static bool _hasNativeWorkshopSpec(RuleItem item) =>
+      item.extra['nativeView'] is Map || item.extra['nativeCarousel'] is Map;
+
   static bool _isSingleBannerType(ArticleColType t) =>
       t == ArticleColType.pic1 ||
       t == ArticleColType.pic1Full ||
@@ -247,9 +251,11 @@ class ColTypeSliverBuilder {
       flushButtonBuffer(scrollBuffer, ActionButtonGroup.buildScrollButtonGroup);
       flushFlexBuffer();
 
-      if (_isBlankType(item.colType)) {
+      if (_isBlankType(item.colType) && !_hasNativeWorkshopSpec(item)) {
         int nextIdx = i + 1;
-        while (nextIdx < items.length && _isBlankType(items[nextIdx].colType)) {
+        while (nextIdx < items.length &&
+            _isBlankType(items[nextIdx].colType) &&
+            !_hasNativeWorkshopSpec(items[nextIdx])) {
           nextIdx++;
         }
         i = nextIdx;
