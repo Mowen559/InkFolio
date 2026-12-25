@@ -344,7 +344,12 @@ class HikerCryptoJavaCipherShim {
                   if (!C || !C.AES) throw new Error('AES/CBC: CryptoJS missing');
                   var payload = cToBytes(data);
                   var keyWA = cBytesToWA(C, _cKeyBytes);
-                  var opt = { padding: noPadding ? C.pad.NoPadding : C.pad.Pkcs7 };
+                  // CryptoJS 默认 mode=CBC；ECB 不显式指定 mode 时会按 CBC 处理且无 IV，
+                  // 首块 xorBlock 读 undefined[0] 抛 TypeError（河豚/4K河豚 AES/ECB 请求全挂）。
+                  var opt = {
+                    mode: useEcb ? C.mode.ECB : C.mode.CBC,
+                    padding: noPadding ? C.pad.NoPadding : C.pad.Pkcs7
+                  };
                   if (!useEcb) {
                     opt.iv = cBytesToWA(C, _cIvBytes || [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]);
                   }
