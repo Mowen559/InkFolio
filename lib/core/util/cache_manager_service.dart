@@ -8,6 +8,7 @@ import '../database/app_database.dart';
 import '../download/download_service.dart';
 import '../engine/bridge/filesystem_path_resolver.dart';
 import '../player/danmaku/danmaku_local_cache.dart';
+import 'app_log_sink.dart';
 import '../../presentation/components/hiker_image.dart';
 
 /// 缓存与离线存储使用指标报告（包含临时缓存 + 各品类离线下载）
@@ -77,17 +78,20 @@ class CacheManagerService {
     Map<DownloadMediaType, ({int count, int bytes})> dlStats = const {};
 
     try {
+      for (final dir in await _imageCacheDirs()) {
+        if (dir.existsSync()) {
+          imageBytes += await _calculateDirectorySize(dir);
+        }
+      }
+
       final tempDir = await AppDirectoryResolver.resolveCacheDirectory();
       if (tempDir.existsSync()) {
-        final imgCacheDir = Directory(p.join(tempDir.path, HikerImageCacheManager.key));
-        if (imgCacheDir.existsSync()) {
-          imageBytes = await _calculateDirectorySize(imgCacheDir);
-        }
-
         await for (final entity in tempDir.list(followLinks: false)) {
           final base = p.basename(entity.path);
           if (entity is Directory &&
-              (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
+              (base == HikerImageCacheManager.key ||
+                  base == 'libCachedImageData' ||
+                  base == DanmakuLocalCache.dirName)) {
             continue;
           }
           if (!isAppOwnedTempEntry(base)) continue;
@@ -142,25 +146,41 @@ class CacheManagerService {
 
   /// 清理图片文件与解码内存缓存
   ///
-  /// 历史实现只调 `emptyCache()` + Flutter 内存缓存，实测点「图片缓存-清理」后体积不变：
-  /// 图片实际落在 flutter_cache_manager 的本地目录里，那个目录不归 emptyCache 管；
-  /// 这里补上磁盘目录清扫 + 双次内存清理，保证体积真的归零。
+  /// 实测根因（`flutter_cache_manager 3.4.1`）：`CacheStore.emptyCache()` 只删 sqlite 行，
+  /// 删文件用的是 `io.File(cacheObject.relativePath)`（`cache_store.dart:187`），
+  /// 而 `relativePath` 只是 `putFile/putFileStream` 生成的裸文件名 `<uuid>.<ext>`，
+  /// 按进程 cwd 解析必然 `existsSync()==false` → 磁盘文件一个都不删；
+  /// `IOFileSystem` 真正落盘目录是 `<getTemporaryDirectory()>/hiker_image_cache/`，
+  /// 旧 `_imageCacheDirs()` 只找 `libCachedImageData`/`image_cache`，从没碰到真实目录，
+  /// 于是点完「清理」后 `getCacheReport()` 的 `imageCacheBytes` 纹丝不动。
+  /// 现在：先 emptyCache() 清 DB/内存索引，再把 `_imageCacheDirs()`（含真实目录）整目录删除，
+  /// 并落一条 `[Cache]` 日志（freedBytes/remainBytes）供设备取证。
   Future<void> clearImageCache() async {
+    var err = '';
     try {
       await HikerImageCacheManager.instance.emptyCache();
-    } catch (_) {}
-    for (final dir in await _imageCacheDirs()) {
-      if (dir.existsSync()) {
-        try {
-          await dir.delete(recursive: true);
-        } catch (_) {}
-      }
+    } catch (e) {
+      err = '$e';
     }
+    final purged = await purgeImageCacheDirs(await _imageCacheDirs());
+    final deletedDirs = purged.$1;
+    final deletedFiles = purged.$2;
+    final deletedBytes = purged.$3;
+    if (err.isEmpty && purged.$4.isNotEmpty) err = purged.$4;
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     PaintingBinding.instance.imageCache.clear();
     HikerImageFallbackFetcher.instance.clearCache();
     await clearHikerFilesCache();
+    var remainBytes = 0;
+    for (final dir in await _imageCacheDirs()) {
+      if (dir.existsSync()) remainBytes += await _calculateDirectorySize(dir);
+    }
+    await AppLogSink.write(
+      '[Cache]',
+      'clearImageCache dirs=$deletedDirs files=$deletedFiles freedBytes=$deletedBytes '
+      'remainBytes=$remainBytes${err.isEmpty ? '' : ' err=$err'}',
+    );
   }
 
   /// 落盘缓存清理：`hiker://files/cache/`
@@ -179,27 +199,98 @@ class CacheManagerService {
     }
   }
 
-  Future<List<Directory>> _imageCacheDirs() async {
+  /// 图片磁盘缓存候选目录（统计与清理共用同一份清单）
+  ///
+  /// - flutter_cache_manager 的 `IOFileSystem` 固定写在 `<getTemporaryDirectory()>/<key>/`
+  ///   （包内 `storage/file_system/file_system_io.dart` 的 `createDirectory`），
+  ///   Android 上即 `<app cache>/hiker_image_cache`，这是列表封面真正落盘的地方；
+  /// - `libCachedImageData`（cached_network_image 默认键）与 `image_cache` 为历史残留目录；
+  /// - 桌面端 `resolveCacheDirectory()` 指向便携 `<exeDir>/data/cache`，也并入清单；
+  /// - 用规范化路径去重（Android 上 `getTemporaryDirectory()` 与 `resolveCacheDirectory()` 相同）。
+  @visibleForTesting
+  static List<Directory> imageCacheDirsFrom({
+    String? tempPath,
+    String? cachePath,
+    String? supportPath,
+  }) {
+    final seen = <String>{};
     final out = <Directory>[];
-    try {
-      final tmp = await getTemporaryDirectory();
-      out.add(Directory(p.join(tmp.path, 'libCachedImageData')));
-    } catch (_) {}
-    try {
-      final support = await getApplicationSupportDirectory();
-      out.add(Directory(p.join(support.path, 'libCachedImageData')));
-      out.add(Directory(p.join(support.path, 'image_cache')));
-    } catch (_) {}
-    for (final dir in out) {
-      if (dir.existsSync()) {
-        try {
-          for (final f in dir.listSync(recursive: true)) {
-            if (f is File) await f.delete();
-          }
-        } catch (_) {}
-      }
+    void add(String base, String name) {
+      if (base.trim().isEmpty) return;
+      final dir = Directory(p.join(base, name));
+      if (seen.add(p.normalize(dir.path))) out.add(dir);
+    }
+
+    if (tempPath != null) {
+      add(tempPath, HikerImageCacheManager.key);
+      add(tempPath, 'libCachedImageData');
+    }
+    if (cachePath != null) {
+      add(cachePath, HikerImageCacheManager.key);
+      add(cachePath, 'libCachedImageData');
+    }
+    if (supportPath != null) {
+      add(supportPath, 'libCachedImageData');
+      add(supportPath, 'image_cache');
     }
     return out;
+  }
+
+  Future<List<Directory>> _imageCacheDirs() async {
+    String? tempPath;
+    String? cachePath;
+    String? supportPath;
+    try {
+      tempPath = (await getTemporaryDirectory()).path;
+    } catch (_) {}
+    try {
+      cachePath = (await AppDirectoryResolver.resolveCacheDirectory()).path;
+    } catch (_) {}
+    try {
+      supportPath = (await getApplicationSupportDirectory()).path;
+    } catch (_) {}
+    return imageCacheDirsFrom(
+      tempPath: tempPath,
+      cachePath: cachePath,
+      supportPath: supportPath,
+    );
+  }
+
+  /// 整目录删除给定图片缓存目录，返回 (删除目录数, 删除文件数, 释放字节数, 首条错误)
+  @visibleForTesting
+  static Future<(int, int, int, String)> purgeImageCacheDirs(
+      List<Directory> dirs) async {
+    var deletedBytes = 0;
+    var deletedFiles = 0;
+    var deletedDirs = 0;
+    var err = '';
+    for (final dir in dirs) {
+      if (!dir.existsSync()) continue;
+      try {
+        final stat = await _measureDirectory(dir);
+        await dir.delete(recursive: true);
+        deletedBytes += stat.$1;
+        deletedFiles += stat.$2;
+        deletedDirs++;
+      } catch (e) {
+        if (err.isEmpty) err = '$e';
+      }
+    }
+    return (deletedDirs, deletedFiles, deletedBytes, err);
+  }
+
+  static Future<(int, int)> _measureDirectory(Directory dir) async {
+    var bytes = 0;
+    var files = 0;
+    try {
+      await for (final f in dir.list(recursive: true, followLinks: false)) {
+        if (f is File) {
+          files++;
+          bytes += await f.length().catchError((_) => 0);
+        }
+      }
+    } catch (_) {}
+    return (bytes, files);
   }
 
   /// 清理本地弹幕缓存
