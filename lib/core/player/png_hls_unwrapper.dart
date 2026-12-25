@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../util/app_log_sink.dart';
+
 /// PNG 伪装 HLS 解包器
 ///
 /// 现象：`videoUrl` 指向 `/api/hls/<vid>` → 302 → `.../index.png`，
@@ -24,6 +26,9 @@ class PngHlsUnwrapper {
   static const Duration _perRequestTimeout = Duration(seconds: 25);
 
   static final Map<String, String> _cache = <String, String>{};
+
+  /// 双通道日志：debugPrint（logcat）+ 落盘（MCP get_error_logs 可读）
+  static void _log(String message) => AppLogSink.fire('[PngHls]', message);
 
   static final Uint8List _pngSignature = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
@@ -179,7 +184,7 @@ class PngHlsUnwrapper {
     if (first == null) return null;
     final firstPayload = extractPayload(first);
     if (firstPayload == null) {
-      debugPrint('[PngHlsUnwrapper] 首个响应里没有 roUd 载荷: $url');
+      _log('no roUd payload url=$url');
       return null;
     }
 
@@ -215,7 +220,7 @@ class PngHlsUnwrapper {
     }
     if (written == 0) return null;
     _cache[key] = target.path;
-    debugPrint('[PngHlsUnwrapper] 解包完成 segments=${segmentUrls.length} bytes=$written → ${target.path}');
+    _log('inline done segments=${segmentUrls.length} bytes=$written path=${target.path}');
     return target.path;
   }
 
@@ -247,7 +252,7 @@ class PngHlsUnwrapper {
     }
     if (written == 0) return null;
     _cache[cacheKey] = target.path;
-    debugPrint('[PngHlsUnwrapper] 本地清单解包完成 segments=${segments.length} bytes=$written → ${target.path}');
+    _log('local playlist done segments=${segments.length} bytes=$written path=${target.path}');
     return target.path;
   }
 

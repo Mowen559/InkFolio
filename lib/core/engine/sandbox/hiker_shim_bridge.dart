@@ -274,9 +274,11 @@ class HikerShimBridge {
             this.iv = (spec && spec.iv) ? spec.iv : ((spec && spec.getIV) ? spec.getIV() : null);
           };
           CipherShim.prototype.doFinal = function(data) {
+            try { sendMessage('__native_log', '[Crypto] doFinal mode=' + this.mode + ' payload=' + (data && data.length ? data.length : -1)); } catch (_) {}
             var payload = bytesOf(data);
             var keyBytes = bytesOf(this.key);
             var ivBytes = this.iv ? bytesOf(this.iv) : null;
+            try { sendMessage('__native_log', '[Crypto] key=' + keyBytes.length + ' iv=' + (ivBytes ? ivBytes.length : -1)); } catch (_) {}
             if (!keyBytes.length) throw new Error('Cipher: empty key');
             var keyWA = C.lib.WordArray.create(keyBytes);
             var opt = { padding: C.pad.Pkcs7 };
@@ -288,6 +290,7 @@ class HikerShimBridge {
               out = C.AES.decrypt({ ciphertext: C.lib.WordArray.create(payload) }, keyWA, opt);
               if (out.sigBytes < 0) throw new Error('Cipher: BadPadding');
             }
+            try { sendMessage('__native_log', '[Crypto] doFinal out bytes=' + out.sigBytes); } catch (_) {}
             var words = out.words, len = out.sigBytes, arr = [];
             for (var i = 0; i < len; i++) { arr.push((words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff); }
             return arr;
