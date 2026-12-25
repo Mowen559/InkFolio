@@ -18,13 +18,24 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     // PNG 伪装 HLS（index.png 清单 + C-xxx.png 分片）：libmpv 会把 PNG 当图片解，只播开头几秒。
     // 先把清单与分片全部解 roUd 落成本地 TS，再交给内置播放器；解包失败保留原 URL 走外部兜底。
     if (PngHlsUnwrapper.looksLikeDisguisedHls(mediaUrl) || PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)) {
-      final localized = PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)
-          ? await PngHlsUnwrapper.localizeLocalPlaylist(playlistPath: mediaUrl, headers: headers)
-          : await PngHlsUnwrapper.localizeToTs(url: mediaUrl, headers: headers);
-      if (localized != null) {
-        debugPrint('[PlayerPage] PNG 伪装 HLS 已解包: $mediaUrl → $localized');
-        mediaUrl = localized;
+      // 1.1.12+8049：优先「边解边播」——把清单改写成本地媒体代理 URL（png2ts=1）的本地 m3u8，
+      // 播放器立刻起播，分片由 LocalMediaProxyService 请求时按需解 roUd 后以 video/mp2t 返回
+      // （对齐海阔视界：不再等 46 段全部下完 95 秒才起播）。
+      final streaming = await PngHlsUnwrapper.rewriteToStreamingPlaylist(sourceUrl: mediaUrl, headers: headers);
+      if (streaming != null) {
+        debugPrint('[PlayerPage] PNG 伪装 HLS 边解边播清单: $mediaUrl → $streaming');
+        mediaUrl = streaming;
         headers = const <String, String>{};
+      } else {
+        // 兜底：无法流式化（非伪装清单/代理没起来）时走旧的全量下载+拼 TS
+        final localized = PngHlsUnwrapper.isLocalPlaylistPath(mediaUrl)
+            ? await PngHlsUnwrapper.localizeLocalPlaylist(playlistPath: mediaUrl, headers: headers)
+            : await PngHlsUnwrapper.localizeToTs(url: mediaUrl, headers: headers);
+        if (localized != null) {
+          debugPrint('[PlayerPage] PNG 伪装 HLS 已解包: $mediaUrl → $localized');
+          mediaUrl = localized;
+          headers = const <String, String>{};
+        }
       }
     }
     final mpd = await DashMpdResolver.unwrapForPlayback(mediaUrl, existingAudioUrl: audioUrl, headers: headers);

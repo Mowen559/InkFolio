@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/app_log_sink.dart';
+import 'local_media_proxy_service.dart';
 
 /// PNG 伪装 HLS 解包器
 ///
@@ -48,6 +49,131 @@ class PngHlsUnwrapper {
   static void logBranchCheck(String mediaUrl) {
     final shown = mediaUrl.split('#').first;
     _log('check url=$shown disguised=${looksLikeDisguisedHls(mediaUrl)} localPlaylist=${isLocalPlaylistPath(mediaUrl)}');
+  }
+
+  /// 边解边播（对齐海阔视界行为，1.1.12+8049）：
+  /// 不再把全部分片下载+拼成一个本地 .ts 再起播（1.1.8 实测 46 段 / 39.7MB 要 95 秒，
+  /// 期间播放器卡在「正在解析线路...」）。改为：
+  /// 1) 取到清单文本（本地 rou_*.m3u8 直接读；远程 .png 清单先拉一次解 roUd）；
+  /// 2) 把每个分片行改写成 `LocalMediaProxyService` 的本地代理 URL 并追加 `png2ts=1`
+  ///    （播放器请求某段时，代理按需拉取 → stripFakeImageHeaderToTs 剥 PNG 头 →
+  ///    以 video/mp2t 返回）；
+  /// 3) 把改写后的清单写成 \<tmp\>/rou_stream_\<key\>.m3u8，交给 libmpv 立刻打开。
+  /// 返回本地清单路径；无法改写（非伪装清单 / 启动代理失败）返回 null，由调用方走旧的全量落盘兜底。
+  static Future<String?> rewriteToStreamingPlaylist({
+    required String sourceUrl,
+    required Map<String, String> headers,
+  }) async {
+    final rawSource = sourceUrl.replaceFirst(RegExp(r'#isVideo(?:=true)?#$'), '').split('#').first.trim();
+    if (rawSource.isEmpty) return null;
+
+    String? playlistText;
+    String baseUrl = rawSource;
+    if (isLocalPlaylistPath(rawSource)) {
+      final filePath = rawSource.startsWith('file://') ? rawSource.substring(7) : rawSource;
+      final file = File(filePath);
+      if (!file.existsSync()) return null;
+      playlistText = await file.readAsString();
+      if (!playlistReferencesDisguisedSegments(playlistText)) return null;
+    } else if (looksLikeDisguisedHls(rawSource)) {
+      // 远程伪装清单：可能是 .png 里装 m3u8，也可能再套一层 master playlist
+      var probeUrl = rawSource;
+      for (var depth = 0; depth < 2; depth++) {
+        final bytes = await _fetchBytes(probeUrl, headers);
+        if (bytes == null) return null;
+        final payload = extractPayload(bytes);
+        if (payload == null || !_looksLikePlaylist(payload)) return null;
+        final text = utf8.decode(payload, allowMalformed: true);
+        final variant = _firstVariantUri(text);
+        if (variant != null) {
+          final resolvedVariant = Uri.tryParse(probeUrl)?.resolve(variant).toString() ?? variant;
+          probeUrl = resolvedVariant;
+          baseUrl = resolvedVariant;
+          continue;
+        }
+        playlistText = text;
+        baseUrl = probeUrl;
+        break;
+      }
+      if (playlistText == null) return null;
+    } else {
+      return null;
+    }
+
+    final segments = _parseSegmentUrls(playlistText, baseUrl: baseUrl);
+    if (segments.isEmpty) return null;
+    final limited = segments.length > _maxSegments ? segments.sublist(0, _maxSegments) : segments;
+
+    final proxy = LocalMediaProxyService.instance;
+    try {
+      if (!proxy.isRunning) await proxy.start();
+    } catch (_) {
+      return null;
+    }
+    if (proxy.port <= 0) return null;
+
+    final replacements = <String>[];
+    for (final seg in limited) {
+      try {
+        final proxyUrl = await proxy.buildProxyUrl(seg, extraHeaders: headers);
+        replacements.add('$proxyUrl${proxyUrl.contains('?') ? '&' : '?'}png2ts=1');
+      } catch (_) {
+        replacements.add(seg);
+      }
+    }
+
+    final rewritten = rewritePlaylistLines(
+      playlistText: playlistText,
+      segmentReplacementUrls: replacements,
+    );
+    final key = _cacheKey('stream:$rawSource');
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}rou_stream_$key.m3u8');
+    await file.writeAsString(rewritten, flush: true);
+    final tag = isLocalPlaylistPath(rawSource) ? 'local' : 'remote';
+    // 打一条代理+清单日志，设备端用 get_error_logs{keyword:"[PngHls]"} 核实「边解边播」是否生效
+    _log('stream playlist tag=$tag segments=${replacements.length} path=${file.path}');
+    return file.path;
+  }
+
+  /// 纯函数：按分片出现顺序把清单里的分片行替换成代理 URL，其余标签原样保留
+  @visibleForTesting
+  static String rewritePlaylistLines({
+    required String playlistText,
+    required List<String> segmentReplacementUrls,
+  }) {
+    final out = StringBuffer();
+    var i = 0;
+    for (final raw in const LineSplitter().convert(playlistText)) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) {
+        out.writeln(line);
+        continue;
+      }
+      if (i < segmentReplacementUrls.length) {
+        out.writeln(segmentReplacementUrls[i]);
+        i++;
+      } else {
+        out.writeln(line);
+      }
+    }
+    return out.toString();
+  }
+
+  static String? _firstVariantUri(String playlist) {
+    final lines = const LineSplitter().convert(playlist);
+    var expectVariant = false;
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#EXT-X-STREAM-INF')) {
+        expectVariant = true;
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      if (expectVariant) return line;
+    }
+    return null;
   }
 
   static final Uint8List _pngSignature = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);

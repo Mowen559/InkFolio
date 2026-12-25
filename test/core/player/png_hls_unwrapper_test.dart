@@ -132,4 +132,26 @@ void main() {
       } catch (_) {}
     }
   });
+
+  test('流式清单改写：标签原样保留、分片按序替换成代理 URL', () {
+    const playlist = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n#EXTINF:7.5,\nhttps://a/C-000.png\n#EXTINF:5.4,\nhttps://b/C-001.png\n#EXT-X-ENDLIST\n';
+    final out = PngHlsUnwrapper.rewritePlaylistLines(
+      playlistText: playlist,
+      segmentReplacementUrls: const [
+        'http://127.0.0.1:19896/proxy?url=u0&png2ts=1',
+        'http://127.0.0.1:19896/proxy?url=u1&png2ts=1',
+      ],
+    );
+    final lines = out.split('\n').where((l) => l.isNotEmpty).toList();
+    expect(lines, [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:8',
+      '#EXTINF:7.5,',
+      'http://127.0.0.1:19896/proxy?url=u0&png2ts=1',
+      '#EXTINF:5.4,',
+      'http://127.0.0.1:19896/proxy?url=u1&png2ts=1',
+      '#EXT-X-ENDLIST',
+    ]);
+  });
 }
