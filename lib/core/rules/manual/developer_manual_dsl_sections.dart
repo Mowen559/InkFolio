@@ -70,8 +70,10 @@ class DeveloperManualDslSections {
           ),
       ],
       bullets: const [
-        '可通过 get_rule_dev_guide(topic="all|fields|col_type|api|examples|deep_app") 获取结构化契约。',
-        '可通过 MCP Resources 读取 deepcloud://docs/rule-dev-workflow、hiker-rule-quickstart、deep-app-dsl-quickstart、ui-components-kit、host-capabilities。',
+        '可通过 get_rule_dev_guide(topic="all|fields|col_type|api|examples|deep_app|ui_assets") 获取结构化契约。',
+        '可通过 list_host_capabilities(category="external_ui_blocks") 动态查询已安装的跨规则声明式小组件。',
+        'preview_rule_draft / preview_deep_app 响应附带 ackPoll，可直接轮询 get_rule_debug_logs(runId=...) 获取真实渲染 ACK。',
+        '可通过 MCP Resources 读取 deepcloud://docs/rule-dev-workflow、hiker-rule-quickstart、deep-app-dsl-quickstart、ui-components-kit、host-capabilities、ui-asset-catalog。',
       ],
     ),
   ];
@@ -224,9 +226,22 @@ class DeveloperManualDslSections {
         ManualTableRow(name: 'themeLayers (3)', detail: DeepAppDevGuide.themeContributionLayers.join(', ')),
       ],
     ),
+    const ManualSection(
+      id: 'v3_cross_app_blocks',
+      title: '五、跨规则通用小组件导出与动态引用（BlockRef provider:*）',
+      badge: 'Reuse',
+      summary: '通过 contributes.uiAssets 导出纯声明式小组件，其他规则运行期直接动态引用，升级自动联动、禁用自动降级。',
+      rows: [
+        ManualTableRow(name: '导出规范', detail: '顶层 contributes.uiAssets 仅允许纯声明式三端原生节点（禁 runFunction/BlockRef/WebEmbed/循环），单项 ≤64KiB、单包 ≤64项/256KiB'),
+        ManualTableRow(name: '引用语法', detail: 'BlockRef.props.block = "provider:<appId>:<block|component>:<localId>"，支持 props.props 覆写与 style 合并'),
+        ManualTableRow(name: '插槽与事件', detail: '支持 children 注入（优先按位替换 Slot 占位节点），透传 onClick/onChange/onSubmit/onSearch/onRemove/onRefresh/onLoadMore'),
+        ManualTableRow(name: '安全降级', detail: '提供方未安装或被禁用时展示「外部组件未就绪: <id>」占位提示，不白屏不崩溃'),
+        ManualTableRow(name: '中立示例包', detail: 'packages/deep-page-dsl/examples/ 含 toolkit-ui-blocks-hub（12 个小组件）与 3 个 v3 成型整页样本'),
+      ],
+    ),
     ManualSection(
       id: 'v3_example',
-      title: '五、DSL v3 完整可校验示例与常见错误',
+      title: '六、DSL v3 完整可校验示例与常见错误',
       badge: 'Runnable',
       summary: '涵盖 TopTabs、If/Repeat、Empty、隔离组件 emitEvent 与修正后的 filter/dedup/sort/slice 管道。',
       codeBlocks: [

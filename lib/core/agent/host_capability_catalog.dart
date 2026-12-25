@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../ui_assets/ui_asset_catalog.dart';
 import '../ui_assets/ui_asset_query.dart';
 import '../kernel/contribution_models.dart';
@@ -199,6 +200,38 @@ class HostCapabilityCatalog {
     return out;
   }
 
+  static List<Map<String, dynamic>> listInstalledExternalUiBlocks(
+      {ContributionRegistry? registry}) {
+    final reg = registry ?? ContributionRegistry.instance;
+    final packages = reg.uiAssetPackages;
+    if (packages.isEmpty) return const [];
+    final catalog = UiAssetCatalog(packages: packages);
+    final out = <Map<String, dynamic>>[];
+    for (final a in catalog.assets) {
+      final src = a['source'];
+      if (src is! Map || src['kind'] != 'provider') continue;
+      final id = a['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      out.add({
+        'id': id,
+        'providerId': src['providerId']?.toString() ?? '',
+        'localId': src['localId']?.toString() ?? '',
+        'version': src['version']?.toString() ?? '',
+        'kind': a['kind']?.toString() ?? 'block',
+        'title': a['title']?.toString() ?? id,
+        'description': a['description']?.toString() ?? '',
+        'tags': a['tags'] is List ? List.from(a['tags'] as List) : const [],
+        'parameters': a['parameters'] ?? const {},
+        'refSnippet': jsonEncode({
+          'id': 'ref_${src['localId'] ?? 'ext'}',
+          'type': 'BlockRef',
+          'props': {'block': id},
+        }),
+      });
+    }
+    return out;
+  }
+
   static Map<String, dynamic> query({
     String category = 'all',
     String query = '',
@@ -225,23 +258,40 @@ class HostCapabilityCatalog {
     final providers = (includeAll || cat == 'role_provider')
         ? listInstalledProviders(registry: registry).where(match).toList()
         : const [];
+    final externalBlocks = (includeAll || cat == 'external_ui_blocks')
+        ? listInstalledExternalUiBlocks(registry: registry).where(match).toList()
+        : const [];
 
     return {
       'category': cat.isEmpty ? 'all' : cat,
       'ecosystemRoles': DeepAppDevGuide.ecosystemRoles,
       'uiBlocks': blocks,
+      'externalUiBlocks': externalBlocks,
       'hikerHostApis': hiker,
       'dslPrimitives': dsl,
       'installedRoleProviders': providers,
     };
   }
 
-  static String buildMarkdownForUiKit() {
+  static String buildMarkdownForUiKit({ContributionRegistry? registry}) {
+    final extBlocks = listInstalledExternalUiBlocks(registry: registry);
     final buf = StringBuffer()
-      ..writeln('# 墨海通用组件库与场景积木 (`toolkit-ui-kit`)')
+      ..writeln('# 墨海通用组件库与场景积木 (`toolkit-ui-kit` / `toolkit-ui-blocks-hub`)')
       ..writeln()
-      ..writeln('> 本积木库由官方「通用组件库」小程序提供，覆盖海报、分类栏、列表、详情页与提交表单五类标准场景。')
+      ..writeln('> 本积木库覆盖内置场景积木与通过 `contributes.uiAssets` 导出的跨规则通用小组件。')
+      ..writeln()
+      ..writeln('## 跨规则动态引用语法（运行期 `BlockRef`）')
+      ..writeln('- 格式：`{"type":"BlockRef","props":{"block":"provider:<appId>:<block|component>:<localId>","props":{...}}}`')
+      ..writeln('- 能力：支持 `props.props` 覆写、`children` / `Slot` 注入、`style` 合并、事件透传（`onClick`/`onChange`/`onSubmit`/`onRemove`/`onRefresh`/`onLoadMore`/`onSearch`）及缺失/禁用降级占位提示。')
+      ..writeln('- 实时查询已安装跨包小组件：`list_host_capabilities(category="external_ui_blocks")`')
       ..writeln();
+    if (extBlocks.isNotEmpty) {
+      buf.writeln('## 当前客户端已安装的跨规则小组件 (${extBlocks.length})');
+      for (final item in extBlocks) {
+        buf.writeln('- `${item['id']}` — **${item['title']}**: ${item['description']}');
+      }
+      buf.writeln();
+    }
     for (final b in uiBlocks) {
       buf
         ..writeln('## ${b['title']} (`${b['id']}`)')
@@ -287,6 +337,13 @@ class HostCapabilityCatalog {
     for (final item in providers) {
       buf.writeln(
           '- `${item['role']}` -> **${item['providerId']}**.`${item['pipeline']}`: ${item['description']}');
+    }
+    final extBlocks = listInstalledExternalUiBlocks(registry: registry);
+    buf
+      ..writeln()
+      ..writeln('## 4. 已安装跨规则动态 UI 小组件 (${extBlocks.length})');
+    for (final item in extBlocks) {
+      buf.writeln('- `${item['id']}` (**${item['title']}**): ${item['description']}');
     }
     return buf.toString();
   }

@@ -83,7 +83,7 @@ void main() {
     expect(guideSchema['topic']['enum'], contains('ui_assets'));
     final list = await tool({'assetKind': 'block'});
     expect(list['status'], 'OK');
-    expect(list['data']['total'], 9);
+    expect(list['data']['total'], 24);
     final a = await tool({'assetId': 'block:poster-grid'});
     expect(a['data']['asset']['schemaCoverage'], 'complete');
     final guide = await rpc('tools/call', {

@@ -181,7 +181,12 @@ class McpRuleDevResources {
       ..writeln('- webCommand: ${DeepAppDevGuide.webCommands.join(", ")}')
       ..writeln('- contributes.slots: ${DeepAppDevGuide.contributionSlots.join(", ")}')
       ..writeln()
-      ..writeln('## 7. 常见校验错误排查')
+      ..writeln('## 7. 跨规则通用小组件动态引用（`BlockRef(provider:*)`）')
+      ..writeln('- 提供方通过 `contributes.uiAssets` 导出纯声明式小组件（如社区示例包 `toolkit-ui-blocks-hub` 导出的 12 个通用小组件）。')
+      ..writeln('- 消费方直接写 `{"type":"BlockRef","props":{"block":"provider:<appId>:<block|component>:<localId>","props":{...}},"style":{...},"children":[...]}`，支持 `Slot` 按位替换、`children` 注入、`style` 合并、事件透传，提供方禁用/缺失时渲染降级占位提示。')
+      ..writeln('- 实时枚举已安装跨包小组件：`list_host_capabilities(category="external_ui_blocks")`。')
+      ..writeln()
+      ..writeln('## 8. 常见校验错误排查')
       ..writeln();
     for (final tip in DeepAppDevExamples.commonPitfalls) {
       buf.writeln('- $tip');

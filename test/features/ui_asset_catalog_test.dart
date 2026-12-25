@@ -47,12 +47,12 @@ void main() {
       throwsA(isA<AuthoringFailure>().having((e) => e.code, 'code', code));
   setUp(reg.resetAllForTest);
   tearDown(reg.resetAllForTest);
-  test('U01/U02 JS/Dart 99条目录和内容身份一致，无假证据', () {
+  test('U01/U02 JS/Dart 126条目录和内容身份一致，无假证据', () {
     final c = UiAssetCatalog();
-    expect(c.assets.length, 99);
+    expect(c.assets.length, 126);
     expect(c.version, golden['builtinVersion']);
     expect(UiAssetData.digest({'中文': '换行\r\n', 'n': 2}), golden['digest']);
-    expect(c.assets.where((a) => a['kind'] == 'block').length, 17);
+    expect(c.assets.where((a) => a['kind'] == 'block').length, 24);
     expect(c.assets.where((a) => a['kind'] == 'icon').length, 19);
     expect(c.assets.every((a) => (a['evidence'] as List).isEmpty), true);
     expect(UiAssetQuery.run(c, {'query': '海报'})['total'], greaterThan(1));
@@ -137,7 +137,7 @@ void main() {
     await reg.setPackageEnabled('scene-tools', false);
     expect(UiAssetCatalog(packages: reg.uiAssetPackages).version, initial);
     await reg.setPackageEnabled('scene-tools', true);
-    expect(UiAssetCatalog(packages: reg.uiAssetPackages).assets.length, 100);
+    expect(UiAssetCatalog(packages: reg.uiAssetPackages).assets.length, 127);
     reg.unregisterPackage('scene-tools');
     expect(UiAssetCatalog(packages: reg.uiAssetPackages).version, initial);
     expect(jsonEncode(asset), snapshot);
@@ -176,7 +176,7 @@ void main() {
     };
     for (final e in cases.entries) {
       final c = UiAssetCatalog(packages: [pkg(e.value)]);
-      expect(c.assets.length, 99);
+      expect(c.assets.length, 126);
       expect(c.diagnostics.any((d) => d['code'] == e.key), true, reason: e.key);
     }
     expect(DeepAppRuleValidator.validatePackageMap(pkg([entry()])).valid, true);
@@ -233,7 +233,7 @@ void main() {
     ]) {
       final c = UiAssetCatalog(packages: [pkg(pair.$1)]);
       expect(
-          c.assets.where((a) => a['source']['kind'] == 'builtin').length, 99);
+          c.assets.where((a) => a['source']['kind'] == 'builtin').length, 126);
       expect(c.diagnostics.any((d) => d['code'] == pair.$2), true,
           reason: pair.$2);
     }
@@ -268,7 +268,7 @@ void main() {
   });
   test('U12/U13/U18 旧字段保持、无安装也可查询，私有组件不公开', () {
     final old = HostCapabilityCatalog.query(category: 'ui');
-    expect((old['uiBlocks'] as List).length, 17);
+    expect((old['uiBlocks'] as List).length, 24);
     expect(
         HostCapabilityCatalog.queryAssets({'assetKind': 'recipe'})['total'], 6);
     expect(
@@ -280,6 +280,6 @@ void main() {
           'root': {'type': 'Text'}
         }
       };
-    expect(UiAssetCatalog(packages: [private]).assets.length, 99);
+    expect(UiAssetCatalog(packages: [private]).assets.length, 126);
   });
 }

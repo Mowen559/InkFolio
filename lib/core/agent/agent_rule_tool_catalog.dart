@@ -449,7 +449,8 @@ class AgentRuleToolCatalog {
                   'dsl_primitive',
                   'role_provider',
                   'authoring',
-                  'ui_assets'
+                  'ui_assets',
+                  'external_ui_blocks'
                 ]
               },
           }

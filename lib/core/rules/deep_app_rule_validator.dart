@@ -172,6 +172,7 @@ class DeepAppRuleValidator {
             Map<String, dynamic>.from(root),
             'pages.$pKey.root',
             pageKeys: pageKeys,
+            pipelineKeys: expanded.pipelines.keys.toSet(),
             components: rawComps,
             supportsMobile: supportsMobile,
             errors: errors,
@@ -277,6 +278,7 @@ class DeepAppRuleValidator {
     Map<String, dynamic> node,
     String path, {
     required Set<String> pageKeys,
+    Set<String> pipelineKeys = const {},
     required Map<String, dynamic> components,
     required bool supportsMobile,
     required List<HikerValidationIssue> errors,
@@ -323,6 +325,22 @@ class DeepAppRuleValidator {
             message: '跨包引用外部小组件 "$blockId"，运行期需对应提供方已安装并启用（缺失时将展示降级占位提示）',
           ));
         }
+      }
+      final navPage = props['navigatePage']?.toString().trim() ?? '';
+      if (navPage.isNotEmpty && !pageKeys.contains(navPage)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.navigatePage',
+          severity: 'error',
+          message: 'BlockRef.props.navigatePage 引用了不存在的页面 "$navPage"',
+        ));
+      }
+      final targetPipe = props['pipeline']?.toString().trim() ?? '';
+      if (targetPipe.isNotEmpty && !pipelineKeys.contains(targetPipe)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.pipeline',
+          severity: 'error',
+          message: 'BlockRef.props.pipeline 引用了不存在的数据管道 "$targetPipe"',
+        ));
       }
     }
 
@@ -386,7 +404,7 @@ class DeepAppRuleValidator {
     }
     for (final b in branchList) {
       _validateNode(Map<String, dynamic>.from(b.value as Map), '$path.${b.key}',
-        pageKeys: pageKeys, components: components, supportsMobile: supportsMobile, errors: errors, warnings: warnings);
+        pageKeys: pageKeys, pipelineKeys: pipelineKeys, components: components, supportsMobile: supportsMobile, errors: errors, warnings: warnings);
     }
     if (node['children'] is List) {
       final list = node['children'] as List;
@@ -396,6 +414,7 @@ class DeepAppRuleValidator {
             Map<String, dynamic>.from(list[i] as Map),
             '$path.children[$i]',
             pageKeys: pageKeys,
+            pipelineKeys: pipelineKeys,
             components: components,
             supportsMobile: supportsMobile,
             errors: errors,

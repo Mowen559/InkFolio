@@ -6,6 +6,11 @@
 - 更新已有规则必须保留 get_rule 返回的 targetRuleId/contentHash；冲突保留草稿后合并。
 - 保存使用 idempotencyKey；响应丢失先 receiptOnly 查询，不盲目重建。
 - DeepApp 宿主源码与包变量同事务提交；保存回执分别表达提交、回读和刷新。
-- Windows 已验证 Hiker / DSL v1/v2 真实执行与预览；Android、第三方站点和原生媒体解码需单独验收。
+- Windows 已验证 Hiker / DSL v1/v2/v3 真实执行与预览；Android、第三方站点和原生媒体解码需单独验收。
+- MCP 协议兼容：无 `id` JSON-RPC 通知（如 `notifications/initialized`、`notifications/cancelled`）返回 HTTP `202 Accepted` 空体；`ping` 返回 `{}`。
+- 海阔规则动态工具：`DslHikerProviderInvoker.syncHikerRules` 已接线 `mcpExecutor`（支持 `find`/`home`/`search`/`detail`/`page` 路由至 `HikerRuleDraftRunner.runDraft`，`sniff` 提示改用 `inspect_target_page(mode="webview")`）。
+- 预览 ACK 轮询：`preview_rule_draft` / `preview_deep_app` 响应内附带 `ackPoll: { tool: "get_rule_debug_logs", args: { runId } }`，便于确认真实首帧渲染结果。
+- 跨规则小组件发现：`list_host_capabilities(category="external_ui_blocks")` 动态返回客户端已安装启用的 `provider:<appId>:<block|component>:<localId>` 小组件清单与可复制 `BlockRef` 片段；`ui_assets` 已过滤空导出规则消除噪音诊断。
+- 工具 Schema：`save_rule.ops`、`patch_rule_draft.ops`、`test_rule_draft.cases` 与 `assertions` 已按 `RuleAssertions` 与 JSON Patch 真实契约补全子字段描述。
 
 实施证据：[OpenSpec 实施报告](../../openspec/changes/improve-mcp-rule-authoring-workflow/implementation-report.md)。
