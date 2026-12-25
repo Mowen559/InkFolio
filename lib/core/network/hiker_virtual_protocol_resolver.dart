@@ -6,6 +6,7 @@ import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import 'assets/crypto_java_adapter_full.dart';
 
 typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 
@@ -20,8 +21,8 @@ typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 class HikerVirtualProtocolResolver {
   HikerVirtualProtocolResolver._();
 
-  static const String cryptoJavaAdapterScript =
-      '(function(){var cu=(typeof globalThis!=="undefined"&&globalThis.CryptoUtil)||(typeof CryptoUtil!=="undefined"?CryptoUtil:null);if(cu){if(typeof \$!=="undefined"&&\$)\$.exports=cu;if(typeof module!=="undefined"&&module)module.exports=cu;return cu;}return {};})();';
+  /// 用海阔官方 8.5 KB 真实实现替换原有 mock 包装
+  static const String cryptoJavaAdapterScript = kHikerCryptoJavaScript;
 
   static final Map<String, String> _builtinAssets = {
     'beautify.js': 'window.js_beautify = function(s){return String(s);};',
