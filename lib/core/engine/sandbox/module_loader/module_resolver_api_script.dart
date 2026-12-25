@@ -163,9 +163,9 @@ class ModuleResolverApiScript {
         var pathStr = _stripRuleSchemePrefix(path);
         path = pathStr;
         log('[require call] ' + pathStr);
-        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
-          return global.CryptoUtil;
-        }
+        // 历史特判直接返回 bundle 里的 global.CryptoUtil 桩实现，
+        // 导致 hiker://assets/crypto-java.js 换成官方 8.5KB 真实现后依然被这条短路吃掉
+        // （实测：sameAsGlobal=true、AES.decrypt 返回 bytes=-1）。这里移除短路，交给资产解析链。
         var cleanPath = pathStr;
         if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0 && cleanPath.indexOf('file://') !== 0) {
           if (!_findLocalSubpageCode(cleanPath.split('?')[0], '')) {
