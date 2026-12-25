@@ -95,8 +95,9 @@ jobs:
           fi
           OUT="build/app/outputs/flutter-apk/app-release.apk"
           VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/')
+          BUILD=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/.*\+([0-9]+).*/\1/')
           mkdir -p dist
-          cp "$OUT" "dist/InkFolio-${VER:-1.1.0}-${{ matrix.suffix }}.apk"
+          cp "$OUT" "dist/InkFolio-${VER:-1.1.1}-${BUILD:-0}-${{ matrix.suffix }}.apk"
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
