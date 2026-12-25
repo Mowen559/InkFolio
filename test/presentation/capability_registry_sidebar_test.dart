@@ -189,17 +189,25 @@ void main() {
 
     expect(find.text('能力底座 (2)'), findsOneWidget);
     expect(find.text('本地工具插件'), findsOneWidget);
+    expect(find.text('未声明对外角色（可作独立入口使用，点「编辑」标记）'), findsOneWidget);
     expect(refreshCount, greaterThanOrEqualTo(1));
 
-    // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，且支持手工补充自定义能力
+    // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，但支持展开标准角色并手工补充自定义能力
     await tester.tap(find.text('编辑').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('磁力解析与选集服务'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('cap_toggle_standard_roles_btn')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('内置浏览器服务'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('内置浏览器服务'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'custom-ocr');
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存能力配置'));
     await tester.pumpAndSettle();
+    expect(find.text('内置浏览器服务'), findsOneWidget);
     expect(find.text('custom-ocr'), findsOneWidget);
 
     // 移回小程序后立刻退出能力底座并恢复前台「小程序」列表

@@ -1,11 +1,16 @@
 import 'package:deepcloud_mobile/core/browser/browser_app_launcher.dart';
+import 'package:deepcloud_mobile/core/kernel/contribution_models.dart';
+import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
+import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   tearDown(() {
     BrowserAppLauncher.resolveAppOverride = null;
+    BrowserAppLauncher.resolveAppByIdOverride = null;
     BrowserAppLauncher.launchExternalOverride = null;
+    ContributionRegistry.instance.resetAllForTest();
   });
 
   test('isHttpUrl and extractHttpUrlFromArgs validate http(s) URLs strictly', () {
@@ -51,5 +56,38 @@ void main() {
     await tester.tap(find.text('系统浏览器打开'));
     await tester.pumpAndSettle();
     expect(externalOpened?.toString(), 'https://example.org/news');
+  });
+
+  test('findInstalledBrowserApp prioritizes enabled browser-provider role over legacy ID', () async {
+    ContributionRegistry.instance.providers.register(
+      const ContributedProviderDescriptor(
+        id: 'custom-browser:browser-provider:openUrl',
+        providerId: 'custom-browser-app',
+        role: BrowserAppLauncher.browserRole,
+        pipeline: 'openUrl',
+        priority: 10,
+      ),
+    );
+    final customPkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'app': {
+        'id': 'custom-browser-app',
+        'name': '自定义浏览器',
+        'version': 1,
+        'entryPage': 'home',
+      },
+      'roles': [BrowserAppLauncher.browserRole],
+      'pages': {
+        'home': {
+          'title': '首页',
+          'root': {'id': 'r', 'type': 'Page', 'children': []},
+        },
+      },
+    });
+    BrowserAppLauncher.resolveAppByIdOverride = (id) async => id == 'custom-browser-app' ? customPkg : null;
+
+    final resolved = await BrowserAppLauncher.findInstalledBrowserApp();
+    expect(resolved?.id, 'custom-browser-app');
   });
 }

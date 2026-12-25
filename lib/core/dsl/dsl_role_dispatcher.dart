@@ -69,6 +69,7 @@ class DslRoleDispatcher {
     'audio-resolver': '音质与直链解析源',
     'audiobook-source': '有声听书源',
     'system-utility': '系统环境与画面工具',
+    'browser-provider': '内置浏览器服务',
   };
 
   static String roleDisplayName(String role) => knownRoleNames[role] ?? role;

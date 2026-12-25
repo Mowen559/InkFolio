@@ -381,7 +381,10 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                 const SizedBox(height: 6),
                 snap.roles.isNotEmpty
                     ? MarketCapabilityTags(roles: snap.roles, maxTags: 6)
-                    : Text('尚未识别到提供角色，可点击「编辑」手工标记', style: TextStyle(fontSize: 11, color: cs.error)),
+                    : Text(
+                        snap.hasUiPages ? '未声明对外角色（可作独立入口使用，点「编辑」标记）' : '尚未识别到提供角色，可点击「编辑」手工标记',
+                        style: TextStyle(fontSize: 11, color: snap.hasUiPages ? theme.hintColor : cs.error),
+                      ),
                 if (snap.exportedPipelines.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(

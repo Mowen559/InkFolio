@@ -243,6 +243,7 @@ class _EditCapabilityRolesDialogState extends State<_EditCapabilityRolesDialog> 
   late final Set<String> _selected = widget.snap.roles.toSet();
   late final List<String> _candidates = <String>[...widget.snap.roles];
   final TextEditingController _customCtrl = TextEditingController();
+  bool _showPresets = false;
 
   @override
   void dispose() {
@@ -292,59 +293,96 @@ class _EditCapabilityRolesDialogState extends State<_EditCapabilityRolesDialog> 
             ),
             const SizedBox(height: 8),
             Expanded(
-              child: _candidates.isEmpty && pipelines.isEmpty
-                  ? Center(
+              child: ListView(
+                children: [
+                  if (_candidates.isEmpty && pipelines.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        '未从 DSL 声明或规则特征中识别到能力角色，\n可在上方输入自定义能力标识补充。',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                        '未从规则声明中自动识别到能力角色，可直接点选下方标准角色或输入自定义标识：',
+                        style: TextStyle(fontSize: 11.5, color: theme.hintColor),
                       ),
-                    )
-                  : ListView(
+                    ),
+                  for (final role in _candidates)
+                    CheckboxListTile(
+                      dense: true,
+                      value: _selected.contains(role),
+                      title: Text(
+                        DslRoleDispatcher.roleDisplayName(role) == role
+                            ? role
+                            : '${DslRoleDispatcher.roleDisplayName(role)} ($role)',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      onChanged: (v) {
+                        setState(() {
+                          if (v == true) {
+                            _selected.add(role);
+                          } else {
+                            _selected.remove(role);
+                          }
+                        });
+                      },
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const ValueKey('cap_toggle_standard_roles_btn'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      ),
+                      icon: Icon(_showPresets ? Icons.expand_less : Icons.expand_more, size: 16),
+                      label: Text(_showPresets ? '收起标准角色' : '选择标准角色', style: const TextStyle(fontSize: 11.5)),
+                      onPressed: () => setState(() => _showPresets = !_showPresets),
+                    ),
+                  ),
+                  if (_showPresets)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
-                        for (final role in _candidates)
-                          CheckboxListTile(
-                            dense: true,
-                            value: _selected.contains(role),
-                            title: Text(
-                              DslRoleDispatcher.roleDisplayName(role) == role
-                                  ? role
-                                  : '${DslRoleDispatcher.roleDisplayName(role)} ($role)',
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                            onChanged: (v) {
+                        for (final entry in DslRoleDispatcher.knownRoleNames.entries)
+                          FilterChip(
+                            label: Text(entry.value, style: const TextStyle(fontSize: 11)),
+                            selected: _selected.contains(entry.key),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            onSelected: (v) {
                               setState(() {
-                                if (v == true) {
-                                  _selected.add(role);
+                                if (v) {
+                                  _selected.add(entry.key);
+                                  if (!_candidates.contains(entry.key)) _candidates.add(entry.key);
                                 } else {
-                                  _selected.remove(role);
+                                  _selected.remove(entry.key);
                                 }
                               });
                             },
                           ),
-                        if (pipelines.isNotEmpty) ...[
-                          const Divider(height: 16),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              'DSL 导出接口 (${pipelines.length})',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: theme.hintColor),
-                            ),
-                          ),
-                          for (final p in pipelines)
-                            ListTile(
-                              dense: true,
-                              visualDensity: VisualDensity.compact,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                              leading: const Icon(Icons.api_rounded, size: 16),
-                              title: Text(p.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                              subtitle: p.description.isNotEmpty
-                                  ? Text(p.description, style: const TextStyle(fontSize: 11))
-                                  : null,
-                            ),
-                        ],
                       ],
                     ),
+                  if (pipelines.isNotEmpty) ...[
+                    const Divider(height: 16),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        'DSL 导出接口 (${pipelines.length})',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: theme.hintColor),
+                      ),
+                    ),
+                    for (final p in pipelines)
+                      ListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                        leading: const Icon(Icons.api_rounded, size: 16),
+                        title: Text(p.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        subtitle: p.description.isNotEmpty
+                            ? Text(p.description, style: const TextStyle(fontSize: 11))
+                            : null,
+                      ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),

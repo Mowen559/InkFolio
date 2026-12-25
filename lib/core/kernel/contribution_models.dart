@@ -251,6 +251,7 @@ class ContributionBundle {
     'tracker-provider': ['loadTracking', 'isTracked', 'toggleTrack'],
     'widget-provider': ['listWidgets', 'runWidget'],
     'system-utility': ['probeAll', 'getConfig'],
+    'browser-provider': ['openUrl'],
   };
 
   static ViewerKind parseViewerKind(String? raw) {

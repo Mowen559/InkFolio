@@ -4,6 +4,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../../presentation/components/unified_import_sheet.dart';
 import '../../presentation/dsl/deep_app_host_page.dart';
 import '../dsl/dsl_app_repository.dart';
+import '../kernel/contribution_registry.dart';
 
 /// 「墨海浏览器」网络链接识别与启动路由器：
 /// - 若已安装浏览器小程序规则，则直通打开目标 HTTP(S) 链接；
@@ -11,11 +12,15 @@ import '../dsl/dsl_app_repository.dart';
 class BrowserAppLauncher {
   BrowserAppLauncher._();
 
+  static const String browserRole = 'browser-provider';
   static const String browserAppId = 'browser-workbench-v3';
   static const String browserDisplayName = '墨海浏览器';
 
   @visibleForTesting
   static Future<DeepAppPackage?> Function()? resolveAppOverride;
+
+  @visibleForTesting
+  static Future<DeepAppPackage?> Function(String appId)? resolveAppByIdOverride;
 
   @visibleForTesting
   static Future<bool> Function(Uri uri)? launchExternalOverride;
@@ -48,12 +53,19 @@ class BrowserAppLauncher {
     return null;
   }
 
-  /// 查询用户是否已安装「墨海浏览器」（或其它声明了 `chrome: quark` 的浏览器小程序）。
+  /// 查询用户是否已安装「墨海浏览器」（优先按 `browser-provider` 角色解析，兼容旧版 ID/名称回退）。
   static Future<DeepAppPackage?> findInstalledBrowserApp() async {
     final override = resolveAppOverride;
     if (override != null) return override();
 
-    final direct = await DslAppRepository.resolveAppById(browserAppId);
+    final byId = resolveAppByIdOverride ?? DslAppRepository.resolveAppById;
+    final roleProviders = ContributionRegistry.instance.providers.listByRole(browserRole, onlyEnabled: true);
+    for (final desc in roleProviders) {
+      final pkg = await byId(desc.providerId);
+      if (pkg != null) return pkg;
+    }
+
+    final direct = await byId(browserAppId);
     if (direct != null) return direct;
 
     for (final app in await DslAppRepository.loadInstalledApps()) {

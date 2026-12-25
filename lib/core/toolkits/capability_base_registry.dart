@@ -378,6 +378,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
         'searchable-source' => 'search',
         'widget-provider' => 'listWidgets',
         'system-utility' => 'probeAll',
+        'browser-provider' => 'openUrl',
         _ => role,
       };
 
