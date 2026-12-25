@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import '../../core/bootstrap/data_bootstrap_coordinator.dart';
 import '../../core/bootstrap/data_bootstrap_manifest_client.dart';
 import '../../core/bootstrap/data_bootstrap_models.dart';
+import '../../core/bootstrap/subscription_component_dependency.dart';
 import '../../core/toolkits/runtime_env_detector_service.dart';
 import '../pages/sync/rule_sources_subpage.dart';
 import 'data_bootstrap_capability_step.dart';
+import 'data_bootstrap_dependency_banner.dart';
 import 'data_bootstrap_runtime_probe_panel.dart';
 import 'data_bootstrap_wizard_chrome.dart';
 import 'data_bootstrap_wizard_step_view.dart';
@@ -22,6 +24,7 @@ class DataBootstrapWizardPage extends StatefulWidget {
   final CapabilityInstaller? capabilityInstallerOverride;
   final CapabilityUninstaller? capabilityUninstallerOverride;
   final Future<RuntimeEnvReport> Function()? runtimeProbeOverride;
+  final Future<bool> Function(String appId)? dependencyCheckerOverride;
 
   const DataBootstrapWizardPage({
     super.key,
@@ -34,6 +37,7 @@ class DataBootstrapWizardPage extends StatefulWidget {
     this.capabilityInstallerOverride,
     this.capabilityUninstallerOverride,
     this.runtimeProbeOverride,
+    this.dependencyCheckerOverride,
   });
 
   @override
@@ -55,6 +59,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
   String? _loadError;
   final Set<String> _selectedIds = <String>{};
   Set<String> _alreadySatisfiedIds = <String>{};
+  Set<BootstrapDomain> _missingDepDomains = <BootstrapDomain>{};
   bool _selectionInitialized = false;
   RuntimeEnvReport? _envReport;
   bool _probingEnv = false;
@@ -143,6 +148,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
       final bundle = await catalogFuture;
       await capFuture;
       final report = await probeFuture;
+      final missingDeps = await _checkMissingDeps(bundle);
       if (!mounted) return;
 
       final satisfied = <String>{};
@@ -157,9 +163,10 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
         if (item.recommended) defaultPick.add(item.id);
       }
 
+      final previewSteps = _buildSteps(bundle);
       var initialStep = _stepIndex;
       if (widget.initialDomain != null) {
-        final idx = bundle.sections.indexWhere((s) => s.domain == widget.initialDomain);
+        final idx = previewSteps.indexWhere((s) => s.domain == widget.initialDomain);
         if (idx >= 0) initialStep = idx;
       }
 
@@ -167,13 +174,14 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
         _bundle = bundle;
         _envReport = report ?? _envReport;
         _alreadySatisfiedIds = satisfied;
+        _missingDepDomains = missingDeps;
         if (!_selectionInitialized) {
           _selectedIds
             ..clear()
             ..addAll(defaultPick);
           _selectionInitialized = true;
         }
-        final maxStep = _buildSteps(bundle).length - 1;
+        final maxStep = previewSteps.length - 1;
         _stepIndex = initialStep.clamp(0, maxStep < 0 ? 0 : maxStep);
         _loading = false;
       });
@@ -186,33 +194,46 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
     }
   }
 
-  List<WizardStepDescriptor> _buildSteps(BootstrapCatalogBundle bundle) {
-    final list = <WizardStepDescriptor>[];
+  Future<Set<BootstrapDomain>> _checkMissingDeps(BootstrapCatalogBundle bundle) async {
+    final missing = <BootstrapDomain>{};
+    if (widget.catalogLoaderOverride != null && widget.dependencyCheckerOverride == null) return missing;
     for (final sec in bundle.sections) {
-      final items = bundle.itemsByDomain[sec.domain] ?? const [];
-      final done = items.isNotEmpty &&
-          items.every((it) => _coord.checkpointFor(it.id)?.status == BootstrapTaskStatus.completed);
-      list.add(
-        WizardStepDescriptor(
-          keyId: sec.domain.wireName,
-          title: sec.title,
-          shortTitle: _shortTitleFor(sec.domain, sec.title),
-          subtitle: sec.subtitle,
-          domain: sec.domain,
-          sectionMeta: sec,
-          isCompleted: done,
-        ),
-      );
+      final dep = SubscriptionComponentDependency.forDomain(sec.domain);
+      if (dep == null) continue;
+      final ok = await SubscriptionComponentDependency.isInstalled(dep.appId, checkerOverride: widget.dependencyCheckerOverride);
+      if (!ok) missing.add(sec.domain);
     }
-    list.add(
-      WizardStepDescriptor(
-        keyId: 'capability_bases',
-        title: '规则仓库能力底座',
-        shortTitle: '能力底座',
-        subtitle: '从当前规则仓库导入基础能力底座，供后续小程序无感按需调用',
-        isCompleted: _capCtrl.allInstalled,
-      ),
+    return missing;
+  }
+
+  List<WizardStepDescriptor> _buildSteps(BootstrapCatalogBundle bundle) {
+    final capStep = WizardStepDescriptor(
+      keyId: 'capability_bases',
+      title: '规则仓库能力底座',
+      shortTitle: '能力底座',
+      subtitle: '先安装解析底座组件，后续 TVBox / CatVod / Python 订阅才能正常导入',
+      isCompleted: _capCtrl.allInstalled,
     );
+    final list = <WizardStepDescriptor>[];
+    final capFirst = _capCtrl.items.isNotEmpty ||
+        _capCtrl.loadError != null ||
+        widget.capabilityLoaderOverride != null ||
+        widget.catalogLoaderOverride == null;
+    var capInserted = false;
+    for (final sec in bundle.sections) {
+      if (capFirst && !capInserted && sec.domain != BootstrapDomain.runtimeEnv) {
+        list.add(capStep);
+        capInserted = true;
+      }
+      final items = bundle.itemsByDomain[sec.domain] ?? const [];
+      final done = items.isNotEmpty && items.every((it) => _coord.checkpointFor(it.id)?.status == BootstrapTaskStatus.completed);
+      list.add(WizardStepDescriptor(
+        keyId: sec.domain.wireName, title: sec.title,
+        shortTitle: _shortTitleFor(sec.domain, sec.title), subtitle: sec.subtitle,
+        domain: sec.domain, sectionMeta: sec, isCompleted: done,
+      ));
+    }
+    if (!capInserted) list.add(capStep);
     return list;
   }
 
@@ -241,29 +262,25 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
     final isLast = _stepIndex >= steps.length - 1;
 
     if (step.isCapabilityStep) {
-      final ok = await _capCtrl.installSelected(() {
-        if (mounted) setState(() {});
-      });
+      final ok = await _capCtrl.installSelected(() { if (mounted) setState(() {}); });
+      final missingDeps = await _checkMissingDeps(bundle);
       if (!mounted) return;
-      if (ok) {
-        _advanceOrFinish(isLast);
-      } else {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('部分能力底座导入失败，可重试或跳过本步')),
-        );
+      setState(() => _missingDepDomains = missingDeps);
+      if (ok) { _advanceOrFinish(isLast); } else {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('部分能力底座导入失败，可重试或跳过本步')));
       }
       return;
     }
 
     final domainItems = bundle.itemsByDomain[step.domain] ?? const [];
-    final pendingSelected = domainItems
-        .where((it) =>
-            _selectedIds.contains(it.id) &&
-            _coord.checkpointFor(it.id)?.status != BootstrapTaskStatus.completed)
-        .toList();
+    final pendingSelected = domainItems.where((it) => _selectedIds.contains(it.id) && _coord.checkpointFor(it.id)?.status != BootstrapTaskStatus.completed).toList();
+    if (pendingSelected.isEmpty) { _advanceOrFinish(isLast); return; }
 
-    if (pendingSelected.isEmpty) {
-      _advanceOrFinish(isLast);
+    final missingDep = step.domain != null && _missingDepDomains.contains(step.domain) ? SubscriptionComponentDependency.forDomain(step.domain!) : null;
+    if (missingDep != null) {
+      final capIdx = steps.indexWhere((s) => s.isCapabilityStep);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('请先安装依赖组件「${missingDep.displayName}」(${missingDep.appId})')));
+      if (capIdx >= 0) setState(() => _stepIndex = capIdx);
       return;
     }
 
@@ -315,7 +332,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('初始化数据与环境向导'),
+        title: const Text('初始化向导'),
         actions: [
           if (widget.isOnboardingFlow)
             TextButton(
@@ -422,6 +439,16 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
                   items: bundle.itemsByDomain[active.domain] ?? const [],
                   selectedIds: _selectedIds,
                   alreadySatisfiedIds: _alreadySatisfiedIds,
+                  headerBanner: (active.domain != null && _missingDepDomains.contains(active.domain))
+                      ? BootstrapMissingDependencyBanner(
+                          dependency: SubscriptionComponentDependency.forDomain(active.domain!)!,
+                          isBusy: isBusy,
+                          onGoToCapabilityStep: () {
+                            final capIdx = steps.indexWhere((s) => s.isCapabilityStep);
+                            if (capIdx >= 0) setState(() => _stepIndex = capIdx);
+                          },
+                        )
+                      : null,
                   checkpointFor: _coord.checkpointFor,
                   isRunning: isBusy,
                   onToggleItem: (id, selected) => setState(() {

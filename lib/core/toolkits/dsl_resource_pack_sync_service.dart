@@ -147,7 +147,7 @@ class DslResourcePackSyncService {
         ? 'importSubscription'
         : DslCoreRuntimeAliases.resolvePipelineName(pkg, appId, 'importSubscription');
     if (pkg == null || !pkg.pipelines.containsKey(importPipeline)) {
-      return DslPackSyncResult(ok: false, pack: savedPack, message: '未安装对应订阅解析能力底座，请前往能力底座导入');
+      return DslPackSyncResult(ok: false, pack: savedPack, message: '未安装对应订阅解析组件 ($appId)，请先在「能力底座」中安装');
     }
 
     final exec = DslIsolateExecutor(

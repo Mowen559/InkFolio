@@ -7,6 +7,7 @@ import '../../domain/models/rule.dart';
 import '../toolkits/capability_base_onboarding_dialog.dart';
 import '../toolkits/pre_import_compatibility_guard.dart';
 import 'market_top_filter_bar.dart';
+import 'market/market_dependency_guard.dart';
 import 'market/market_plaza_tab_view.dart';
 import 'market/market_rule_card.dart';
 import 'market_update_banner.dart';
@@ -381,6 +382,11 @@ class _MarketPageState extends State<MarketPage> {
     final compatOk =
         await PreImportCompatibilityGuard.confirmMarketInstall(context, item);
     if (!compatOk || !mounted) return;
+    final depsReady = await MarketDependencyGuard.ensureInstalled(
+      context, item: item, allMarketRules: _allMarketRules,
+      onInstallDependency: (depItem) => MarketService.instance.installOrUpdateRule(depItem, setActive: false, useAutoGroupRecommendation: true),
+    );
+    if (!depsReady || !mounted) return;
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled && !item.isCapabilityBase) {
       final previewRule = item.toHikerRule();
