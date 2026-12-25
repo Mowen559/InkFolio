@@ -284,8 +284,14 @@ class _DecryptedHikerImageState extends State<_DecryptedHikerImage> {
     super.dispose();
   }
 
+  static final Set<String> _loggedStart = <String>{};
+
   Future<void> _load() async {
     final gen = ++_loadGen;
+    if (_loggedStart.add(widget.rawSpec)) {
+      final short = widget.rawSpec.split('@').first;
+      AppLogSink.fire('[HikerImage]', '@image= start url=${short.length > 90 ? short.substring(0, 90) : short}');
+    }
     final cached = _cache[widget.rawSpec];
     if (cached != null) {
       if (mounted && gen == _loadGen) setState(() => _bytes = cached);
@@ -303,11 +309,13 @@ class _DecryptedHikerImageState extends State<_DecryptedHikerImage> {
       bytes = await future.timeout(_loadTimeout);
     } catch (e) {
       debugPrint('[HikerImage] @image= 解密失败或超时: $e');
+      AppLogSink.fire('[HikerImage]', '@image= decrypt err: ${e.toString().split('\n').first}');
       if (mounted && gen == _loadGen) setState(() => _failed = true);
       return;
     }
     if (!mounted || gen != _loadGen) return;
     if (bytes == null || bytes.isEmpty) {
+      AppLogSink.fire('[HikerImage]', '@image= decrypt failed: null bytes');
       setState(() => _failed = true);
       return;
     }
