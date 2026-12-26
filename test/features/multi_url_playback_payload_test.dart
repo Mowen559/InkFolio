@@ -105,5 +105,39 @@ void main() {
       final jsCode = HikerActionParser.parseScriptAction('{ "a": 1 }; alert(1)');
       expect(jsCode, isNotNull);
     });
+
+    test('5. x5Play:// 前缀 + JS 字面量键名解析出 URL 与独立 headers', () {
+      const x5Payload =
+          'x5Play://{urls:["http://111.170.58.66:2628/hls/abc.m3u8?token=t1"],names:["默认"],headers:[{"User-Agent":"Mozilla/5.0 Hiker","Referer":"https://example.com/play"}]}';
+
+      // 不得误判为 JS 闭包触发 eval
+      expect(HikerActionParser.parseScriptAction(x5Payload), isNull);
+      expect(HikerActionParser.parseScriptAction('#noLoading#$x5Payload'), isNull);
+
+      expect(HikerActionDispatcher.isMediaUrl(x5Payload), isTrue);
+      expect(HikerActionParser.parseNavigation(x5Payload).kind,
+          equals(HikerNavKind.video));
+
+      final entries = HikerActionParser.parsePlaybackPayload(x5Payload);
+      expect(entries.length, equals(1));
+      expect(entries.first.label, equals('默认'));
+      expect(entries.first.url,
+          equals('http://111.170.58.66:2628/hls/abc.m3u8?token=t1'));
+      expect(entries.first.headers['User-Agent'], equals('Mozilla/5.0 Hiker'));
+      expect(entries.first.headers['Referer'], equals('https://example.com/play'));
+
+      // 多线路 + 每线路独立 headers + #isVideo=true# 后缀
+      const multi =
+          'x5Play://{urls:["https://a.example.com/1.m3u8","https://b.example.com/2.m3u8"],names:["线路1","线路2"],headers:[{"User-Agent":"UA1"},{"User-Agent":"UA2","Referer":"https://ref.example.com/"}]}#isVideo=true#';
+      expect(HikerActionParser.parseScriptAction(multi), isNull);
+      final multiEntries = HikerActionParser.parsePlaybackPayload(multi);
+      expect(multiEntries.length, equals(2));
+      expect(multiEntries[0].label, equals('线路1'));
+      expect(multiEntries[0].headers['User-Agent'], equals('UA1'));
+      expect(multiEntries[1].label, equals('线路2'));
+      expect(multiEntries[1].url, equals('https://b.example.com/2.m3u8'));
+      expect(multiEntries[1].headers['User-Agent'], equals('UA2'));
+      expect(multiEntries[1].headers['Referer'], equals('https://ref.example.com/'));
+    });
   });
 }
