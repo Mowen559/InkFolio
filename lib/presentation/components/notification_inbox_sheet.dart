@@ -3,7 +3,7 @@ import '../../core/auth/cloud_auth_service.dart';
 import '../../core/market/notification_inbox_service.dart';
 import '../pages/sync/cloud_auth_subpage.dart';
 
-/// 站内信通知中心抽屉（含收件箱列表、单条/全部已读与站内信/邮箱通知偏好开关）
+/// 站内信通知中心抽屉（当前默认站内信通知，暂隐藏用户端通知偏好设置）
 class NotificationInboxSheet extends StatefulWidget {
   final NotificationInboxService? service;
 
@@ -28,14 +28,12 @@ class NotificationInboxSheet extends StatefulWidget {
 class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
   NotificationInboxService get _service => widget.service ?? NotificationInboxService.instance;
 
-  bool _showPrefs = false;
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
   List<NotificationInboxItem> _items = [];
   int? _nextCursor;
   bool _hasMore = false;
-  List<NotificationPrefItem> _prefs = [];
 
   @override
   void initState() {
@@ -79,21 +77,6 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
     }
   }
 
-  Future<void> _loadPrefs() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await _service.fetchPreferences();
-      if (mounted) setState(() => _prefs = list);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
   Future<void> _markRead(NotificationInboxItem item) async {
     if (!item.isUnread) return;
     try {
@@ -133,35 +116,6 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
     }
   }
 
-  Future<void> _togglePref(NotificationPrefItem pref, bool next) async {
-    try {
-      await _service.updatePreference(
-        category: pref.category,
-        channelType: pref.channelType,
-        enabled: next,
-      );
-      if (!mounted) return;
-      setState(() {
-        _prefs = _prefs
-            .map((p) => (p.category == pref.category && p.channelType == pref.channelType)
-                ? NotificationPrefItem(
-                    category: p.category,
-                    channelType: p.channelType,
-                    enabled: next,
-                    locked: p.locked,
-                  )
-                : p)
-            .toList();
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-        );
-      }
-    }
-  }
-
   static String _catLabel(String raw) => switch (raw.toUpperCase()) {
         'SECURITY' => '安全提醒',
         'SOCIAL' => '社交互动',
@@ -169,8 +123,6 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
         'WORKFLOW' => '任务流程',
         _ => raw,
       };
-
-  static String _channelLabel(String raw) => raw.toUpperCase() == 'EMAIL' ? '邮箱通知' : '站内信';
 
   static String _shortTime(String? raw) {
     if (raw == null || raw.isEmpty) return '';
@@ -190,28 +142,15 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
         children: [
           Row(
             children: [
-              Icon(_showPrefs ? Icons.tune_rounded : Icons.notifications_outlined, size: 19, color: cs.primary),
+              Icon(Icons.notifications_outlined, size: 19, color: cs.primary),
               const SizedBox(width: 8),
-              Text(
-                _showPrefs ? '通知偏好' : '站内信通知',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              const Text(
+                '站内信通知',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
               const Spacer(),
-              if (!_showPrefs && loggedIn && hasUnread)
+              if (loggedIn && hasUnread)
                 TextButton(onPressed: _markAllRead, child: const Text('全部已读')),
-              if (loggedIn)
-                IconButton(
-                  tooltip: _showPrefs ? '返回站内信' : '通知偏好',
-                  icon: Icon(_showPrefs ? Icons.inbox_outlined : Icons.tune_rounded, size: 19),
-                  onPressed: () {
-                    setState(() => _showPrefs = !_showPrefs);
-                    if (_showPrefs) {
-                      _loadPrefs();
-                    } else {
-                      _loadInbox();
-                    }
-                  },
-                ),
               IconButton(
                 icon: const Icon(Icons.close_rounded, size: 20),
                 onPressed: () => Navigator.of(context).pop(),
@@ -247,15 +186,13 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
                                 Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: cs.error)),
                                 const SizedBox(height: 8),
                                 TextButton(
-                                  onPressed: _showPrefs ? _loadPrefs : _loadInbox,
+                                  onPressed: _loadInbox,
                                   child: const Text('重试'),
                                 ),
                               ],
                             ),
                           )
-                        : _showPrefs
-                            ? _buildPrefsList(theme, cs)
-                            : _buildInboxList(theme, cs),
+                        : _buildInboxList(theme, cs),
           ),
         ],
       ),
@@ -323,31 +260,6 @@ class _NotificationInboxSheetState extends State<NotificationInboxSheet> {
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildPrefsList(ThemeData theme, ColorScheme cs) {
-    if (_prefs.isEmpty) {
-      return Center(child: Text('暂无可配置的通知偏好', style: TextStyle(color: theme.hintColor)));
-    }
-    return ListView.separated(
-      itemCount: _prefs.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (_, idx) {
-        final p = _prefs[idx];
-        return SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-          title: Text('${_catLabel(p.category)} · ${_channelLabel(p.channelType)}',
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-          subtitle: p.locked
-              ? Text('安全类站内信不可关闭', style: TextStyle(fontSize: 11.5, color: theme.hintColor))
-              : (p.channelType == 'EMAIL'
-                  ? Text('默认关闭，开启后才会发送通知邮件', style: TextStyle(fontSize: 11.5, color: theme.hintColor))
-                  : null),
-          value: p.enabled,
-          onChanged: p.locked ? null : (v) => _togglePref(p, v),
         );
       },
     );
