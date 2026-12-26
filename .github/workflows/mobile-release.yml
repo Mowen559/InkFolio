@@ -119,6 +119,7 @@ jobs:
     name: Build Android APKs (墨海云笈)
     needs: [prepare]
     if: ${{ needs.prepare.outputs.build_android == 'true' }}
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
