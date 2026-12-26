@@ -20,7 +20,8 @@ class DanmakuFallbackSearchHelper {
     final epNum = DanmakuMatcherUtils.extractEpisodeNumber(episodeTitle ?? '');
     final out = <DanmakuPluginSearchCandidate>[];
 
-    // 优先检索用户在源管理启用的自定义 LogVar/DDP 接口
+    // 聚合检索用户在源管理启用的全部自定义 LogVar/DDP 接口（不因首个接口命中而丢失其余可用通道）
+    final seenCustomKeys = <String>{};
     for (final ep in DanmakuSourceBridge.customApiEndpoints) {
       for (final base in ep.candidateUrls) {
         try {
@@ -31,14 +32,18 @@ class DanmakuFallbackSearchHelper {
             sourceLabel: ep.title,
           );
           if (list.isNotEmpty) {
-            for (final c in list.take(24)) {
-              out.add(_fromEpisodeCandidate(c));
+            for (final c in list.take(16)) {
+              final dedupKey = '${c.source}:${c.episodeId}:${c.animeTitle}';
+              if (seenCustomKeys.add(dedupKey)) {
+                out.add(_fromEpisodeCandidate(c));
+              }
             }
-            return out;
+            break;
           }
         } catch (_) {}
       }
     }
+    if (out.isNotEmpty) return out;
 
     if (DanmakuSourceBridge.isFallbackAEnabled) {
       try {

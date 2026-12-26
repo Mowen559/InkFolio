@@ -16,14 +16,36 @@ class DanmakuPainterPair {
     stroke.paint(canvas, offset);
     fill.paint(canvas, offset);
   }
+
+  void dispose() {
+    stroke.dispose();
+    fill.dispose();
+  }
 }
 
-/// 弹幕色彩护眼映射与 LRU 双层 TextPainter 缓存
+/// 弹幕色彩护眼映射与 LRU 双层 TextPainter 缓存（确定性释放原生 Paragraph）
 class DanmakuPainterCache {
-  static const int _maxEntries = 220;
+  static const int _maxEntries = 420;
   final LinkedHashMap<String, DanmakuPainterPair> _cache = LinkedHashMap();
 
-  void clear() => _cache.clear();
+  int get length => _cache.length;
+
+  void clear() {
+    for (final pair in _cache.values) {
+      pair.dispose();
+    }
+    _cache.clear();
+  }
+
+  /// 快速估算文本宽度（零 `TextPainter.layout()`，用于数千条弹幕的毫秒级轨道预分配）
+  static double estimateTextWidth(String text, double fontSize) {
+    var width = 8.0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      width += code > 127 ? fontSize * 1.02 : fontSize * 0.56;
+    }
+    return width;
+  }
 
   /// 根据色彩风格将高饱和荧光色柔化或统一为纯白，避免大屏暗场刺眼
   static Color resolveEffectiveColor(Color raw, DanmakuColorMode mode) {
@@ -46,17 +68,24 @@ class DanmakuPainterCache {
     required DanmakuItem item,
     required double fontSize,
     required DanmakuColorMode colorMode,
+    double opacity = 1.0,
   }) {
+    final safeOpacity = (opacity.isFinite ? opacity : 1.0).clamp(0.0, 1.0);
+    final opacityBucket = (safeOpacity * 20).round();
     final effectiveColor = resolveEffectiveColor(item.color, colorMode);
     // ignore: deprecated_member_use
-    final key = '${effectiveColor.value}_${fontSize.toStringAsFixed(1)}_${item.text}';
+    final key = '${effectiveColor.value}_${fontSize.toStringAsFixed(1)}_${opacityBucket}_${item.text}';
     final existing = _cache.remove(key);
     if (existing != null) {
       _cache[key] = existing;
       return existing;
     }
 
-    final strokeWidth = (fontSize * 0.14).clamp(1.8, 3.0).toDouble();
+    final strokeWidth = (fontSize * 0.14).clamp(1.6, 2.6).toDouble();
+    final strokeAlpha = (225 * safeOpacity).round().clamp(0, 255);
+    final fillColor = effectiveColor.withOpacity(
+      (effectiveColor.opacity * safeOpacity).clamp(0.0, 1.0),
+    );
     final strokePainter = TextPainter(
       text: TextSpan(
         text: item.text,
@@ -67,7 +96,7 @@ class DanmakuPainterCache {
             ..style = PaintingStyle.stroke
             ..strokeWidth = strokeWidth
             ..strokeJoin = StrokeJoin.round
-            ..color = Colors.black.withAlpha(225),
+            ..color = Colors.black.withAlpha(strokeAlpha),
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -78,12 +107,9 @@ class DanmakuPainterCache {
       text: TextSpan(
         text: item.text,
         style: TextStyle(
-          color: effectiveColor,
+          color: fillColor,
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
-          shadows: const [
-            Shadow(color: Colors.black54, blurRadius: 2.0, offset: Offset(0.5, 1.0)),
-          ],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -92,7 +118,8 @@ class DanmakuPainterCache {
 
     final pair = DanmakuPainterPair(stroke: strokePainter, fill: fillPainter);
     if (_cache.length >= _maxEntries) {
-      _cache.remove(_cache.keys.first);
+      final evicted = _cache.remove(_cache.keys.first);
+      evicted?.dispose();
     }
     _cache[key] = pair;
     return pair;
@@ -137,9 +164,7 @@ class DanmakuTrackScheduler {
       screenWidth: screenWidth,
       windowSec: windowSec,
       trackCount: trackCount,
-      widthOf: (item) => painterCache
-          .obtain(item: item, fontSize: fontSize, colorMode: colorMode)
-          .width,
+      widthOf: (item) => DanmakuPainterCache.estimateTextWidth(item.text, fontSize),
     );
     _cacheKey = key;
     _assignments = result;

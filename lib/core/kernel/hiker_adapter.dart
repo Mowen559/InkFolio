@@ -23,14 +23,22 @@ class HikerAdapter {
 
   static String providerIdForRule(String ruleId) => 'hiker:$ruleId';
 
-  /// 特征探测：判断海阔规则是否为弹幕插件（标题关键词 / 子页与脚本特征 / 手动角色绑定）
+  /// 特征探测：判断纯海阔规则是否为弹幕插件（DeepApp JSON 包须走 contributes.providers 显式声明，避免文本误判）
   static bool isDanmakuProviderRule(
     HikerRule rule, {
     Set<String> manualProviderIds = const {},
   }) {
     final pid = providerIdForRule(rule.id);
     if (manualProviderIds.contains(pid)) return true;
+    final srcJson = (rule.sourceJson ?? '').trim();
+    if (rule.isDeepApp || srcJson.contains('"kind":"DeepApp"') || srcJson.contains('"kind": "DeepApp"')) {
+      return false;
+    }
     final lowerTitle = rule.title.toLowerCase();
+    const excludeKeywords = ['工具箱', '手册', '文档', '说明', '影客', '浏览器', '网盘'];
+    if (excludeKeywords.any(lowerTitle.contains)) {
+      return false;
+    }
     if (lowerTitle.contains('dm盒子') || lowerTitle.contains('弹幕') || lowerTitle.contains('danmaku')) {
       return true;
     }
@@ -42,8 +50,7 @@ class HikerAdapter {
     ].join('\n').toLowerCase();
     return probe.contains('danmu#') ||
         probe.contains('dmfun.dmroute') ||
-        probe.contains('videodm.js') ||
-        probe.contains('danmaku-provider');
+        probe.contains('videodm.js');
   }
 
   /// 从一条存量 HikerRule 生成标准 ContributionBundle
