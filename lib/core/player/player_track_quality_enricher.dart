@@ -315,7 +315,8 @@ class PlayerTrackQualityEnricher {
     final keepFineLabel = existingClean.isNotEmpty &&
         !M3u8QualityService.isGenericRouteLabel(existingClean) &&
         existingClean.toUpperCase() != resLabel.toUpperCase() &&
-        (existingClean.toUpperCase().contains(resLabel.toUpperCase()) ||
+        (existingClean == '原画' ||
+            existingClean.toUpperCase().contains(resLabel.toUpperCase()) ||
             existingClean.contains('杜比') ||
             existingClean.contains('HDR'));
     final nextLabel = keepFineLabel

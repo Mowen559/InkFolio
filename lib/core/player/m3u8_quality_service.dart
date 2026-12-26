@@ -176,28 +176,38 @@ class M3u8QualityService {
     }
   }
 
-  /// 基于解码像素宽高映射标准画质标签（兼容宽银幕 2.39:1 电影裁黑边，避免 3440x1440 超宽屏误判 4K）
+  /// 基于解码像素宽高映射标准画质标签（对齐 Electron maxDim/minDim，兼容竖屏短剧、超宽银幕与 8K）
   static String? formatResolutionLabel(int? width, int? height) {
     final w = width ?? 0;
     final h = height ?? 0;
     if (w <= 0 && h <= 0) return null;
-    if (h >= 1900 || w >= 3600) return '4K';
-    if (h >= 1300 || w >= 2300) return '2K';
-    if (h >= 950 || w >= 1700) return '1080P';
-    if (h >= 650 || w >= 1150) return '720P';
-    if (h >= 440 || w >= 780) return '480P';
+    final maxDim = w > h ? w : h;
+    final minDim = w > h ? h : w;
+    if (maxDim >= 7000 || minDim >= 4000) return '8K';
+    if (maxDim >= 3600 || minDim >= 2000) return '4K';
+    if (maxDim >= 2400 || minDim >= 1350) return '2K';
+    if (maxDim >= 1700 || minDim >= 950) return '1080P';
+    if (maxDim >= 1150 || minDim >= 650) return '720P';
+    if (maxDim >= 750 || minDim >= 420) return '480P';
+    if (maxDim >= 500 || minDim >= 300) return '360P';
     return '360P';
   }
 
-  static final RegExp _q4kRegex = RegExp(r'(?:^|[^a-z0-9])(?:4k|2160p?|uhd)(?:[^a-z0-9]|$)', caseSensitive: false);
-  static final RegExp _q2kRegex = RegExp(r'(?:^|[^a-z0-9])(?:2k|1440p?|qhd)(?:[^a-z0-9]|$)', caseSensitive: false);
-  static final RegExp _q1080Regex = RegExp(r'(?:^|[^a-z0-9])(?:1080p?|fhd)(?:[^a-z0-9]|$)|蓝光', caseSensitive: false);
-  static final RegExp _q720Regex = RegExp(r'(?:^|[^a-z0-9])720p?(?:[^a-z0-9]|$)|超清', caseSensitive: false);
+  static final RegExp _q8kRegex = RegExp(r'(?:^|[^a-z0-9])(?:8k|4320p?)(?:60|50|30|24)?(?:fps)?(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q4kRegex = RegExp(r'(?:^|[^a-z0-9])(?:4k|2160p?|uhd)(?:60|50|30|24)?(?:fps)?(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q2kRegex = RegExp(r'(?:^|[^a-z0-9])(?:2k|1440p?|qhd)(?:60|50|30|24)?(?:fps)?(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q1080Regex = RegExp(r'(?:^|[^a-z0-9])(?:1080p?|fhd)(?:60|50|30|24)?(?:fps)?(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q720Regex = RegExp(r'(?:^|[^a-z0-9])720p?(?:60|50|30|24)?(?:fps)?(?:[^a-z0-9]|$)', caseSensitive: false);
   static final RegExp _q480Regex = RegExp(r'(?:^|[^a-z0-9])(?:540p?|480p?)(?:[^a-z0-9]|$)', caseSensitive: false);
   static final RegExp _q360Regex = RegExp(r'(?:^|[^a-z0-9])360p?(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q1080ZhRegex = RegExp(r'蓝光|超清', caseSensitive: false);
+  static final RegExp _q720ZhRegex = RegExp(r'高清|(?:^|[^a-z0-9])hd(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q480ZhRegex = RegExp(r'普清|标清|(?:^|[^a-z0-9])sd(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _q360ZhRegex = RegExp(r'流畅|(?:^|[^a-z0-9])ld(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _standaloneOriginalRegex = RegExp(r'^\s*原画\s*$');
 
   static final RegExp _genericRouteLabelRegex = RegExp(
-    r'^(?:默认线路|默认|自动|自动画质|原画直链|原画|备用线路|备用|(?:线路|专线|路线|通道|源)\s*\d*)$',
+    r'^(?:默认线路|默认|自动|自动画质|原画直链|备用线路|备用|(?:线路|专线|路线|通道|源)\s*\d*)$',
     caseSensitive: false,
   );
 
@@ -233,12 +243,19 @@ class M3u8QualityService {
       }
     }
     final combined = '${label ?? ''} ${url ?? ''}'.toLowerCase();
+    if (_q8kRegex.hasMatch(combined)) return '8K';
     if (_q4kRegex.hasMatch(combined)) return '4K';
     if (_q2kRegex.hasMatch(combined)) return '2K';
     if (_q1080Regex.hasMatch(combined)) return '1080P';
     if (_q720Regex.hasMatch(combined)) return '720P';
     if (_q480Regex.hasMatch(combined)) return '480P';
     if (_q360Regex.hasMatch(combined)) return '360P';
+    if (_standaloneOriginalRegex.hasMatch(sanitizeRouteLabel(label ?? ''))) return '原画';
+    if (_q1080ZhRegex.hasMatch(combined)) return '1080P';
+    if (_q720ZhRegex.hasMatch(combined)) return '720P';
+    if (_q480ZhRegex.hasMatch(combined)) return '480P';
+    if (_q360ZhRegex.hasMatch(combined)) return '360P';
+    if (bandwidth >= 25000000) return '8K';
     if (bandwidth >= 10000000) return '4K';
     if (bandwidth >= 6500000) return '2K';
     if (bandwidth >= 2800000) return '1080P';
@@ -248,7 +265,7 @@ class M3u8QualityService {
     return null;
   }
 
-  /// 计算顶栏与轨道记录展示文本：尽量只保留标准视频画质（4K / 1080P / 720P / 360P），无画质信息时回退净化名称
+  /// 计算顶栏与轨道记录展示文本：尽量只保留标准视频画质，并保留网盘独立「原画」语义
   static String resolveDisplayBadgeLabel({
     String? trackLabel,
     String? trackUrl,
@@ -257,6 +274,8 @@ class M3u8QualityService {
     int? videoWidth,
     int? videoHeight,
   }) {
+    final cleanLabel = sanitizeRouteLabel(trackLabel ?? '');
+    if (_standaloneOriginalRegex.hasMatch(cleanLabel)) return '原画';
     final decoded = formatResolutionLabel(videoWidth, videoHeight);
     final hinted = inferQualityFromHint(
       label: trackLabel,
@@ -266,7 +285,6 @@ class M3u8QualityService {
     );
     final quality = decoded ?? hinted;
     if (quality != null) return quality;
-    final cleanLabel = sanitizeRouteLabel(trackLabel ?? '');
     if (cleanLabel.isEmpty || _genericRouteLabelRegex.hasMatch(cleanLabel)) {
       return '自动画质';
     }
@@ -285,9 +303,11 @@ class M3u8QualityService {
     final bandwidthReg = RegExp(r'(?:^|[:,\s])BANDWIDTH=(\d+)', caseSensitive: false);
     final avgBandwidthReg = RegExp(r'AVERAGE-BANDWIDTH=(\d+)', caseSensitive: false);
     final resolutionReg = RegExp(r'RESOLUTION=(\d+x\d+)', caseSensitive: false);
+    final nameReg = RegExp(r'NAME="([^"]+)"', caseSensitive: false);
 
     int? currentBandwidth;
     String? currentResolution;
+    String? currentName;
 
     for (int i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
@@ -298,6 +318,7 @@ class M3u8QualityService {
         currentBandwidth = bwMatch != null ? int.tryParse(bwMatch.group(1) ?? '0') : 0;
         final resMatch = resolutionReg.firstMatch(line);
         currentResolution = resMatch?.group(1);
+        currentName = nameReg.firstMatch(line)?.group(1)?.trim();
       } else if (!line.startsWith('#') && currentBandwidth != null) {
         // 发现实际子切片 URL
         final resolvedUrl = _resolveUrl(baseUrl, line);
@@ -305,13 +326,16 @@ class M3u8QualityService {
         currentBandwidth = null;
         final resHint = currentResolution;
         currentResolution = null;
+        final nameHint = currentName;
+        currentName = null;
         if (resolvedUrl == null) continue;
         final label = inferQualityFromHint(
+              label: nameHint,
               url: resolvedUrl,
               bandwidth: bw,
               resolution: resHint,
             ) ??
-            '360P';
+            '自动画质';
 
         tracks.add(M3u8Track(
           label: label,

@@ -37,10 +37,14 @@ class RacingQualityPolicy {
     );
 
     int tierScore;
-    if (inferred == '4K') {
+    if (inferred == '8K') {
+      tierScore = 1200;
+    } else if (inferred == '4K') {
       tierScore = 1000;
     } else if (inferred == '2K') {
       tierScore = 800;
+    } else if (inferred == '原画') {
+      tierScore = 650;
     } else if (inferred == '1080P') {
       tierScore = 600;
     } else if (combined.contains('master')) {

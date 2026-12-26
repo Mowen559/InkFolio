@@ -52,10 +52,13 @@ class PlayerQualityMemory {
   /// 标准画质等级序（数值越高画质越好）
   static int qualityTierRank(String? qualityLabel) {
     switch (qualityLabel?.toUpperCase()) {
+      case '8K':
+        return 7;
       case '4K':
         return 6;
       case '2K':
         return 5;
+      case '原画':
       case '1080P':
         return 4;
       case '720P':

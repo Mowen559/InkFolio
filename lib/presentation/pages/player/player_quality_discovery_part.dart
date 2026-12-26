@@ -10,8 +10,9 @@ extension _PlayerQualityDiscoveryPart on _PlayerPageState {
         epoch == _qualitySwitchEpoch &&
         (active == null ||
             PlayerTrackQualityEnricher.isSameTrackUrl(active, _currentTrack));
-    if (!VideoFastLoaderService.hasSensitiveAuthToken(url) &&
-        !url.contains('/download-live/') &&
+    // 仅放开当前已在播 URL 的 Master M3U8 清单展开（带签名的网盘 HLS 多档画质也依赖此逻辑）；
+    // 后台未选中线路探测、预热与中继缓存继续严格保持 hasSensitiveAuthToken 保护。
+    if (!url.contains('/download-live/') &&
         M3u8QualityService.instance.isM3u8(url)) {
       final variants = await M3u8QualityService.instance
           .fetchAndAnalyze(url, headers: _currentHeaders);
