@@ -270,7 +270,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       position: swPos, pendingResumePosition: _pendingResumePosition, isCurrentEpisode: (_) => stillStalled(),
       openAlternateTrack: (track, request) => _openAlternateTrack(track, request, stillNeeded: stillStalled),
       initPlayer: _initPlayerPreservingTracks,
-      onBackupIndexChanged: (i) => _mutateState(() => _currentBackupIndex = i), showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+      onBackupIndexChanged: (i) => _mutateState(() => _currentBackupIndex = i), showOsd: (text, icon) => _showOsd(text: text, icon: icon), headers: _currentHeaders, title: _currentTrack?.label,
       hasRenderedFirstFrame: _hasRenderedFirstFrame, recoveryTracker: _recoveryTracker,
       trySoftwareDecodeReopen: () => PlayerTrackController.reopenWithSoftwareDecode(
         player: _player, request: req, targetUrl: _currentTrack?.url ?? _resolvedPlayUrl, headers: _currentHeaders,
