@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import '../config/app_directory_resolver.dart';
 import '../database/app_database.dart';
 import '../download/download_service.dart';
-import '../engine/bridge/filesystem_path_resolver.dart';
+import '../engine/vfs/hiker_vfs.dart';
 import '../player/danmaku/danmaku_local_cache.dart';
 import 'app_log_sink.dart';
 import '../../presentation/components/hiker_image.dart';
@@ -152,11 +152,7 @@ class CacheManagerService {
   /// `<appSupport>/deepcloud_hiker_files`，这里直接使用它；
   /// 1.1.19 又多拼了一层 deepcloud_hiker_files，扫描的是不存在的嵌套目录导致空跑。
   @visibleForTesting
-  static Directory? hikerFilesRoot() {
-    final root = FilesystemPathResolver.persistentRootDirectory;
-    if (root == null || root.isEmpty) return null;
-    return Directory(root);
-  }
+  static Directory? hikerFilesRoot() => HikerVfs.cacheRoot();
 
   /// 判断 deepcloud_hiker_files 下的条目是否属于缓存：名称含 cache（忽略大小写）。
   /// 覆盖规则/播放器实际落盘的 cache、_cache、cache_*、*_cache 等形态。

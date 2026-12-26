@@ -5,6 +5,7 @@ import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../database/rule_dao.dart';
 import '../../network/hiker_virtual_protocol_resolver.dart';
+import '../vfs/hiker_vfs.dart';
 import '../builtin_meta_templates.dart';
 import 'engine_filesystem_bridge.dart';
 import 'js_code_sanitizer.dart';
@@ -211,11 +212,9 @@ class EngineRuleLookupBridge {
       final pagePath = map['path']?.toString().trim() ?? '';
       if (pagePath.isEmpty) return '';
 
-      // hiker://assets/* 内置资产直达，避免 $.require 落入 _createDummyModule() 假模块。
-      if (pagePath.startsWith('hiker://assets/')) {
-        final assetName = pagePath.substring(15).split('?')[0].split('#')[0];
-        final assetCode = HikerVirtualProtocolResolver.resolveBuiltinAssetSync(assetName);
-        return (assetCode != null && assetCode.isNotEmpty) ? assetCode : '';
+      // hiker://assets/* 统一经 HikerVfs 内置资产挂载点直达。
+      if (HikerVfs.isAssetUri(pagePath)) {
+        return HikerVfs.resolveAssetSync(pagePath) ?? '';
       }
 
       if (ruleTitle.isEmpty || ruleTitle == currentRule.title) {
