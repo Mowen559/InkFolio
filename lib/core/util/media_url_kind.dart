@@ -21,3 +21,28 @@ bool isImageUrl(String? rawUrl) {
   }
   return _imageExtPattern.hasMatch(base);
 }
+
+/// 收集当前页面所有图片条目（按顺序去重），供内置多图查看器左右滑动浏览。
+List<String> collectImageGalleryUrls(
+  Iterable<String?> itemUrls,
+  String clickedUrl, {
+  Iterable<bool>? isWebviewFlags,
+}) {
+  final out = <String>[];
+  final seen = <String>{};
+  void add(String? raw) {
+    final u = (raw ?? '').trim();
+    if (u.isEmpty || !isImageUrl(u) || !seen.add(u)) return;
+    out.add(u);
+  }
+
+  final flags = isWebviewFlags?.toList();
+  var idx = 0;
+  for (final raw in itemUrls) {
+    final isWeb = (flags != null && idx < flags.length) ? flags[idx] : false;
+    idx++;
+    if (!isWeb) add(raw);
+  }
+  add(clickedUrl);
+  return out;
+}

@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import '../../core/player/image_enhancement_service.dart';
+import '../pages/reader/comic_image_decryptor.dart';
 import '../theme/deep_ui_tokens.dart';
+import 'image/decrypted_hiker_image.dart';
 import 'image/enhanced_image_wrapper.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
@@ -38,6 +40,21 @@ class HikerImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final rawImage = (imageUrl ?? '').trim();
+    if (rawImage.isNotEmpty && ComicImageDecryptor.splitImageAndJs(rawImage) != null) {
+      Widget dec = DecryptedHikerImage(
+        rawSpec: rawImage,
+        fit: fit,
+        width: width,
+        height: height,
+        fallbackReferer: fallbackReferer,
+        placeholder: placeholder ?? _buildSerenePlaceholder(context, width: width, height: height),
+        fallback: errorWidget ?? _buildFallback(context),
+      );
+      if (borderRadius != null) dec = ClipRRect(borderRadius: borderRadius!, child: dec);
+      return dec;
+    }
+
     final parsed = HikerImageUrl.parse(imageUrl, fallbackReferer: fallbackReferer);
 
     if (parsed.url.isEmpty || parsed.url.startsWith('hiker://images/null')) {
@@ -102,8 +119,10 @@ class HikerImage extends StatelessWidget {
         : FilterQuality.low;
     final double scaleMul = enhanceCfg.enabled ? 2.0 : 1.5;
     final int maxW = enhanceCfg.enabled ? 720 : 600;
-    final int cacheW = width != null ? (width! * scaleMul).toInt().clamp(120, maxW) : (enhanceCfg.enabled ? 720 : 500);
-    final int? cacheH = height != null ? (height! * scaleMul).toInt().clamp(160, 1080) : null;
+    final double? finiteW = (width != null && width!.isFinite && width! > 0) ? width : null;
+    final double? finiteH = (height != null && height!.isFinite && height! > 0) ? height : null;
+    final int cacheW = finiteW != null ? (finiteW * scaleMul).toInt().clamp(120, maxW) : (enhanceCfg.enabled ? 720 : 500);
+    final int? cacheH = finiteH != null ? (finiteH * scaleMul).toInt().clamp(160, 1080) : null;
 
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
