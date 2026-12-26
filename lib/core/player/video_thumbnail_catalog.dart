@@ -47,6 +47,14 @@ class VideoThumbnailCatalog extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 严格校验目标时间点是否已有精确覆盖的缩略图分桶（不含最近邻回退，供抓取调度使用）
+  bool hasExactCueFor(Duration position) {
+    for (final cue in _cues) {
+      if (cue.contains(position)) return true;
+    }
+    return false;
+  }
+
   VideoThumbnailCue? cueAt(Duration position) {
     if (_cues.isEmpty) return null;
     for (final cue in _cues) {
