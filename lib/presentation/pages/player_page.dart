@@ -27,7 +27,6 @@ import '../../core/player/dash_mpd_resolver.dart';
 import '../../core/player/dlna_service.dart';
 import '../../core/player/disc/disc_playback_resolver.dart';
 import '../../core/player/episode_preloader_service.dart';
-import '../../core/player/streaming/cenc_range_proxy_service.dart';
 import '../../core/player/hiker_media_action.dart';
 import '../../core/player/m3u8_quality_service.dart';
 import '../../core/player/magnet/magnet_manager.dart';
@@ -43,7 +42,7 @@ import '../../core/player/player_eof_and_progress_guard.dart';
 import '../../core/player/player_quality_switch_coordinator.dart';
 import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
-import '../../core/player/player_playback_clock.dart';
+import '../../core/player/player_playback_clock.dart'; import '../../core/player/playback_memory_pressure_guard.dart';
 import '../../core/player/player_skip_intro_outro.dart'; import '../../core/player/online_skip_countdown.dart'; import '../../core/player/player_external_media_controller.dart';
 import '../../core/player/player_video_health_helper.dart';
 import '../../core/player/sleep_timer_service.dart';
@@ -55,7 +54,7 @@ import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/sync/lan_sync_service.dart';
 import '../components/audio/sleep_timer_dialog.dart';
 import '../components/cast_control_sheet.dart';
-import 'player/player_seek_progress_bar.dart';
+import 'player/player_seek_progress_bar.dart'; import 'player/player_video_fit_helper.dart';
 import '../components/danmaku_view.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/magnet_episode_sheet.dart';
@@ -182,7 +181,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   List<HikerSubtitleItem> _pendingRuleSubtitles = const [];
   bool _isPlaying = true;
   double _playbackRate = 1.0;
-  BoxFit _fitMode = BoxFit.contain;
+  BoxFit _fitMode = BoxFit.contain; final _pinchZoom = PlayerPinchZoomController();
   double _brightness = 0.5;
   double _volume = 80.0;
   double _volumeBeforeMute = 80.0;
@@ -458,8 +457,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _handleAppLifecycleStateChanged(state);
+  void didChangeAppLifecycleState(AppLifecycleState state) => _handleAppLifecycleStateChanged(state);
+  @override
+  void didHaveMemoryPressure() { super.didHaveMemoryPressure(); _handlePlayerMemoryPressure(); }
 
   void _handleSleepTimerExpired() {
     if (!mounted) return;
@@ -546,10 +546,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
       disposePlayerSafely(_player);
-      if (!widget.embeddedMode) {
-        CencRangeProxyService.clearCache();
-        WarmPlayerSlot.instance.scheduleWarmUp();
-      }
+      PlaybackMemoryPressureGuard.trimAllPlaybackCaches(clearWarmPlayer: !widget.embeddedMode, clearImageCache: false);
+      if (!widget.embeddedMode) WarmPlayerSlot.instance.scheduleWarmUp();
       unawaited(MagnetStreamingManager.instance
           .stopStreamForUrl(widget.videoUrl)
           .catchError((_) => false));

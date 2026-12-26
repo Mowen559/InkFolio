@@ -22,6 +22,7 @@ import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_merge_strategy.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
+import '../../core/player/playback_memory_pressure_guard.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/router/action/comic_context_helper.dart';
 import '../../core/router/action/page_title_resolver.dart';
@@ -214,8 +215,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void didHaveMemoryPressure() {
     super.didHaveMemoryPressure();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    PaintingBinding.instance.imageCache.clear();
+    PlaybackMemoryPressureGuard.trimAllPlaybackCaches(clearWarmPlayer: true, clearPreloader: true, clearImageCache: true);
     HikerImageFallbackFetcher.instance.clearMemory();
   }
   void _onScroll() {

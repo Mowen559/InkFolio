@@ -130,10 +130,9 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               previewFraction: previewFraction,
               formatDuration: _formatDuration,
               onHover: (frac, hoverPos) {
-                _mutateState(() {
-                  _hoverProgressFraction = frac;
-                  _hoverProgressPosition = hoverPos;
-                });
+                if (hoverPos.inSeconds == _hoverProgressPosition?.inSeconds &&
+                    (frac - (_hoverProgressFraction ?? -1)).abs() < 0.002) { return; }
+                _mutateState(() { _hoverProgressFraction = frac; _hoverProgressPosition = hoverPos; });
               },
               onHoverExit: () {
                 if (_hoverProgressPosition != null) {

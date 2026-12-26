@@ -3,6 +3,7 @@ import '../../../core/player/dlna_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../components/cast_control_sheet.dart';
 import '../../kernel/kernel_slot_bar.dart';
+import 'player_video_fit_helper.dart';
 
 /// 播放器顶部渐变导航栏与操作工具条 (PlayerTopBar)
 ///
@@ -289,10 +290,9 @@ class PlayerTopBar extends StatelessWidget {
       icon: const Icon(Icons.aspect_ratio, color: Colors.white),
       tooltip: '画面比例',
       onSelected: onSelectFitMode,
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: BoxFit.contain, child: Text('默认比例保持黑边')),
-        PopupMenuItem(value: BoxFit.cover, child: Text('铺满裁剪消除黑边')),
-        PopupMenuItem(value: BoxFit.fill, child: Text('强制拉伸')),
+      itemBuilder: (_) => [
+        for (final opt in PlayerVideoFitHelper.options)
+          PopupMenuItem(value: opt.fit, child: Text(opt.osdText)),
       ],
     );
   }

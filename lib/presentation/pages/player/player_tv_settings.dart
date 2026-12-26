@@ -9,6 +9,7 @@ import '../../../core/kernel/contribution_registry.dart';
 import '../../../core/together/together_room_service.dart';
 import '../../kernel/kernel_slot_action_runner.dart';
 import 'tv_settings_models.dart';
+import 'player_video_fit_helper.dart';
 
 Future<void> showTvChoices<T>(BuildContext context,
         {required String title,
@@ -104,16 +105,14 @@ Future<void> showTvPlayerSettings(
       TvSettingEntry(
           id: 'setting-fit',
           title: '画面比例',
-          value: () => fit == BoxFit.contain
-              ? '原始比例'
-              : fit == BoxFit.cover
-                  ? '铺满裁剪'
-                  : '强制拉伸',
+          value: () => PlayerVideoFitHelper.labelOf(fit),
           onActivate: () => showTvChoices<BoxFit>(context,
               canApply: canApply,
               title: '画面比例',
               current: () => fit,
-              options: [('原始比例', BoxFit.contain), ('铺满裁剪', BoxFit.cover), ('强制拉伸', BoxFit.fill)],
+              options: [
+                for (final opt in PlayerVideoFitHelper.options) (opt.label, opt.fit)
+              ],
               onSelect: (next) {
                 onSelectFitMode(next);
                 fit = next;

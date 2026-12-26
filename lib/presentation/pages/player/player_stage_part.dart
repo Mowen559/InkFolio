@@ -118,6 +118,7 @@ extension _PlayerStagePart on _PlayerPageState {
     _danmakuFontSize = restored.danmakuFontSize;
     _danmakuArea = restored.danmakuDisplayArea;
     _fitMode = restored.fitMode;
+    _pinchZoom.reset();
     _volume = restored.volume;
     _resolvedPlayUrl = restored.resolvedPlayUrl;
     final livePos = _player.state.position;
@@ -270,6 +271,9 @@ extension _PlayerStagePart on _PlayerPageState {
       autofocus: !widget.embeddedMode,
       onKeyEvent: _handleRootKeyEvent,
       child: Listener(
+        onPointerDown: _handlePointerDown,
+        onPointerUp: _handlePointerUp,
+        onPointerCancel: _handlePointerCancel,
         onPointerSignal: _handlePointerSignal,
         child: MouseRegion(
           cursor: (_isFullscreen && !_showControls && !_showEpisodeDrawer)
@@ -292,12 +296,9 @@ extension _PlayerStagePart on _PlayerPageState {
             onLongPressStart: _handleLongPressStart,
             onLongPressEnd: _handleLongPressEnd,
             onLongPressCancel: _handleLongPressCancel,
-            onVerticalDragStart: (d) => _handleVerticalDragStart(d, viewWidth),
-            onVerticalDragUpdate: (d) => _handleVerticalDragUpdate(d, viewHeight),
-            onVerticalDragEnd: _handleDragEnd,
-            onHorizontalDragStart: (d) => _handleHorizontalDragStart(d, viewWidth),
-            onHorizontalDragUpdate: (d) => _handleHorizontalDragUpdate(d, viewWidth),
-            onHorizontalDragEnd: _handleDragEnd,
+            onScaleStart: (d) => _handleScaleStart(d, viewWidth, viewHeight),
+            onScaleUpdate: (d) => _handleScaleUpdate(d, viewWidth, viewHeight),
+            onScaleEnd: (d) => _handleScaleEnd(d, viewWidth, viewHeight),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -305,17 +306,18 @@ extension _PlayerStagePart on _PlayerPageState {
                 Positioned.fill(
                   child: _handedOffToPip
                       ? const ColoredBox(color: Colors.black)
-                      : RepaintBoundary(
-                          child: Video(
-                            controller: _controller,
-                            width: viewWidth,
-                            height: viewHeight,
-                            fit: _fitMode,
+                      : ClipRect(
+                          child: Transform(
                             alignment: Alignment.center,
-                            fill: Colors.black,
-                            controls: NoVideoControls,
-                            pauseUponEnteringBackgroundMode: false,
-                            subtitleViewConfiguration: _avTrackController.buildSubtitleViewConfig(),
+                            transform: PlayerVideoFitHelper.buildTransformMatrix(_pinchZoom.scale, _pinchZoom.pan),
+                            child: RepaintBoundary(
+                              child: Video(
+                                controller: _controller, width: viewWidth, height: viewHeight,
+                                fit: _fitMode, alignment: Alignment.center, fill: Colors.black,
+                                controls: NoVideoControls, pauseUponEnteringBackgroundMode: false,
+                                subtitleViewConfiguration: _avTrackController.buildSubtitleViewConfig(),
+                              ),
+                            ),
                           ),
                         ),
                 ),
@@ -351,6 +353,11 @@ extension _PlayerStagePart on _PlayerPageState {
                   ),
                 ),
                 ..._buildPlayerOverlayWidgets(viewWidth, viewHeight, isSmallScreen, isTv),
+                if (_pinchZoom.isZoomed && !_isLocked && !_inSystemPip)
+                  Positioned(
+                    bottom: _showControls ? (isSmallScreen ? 86.0 : 104.0) : 24.0, left: 0, right: 0,
+                    child: Center(child: PlayerZoomResetPill(scale: _pinchZoom.scale, onReset: _resetPinchZoom)),
+                  ),
                 _buildExternalSkipCountdownOverlay(),
               ],
             ),
