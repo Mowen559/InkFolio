@@ -14,10 +14,19 @@ class ScriptActionParser {
     caseSensitive: false,
   );
 
+  /// 播放载荷前缀协议：`x5Play://{urls:[...],names:[...],headers:[...]}`（协议头后紧跟 JSON 对象/数组）
+  static final RegExp _payloadSchemePrefix =
+      RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://(?=[\{\[])');
+
   /// 提取带可选前/后缀海阔修饰符（如 `#isMusic=true#`、`;{Referer@...}`）的顶层 JSON 对象或数组
   static ({dynamic decoded, String jsonSlice, String suffix})?
       extractJsonPayload(String rawText) {
-    final clean = rawText.trim().replaceFirst(_leadingTagsRegex, '').trim();
+    final clean = rawText
+        .trim()
+        .replaceFirst(_leadingTagsRegex, '')
+        .trim()
+        .replaceFirst(_payloadSchemePrefix, '')
+        .trim();
     if (!clean.startsWith('{') && !clean.startsWith('[')) return null;
 
     final openChar = clean[0];
@@ -65,13 +74,128 @@ class ScriptActionParser {
       }
     }
 
+    dynamic decoded;
     try {
-      final decoded = jsonDecode(jsonSlice);
-      if (decoded is Map || decoded is List) {
-        return (decoded: decoded, jsonSlice: jsonSlice, suffix: suffix);
+      decoded = jsonDecode(jsonSlice);
+    } catch (_) {
+      // 规则常用 JS 对象字面量（键名不带引号）：x5Play://{urls:[...],names:[...],headers:[...]}
+      final normalized = _quoteBareJsObjectKeys(jsonSlice);
+      if (normalized == null) return null;
+      try {
+        decoded = jsonDecode(normalized);
+      } catch (_) {
+        return null;
       }
-    } catch (_) {}
+    }
+    if (decoded is Map || decoded is List) {
+      return (decoded: decoded, jsonSlice: jsonSlice, suffix: suffix);
+    }
     return null;
+  }
+
+  /// 将 JS 对象字面量里未加引号的键名补成双引号（字符串值原样保留）。
+  /// 仅处理键名；若结构损坏返回 null 由调用方按非 JSON 处理。
+  static String? _quoteBareJsObjectKeys(String source) {
+    final src = source.trim();
+    if (src.isEmpty || (src[0] != '{' && src[0] != '[')) return null;
+    final out = StringBuffer();
+    var i = 0;
+    bool isIdentStart(int cu) =>
+        (cu >= 0x41 && cu <= 0x5A) ||
+        (cu >= 0x61 && cu <= 0x7A) ||
+        cu == 0x5F ||
+        cu == 0x24;
+    bool isIdentPart(int cu) => isIdentStart(cu) || (cu >= 0x30 && cu <= 0x39);
+    while (i < src.length) {
+      final ch = src[i];
+      if (ch == '"') {
+        out.write(ch);
+        i++;
+        var escaped = false;
+        while (i < src.length) {
+          final c = src[i];
+          out.write(c);
+          i++;
+          if (escaped) {
+            escaped = false;
+          } else if (c == r'\') {
+            escaped = true;
+          } else if (c == '"') {
+            break;
+          }
+        }
+        continue;
+      }
+      if (ch == "'") {
+        // 单引号字符串转双引号 JSON 字符串
+        out.write('"');
+        i++;
+        var closed = false;
+        while (i < src.length) {
+          final c = src[i];
+          if (c == r'\' && i + 1 < src.length) {
+            final n = src[i + 1];
+            if (n == "'") {
+              out.write("'");
+              i += 2;
+              continue;
+            }
+            if (n == '"') {
+              out.write(r'\"');
+              i += 2;
+              continue;
+            }
+            out.write(c);
+            out.write(n);
+            i += 2;
+            continue;
+          }
+          if (c == '"') {
+            out.write(r'\"');
+            i++;
+            continue;
+          }
+          if (c == "'") {
+            out.write('"');
+            i++;
+            closed = true;
+            break;
+          }
+          out.write(c);
+          i++;
+        }
+        if (!closed) return null;
+        continue;
+      }
+      final cu = src.codeUnitAt(i);
+      if (isIdentStart(cu)) {
+        final start = i;
+        i++;
+        while (i < src.length && isIdentPart(src.codeUnitAt(i))) {
+          i++;
+        }
+        final ident = src.substring(start, i);
+        var j = i;
+        while (j < src.length &&
+            (src[j] == ' ' || src[j] == '\t' || src[j] == '\r' || src[j] == '\n')) {
+          j++;
+        }
+        if (j < src.length && src[j] == ':') {
+          out.write('"');
+          out.write(ident);
+          out.write('"');
+          out.write(src.substring(i, j));
+          out.write(':');
+          i = j + 1;
+        } else {
+          out.write(ident);
+        }
+        continue;
+      }
+      out.write(ch);
+      i++;
+    }
+    return out.toString();
   }
 
   static bool isJsonPayload(String text) => extractJsonPayload(text) != null;
