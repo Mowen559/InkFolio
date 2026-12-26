@@ -22,6 +22,7 @@ const List<String> kGeneratedEcosystemRoles = [
   'audio-resolver',
   'audiobook-source',
   'system-utility',
+  'browser-provider',
 ];
 
 const List<Map<String, String>> kGeneratedUiKitBlocks = [

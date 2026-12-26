@@ -7,8 +7,8 @@ DeepCloud Client Local MCP (rule-authoring-v1 / ui-assets-v1).
 1. 三轨 UI 选型：
    - 轨道 A（声明式积木）：DeepPage DSL v3 + BlockRef("provider:*")，适合跨端/TV 焦点/跨规则复用；
    - 轨道 B（开源库构建期直通）：oss:<lib>:<Widget>（shadcn/forui/fluent/cupertino，清单驱动代码生成，原厂主题隔离）；
-   - 轨道 C（WebBundle 零代理直驱）：静态前端包 + packages/mohai-web-bridge/ 薄桥原语，适合任意 React/Vue/Tailwind/shadcn Web 生态。
-   注：DeepPageRenderer 已冻结新增手写重型 UI 代理。
+   - 轨道 C（WebBundle 零代理直驱）：静态前端包（含 player.background 背景皮肤）+ packages/mohai-web-bridge/ 薄桥原语（含 onSnapshot 实时歌词推送），适合任意 React/Vue/Tailwind/shadcn Web 生态。
+   注：DeepPageRenderer 已冻结新增手写重型 UI 代理；能力底座须声明 capabilityBase/roles（含 browser-provider）。
 2. 先查能力再写代码：先调用 list_host_capabilities(category="ui_assets" | "external_ui_blocks" | "oss_widgets" | "authoring") 或读取 resources (deepcloud://docs/deep-app-dsl-quickstart、ui-components-kit、ui-asset-catalog)。
 3. 标准 5 步闭环：inspect_target_page -> generate_deep_app / patch_rule_draft -> validate_rule -> test_rule_draft -> preview_rule_draft / preview_deep_app -> save_rule。
 4. 预览与保存：preview_* 若返回 stages.preview.status="blocked" 或 "running"，请按响应内的 ackPoll 调用 get_rule_debug_logs(runId=...) 轮询真实首帧渲染 ACK；更新既有规则必须先 get_rule 携带 targetRuleId + expectedContentHash 与 idempotencyKey。

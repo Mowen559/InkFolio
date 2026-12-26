@@ -37,7 +37,7 @@ class DeveloperManualDslSections {
         ManualTableRow(name: '导航外壳与流程节点', detail: 'v3 新增 TopTabs、BottomNav、BottomSheet、If、Match、Repeat', example: 'If / Match / Repeat'),
         ManualTableRow(name: '样式令牌与组件隔离', detail: 'v3 新增安全 style 令牌、brandAccent、components.events/propsSchema 与 emitEvent', example: '禁止 x/y/zIndex/裸Hex/嵌套滚动'),
         ManualTableRow(name: '数据变换管道', detail: 'v3 新增 6 个零 JS 纯声明式算子：filter / sort / mapFields / slice / dedup / merge', example: 'filter.where.{field,cmp,value}'),
-        ManualTableRow(name: '内嵌浏览器与插件插槽', detail: 'v3 支持 WebEmbed + 11 条 webCommand + 8 个事件，以及 7 大 contributes.slots', example: 'toolbar.global / sidebar.panel 等'),
+        ManualTableRow(name: '内嵌浏览器与插件插槽', detail: 'v3 支持 WebEmbed + 11 条 webCommand + 8 个事件，以及 8 大 contributes.slots 与 20 个宿主可挂载插槽', example: 'toolbar.global / sidebar.panel / player.background'),
       ],
     ),
     const ManualSection(
@@ -102,6 +102,49 @@ class DeveloperManualDslSections {
         '新增 Flutter 开源 UI 库控件统一走 oss-widgets-manifest.json + scripts/sync-oss-widgets.js，严禁在 DeepPageRenderer 手写单组件代理。',
         '说明：macos_ui 2.2.0 需 Flutter 3.27+（Color.withValues），当前由 SDK CupertinoTheme 直通替代。',
         'WebBundle 需在 mohai-slot.json 声明最小权限集（role.invoke / host.navigate / player.control 等）。',
+      ],
+    ),
+    ManualSection(
+      id: 'ov_capability_and_slots',
+      title: '六、能力底座身份注册、双轨插槽与 WebBundle 安全边界',
+      badge: 'Kernel',
+      summary: '区分「宿主容器」「能力底座」「前台小程序」三层定位，支持作者声明轨、用户零改原规则挂载轨与 WebBundle 静态包轨。',
+      rows: const [
+        ManualTableRow(
+          name: '能力底座索引身份',
+          detail: 'rules-index.json 声明 category: "capability" / capabilityBase: true / roles / replaces（可选 removeReplaced）',
+          example: '"capabilityBase": true',
+        ),
+        ManualTableRow(
+          name: '规则包底座标记',
+          detail: 'rule.json 声明 capabilityBase: true、app.hiddenInLauncher: true 或 app.kind: "capability"；声明 sidebar.panel 的包当前也会自动归入能力底座',
+          example: '"roles": ["system-utility"]',
+        ),
+        ManualTableRow(
+          name: '标准角色 browser-provider',
+          detail: '内置浏览器服务角色（默认管道 openUrl）；BrowserAppLauncher 优先按角色解析，停用开关对回退路径同样生效',
+          example: '"roles": ["browser-provider"]',
+        ),
+        ManualTableRow(
+          name: '双轨插槽注册',
+          detail: '作者轨写 contributes.slots；用户轨在「插槽管理」零改原规则挂载 DSL/海阔规则或导入含 mohai-slot.json 的 .zip WebBundle',
+          example: 'player.background / home.surface',
+        ),
+        ManualTableRow(
+          name: '音频背景皮肤 (player.background)',
+          detail: '单选互斥、透至透明顶栏后方、默认 IgnorePointer/ExcludeFocus；通过 client.media.onSnapshot(cb) 零轮询接收曲目与 lyricText/nextLyricText/lyricIndex/dominantColor',
+          example: 'client.media.onSnapshot(fn)',
+        ),
+        ManualTableRow(
+          name: 'WebBundle 安全边界',
+          detail: '敏感权限运行期显式授权（fail-closed）、HTTP 代理禁自动重定向并逐跳阻断内网与 18100 端口、WebView 同源导航锁、storage.* 键长 1..128 / 值 ≤ 64KB、captureFrame 500ms 限频与 1MB 自动缩放',
+          example: 'mohai-slot.json permissions',
+        ),
+      ],
+      bullets: [
+        'schema.js CONTRIBUTION_SLOTS（${DeepAppDevGuide.contributionSlots.length}）：${DeepAppDevGuide.contributionSlots.join(", ")}',
+        '宿主可挂载插槽（${DeepAppDevGuide.hostMountableSlots.length}）：${DeepAppDevGuide.hostMountableSlots.join(", ")}',
+        '纯 BlockRef 小组件需包一层 DeepApp page 并在 contributes.slots 指定 entryPage，或通过 component 字段内联节点。',
       ],
     ),
   ];

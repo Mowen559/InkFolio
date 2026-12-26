@@ -135,9 +135,36 @@ class DeepAppDevGuide {
     'sidebar.panel',
     'player.controlBar',
     'player.moreMenu',
+    'player.background',
     'reader.toolbar',
     'file.contextMenu',
     'detail.actions',
+  };
+
+  /// 宿主完整可挂载插槽清单（与 `SlotAndExtensionRegistry.allowedSlots` 对齐）
+  static const Set<String> hostMountableSlots = {
+    'home.surface',
+    'home.widgets',
+    'home.quickActions',
+    'sidebar.nav',
+    'sidebar.panel',
+    'toolbar.global',
+    'player.controlBar',
+    'player.moreMenu',
+    'player.sidePanel',
+    'player.overlay',
+    'player.background',
+    'player.bottomBar.slot1',
+    'player.bottomBar.slot2',
+    'player.bottomBar.slot3',
+    'player.bottomBar.slot4',
+    'reader.toolbar',
+    'file.contextMenu',
+    'detail.actions',
+    'browser.newTab',
+    'browser.toolbar',
+    'media.pipeline.segment',
+    'media.pipeline.manifest',
   };
 
   static const Set<String> cachePolicies = {'memory', 'swr-disk', 'network-only'};

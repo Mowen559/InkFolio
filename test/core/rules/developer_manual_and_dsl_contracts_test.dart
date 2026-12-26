@@ -88,7 +88,10 @@ void main() {
     expect(DeepAppDevGuide.expressionRoots, containsAll(['vars', 'room']));
     expect(DeepAppDevGuide.webCommands, hasLength(11));
     expect(DeepAppDevGuide.webEmbedEvents, hasLength(8));
-    expect(DeepAppDevGuide.contributionSlots, hasLength(7));
+    expect(DeepAppDevGuide.contributionSlots, hasLength(8));
+    expect(DeepAppDevGuide.contributionSlots, contains('player.background'));
+    expect(DeepAppDevGuide.hostMountableSlots, hasLength(22));
+    expect(DeepAppDevGuide.ecosystemRoles, contains('browser-provider'));
   });
 
   test('manual sections contain only neutral placeholder URLs and sync with MCP resources', () {
@@ -126,13 +129,22 @@ void main() {
     expect(md, contains('oss_widgets'));
     expect(md, contains('mohai-web-bridge'));
     expect(md, contains('冻结'));
+    expect(md, contains('browser-provider'));
+    expect(md, contains('player.background'));
+    expect(md, contains('onSnapshot'));
+    expect(md, contains('capabilityBase'));
 
     expect(McpPromptCatalog.serverInstructions, contains('oss_widgets'));
     expect(McpPromptCatalog.serverInstructions, contains('mohai-web-bridge'));
     expect(McpPromptCatalog.serverInstructions, contains('冻结'));
+    expect(McpPromptCatalog.serverInstructions, contains('player.background'));
+    expect(McpPromptCatalog.serverInstructions, contains('browser-provider'));
 
     final threeTrack = DeveloperManualDslSections.overviewSections
         .firstWhere((s) => s.id == 'ov_three_track_ui');
     expect(threeTrack.rows, hasLength(3));
+    final capSlots = DeveloperManualDslSections.overviewSections
+        .firstWhere((s) => s.id == 'ov_capability_and_slots');
+    expect(capSlots.rows, hasLength(6));
   });
 }
