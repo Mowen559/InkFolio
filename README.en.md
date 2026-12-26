@@ -81,6 +81,22 @@
 
 ---
 
+## Contribute & Co-Create
+
+**InkFolio** is an evolving open-source project, and we warmly welcome developers, designers, writers, and creators of all backgrounds to help shape it together:
+
+- **Code & Fixes**: Improve cross-platform playback, sandbox compatibility, performance, and stability, or squash bugs.
+- **Extensions & Design**: Contribute neutral reusable UI blocks, themes, and interaction polish.
+- **Docs & Testing**: Expand guides and tutorials, add tests, or verify builds on real devices and report issues.
+- **Ideas & Feedback**: Share proposals, workflows, and suggestions in Issues or Discussions.
+
+**How to contribute**:
+1. **Fork the repository**, create a feature branch from the latest `main`, and open a **Pull Request**.
+2. Keep changes focused, clean, and well-scoped. To keep this repository strictly neutral, **do not include third-party site rule codes, copyrighted media sources, or secrets** in code, PR descriptions, or Issues.
+3. **Attribution & License**: Every accepted contribution retains full author attribution. By submitting a contribution, you agree to license it under the repository's **AGPL-3.0** license.
+
+---
+
 ## Compliance & Disclaimer
 
 1. **Neutral Execution Container**: InkFolio is strictly a neutral low-code sandbox runner and **contains no pre-bundled site parsers, scraping scripts, or media streams**.
