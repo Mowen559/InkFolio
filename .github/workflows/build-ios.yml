@@ -58,7 +58,7 @@ jobs:
               TAG="$RAW_TAG"
             else
               BASE_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/' || true)
-              BASE_VER="${BASE_VER:-1.0.6}"
+              BASE_VER="${BASE_VER:-1.1.1}"
               TAG="v${BASE_VER}+$(date -u '+%Y%m%d')"
             fi
           fi
