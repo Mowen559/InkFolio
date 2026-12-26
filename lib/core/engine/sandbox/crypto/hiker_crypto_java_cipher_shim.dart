@@ -297,11 +297,12 @@ class HikerCryptoJavaCipherShim {
             };
           }
           // 8.5 AES/CBC|ECB (PKCS5/PKCS7) 垫片：必须在本 getInstance 内部作为分支，避免覆盖 AES/GCM。
-          if (normAlgo.indexOf('AES') === 0 &&
-              (normAlgo.indexOf('/CBC') !== -1 || normAlgo.indexOf('/ECB') !== -1)) {
+          if (normAlgo === 'AES' ||
+              (normAlgo.indexOf('AES') === 0 &&
+                  (normAlgo.indexOf('/CBC') !== -1 || normAlgo.indexOf('/ECB') !== -1))) {
             return (function(norm) {
               var _cMode = 2, _cKeyBytes = null, _cIvBytes = null;
-              var useEcb = norm.indexOf('/ECB') !== -1;
+              var useEcb = norm === 'AES' || norm.indexOf('/ECB') !== -1;
               var noPadding = norm.indexOf('NOPADDING') !== -1;
               function cToBytes(v) {
                 if (!v) return [];

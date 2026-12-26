@@ -6,7 +6,7 @@ import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
-import 'hiker_crypto_java_quickjs_shim.dart';
+import '../engine/vfs/hiker_vfs.dart';
 
 typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 
@@ -21,16 +21,55 @@ typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 class HikerVirtualProtocolResolver {
   HikerVirtualProtocolResolver._();
 
-  static const String cryptoJavaAdapterScript = HikerCryptoJavaQuickJsShim.script;
+  static const String _cryptoJavaStub = '/* builtin crypto-java stub */';
 
   static final Map<String, String> _builtinAssets = {
     'beautify.js': 'window.js_beautify = function(s){return String(s);};',
-    'crypto-java.js': cryptoJavaAdapterScript,
+    'crypto-java.js': _cryptoJavaStub,
     'md5.js': '/* builtin md5 stub */',
   };
 
   static String? _cachedBeautifyJs;
-  static String? _cachedCryptoJavaRhinoJs;
+  static String? _cachedCryptoJavaJs;
+
+  static const String _cryptoJavaQuickJsHook =
+      '\nif (typeof globalThis !== "undefined" && typeof globalThis.__attachCryptoJavaRhinoProxy === "function" && typeof \$ !== "undefined" && \$ && \$.exports) { globalThis.__attachCryptoJavaRhinoProxy(\$.exports); }';
+
+  static String _withCryptoJavaMode(String raw, {required bool forRhino}) =>
+      forRhino ? raw : '$raw$_cryptoJavaQuickJsHook';
+
+  /// 同步读取内存或磁盘中的 `assets/shims/crypto-java.js`（单一事实源，未就绪时返回 null）
+  static String? resolveCryptoJavaSyncIfCachedOrDisk({bool forRhino = false}) {
+    if (_cachedCryptoJavaJs != null && _cachedCryptoJavaJs!.isNotEmpty) {
+      return _withCryptoJavaMode(_cachedCryptoJavaJs!, forRhino: forRhino);
+    }
+    for (final candidate in const [
+      'assets/shims/crypto-java.js',
+      'deepcloud-client/assets/shims/crypto-java.js',
+    ]) {
+      try {
+        final f = File(candidate);
+        if (f.existsSync()) {
+          _cachedCryptoJavaJs = f.readAsStringSync();
+          return _withCryptoJavaMode(_cachedCryptoJavaJs!, forRhino: forRhino);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<String> _resolveCryptoJavaAsync({required bool forRhino}) async {
+    final cachedOrDisk = resolveCryptoJavaSyncIfCachedOrDisk(forRhino: forRhino);
+    if (cachedOrDisk != null) return cachedOrDisk;
+    try {
+      final bundled = await rootBundle.loadString('assets/shims/crypto-java.js');
+      if (bundled.isNotEmpty) {
+        _cachedCryptoJavaJs = bundled;
+        return _withCryptoJavaMode(bundled, forRhino: forRhino);
+      }
+    } catch (_) {}
+    return _builtinAssets['crypto-java.js']!;
+  }
 
   static String _withBeautifyExports(String raw) =>
       '$raw\nif (typeof \$ !== "undefined" && \$ && (window.js_beautify || global.js_beautify)) { \$.exports = window.js_beautify || global.js_beautify; }';
@@ -59,6 +98,10 @@ class HikerVirtualProtocolResolver {
   static String? resolveBuiltinAssetSync(String assetName, {bool fallbackToStub = false}) {
     final clean = assetName.trim();
     if (clean == 'home.js' || clean == 'localmanager.txt') return '';
+    if (clean == 'crypto-java.js' || clean == 'crypto-java') {
+      return resolveCryptoJavaSyncIfCachedOrDisk() ??
+          (fallbackToStub ? _builtinAssets['crypto-java.js'] : null);
+    }
     if (clean == 'beautify.js' || clean == 'beautify') {
       return resolveBeautifySyncIfCachedOrDisk() ??
           (fallbackToStub ? _builtinAssets['beautify.js'] : null);
@@ -75,31 +118,7 @@ class HikerVirtualProtocolResolver {
       return '';
     }
     if (clean == 'crypto-java.js' || clean == 'crypto-java') {
-      if (forRhino) {
-        if (_cachedCryptoJavaRhinoJs != null && _cachedCryptoJavaRhinoJs!.isNotEmpty) {
-          return _cachedCryptoJavaRhinoJs!;
-        }
-        for (final candidate in const [
-          'assets/shims/crypto-java.js',
-          'deepcloud-client/assets/shims/crypto-java.js',
-        ]) {
-          try {
-            final f = File(candidate);
-            if (f.existsSync()) {
-              _cachedCryptoJavaRhinoJs = f.readAsStringSync();
-              return _cachedCryptoJavaRhinoJs!;
-            }
-          } catch (_) {}
-        }
-        try {
-          final bundled = await rootBundle.loadString('assets/shims/crypto-java.js');
-          if (bundled.isNotEmpty) {
-            _cachedCryptoJavaRhinoJs = bundled;
-            return bundled;
-          }
-        } catch (_) {}
-      }
-      return cryptoJavaAdapterScript;
+      return _resolveCryptoJavaAsync(forRhino: forRhino);
     }
     if (clean == 'beautify.js' || clean == 'beautify') {
       final cachedOrDisk = resolveBeautifySyncIfCachedOrDisk();
@@ -387,10 +406,16 @@ class HikerVirtualProtocolResolver {
       if (globalVar != null && globalVar.isNotEmpty) {
         return (handled: true, body: globalVar, statusCode: 200);
       }
-      final file = EngineFileSystemBridge.resolveHikerFile(filePath);
-      if (file != null && file.existsSync()) {
+      final direct = HikerVfs.resolveReadableFile(filePath);
+      if (direct != null && direct.existsSync()) {
         try {
-          return (handled: true, body: file.readAsStringSync(), statusCode: 200);
+          return (handled: true, body: direct.readAsStringSync(), statusCode: 200);
+        } catch (_) {}
+      }
+      final scopedFile = HikerVfs.resolveReadableFile('rules/$filePath');
+      if (scopedFile != null && scopedFile.existsSync()) {
+        try {
+          return (handled: true, body: scopedFile.readAsStringSync(), statusCode: 200);
         } catch (_) {}
       }
       return (handled: true, body: '', statusCode: 200);
