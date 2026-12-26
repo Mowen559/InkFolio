@@ -276,7 +276,33 @@ class FilesystemPathResolver {
     final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
     if (segments.isEmpty) return null;
 
-    return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+    // hiker://files 直挂目录优先：规则文件实际写在 <root>/deepcloud_hiker_files/ 下，
+    // 只用 rootPath/<rel> 会漏掉该子目录，表现就是 readFile 返回空串。
+    final relJoined = segments.join(Platform.pathSeparator);
+    final sep = Platform.pathSeparator;
+    final candidates = <String>[
+      '$rootPath${sep}deepcloud_hiker_files$sep$relJoined',
+      '$rootPath${sep}rules$sep$relJoined',
+      '$rootPath${sep}deepcloud_hiker_files${sep}rules$sep$relJoined',
+    ];
+    // ruleFilesDirectory 与 persistentRoot 可能是两个不同根（实测写进 persistentRoot 下的
+    // deepcloud_hiker_files/cache，读却按 ruleFilesDirectory 找），两个根都要试一遍。
+    final altRoots = <String>[
+      if (_persistentRootDirectory != null) _persistentRootDirectory!,
+      legacyTempRootDirectory,
+    ];
+    final sepChar = Platform.pathSeparator;
+    for (final alt in altRoots) {
+      if (alt.isEmpty || alt == rootPath) continue;
+      for (final sub in <String>['deepcloud_hiker_files', 'rules', 'deepcloud_hiker_files$sepChar rules'.replaceAll('$sepChar ', sepChar)]) {
+        final candidate = '$alt$sepChar$sub$sepChar$relJoined';
+        if (File(candidate).existsSync()) return File(candidate);
+      }
+    }
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) return File(candidate);
+    }
+    return File('$rootPath$sep$relJoined');
   }
 
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询）

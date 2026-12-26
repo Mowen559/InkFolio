@@ -67,7 +67,9 @@ android {
 
     defaultConfig {
         applicationId = "com.deepcloud.app.deepcloud_mobile"
-        minSdk = 23
+        // mobile_scanner / androidx.camera 1.5.0 要求 minSdk >= 23，
+        // 这里显式钉住，避免 Flutter migrator 回写成 flutter.minSdkVersion（21）导致 manifest merger 失败。
+        minSdkVersion = 23
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

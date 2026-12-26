@@ -129,6 +129,8 @@ class HikerCryptoJavaCipherShim {
         getInstance: function(algo) {
           var _buf = [];
           return {
+            // 规则 PoW 求解会连续调用 md.reset(); md.digest(...)（黄果漫剧 host 页 bgSolve），旧垫片缺 reset 直接 TypeError
+            reset: function() { _buf = []; },
             update: function(data) {
               if (!data) return;
               for (var i = 0; i < data.length; i++) _buf.push(data[i] & 0xff);
@@ -294,6 +296,74 @@ class HikerCryptoJavaCipherShim {
                 return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);
               }
             };
+          }
+          // 8.5 AES/CBC|ECB (PKCS5/PKCS7) 垫片：crypto-java.js 的 AES/CBC/PKCS5Padding 走这里。
+          // 注意必须在本 getInstance 内部作为分支，不能在别处整体覆盖 javax.crypto.Cipher——
+          // 1.1.2 之前版本的独立 CipherShim 覆盖导致 MINO 规则的 AES/GCM/NoPadding 被当 CBC 解，首页 JSON.parse 报 unexpected token。
+          if (normAlgo.indexOf('AES') === 0 &&
+              (normAlgo.indexOf('/CBC') !== -1 || normAlgo.indexOf('/ECB') !== -1)) {
+            return (function(norm) {
+              var _cMode = 2, _cKeyBytes = null, _cIvBytes = null;
+              var useEcb = norm.indexOf('/ECB') !== -1;
+              var noPadding = norm.indexOf('NOPADDING') !== -1;
+              function cToBytes(v) {
+                if (!v) return [];
+                if (typeof v.getEncoded === 'function') { try { return cToBytes(v.getEncoded()); } catch (_) {} }
+                if (v.key) return cToBytes(v.key);
+                if (v.bytes) return cToBytes(v.bytes);
+                if (v.encoded) return cToBytes(v.encoded);
+                if (typeof v.length === 'number') {
+                  var out = [];
+                  for (var i = 0; i < v.length; i++) out.push(v[i] & 0xff);
+                  return out;
+                }
+                return [];
+              }
+              // CryptoJS 的 WordArray.create(plainArray) 会把普通数组当 32 位字数组（sigBytes=len*4）：
+              // 必须逐字节打包并显式给 sigBytes，否则 11 字节明文被算成 44 字节、16 字节密文解得 15 字节乱码。
+              function cBytesToWA(C, bytes) {
+                var words = [];
+                for (var i = 0; i < bytes.length; i++) {
+                  words[i >>> 2] = (words[i >>> 2] || 0) | ((bytes[i] & 0xff) << (24 - (i % 4) * 8));
+                }
+                return C.lib.WordArray.create(words, bytes.length);
+              }
+              function cWaToBytes(wa) {
+                var words = wa.words, len = wa.sigBytes, arr = [];
+                for (var i = 0; i < len; i++) arr.push((words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff);
+                return arr;
+              }
+              return {
+                init: function(mode, keySpec, paramSpec) {
+                  _cMode = (typeof mode === 'number') ? mode : 2;
+                  _cKeyBytes = cToBytes(keySpec);
+                  _cIvBytes = useEcb ? null : cToBytes((paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null));
+                },
+                doFinal: function(data) {
+                  var C = (typeof CryptoJS !== 'undefined') ? CryptoJS : (global.CryptoJS || null);
+                  if (!C || !C.AES) throw new Error('AES/CBC: CryptoJS missing');
+                  var payload = cToBytes(data);
+                  var keyWA = cBytesToWA(C, _cKeyBytes);
+                  // CryptoJS 默认 mode=CBC；ECB 不显式指定 mode 时会按 CBC 处理且无 IV，
+                  // 首块 xorBlock 读 undefined[0] 抛 TypeError（河豚/4K河豚 AES/ECB 请求全挂）。
+                  var opt = {
+                    mode: useEcb ? C.mode.ECB : C.mode.CBC,
+                    padding: noPadding ? C.pad.NoPadding : C.pad.Pkcs7
+                  };
+                  if (!useEcb) {
+                    opt.iv = cBytesToWA(C, _cIvBytes || [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]);
+                  }
+                  var out;
+                  if (_cMode === 1) {
+                    out = C.AES.encrypt(cBytesToWA(C, payload), keyWA, opt).ciphertext;
+                  } else {
+                    out = C.AES.decrypt({ ciphertext: cBytesToWA(C, payload) }, keyWA, opt);
+                    if (out.sigBytes < 0) throw new Error('AES/CBC: BadPadding');
+                  }
+                  return new Uint8Array(cWaToBytes(out));
+                }
+              };
+            })(normAlgo);
           }
           if (_origCipher && typeof _origCipher.getInstance === 'function') {
             return _origCipher.getInstance(algo, provider);

@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import '../../core/player/image_enhancement_service.dart';
+import '../../core/util/app_log_sink.dart';
+import '../pages/reader/comic_image_decryptor.dart';
+import '../pages/reader/comic_image_view.dart';
 import 'image/enhanced_image_wrapper.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
@@ -37,6 +40,26 @@ class HikerImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 列表封面同样可能带 `@image=` / `@js=` 脚本（如黄果短剧 img 字段是 AES 密文封面）：
+    // 走与漫画阅读器相同的解密链（下载密文 → 沙箱执行脚本 → 明文字节），否则列表封面永远破图。
+    final rawImage = (imageUrl ?? '').trim();
+    if (rawImage.isNotEmpty) {
+      final jsSpec = ComicImageDecryptor.splitImageAndJs(rawImage);
+      if (jsSpec != null) {
+        Widget dec = _DecryptedHikerImage(
+          rawSpec: rawImage,
+          fit: fit,
+          width: width,
+          height: height,
+          fallbackReferer: fallbackReferer,
+          placeholder: placeholder ?? _buildSerenePlaceholder(context, width: width, height: height),
+          fallback: errorWidget ?? _buildFallback(context),
+        );
+        if (borderRadius != null) dec = ClipRRect(borderRadius: borderRadius!, child: dec);
+        return dec;
+      }
+    }
+
     final parsed = HikerImageUrl.parse(imageUrl, fallbackReferer: fallbackReferer);
 
     if (parsed.url.isEmpty || parsed.url.startsWith('hiker://images/null')) {
@@ -101,8 +124,15 @@ class HikerImage extends StatelessWidget {
         : FilterQuality.low;
     final double scaleMul = enhanceCfg.enabled ? 2.0 : 1.5;
     final int maxW = enhanceCfg.enabled ? 720 : 600;
-    final int cacheW = width != null ? (width! * scaleMul).toInt().clamp(120, maxW) : (enhanceCfg.enabled ? 720 : 500);
-    final int? cacheH = height != null ? (height! * scaleMul).toInt().clamp(160, 1080) : null;
+    final double? finiteW =
+        (width != null && width!.isFinite && width! > 0) ? width : null;
+    final double? finiteH =
+        (height != null && height!.isFinite && height! > 0) ? height : null;
+    final int cacheW = finiteW != null
+        ? (finiteW * scaleMul).toInt().clamp(120, maxW)
+        : (enhanceCfg.enabled ? 720 : 500);
+    final int? cacheH =
+        finiteH != null ? (finiteH * scaleMul).toInt().clamp(160, 1080) : null;
 
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
@@ -204,6 +234,135 @@ Widget _buildSerenePlaceholder(BuildContext context, {double? width, double? hei
   );
 }
 
+
+/// 列表/卡片封面 `@image=` / `@js=` 解密组件：复用漫画阅读器的解密通道
+class _DecryptedHikerImage extends StatefulWidget {
+  final String rawSpec;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final String? fallbackReferer;
+  final Widget placeholder;
+  final Widget fallback;
+
+  const _DecryptedHikerImage({
+    required this.rawSpec,
+    required this.fit,
+    this.width,
+    this.height,
+    this.fallbackReferer,
+    required this.placeholder,
+    required this.fallback,
+  });
+
+  @override
+  State<_DecryptedHikerImage> createState() => _DecryptedHikerImageState();
+}
+
+class _DecryptedHikerImageState extends State<_DecryptedHikerImage> {
+  static final Map<String, Uint8List> _cache = <String, Uint8List>{};
+  static final Map<String, Future<Uint8List?>> _inFlight = <String, Future<Uint8List?>>{};
+  static const int _maxCacheEntries = 120;
+  static const Duration _loadTimeout = Duration(seconds: 45);
+
+  Uint8List? _bytes;
+  bool _failed = false;
+  int _loadGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DecryptedHikerImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawSpec != widget.rawSpec) {
+      _bytes = null;
+      _failed = false;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadGen++;
+    super.dispose();
+  }
+
+  static final Set<String> _loggedStart = <String>{};
+
+  Future<void> _load() async {
+    final gen = ++_loadGen;
+    if (_loggedStart.add(widget.rawSpec)) {
+      final short = widget.rawSpec.split('@').first;
+      AppLogSink.fire('[HikerImage]', '@image= start url=${short.length > 90 ? short.substring(0, 90) : short}');
+    }
+    final cached = _cache[widget.rawSpec];
+    if (cached != null) {
+      if (mounted && gen == _loadGen) setState(() => _bytes = cached);
+      return;
+    }
+    final future = _inFlight.putIfAbsent(
+      widget.rawSpec,
+      () => ComicImageView.fetchAndDecryptBytes(
+        rawImageUrl: widget.rawSpec,
+        fallbackReferer: widget.fallbackReferer,
+      // 注意：箭头函数会把 remove 返回的 Future 本身交回 whenComplete → 自己等自己、永不完成。
+      ).whenComplete(() { _inFlight.remove(widget.rawSpec); }),
+    );
+    Uint8List? bytes;
+    try {
+      bytes = await future.timeout(_loadTimeout);
+    } catch (e) {
+      debugPrint('[HikerImage] @image= 解密失败或超时: $e');
+      AppLogSink.fire('[HikerImage]', '@image= decrypt err: ${e.toString().split('\n').first}');
+      if (mounted && gen == _loadGen) setState(() => _failed = true);
+      return;
+    }
+    if (!mounted || gen != _loadGen) return;
+    if (bytes == null || bytes.isEmpty) {
+      AppLogSink.fire('[HikerImage]', '@image= decrypt failed: null bytes');
+      setState(() => _failed = true);
+      return;
+    }
+    _cache[widget.rawSpec] = bytes;
+    while (_cache.length > _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    final head = bytes.length >= 4
+        ? bytes.sublist(0, 4).map((b) => b.toRadixString(16).padLeft(2, '0')).join()
+        : '';
+    AppLogSink.fire('[HikerImage]', '@image= decrypt ok bytes=${bytes.length} head=$head');
+    setState(() {
+      _bytes = bytes;
+      _failed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_bytes != null) {
+      final double? fw = (widget.width != null && widget.width!.isFinite) ? widget.width : null;
+      final double? fh = (widget.height != null && widget.height!.isFinite) ? widget.height : null;
+      final int? cacheW = fw != null ? (fw * 1.5).toInt().clamp(120, 600) : null;
+      final int? cacheH = fh != null ? (fh * 1.5).toInt().clamp(160, 900) : null;
+      return Image.memory(
+        _bytes!,
+        fit: widget.fit,
+        width: widget.width,
+        height: widget.height,
+        cacheWidth: cacheW,
+        cacheHeight: cacheH,
+        errorBuilder: (_, __, ___) => widget.fallback,
+      );
+    }
+    if (_failed) return widget.fallback;
+    return widget.placeholder;
+  }
+}
+
 /// 兜底图片拉取组件：主通道遇 403/盾页或解码失败时，依次尝试智能 Referer、同源 Referer 与裸连策略
 class _FallbackFetchImage extends StatefulWidget {
   final String url;
@@ -274,8 +433,10 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
   @override
   Widget build(BuildContext context) {
     if (_bytes != null) {
-      final int cacheW = widget.width != null ? (widget.width! * 1.5).toInt().clamp(120, 600) : 500;
-      final int? cacheH = widget.height != null ? (widget.height! * 1.5).toInt().clamp(160, 900) : null;
+      final double? fw = (widget.width != null && widget.width!.isFinite) ? widget.width : null;
+      final double? fh = (widget.height != null && widget.height!.isFinite) ? widget.height : null;
+      final int cacheW = fw != null ? (fw * 1.5).toInt().clamp(120, 600) : 500;
+      final int? cacheH = fh != null ? (fh * 1.5).toInt().clamp(160, 900) : null;
       return Image.memory(
         _bytes!,
         fit: widget.fit,

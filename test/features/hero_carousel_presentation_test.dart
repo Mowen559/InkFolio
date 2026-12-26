@@ -167,8 +167,9 @@ void main() {
         ),
       );
 
-      // 验证前 3 个 pic_1_card 被智能聚合成 1 个 HikerBannerCarousel，而不是 3 个平铺
-      expect(find.byType(HikerBannerCarousel), findsOneWidget);
+      // pic_1_card 是卡片型条目，不再被自动聚合成轮播（一个A 点播列表曾被误合成 1 个轮播）
+      expect(find.byType(HikerBannerCarousel), findsNothing);
+      expect(find.byType(HikerHeroBannerCard), findsNWidgets(3));
     });
   });
 }

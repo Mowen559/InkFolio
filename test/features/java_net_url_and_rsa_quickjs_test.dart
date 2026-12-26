@@ -161,7 +161,17 @@ void main() {
 
         var ecb = javax.crypto.Cipher.getInstance('AES/ECB/PKCS5Padding');
         ecb.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(jbytes(s2b('OC1A06E197EF10CF3F6058CA7A803B5E')), 'AES'));
-        var ecbB64 = String(java.util.Base64.getEncoder().encodeToString(jbytes(pbytes(ecb.doFinal(jbytes(s2b('1234567890abc')))))));
+        var ecbRaw = ecb.doFinal(jbytes(s2b('1234567890abc')));
+        var ecbB64 = String(java.util.Base64.getEncoder().encodeToString(jbytes(pbytes(ecbRaw))));
+        // 核心 bundle 的 android.util.Base64 对 Int8Array/加密输出会退化成 String(bytes) 再 Base64；
+        // 4K河豚/4K影视的 _htAesEcbEncText 走的正是 android.util.Base64.encodeToString。
+        var ecbB64Android = String(android.util.Base64.encodeToString(ecbRaw, 2));
+
+        // ECB 解密回归：CryptoJS 缺 mode:ECB 时会走 CBC 无 IV，xorBlock 抛 undefined[0]。
+        var ecbDec = javax.crypto.Cipher.getInstance('AES/ECB/PKCS5Padding');
+        ecbDec.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(jbytes(s2b('OC1A06E197EF10CF3F6058CA7A803B5E')), 'AES'));
+        var ecbCipherBytes = pbytes(android.util.Base64.decode('O7JSnbzXRe6WDVP6tmrnFw==', 0));
+        var ecbPlain = String(new java.lang.String(jbytes(pbytes(ecbDec.doFinal(jbytes(ecbCipherBytes)))), 'UTF-8'));
 
         var rsaB64 = String(java.util.Base64.getEncoder().encodeToString(jbytes(pbytes(enc))));
 
@@ -171,7 +181,9 @@ void main() {
           code: code,
           text: String(new java.lang.String(out.toByteArray(), 'UTF-8')),
           cbcHex: cbcHex,
-          ecbB64: ecbB64
+          ecbB64: ecbB64,
+          ecbB64Android: ecbB64Android,
+          ecbPlain: ecbPlain
         });
       })();
     ''');
@@ -184,6 +196,8 @@ void main() {
     expect(decoded['text'], 'ok-proto');
     expect(decoded['cbcHex'], '070f13b19482fa0e377d0978a72a234d');
     expect(decoded['ecbB64'], 'O7JSnbzXRe6WDVP6tmrnFw==');
+    expect(decoded['ecbB64Android'], 'O7JSnbzXRe6WDVP6tmrnFw==');
+    expect(decoded['ecbPlain'], '1234567890abc');
     expect(capturedFetch?['method'], 'POST');
     expect(capturedFetch?['bodyBase64'], base64Encode([1, 2, 3, 255]));
   });

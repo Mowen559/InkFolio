@@ -211,6 +211,15 @@ class EngineRuleLookupBridge {
       final pagePath = map['path']?.toString().trim() ?? '';
       if (pagePath.isEmpty) return '';
 
+      // hiker://assets/*：注入脚本/内置资产直达（crypto-java.js 等真实现）。
+      // 此前该处理器没有资产分支，\$.require('hiker://assets/crypto-java.js') 会落到
+      // _createDummyModule()，探针表现为 keys=__isDummyModule,home,search,… 且 Data.parseUTF8 不存在。
+      if (pagePath.startsWith('hiker://assets/')) {
+        final assetName = pagePath.substring(15).split('?')[0].split('#')[0];
+        final assetCode = HikerVirtualProtocolResolver.resolveBuiltinAssetSync(assetName, fallbackToStub: false);
+        return (assetCode != null && assetCode.isNotEmpty) ? assetCode : '';
+      }
+
       if (ruleTitle.isEmpty || ruleTitle == currentRule.title) {
         final localCode = findPageCodeFromJson(currentRule.pages, pagePath);
         if (localCode.isNotEmpty) return localCode;

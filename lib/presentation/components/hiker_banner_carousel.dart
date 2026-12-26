@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import '../../domain/models/rule_item.dart';
+import '../../core/util/media_url_kind.dart';
 import 'hiker_image.dart';
 import 'immersive_hero_layout.dart';
 import 'tv_focusable_card.dart';
@@ -216,6 +217,7 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
     );
     final descText = (currentSlide.desc ?? widget.item.desc ?? '').trim();
     final currentImg = currentSlide.img ?? widget.item.img ?? '';
+    final currentIsImage = isImageUrl(currentSlide.url);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -679,13 +681,17 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
-                                            Icons.play_arrow_rounded,
+                                            currentIsImage
+                                                ? Icons.photo_outlined
+                                                : Icons.play_arrow_rounded,
                                             size: isWideScreen ? 19 : 16,
                                             color: Colors.white,
                                           ),
                                           const SizedBox(width: 4),
                                           Text(
-                                            isImmersive ? '播放正片' : '立即播放',
+                                            currentIsImage
+                                                ? '查看大图'
+                                                : (isImmersive ? '播放正片' : '立即播放'),
                                             style: TextStyle(
                                               fontSize:
                                                   isWideScreen ? 13 : 11.5,

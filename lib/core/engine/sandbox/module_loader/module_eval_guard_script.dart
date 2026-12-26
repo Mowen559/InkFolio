@@ -4,6 +4,34 @@ class ModuleEvalGuardScript {
 
   static String build() {
     return '''
+      // Rhino / QuickJS 通用 \$ 守卫：Rhino 侧历史注入会把 \$ 覆盖成普通对象，
+      // 导致模块首行 \$('') 或 \$.exports 直接 TypeError（"\$ 不是函数，它是 object"）。
+      (function() {
+        var g = (typeof global !== 'undefined' && global) ? global : this;
+        if (!g) return;
+        var cur = g['\$'];
+        if (typeof cur === 'function') return;
+        var fn = function(arg) {
+          return {
+            lazyRule: function(f) { return '@lazyRule=.' + String(f == null ? '' : f); },
+            toString: function() { return String(arg == null ? '' : arg); }
+          };
+        };
+        if (cur && typeof cur === 'object') {
+          for (var k in cur) {
+            if (Object.prototype.hasOwnProperty.call(cur, k)) fn[k] = cur[k];
+          }
+        }
+        if (typeof fn.require !== 'function') {
+          fn.require = function(p, o) {
+            return (typeof g.require === 'function') ? g.require(p, o) : function() { return []; };
+          };
+        }
+        if (typeof fn.exports === 'undefined') fn.exports = (cur && cur.exports) || {};
+        g['\$'] = fn;
+        if (typeof window !== 'undefined') window['\$'] = fn;
+      })();
+
       function _tryLoadLkgFallback(cleanPath) {
         try {
           if (typeof global.readFile !== 'function' || typeof global.fileExist !== 'function' || typeof global.md5 !== 'function') return '';
@@ -328,6 +356,16 @@ class ModuleEvalGuardScript {
                   };
                   try {
                     if (original.prototype) wrappedFn.prototype = original.prototype;
+                  } catch (_) {}
+                  // 静态成员拷贝：Data.parseUTF8 / AES.decrypt 挂在导出函数自身上，
+                  // 只包一层新函数会丢掉这些属性（探针表现为 C.Data.parseUTF8 is not a function）。
+                  try {
+                    var _staticKeys = Object.getOwnPropertyNames(original);
+                    for (var _sk = 0; _sk < _staticKeys.length; _sk++) {
+                      var _key = _staticKeys[_sk];
+                      if (_key === 'length' || _key === 'name' || _key === 'prototype' || _key === 'arguments' || _key === 'caller') continue;
+                      try { wrappedFn[_key] = original[_key]; } catch (_) {}
+                    }
                   } catch (_) {}
                   return wrappedFn;
                 }

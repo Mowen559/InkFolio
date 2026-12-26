@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import '../database/app_database.dart';
 import '../download/download_live_stream_state.dart';
 import '../download/download_service.dart';
+import 'local_media_proxy_redirect_helper.dart';
 
 /// 本地 `/download-live/{taskId}/...` 边下边播 HTTP Range 与 HLS 活流代理处理器
 class LocalDownloadLiveHandler {
@@ -301,10 +302,12 @@ class LocalDownloadLiveHandler {
       final hasEncoding = (upstreamRes.headers.value(HttpHeaders.contentEncodingHeader) ?? '').isNotEmpty;
       upstreamRes.headers.forEach((name, values) {
         final l = name.toLowerCase();
-        if (l != 'transfer-encoding' && l != 'content-encoding' && (!hasEncoding || l != 'content-length')) {
-          for (final v in values) {
+        if (hasEncoding && l == 'content-length') return;
+        for (final v in values) {
+          if (!LocalMediaProxyRedirectHelper.isSafeForwardResponseHeader(name, v)) continue;
+          try {
             request.response.headers.add(name, v);
-          }
+          } catch (_) {}
         }
       });
       if (isHead) {

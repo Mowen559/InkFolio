@@ -4,6 +4,19 @@ class ModuleResolverApiScript {
 
   static String build() {
     return '''
+      // 沙盒侧 `\$` 命名空间守卫：模块加载器可能在 hiker_shim_bridge 之前求值，
+      // 此时裸 `\$` 会 ReferenceError（"\$ 未定义"），或被 shim 覆盖成普通对象（"\$ 非可调用"）。
+      // 这里统一取 global.\$，缺失就建一个可调用载体，保证 `\$.require` 与 `\$('')` 两种形态都成立。
+      var \$ = (typeof global !== 'undefined' && global && global['\$'])
+        ? global['\$']
+        : (function() {
+            var _fn = function(arg) {
+              return { lazyRule: function(fn) { return '@lazyRule=.' + String(fn == null ? '' : fn); }, toString: function() { return String(arg == null ? '' : arg); } };
+            };
+            if (typeof global !== 'undefined' && global) global['\$'] = _fn;
+            return _fn;
+          })();
+
       function _isOfflineJsValid(raw) {
         if (raw === null || raw === undefined) return false;
         var s = String(raw).trim();
@@ -150,9 +163,9 @@ class ModuleResolverApiScript {
         var pathStr = _stripRuleSchemePrefix(path);
         path = pathStr;
         log('[require call] ' + pathStr);
-        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
-          return global.CryptoUtil;
-        }
+        // 历史特判直接返回 bundle 里的 global.CryptoUtil 桩实现，
+        // 导致 hiker://assets/crypto-java.js 换成官方 8.5KB 真实现后依然被这条短路吃掉
+        // （实测：sameAsGlobal=true、AES.decrypt 返回 bytes=-1）。这里移除短路，交给资产解析链。
         var cleanPath = pathStr;
         if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0 && cleanPath.indexOf('file://') !== 0) {
           if (!_findLocalSubpageCode(cleanPath.split('?')[0], '')) {
@@ -195,7 +208,9 @@ class ModuleResolverApiScript {
           cleanPath = qTarget;
         }
 
-        var isExternalOrFile = pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||
+        var isBuiltinAsset = pathStr.indexOf('hiker://assets/') === 0;
+        var isExternalOrFile = isBuiltinAsset ||
+                               pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||
                                pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0;
         var effOwner = targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title ? String(MY_RULE.title) : '');
         var cacheKey = isExternalOrFile ? cleanPath : (effOwner ? (effOwner + '@' + cleanPath) : cleanPath);
@@ -290,6 +305,45 @@ class ModuleResolverApiScript {
               }
             } catch(le) {
               log('require local file error: ' + le);
+            }
+          }
+
+          if (isBuiltinAsset) {
+            try {
+              var assetCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+                rule: '',
+                path: pathStr
+              }));
+              if (assetCode && typeof assetCode === 'string' && assetCode.trim().length > 0) {
+                var assetRes = _evalModuleSource(assetCode, cleanPath, mergedOptions, 'builtinAsset', isInlineRequire);
+                if (pathStr.indexOf('crypto-java.js') !== -1) {
+                  var hasData = !!(assetRes && assetRes.Data && typeof assetRes.Data.parseUTF8 === 'function');
+                  var hasAes = !!(assetRes && assetRes.AES && typeof assetRes.AES.decrypt === 'function');
+                  var keyList = assetRes ? Object.keys(assetRes).join(',') : '(null)';
+                  if (!hasData || !hasAes) {
+                    var evalDetail = (global.__moduleEvalErrors && global.__moduleEvalErrors[cleanPath])
+                        ? String(global.__moduleEvalErrors[cleanPath]).slice(0, 220)
+                        : '';
+                    var checkMsg = '[Crypto] module self-check failed: keys=' + keyList
+                        + ' Data=' + (assetRes && assetRes.Data ? typeof assetRes.Data : 'missing')
+                        + ' Data.parseUTF8=' + (assetRes && assetRes.Data ? typeof assetRes.Data.parseUTF8 : 'missing')
+                        + ' AES=' + (assetRes && assetRes.AES ? typeof assetRes.AES : 'missing')
+                        + ' AES.decrypt=' + (assetRes && assetRes.AES ? typeof assetRes.AES.decrypt : 'missing')
+                        + (evalDetail ? ' evalErr=' + evalDetail : '');
+                    try { sendMessage('__native_log', checkMsg); } catch (_) {}
+                    throw new Error(checkMsg);
+                  }
+                  try {
+                    sendMessage('__native_log', '[Crypto] module self-check ok: keys=' + keyList
+                        + ' Data.parseUTF8=function AES.decrypt=function');
+                  } catch (_) {}
+                }
+                return assetRes;
+              }
+              log('[require] builtin asset empty: ' + pathStr);
+            } catch (assetErr) {
+              if (String(assetErr).indexOf('[Crypto] module self-check failed') !== -1) throw assetErr;
+              log('[require] builtin asset error: ' + assetErr);
             }
           }
 

@@ -37,11 +37,11 @@ class StorageCacheSection extends StatelessWidget {
 
   String _buildCacheSummary() {
     if (isClearingCache) return '正在安全清理临时缓存...';
-    if (isScanningCache) return '正在计算图片、规则快照与沙箱占用...';
+    if (isScanningCache) return '正在计算图片视频、规则快照与沙箱占用...';
     final r = cacheReport;
-    if (r == null) return '图片、规则快照、弹幕与沙箱临时占用';
+    if (r == null) return '图片视频、规则快照、弹幕与沙箱临时占用';
     final parts = <String>[
-      '图片 ${r.formattedImageCache}',
+      '图片视频 ${r.formattedImageCache}',
       if (r.ruleCacheEntries > 0) '快照 ${r.ruleCacheEntries} 条',
       if (r.danmakuCacheBytes > 0) '弹幕 ${r.formattedDanmakuCache}',
       if (r.sandboxCacheBytes > 0) '沙箱 ${r.formattedSandboxCache}',

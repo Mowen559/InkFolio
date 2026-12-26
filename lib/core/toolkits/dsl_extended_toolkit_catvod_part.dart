@@ -60,7 +60,7 @@ Future<ToolkitResourceEntry> _ensureLocalCatVodDirReady(
       final inflight = _catvodSyncInFlight[packId] ??= DslResourcePackSyncService.syncPack(pack, dio: dio)
           .then((_) {})
           .catchError((_) {})
-          .whenComplete(() => _catvodSyncInFlight.remove(packId));
+          .whenComplete(() { _catvodSyncInFlight.remove(packId); });
       await inflight;
       final refreshed = await DslResourceSourceStore.findById(entry.id);
       if (refreshed != null) {

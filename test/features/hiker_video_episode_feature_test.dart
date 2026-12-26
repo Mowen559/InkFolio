@@ -68,6 +68,27 @@ void main() {
     expect(resolved.single.headers, {'Referer': detail, 'Cookie': 'episode=2'});
   });
 
+  test('lazy source returning x5Play payload keeps url and headers (4K河豚 河豚4K 线路)',
+      () async {
+    final rule = HikerRule(
+        id: 'video-x5play', title: 'Video x5play', url: 'hiker://empty');
+    const raw = 'hiker://empty@lazyRule=.js:'
+        'return \'x5Play://{urls:["https://cdn.test/x5.m3u8?token=abc"],names:["默认"],headers:[{"User-Agent":"UA-X5","Referer":"https://ref.test/"}]}\';';
+    final resolved = await resolveHikerVideoSource(
+      const HikerPlaybackEntry(label: '河豚4K 1', url: raw),
+      ruleTitle: rule.title,
+      rule: rule,
+      detailUrl: 'hiker://page/detail?id=571697',
+      position: 0,
+      cancelled: Completer<void>().future,
+    );
+    expect(resolved.length, 1);
+    expect(resolved.single.url, 'https://cdn.test/x5.m3u8?token=abc');
+    expect(resolved.single.label, '河豚4K 1');
+    expect(resolved.single.headers['User-Agent'], 'UA-X5');
+    expect(resolved.single.headers['Referer'], 'https://ref.test/');
+  });
+
   test('native selector is distinct from a JavaScript lazy rule', () {
     final action = HikerActionParser.parseScriptAction(
         'https://source.test/play.html@lazyRule=video&&src');

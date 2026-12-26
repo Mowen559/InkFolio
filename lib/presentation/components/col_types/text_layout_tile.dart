@@ -17,9 +17,38 @@ class TextLayoutTile {
   static Widget buildHeaderFooter(BuildContext context, RuleItem item, VoidCallback onTap) =>
       buildTextItem(context, item, onTap);
 
+  /// 原生组件工坊子项（轮播卡片 / 分类胶囊）点击：合成为带真实 url/title 的条目走宿主点击链路
+  static void Function(String url, String title) _nativeOpenUrlHandler(
+    RuleItem item,
+    VoidCallback onTap,
+    void Function(RuleItem item)? onItemTapWithParam,
+  ) {
+    return (String url, String title) {
+      final trimmed = title.trim();
+      final synthetic = item.copyWith(
+        url: url,
+        title: trimmed.isEmpty ? item.title : trimmed,
+      );
+      if (onItemTapWithParam != null) {
+        onItemTapWithParam(synthetic);
+      } else {
+        onTap();
+      }
+    };
+  }
+
   /// 构建居中文本 / 操作按钮 (text_center_1)
-  static Widget buildTextCenter(BuildContext context, RuleItem item, VoidCallback onTap) {
-    final nativeWidget = NativeWorkshopTile.buildIfSupported(context, item.extra);
+  static Widget buildTextCenter(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, {
+    void Function(RuleItem item)? onItemTapWithParam,
+  }) {
+    final nativeWidget = NativeWorkshopTile.buildIfSupported(
+      context,
+      item.extra,
+      onOpenUrl: _nativeOpenUrlHandler(item, onTap, onItemTapWithParam),
+    );
     if (nativeWidget != null) return nativeWidget;
 
     final theme = Theme.of(context);
@@ -345,6 +374,21 @@ class TextLayoutTile {
       padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
       child: Divider(height: 1, thickness: 0.8, color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.35)),
     );
+  }
+
+  /// 空白块占位（原生组件工坊的 floatingCategories 等也挂在 blank_block 上）
+  static Widget buildBlankBlock(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, {
+    void Function(RuleItem item)? onItemTapWithParam,
+  }) {
+    final nativeWidget = NativeWorkshopTile.buildIfSupported(
+      context,
+      item.extra,
+      onOpenUrl: _nativeOpenUrlHandler(item, onTap, onItemTapWithParam),
+    );
+    return nativeWidget ?? buildBlankItem();
   }
 
   /// 空白块占位

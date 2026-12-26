@@ -96,12 +96,9 @@ class ColTypeResolver {
       t == ArticleColType.bigBlankBlock ||
       t == ArticleColType.bigBigBlankBlock;
 
-  static bool _isSingleBannerType(ArticleColType t) =>
-      t == ArticleColType.pic1 ||
-      t == ArticleColType.pic1Full ||
-      t == ArticleColType.pic1Card ||
-      t == ArticleColType.cardPic1 ||
-      t == ArticleColType.bannerCarousel;
+  /// 原生组件工坊条目（浮动分类/轮播等）：即使 col_type 是占位空白块也必须进入渲染
+  static bool _hasNativeWorkshopSpec(RuleItem item) =>
+      item.extra['nativeView'] is Map || item.extra['nativeCarousel'] is Map;
 
   static bool isPosterGridType(ArticleColType t) =>
       t == ArticleColType.movie3 ||
@@ -184,44 +181,15 @@ class ColTypeResolver {
         (ctx, grp, tap) => ActionButtonGroup.buildFlexButtonGroup(ctx, grp, tap, activePlaybackUrl: activePlaybackUrl),
       );
 
-      if (_isBlankType(item.colType)) {
+      if (_isBlankType(item.colType) && !_hasNativeWorkshopSpec(item)) {
         int nextIdx = i + 1;
-        while (nextIdx < items.length && _isBlankType(items[nextIdx].colType)) {
+        while (nextIdx < items.length &&
+            _isBlankType(items[nextIdx].colType) &&
+            !_hasNativeWorkshopSpec(items[nextIdx])) {
           nextIdx++;
         }
         i = nextIdx;
         continue;
-      }
-
-      if (_isSingleBannerType(item.colType) && (item.img?.isNotEmpty ?? false)) {
-        int j = i + 1;
-        final bannerGroup = <RuleItem>[item];
-        while (j < items.length && j < i + 8) {
-          final next = items[j];
-          if (_isSingleBannerType(next.colType) && (next.img?.isNotEmpty ?? false)) {
-            bannerGroup.add(next);
-            j++;
-          } else {
-            break;
-          }
-        }
-        if (bannerGroup.length >= 2) {
-          tiles.add(
-            StaggeredGridTile.fit(
-              crossAxisCellCount: gridCrossAxisCount,
-              child: RepaintBoundary(
-                child: HikerBannerCarousel(
-                  item: bannerGroup.first,
-                  customSlides: bannerGroup,
-                  onItemClick: onItemTap,
-                  onPlayMedia: onPlayMedia,
-                ),
-              ),
-            ),
-          );
-          i = j;
-          continue;
-        }
       }
 
       tiles.add(
@@ -346,7 +314,12 @@ class ColTypeResolver {
       case ArticleColType.textIcon:
         return IconCardTile.buildAvatarCard(context, item, onTap, onLongPress);
       case ArticleColType.textCenter1:
-        return TextLayoutTile.buildTextCenter(context, item, onTap);
+        return TextLayoutTile.buildTextCenter(
+          context,
+          item,
+          onTap,
+          onItemTapWithParam: onItemTapWithParam ?? (it) => onTap(),
+        );
       case ArticleColType.scrollButton:
       case ArticleColType.flexButton:
         return ActionButtonGroup.buildSingleActionButton(context, item, onTap);
@@ -371,8 +344,14 @@ class ColTypeResolver {
       case ArticleColType.line:
         return TextLayoutTile.buildLineItem(context);
       case ArticleColType.lineBlank:
-      case ArticleColType.blankBlock:
         return TextLayoutTile.buildBlankItem();
+      case ArticleColType.blankBlock:
+        return TextLayoutTile.buildBlankBlock(
+          context,
+          item,
+          onTap,
+          onItemTapWithParam: onItemTapWithParam ?? (it) => onTap(),
+        );
       case ArticleColType.bigBlankBlock:
         return const SizedBox(height: 4);
       case ArticleColType.bigBigBlankBlock:

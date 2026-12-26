@@ -2,13 +2,17 @@ package com.deepcloud.app.deepcloud_mobile
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Android 通用本地音频媒体库桥接器（MethodChannel: deepcloud/media_store）
@@ -31,6 +35,7 @@ object AndroidMediaStoreBridge {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "queryAudioFiles" -> handleQueryAudio(activity, result)
+                    "saveImage" -> handleSaveImage(activity, call, result)
                     else -> result.notImplemented()
                 }
             }
@@ -222,6 +227,102 @@ object AndroidMediaStoreBridge {
             }
         }
         return list
+    }
+
+    /** 保存图片字节到系统相册（Pictures/InkFolio），返回 {ok, path, uri} 或 {ok=false, error} */
+    private fun handleSaveImage(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
+        val bytes = call.argument<ByteArray>("bytes")
+        if (bytes == null || bytes.isEmpty()) {
+            safeSuccess(result, mapOf("ok" to false, "error" to "empty image"))
+            return
+        }
+        val rawName = call.argument<String>("name")?.trim().orEmpty()
+        val fileName = if (rawName.isEmpty()) "inkfolio_${System.currentTimeMillis()}.jpg" else rawName
+        val mime = call.argument<String>("mimeType")?.trim().orEmpty().ifEmpty { guessImageMime(fileName) }
+        val appContext = activity.applicationContext
+        Thread {
+            val saved = try {
+                saveImageToGallery(appContext, bytes, fileName, mime)
+            } catch (t: Throwable) {
+                mapOf(
+                    "ok" to false,
+                    "error" to (t.message ?: t.javaClass.simpleName)
+                )
+            }
+            activity.runOnUiThread { safeSuccess(result, saved) }
+        }.start()
+    }
+
+    private fun guessImageMime(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".gif") -> "image/gif"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".bmp") -> "image/bmp"
+            lower.endsWith(".heic") || lower.endsWith(".heif") -> "image/heic"
+            else -> "image/jpeg"
+        }
+    }
+
+    private fun saveImageToGallery(
+        context: android.content.Context,
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String
+    ): Map<String, Any> {
+        val relativeDir = Environment.DIRECTORY_PICTURES + "/InkFolio"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, relativeDir)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return mapOf("ok" to false, "error" to "insert failed")
+            try {
+                val out = resolver.openOutputStream(uri)
+                    ?: return mapOf("ok" to false, "error" to "open stream failed")
+                out.use { it.write(bytes) }
+                val done = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                return mapOf(
+                    "ok" to true,
+                    "path" to "$relativeDir/$fileName",
+                    "uri" to uri.toString()
+                )
+            } catch (t: Throwable) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (_: Throwable) {
+                }
+                return mapOf("ok" to false, "error" to (t.message ?: "write failed"))
+            }
+        }
+        @Suppress("DEPRECATION")
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            "InkFolio"
+        )
+        if (!dir.exists() && !dir.mkdirs()) {
+            return mapOf("ok" to false, "error" to "mkdir failed")
+        }
+        val outFile = File(dir, fileName)
+        FileOutputStream(outFile).use { it.write(bytes) }
+        try {
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(outFile.absolutePath),
+                arrayOf(mimeType),
+                null
+            )
+        } catch (_: Throwable) {
+        }
+        return mapOf("ok" to true, "path" to outFile.absolutePath)
     }
 
     private fun safeSuccess(result: MethodChannel.Result, value: Any) {

@@ -12,6 +12,7 @@ import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
 import '../hiker_x5_event_bus.dart';
 import '../rule_execution_diagnostics.dart';
+import '../../util/app_log_sink.dart';
 import 'js_code_sanitizer.dart';
 
 /// 沙箱系统能力、UI 派发与环境变量通道桥接器
@@ -68,6 +69,11 @@ class EngineSystemBridge {
         message: msg,
         level: isErr ? 'error' : 'info',
       );
+      // 关键链路（[Crypto] / [PngHls] / 内置资产 require）同时落盘到 error-*.log，
+      // 否则 MCP get_error_logs 永远看不到这些行——此前只有 debugPrint + 内存控制台。
+      if (msg.contains('[Crypto]') || msg.contains('[PngHls]') || msg.contains('hiker://assets/')) {
+        AppLogSink.fire('__native_log', msg);
+      }
       if (onDiagnosticLog != null) {
         onDiagnosticLog(msg, isErr);
       } else {
