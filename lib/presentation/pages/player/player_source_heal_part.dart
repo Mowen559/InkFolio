@@ -11,36 +11,35 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       );
 
   Future<bool> _configureAndOpenMedia(String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false, String? audioUrl}) async {
-    final (:url, headers: effHeaders) = await PngHlsUnwrapper.resolveMediaIfDisguised(mediaUrl, headers);
-    final mpd = await DashMpdResolver.unwrapForPlayback(url, existingAudioUrl: audioUrl, headers: effHeaders);
-    if (!_isCurrentEpisode(request) || mpd.blocked) return false;
-    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(mpd.videoUrl, headers: effHeaders, ruleTitle: widget.ruleTitle, forceProxy: forceProxy);
-    if (DslEpisodePlayResolver.isOpaqueNetdiskToken(prepared.url)) return false;
-    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(mpd.audioUrl, headers: effHeaders, ruleTitle: widget.ruleTitle);
-    if (!_isCurrentEpisode(request)) return false;
-    _resolvedPlayUrl = prepared.url;
-    if (!prepared.proxied) _currentHeaders = prepared.headers;
+    final target = await defaultMediaSourcePipeline.run(
+      MediaSourceContext(url: mediaUrl, headers: headers, audioUrl: audioUrl, ruleTitle: widget.ruleTitle, forceProxy: forceProxy),
+      isStillValid: () => _isCurrentEpisode(request),
+    );
+    if (target.blocked || !_isCurrentEpisode(request)) return false;
+    final preparedAudio = target.audioUrl;
+    _resolvedPlayUrl = target.url;
+    if (!target.proxied) _currentHeaders = target.headers;
     _nativeQualityUrls.clear(); _masterPlaylistUrls.clear();
     if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
     if (!_isCurrentEpisode(request)) return false;
     await configurePlayerExternalAudio(_player, audioUrl: null);
     if (!_isCurrentEpisode(request)) return false;
-    final isP2p = PlayerStallWatchdog.isLocalTorrentStreamUrl(prepared.url) || MagnetStreamingManager.isMagnetOrThunder(mediaUrl);
-    final isCloud = PlayerRecoveryCoordinator.needsCloudProxyForUrl(mpd.videoUrl);
-    _stallWatchdog.setStreamMode(isP2pStream: isP2p, isCloudStream: isCloud, isLiveStream: PlayerStallWatchdog.isLikelyLiveUrl(mpd.videoUrl));
-    debugPrint('[PlayerPage] 打开媒体流: proxied=${prepared.proxied}, cloud=$isCloud, host=${Uri.tryParse(mpd.videoUrl)?.host ?? ''}');
+    final isP2p = PlayerStallWatchdog.isLocalTorrentStreamUrl(target.url) || MagnetStreamingManager.isMagnetOrThunder(mediaUrl);
+    final isCloud = PlayerRecoveryCoordinator.needsCloudProxyForUrl(target.sourceUrl);
+    _stallWatchdog.setStreamMode(isP2pStream: isP2p, isCloudStream: isCloud, isLiveStream: PlayerStallWatchdog.isLikelyLiveUrl(target.sourceUrl));
+    debugPrint('[PlayerPage] 打开媒体流: proxied=${target.proxied}, cloud=$isCloud, host=${Uri.tryParse(target.sourceUrl)?.host ?? ''}');
     try { await _controller.platform.future.timeout(const Duration(seconds: 2)); } catch (_) {}
     if (!_isCurrentEpisode(request)) return false;
-    final isLocalTarget = !prepared.url.startsWith('http://') && !prepared.url.startsWith('https://');
-    if (!isLocalTarget && !_stallWatchdog.isLiveStream && !isCloud && M3u8QualityService.instance.isM3u8(mpd.videoUrl)) {
+    final isLocalTarget = !target.url.startsWith('http://') && !target.url.startsWith('https://');
+    if (!isLocalTarget && !_stallWatchdog.isLiveStream && !isCloud && M3u8QualityService.instance.isM3u8(target.sourceUrl)) {
       final prewarmHeaders = headers.isNotEmpty ? headers : _currentHeaders;
-      unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(mpd.videoUrl, headers: prewarmHeaders.isNotEmpty ? prewarmHeaders : null, cancelled: request.future));
+      unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(target.sourceUrl, headers: prewarmHeaders.isNotEmpty ? prewarmHeaders : null, cancelled: request.future));
     }
-    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'], targetUrl: prepared.url, playbackRate: _playbackRate, networkTimeoutSeconds: isP2p ? 90 : (prepared.proxied ? 45 : 15), isLocalFile: isLocalTarget, isLiveStream: _stallWatchdog.isLiveStream, isCancelled: () => !_isCurrentEpisode(request));
+    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? target.headers['User-Agent'], targetUrl: target.url, playbackRate: _playbackRate, networkTimeoutSeconds: isP2p ? 90 : (target.proxied ? 45 : 15), isLocalFile: isLocalTarget, isLiveStream: _stallWatchdog.isLiveStream, isCancelled: () => !_isCurrentEpisode(request));
     await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     await _applyPlaybackRate();
     if (startOffset != null && startOffset.inSeconds > 3 && !_stallWatchdog.isLiveStream && !_isResumePending) _setupResumeGuard(startOffset.inSeconds);
-    final media = Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null, start: startOffset);
+    final media = Media(target.url, httpHeaders: target.headers.isNotEmpty ? target.headers : null, start: startOffset);
     if (!await openMediaWhileCurrent(_player, media, isCurrent: () => !_isPageDisposed && _isCurrentEpisode(request))) return false;
     _mutateState(() => _resolvingSource = false); _syncAutoPipPolicy();
     if (_pendingRuleSubtitles.isNotEmpty) unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
