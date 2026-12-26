@@ -91,6 +91,13 @@ class McpContributionBridge {
         if (deepAppExecutorOverride != null) {
           return await deepAppExecutorOverride!(desc.providerId, desc.pipeline, args);
         }
+        // hiker 系工具仅存在于 HikerAdapter 投影，缺执行器时给出精确诊断。
+        if (desc.providerId.startsWith('hiker:')) {
+          throw StateError(
+            'hiker 贡献工具未接线执行器: ${desc.name} (providerId=${desc.providerId})；'
+            '应由 DslHikerProviderInvoker.syncHikerRules 传入 mcpExecutor',
+          );
+        }
         final pkg = await DslAppRepository.resolveAppById(desc.providerId);
         if (pkg == null) {
           throw StateError('未找到贡献工具所属小程序: ${desc.providerId}');
