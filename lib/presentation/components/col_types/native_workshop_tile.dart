@@ -1,16 +1,29 @@
-import 'package:flutter/material.dart';
-import '../../theme/deep_ui_tokens.dart';
-import '../hiker_image.dart';
+import 'dart:async';  import 'package:flutter/material.dart'; import '../hiker_image.dart'; import '../tv_focusable_card.dart';
+part 'native_workshop_carousel_part.dart';
+part 'native_workshop_categories_part.dart';
 
-/// 原生组件工坊 (`extra.nativeView`) 跨端渲染器
-/// 支持 `movieDetailHeader`（海报详情头部）与 `expandableIntro`（可展开剧情简介）。
+/// 原生组件工坊 (`extra.nativeView` / `extra.nativeCarousel`) 跨端渲染器
+/// 支持：
+/// - `movieDetailHeader`（海报详情头部）
+/// - `expandableIntro`（可展开剧情简介）
+/// - `floatingCategories`（悬浮分类筛选栏，HikerView 原生 overlay 的跨端降级渲染）
+/// - `nativeCarousel`（图片轮播 banner/cards/overlay，HikerView 原生 RecyclerView 的跨端降级渲染）
+///
+/// MINO 等规则用 `getCurrentActivity()` + 反射挂载 HikerView 原生组件；InkFolio 无对应宿主类，
+/// 规则侧 mount 失败后会退化为占位/错误文案，这里直接按 extra 里的数据规格用 Flutter 渲染。
 class NativeWorkshopTile {
   NativeWorkshopTile._();
 
   static Widget? buildIfSupported(
     BuildContext context,
-    Map<String, dynamic> extra,
-  ) {
+    Map<String, dynamic> extra, {
+    void Function(String url, String title)? onOpenUrl,
+  }) {
+    final carouselRaw = extra['nativeCarousel'];
+    if (carouselRaw is Map) {
+      final carouselSpec = Map<String, dynamic>.from(carouselRaw);
+      return _NativeCarouselRow(spec: carouselSpec, onOpenUrl: onOpenUrl);
+    }
     final raw = extra['nativeView'];
     if (raw is! Map) return null;
     final spec = Map<String, dynamic>.from(raw);
@@ -20,6 +33,9 @@ class NativeWorkshopTile {
     }
     if (kind == 'expandableIntro') {
       return _ExpandableIntroBlock(spec: spec);
+    }
+    if (kind == 'floatingCategories') {
+      return _FloatingCategoriesBar(spec: spec, onOpenUrl: onOpenUrl);
     }
     return null;
   }
@@ -49,7 +65,7 @@ class _MovieDetailHeaderCard extends StatelessWidget {
     if (rawItem is! Map) return const SizedBox.shrink();
     final item = Map<String, dynamic>.from(rawItem);
     final theme = Theme.of(context);
-    final tokens = DeepUiTokens.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final title = item['title']?.toString().trim() ?? '';
     if (title.isEmpty) return const SizedBox.shrink();
 
@@ -71,9 +87,11 @@ class _MovieDetailHeaderCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(tokens.radiusCard),
-        border: Border.all(color: tokens.borderSubtle, width: 0.8),
+        color: isDark
+            ? theme.colorScheme.surfaceContainerHigh.withAlpha(140)
+            : theme.colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(isDark ? 70 : 110)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,15 +128,15 @@ class _MovieDetailHeaderCard extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: tokens.accentSoft,
-                          borderRadius: BorderRadius.circular(tokens.radiusSm + 2),
+                          color: theme.colorScheme.primary.withAlpha(26),
+                          borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           scoreNum.toStringAsFixed(1),
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: tokens.accent,
+                            color: theme.colorScheme.primary,
                           ),
                         ),
                       ),
@@ -153,12 +171,12 @@ class _MovieDetailHeaderCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: tokens.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(tokens.radiusSm),
+                            color: theme.colorScheme.surfaceContainerHighest.withAlpha(isDark ? 120 : 170),
+                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             tag,
-                            style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
+                            style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurfaceVariant),
                           ),
                         ),
                     ],
@@ -210,7 +228,6 @@ class _ExpandableIntroBlockState extends State<_ExpandableIntroBlock> {
     if (text.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
-    final tokens = DeepUiTokens.of(context);
     final title = widget.spec['title']?.toString().trim() ?? '剧情简介';
     final previewLines = widget.spec['previewLines'] is num
         ? (widget.spec['previewLines'] as num).toInt().clamp(1, 12)
@@ -220,9 +237,9 @@ class _ExpandableIntroBlockState extends State<_ExpandableIntroBlock> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
-        border: Border.all(color: tokens.borderSubtle, width: 0.8),
+        color: theme.colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(90)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -263,3 +280,4 @@ class _ExpandableIntroBlockState extends State<_ExpandableIntroBlock> {
     );
   }
 }
+

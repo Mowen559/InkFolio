@@ -6,7 +6,7 @@ import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
-import 'hiker_crypto_java_quickjs_shim.dart';
+import 'assets/crypto_java_adapter_full.dart';
 
 typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 
@@ -21,7 +21,7 @@ typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 class HikerVirtualProtocolResolver {
   HikerVirtualProtocolResolver._();
 
-  static const String cryptoJavaAdapterScript = HikerCryptoJavaQuickJsShim.script;
+  static const String cryptoJavaAdapterScript = kHikerCryptoJavaScript;
 
   static final Map<String, String> _builtinAssets = {
     'beautify.js': 'window.js_beautify = function(s){return String(s);};',
@@ -387,10 +387,16 @@ class HikerVirtualProtocolResolver {
       if (globalVar != null && globalVar.isNotEmpty) {
         return (handled: true, body: globalVar, statusCode: 200);
       }
-      final file = EngineFileSystemBridge.resolveHikerFile(filePath);
-      if (file != null && file.existsSync()) {
+      final direct = EngineFileSystemBridge.resolveReadableHikerFile(filePath);
+      if (direct != null && direct.existsSync()) {
         try {
-          return (handled: true, body: file.readAsStringSync(), statusCode: 200);
+          return (handled: true, body: direct.readAsStringSync(), statusCode: 200);
+        } catch (_) {}
+      }
+      final scopedFile = EngineFileSystemBridge.resolveReadableHikerFile('rules/$filePath');
+      if (scopedFile != null && scopedFile.existsSync()) {
+        try {
+          return (handled: true, body: scopedFile.readAsStringSync(), statusCode: 200);
         } catch (_) {}
       }
       return (handled: true, body: '', statusCode: 200);
