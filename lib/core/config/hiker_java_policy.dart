@@ -10,8 +10,8 @@ enum HikerAndroidRhinoMode {
   /// 强制原生 Rhino：Android 上所有 JS 规则均优先经 Rhino 执行（失败自动回退 QuickJS）。
   forceRhino('forceRhino', '强制原生 Rhino', 'Android 上所有 JS 规则均优先走原生 Rhino'),
 
-  /// 纯 QuickJS 垫片：完全禁用原生 Rhino，即使含 Java 调用也统一走 QuickJS + 垫片。
-  disableRhino('disableRhino', '纯 QuickJS 垫片', '完全关闭原生 Rhino，所有规则仅走 QuickJS + 垫片');
+  /// 纯 QuickJS 垫片（默认关闭原生 Rhino）：完全禁用原生 Rhino，所有规则仅走 QuickJS + 垫片。
+  disableRhino('disableRhino', '纯 QuickJS 垫片（默认）', '默认关闭原生 Rhino，所有规则仅走 QuickJS + 垫片');
 
   const HikerAndroidRhinoMode(this.wireValue, this.label, this.description);
   final String wireValue;
@@ -23,7 +23,7 @@ enum HikerAndroidRhinoMode {
     for (final mode in values) {
       if (mode.wireValue == normalized) return mode;
     }
-    return HikerAndroidRhinoMode.auto;
+    return HikerAndroidRhinoMode.disableRhino;
   }
 }
 
@@ -34,7 +34,7 @@ class HikerJavaPolicy {
   static const ruleRhinoModePrefix = '__hiker_rule_rhino_mode__:';
 
   static bool enabled = false;
-  static HikerAndroidRhinoMode rhinoMode = HikerAndroidRhinoMode.auto;
+  static HikerAndroidRhinoMode rhinoMode = HikerAndroidRhinoMode.disableRhino;
   static final Map<String, HikerAndroidRhinoMode> _ruleRhinoOverrides = {};
 
   static bool _loaded = false;
@@ -157,7 +157,7 @@ class HikerJavaPolicy {
   }
 
   static void resetRhinoStateForTesting() {
-    rhinoMode = HikerAndroidRhinoMode.auto;
+    rhinoMode = HikerAndroidRhinoMode.disableRhino;
     _ruleRhinoOverrides.clear();
     _loadingRhinoMode = null;
     _rhinoModeLoaded = false;

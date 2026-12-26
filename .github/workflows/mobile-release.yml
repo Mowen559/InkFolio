@@ -105,6 +105,11 @@ jobs:
           echo "build_macos=${B_MAC}" >> "$GITHUB_OUTPUT"
           echo "macos_runner=${MAC_RUNNER}" >> "$GITHUB_OUTPUT"
           echo "build_ios=${B_IOS}" >> "$GITHUB_OUTPUT"
+          BASE_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/' || true)
+          TAG_CORE=$(printf '%s' "$TAG" | sed -E 's/^v//; s/\+.*$//')
+          if [ -n "$BASE_VER" ] && [ -n "$TAG_CORE" ] && [ "$TAG_CORE" != "$BASE_VER" ]; then
+            echo "::warning::构建标签版本前缀 (${TAG_CORE}) 与 pubspec.yaml 基线 (${BASE_VER}) 不一致！常规小版本/自构建请尽量保持 '+' 前版本号不变，仅递增 '+' 后的构建号。"
+          fi
           echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, MacRunner=${MAC_RUNNER}"
 
   # =========================================================================

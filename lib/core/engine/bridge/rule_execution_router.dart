@@ -29,7 +29,7 @@ class RuleExecutionRouter {
   static Future<SelectedRuleEngine> selectEngine({
     required String source,
     String cacheKey = '',
-    bool preferNativeRhinoOnAndroid = true,
+    bool preferNativeRhinoOnAndroid = false,
     bool? isAndroidOverride,
   }) async {
     classifyCached(cacheKey, source);
