@@ -276,6 +276,39 @@ class HikerCryptoJsPrimitivesShim {
         return new Int8Array(out);
       }
 
+      // 2.5 android.util.Base64 字节级覆写，防止 Int8Array 被字符串化为 "65,66,67" 再 Base64。
+      if (!global.android) global.android = {};
+      if (!global.android.util) global.android.util = {};
+      global.android.util.Base64 = {
+        DEFAULT: 0, NO_PADDING: 1, NO_WRAP: 2, CRLF: 4, URL_SAFE: 8, NO_CLOSE: 16,
+        encodeToString: function(bytes, flags) {
+          if (bytes == null) return '';
+          if (typeof bytes === 'string') {
+            var utf8 = unescape(encodeURIComponent(bytes));
+            var strBytes = [];
+            for (var si = 0; si < utf8.length; si++) strBytes.push(utf8.charCodeAt(si) & 0xff);
+            bytes = strBytes;
+          } else if (bytes.bytes && typeof bytes.length !== 'number') {
+            bytes = bytes.bytes;
+          }
+          var encoded = _rawBytesToBase64(bytes);
+          var fl = (typeof flags === 'number') ? flags : 0;
+          if (fl & 8) encoded = encoded.replace(/\+/g, '-').replace(/\//g, '_');
+          if (fl & 1) encoded = encoded.replace(/=+$/, '');
+          return encoded;
+        },
+        encode: function(bytes, flags) {
+          var text = global.android.util.Base64.encodeToString(bytes, flags);
+          var out = [];
+          for (var i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 0xff);
+          return out;
+        },
+        decode: function(str, flags) {
+          return _base64ToRawBytes(str);
+        }
+      };
+      if (typeof window !== 'undefined') window.android = global.android;
+
       global.java.util.Base64 = {
         getEncoder: function() {
           return {

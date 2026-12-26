@@ -73,6 +73,9 @@ class JavaHttpUrlConnShimScript {
           var raw = (typeof sendMessage === 'function')
             ? sendMessage('__native_fetch_sync', JSON.stringify(payload))
             : '';
+          if (typeof global.__assembleSyncRet === 'function') {
+            try { raw = global.__assembleSyncRet(raw); } catch (eChunk) { raw = ''; }
+          }
           if (raw) {
             try {
               var parsed = JSON.parse(raw);

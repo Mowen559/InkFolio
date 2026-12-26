@@ -126,16 +126,60 @@ class HikerShimBridge {
           if (savedUrlEncode) { global.urlEncode = savedUrlEncode; window.urlEncode = savedUrlEncode; }
           if (savedUrlDecode) { global.urlDecode = savedUrlDecode; window.urlDecode = savedUrlDecode; }
 
-          if (savedDollar) {
-            global['\$'] = global['\$'] || {};
-            for (var k in savedDollar) {
-              if (Object.prototype.hasOwnProperty.call(savedDollar, k)) {
-                if (typeof global['\$'][k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend') {
-                  global['\$'][k] = savedDollar[k];
+          // `\$` 必须保持「可调用 + 带命名空间成员」双形态，防止覆盖成普通对象导致 TypeError。
+          if (savedDollar || global['\$']) {
+            var curDollar = global['\$'];
+            var callableDollar = (typeof curDollar === 'function') ? curDollar : savedDollar;
+            if (typeof callableDollar !== 'function') {
+              callableDollar = function(arg) {
+                try {
+                  if (typeof global.__hkDollarCallFallback === 'function') {
+                    return global.__hkDollarCallFallback(arg);
+                  }
+                } catch (_) {}
+                return {
+                  lazyRule: function(fn) { return '@lazyRule=.' + String(fn == null ? '' : fn); },
+                  toString: function() { return String(arg == null ? '' : arg); }
+                };
+              };
+            }
+            var mergeDollarProps = function(src, force) {
+              if (!src) return;
+              for (var k in src) {
+                if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
+                if (force || typeof callableDollar[k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend') {
+                  callableDollar[k] = src[k];
                 }
               }
-            }
+            };
+            mergeDollarProps(curDollar, false);
+            mergeDollarProps(savedDollar, true);
+            global['\$'] = callableDollar;
+            if (typeof window !== 'undefined') window['\$'] = callableDollar;
           }
+
+          // 同步通道分块重组：消除引擎单次返回超 ~256 KiB 静默截断，按 token/index 取回并自校验长度。
+          global.__assembleSyncRet = function(raw) {
+            if (typeof raw !== 'string' || raw.indexOf('{"__syncChunked"') !== 0) return raw;
+            var head = null;
+            try { head = JSON.parse(raw); } catch (_) { return raw; }
+            if (!head || head.__syncChunked !== true) return raw;
+            var token = String(head.token || '');
+            var parts = Number(head.parts || 0);
+            var expected = Number(head.len || 0);
+            var out = '';
+            for (var ci = 0; ci < parts; ci++) {
+              var piece = '';
+              try { piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci })); } catch (_) { piece = ''; }
+              if (piece !== undefined && piece !== null) out += String(piece);
+            }
+            if (out.length !== expected) {
+              var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
+              try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
+              throw new Error(diag);
+            }
+            return out;
+          };
 
           global.request = global.fetch;
           global.toast = function(msg) { sendMessage('__native_toast', String(msg)); };

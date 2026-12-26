@@ -92,6 +92,25 @@ class LocalMediaProxyRedirectHelper {
     throw StateError('Exceeded redirect limit');
   }
 
+  /// 判断上游响应头是否可安全转发给下游 HttpServer response。
+  ///
+  /// Dart 会拒绝含控制字符（含 C1）或非 ASCII 的头值：上游中文文件名若以 UTF-8 字节
+  /// 被按 Latin-1 解码为 "æ¬¢è¿..."，原样 add 会抛 FormatException 导致整个分片代理失败。
+  static bool isSafeForwardResponseHeader(String name, String value) {
+    const skipped = <String>{
+      'transfer-encoding', 'content-encoding', 'connection', 'keep-alive',
+      'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'upgrade',
+      'content-disposition', 'set-cookie',
+    };
+    if (skipped.contains(name.toLowerCase())) return false;
+    if (value.isEmpty) return false;
+    for (final code in value.codeUnits) {
+      if (code == 0x09) continue;
+      if (code < 0x20 || code > 0x7E) return false;
+    }
+    return true;
+  }
+
   /// 带背压控制的流转发：当下游暂停消费时暂停上游读取，下游关闭时立刻取消上游连接
   static Future<void> pipeWithBackpressure(
     HttpClientResponse remoteRes,
@@ -102,11 +121,11 @@ class LocalMediaProxyRedirectHelper {
     res.statusCode = remoteRes.statusCode;
 
     remoteRes.headers.forEach((name, values) {
-      final lower = name.toLowerCase();
-      if (lower != 'transfer-encoding' && lower != 'content-encoding' && lower != 'connection') {
-        for (final v in values) {
+      for (final v in values) {
+        if (!isSafeForwardResponseHeader(name, v)) continue;
+        try {
           res.headers.add(name, v);
-        }
+        } catch (_) {}
       }
     });
     res.headers.set('Access-Control-Allow-Origin', '*');

@@ -61,7 +61,7 @@ Future<({ToolkitResourceEntry entry, String? syncError})> _ensureLocalCatVodDirR
       final inflight = _catvodSyncInFlight[packId] ??= DslResourcePackSyncService.syncPack(pack, dio: dio)
           .then((res) => res.ok ? null : res.message)
           .catchError((Object e) => e.toString())
-          .whenComplete(() => _catvodSyncInFlight.remove(packId));
+          .whenComplete(() { _catvodSyncInFlight.remove(packId); });
       syncError = await inflight;
       final refreshed = await DslResourceSourceStore.findById(entry.id);
       if (refreshed != null) {
