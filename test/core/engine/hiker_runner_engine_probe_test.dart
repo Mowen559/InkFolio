@@ -22,6 +22,7 @@ void main() {
   });
 
   test('auto mode keeps native Java disabled by default for Java/Synchronizer rules on Android', () async {
+    await HikerJavaPolicy.saveRhinoMode(HikerAndroidRhinoMode.auto);
     final rule = HikerRule(
       id: 'r_java',
       title: 'Java Test Rule',
@@ -63,6 +64,13 @@ void main() {
       isAndroidOverride: true,
     );
     expect(enabled, isFalse);
+  });
+
+  test('default Rhino policy is disableRhino (OFF by default)', () async {
+    expect(HikerAndroidRhinoMode.fromWire(null), HikerAndroidRhinoMode.disableRhino);
+    expect(HikerAndroidRhinoMode.fromWire('unknown'), HikerAndroidRhinoMode.disableRhino);
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.disableRhino);
+    expect(await HikerJavaPolicy.isNativeRhinoDisabledFor('Any Rule'), isTrue);
   });
 
   test('global disableRhino mode blocks Rhino even for Java-heavy rules', () async {

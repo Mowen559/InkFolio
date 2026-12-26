@@ -89,10 +89,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pumpAndSettle();
     expect(find.text('智能按需'), findsOneWidget);
-    expect(find.text('纯 QuickJS 垫片'), findsOneWidget);
+    expect(find.text('纯 QuickJS 垫片（默认）'), findsOneWidget);
     expect(find.text('宿主可用'), findsOneWidget);
 
-    await tester.tap(find.text('纯 QuickJS 垫片'));
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.disableRhino);
+    await tester.tap(find.text('智能按需'));
+    await tester.pumpAndSettle();
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.auto);
+    expect(kv[HikerJavaPolicy.rhinoModeKey], 'auto');
+
+    await tester.tap(find.text('纯 QuickJS 垫片（默认）'));
     await tester.pumpAndSettle();
     expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.disableRhino);
     expect(kv[HikerJavaPolicy.rhinoModeKey], 'disableRhino');

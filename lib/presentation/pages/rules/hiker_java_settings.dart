@@ -18,7 +18,7 @@ class _HikerJavaSettingsState extends State<HikerJavaSettings> {
   bool _ready = false;
   bool _rhinoReady = false;
   bool _busy = true;
-  HikerAndroidRhinoMode _rhinoMode = HikerAndroidRhinoMode.auto;
+  HikerAndroidRhinoMode _rhinoMode = HikerAndroidRhinoMode.disableRhino;
 
   @override
   void initState() {
