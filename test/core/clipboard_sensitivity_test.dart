@@ -92,7 +92,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(reads, 1);
 
-    // Android：前台按 850ms 周期轮询
+    // Android：前台按 2500ms 低功耗周期轮询（全屏播放期间跳过）
     reads = 0;
     det.stopForegroundWatch();
     det.debugIsAndroidOverride = true;
@@ -101,7 +101,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 10));
     expect(reads, 1);
     clipValue = '一起听看房间口令：EF56GH';
-    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pump();
     expect(reads, greaterThanOrEqualTo(2));
     expect(find.text('加入一起听看房间'), findsOneWidget);

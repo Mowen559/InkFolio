@@ -76,31 +76,38 @@ class AppWallpaperBackdrop extends StatelessWidget {
         final file = File(appearance.customBackgroundPath.trim());
         final blurWallpaper = appearance.customBackgroundBlur;
 
+        final blurSigma = tokens.disableHeavyEffects ? 6.0 : 12.0;
+
         return Stack(
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: Image.file(
-                file,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) => DecoratedBox(
-                  decoration: LiquidGlassStyle.ambientBackdropDecoration(
-                    brightness: brightness,
-                    accent: theme.colorScheme.primary,
-                    liquidGlass: glass,
-                    baseColor: fallbackBgColor,
-                  ),
+              child: RepaintBoundary(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(
+                      file,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, __, ___) => DecoratedBox(
+                        decoration: LiquidGlassStyle.ambientBackdropDecoration(
+                          brightness: brightness,
+                          accent: theme.colorScheme.primary,
+                          liquidGlass: glass,
+                          baseColor: fallbackBgColor,
+                        ),
+                      ),
+                    ),
+                    if (blurWallpaper)
+                      BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+                        child: const SizedBox.expand(),
+                      ),
+                  ],
                 ),
               ),
             ),
-            if (blurWallpaper)
-              Positioned.fill(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                  child: const SizedBox.expand(),
-                ),
-              ),
             // 自适应柔和氛围透纱：按本地壁纸暗度调节，保持文字清晰可读
             Positioned.fill(
               child: DecoratedBox(

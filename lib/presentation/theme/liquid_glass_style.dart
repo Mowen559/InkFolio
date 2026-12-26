@@ -193,6 +193,7 @@ class LiquidGlassStyle {
     required BorderRadius borderRadius,
     required BoxDecoration decoration,
     double sigma = panelBlurSigma,
+    bool reduced = false,
     EdgeInsetsGeometry? padding,
     double? width,
     double? height,
@@ -208,10 +209,11 @@ class LiquidGlassStyle {
       child: child,
     );
     if (!enabled) return container;
+    final effectiveSigma = (reduced && sigma > 10.0) ? 10.0 : sigma;
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        filter: ImageFilter.blur(sigmaX: effectiveSigma, sigmaY: effectiveSigma),
         child: container,
       ),
     );

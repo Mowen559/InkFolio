@@ -32,19 +32,27 @@ class SeasonalFxOverlay extends StatefulWidget {
 }
 
 class _SeasonalFxOverlayState extends State<SeasonalFxOverlay>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   List<_FxParticle> _particles = const [];
   String _activeEffect = 'none';
+  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 24),
     );
     _syncEffect(widget.effectType, widget.fxConfig);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    _syncAnimationState();
   }
 
   @override
@@ -67,7 +75,16 @@ class _SeasonalFxOverlayState extends State<SeasonalFxOverlay>
       return;
     }
     _particles = _buildParticles(mapped, cfg: cfg);
-    if (!_controller.isAnimating) _controller.repeat();
+    _syncAnimationState();
+  }
+
+  void _syncAnimationState() {
+    final active = _activeEffect != 'none' && _particles.isNotEmpty && _appResumed;
+    if (active && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!active && _controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   static String _shapeToEffect(String shape) => switch (shape) {
@@ -81,6 +98,7 @@ class _SeasonalFxOverlayState extends State<SeasonalFxOverlay>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -90,7 +108,7 @@ class _SeasonalFxOverlayState extends State<SeasonalFxOverlay>
     if (_activeEffect == 'none' || _particles.isEmpty) {
       return const SizedBox.shrink();
     }
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context)) {
       return const SizedBox.shrink();
     }
     final tokens = DeepUiTokens.of(context);
@@ -102,11 +120,15 @@ class _SeasonalFxOverlayState extends State<SeasonalFxOverlay>
         child: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
+            // 手机/TV 端按 20fps 量化重绘（24s * 20 = 480 帧），视觉依然柔和流畅且大幅降低 GPU 发热
+            final progress = reduced
+                ? (_controller.value * 480).floorToDouble() / 480.0
+                : _controller.value;
             return CustomPaint(
               painter: _SeasonalFxPainter(
                 effectType: _activeEffect,
                 particles: _particles,
-                progress: _controller.value,
+                progress: progress,
                 primary: tokens.accent,
                 secondary: tokens.secondaryAccent,
                 fxConfig: widget.fxConfig,
@@ -230,7 +252,7 @@ class _SeasonalFxPainter extends CustomPainter {
       _paintSunbeams(canvas, size, t);
     }
 
-    final limit = reduced ? (particles.length * 0.6).ceil() : particles.length;
+    final limit = reduced ? math.min(14, (particles.length * 0.45).ceil()) : particles.length;
     final paint = Paint()..isAntiAlias = true;
 
     for (var i = 0; i < limit; i++) {

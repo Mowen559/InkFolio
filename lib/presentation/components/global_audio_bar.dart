@@ -64,6 +64,8 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     if (state == AppLifecycleState.resumed) {
       GlobalAudioService.instance.syncOnResume();
       _syncRotation();
+    } else if (_rotationController.isAnimating) {
+      _rotationController.stop();
     }
   }
 
