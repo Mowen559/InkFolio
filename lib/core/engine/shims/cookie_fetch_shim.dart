@@ -403,7 +403,7 @@ class HikerCookieFetchShim {
           syncRet = '';
         }
 
-        var safeRet = (syncRet !== undefined && syncRet !== null && typeof syncRet === 'string') ? syncRet : '';
+        var safeRet = (syncRet !== undefined && syncRet !== null && typeof syncRet === 'string') ? (typeof global.__assembleSyncRet === 'function' ? global.__assembleSyncRet(syncRet) : syncRet) : '';
 
         // 3. 智能信封解包与 Set-Cookie 捕获
         var envelope = null;

@@ -229,7 +229,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
         jsCode: widget.jsCode,
         rule: widget.rule,
         fallbackReferer: widget.fallbackReferer,
-      ).whenComplete(() => _inFlight.remove(widget.rawSpec)),
+      ).whenComplete(() { _inFlight.remove(widget.rawSpec); }),
     );
 
     Uint8List? bytes;

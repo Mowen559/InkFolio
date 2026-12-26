@@ -109,7 +109,10 @@ flutter:
     - assets/shims/tvbox-jar-shim/com/github/catvod/crawler/
     - assets/shims/skulpt/
     - assets/python/
-    - assets/shaders/
+    - assets/shaders/CAS.glsl
+    - assets/shaders/FSRCNNX_x2_8-0-4-1.glsl
+    - assets/shaders/Anime4K_Restore_CNN_S.glsl
+    - assets/shaders/Anime4K_Deblur_DoG.glsl
   shaders:
     - assets/shaders/image_cas.frag
 

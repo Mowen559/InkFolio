@@ -129,6 +129,7 @@ class HikerCryptoJavaCipherShim {
         getInstance: function(algo) {
           var _buf = [];
           return {
+            reset: function() { _buf = []; },
             update: function(data) {
               if (!data) return;
               for (var i = 0; i < data.length; i++) _buf.push(data[i] & 0xff);
@@ -294,6 +295,68 @@ class HikerCryptoJavaCipherShim {
                 return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);
               }
             };
+          }
+          // 8.5 AES/CBC|ECB (PKCS5/PKCS7) 垫片：必须在本 getInstance 内部作为分支，避免覆盖 AES/GCM。
+          if (normAlgo.indexOf('AES') === 0 &&
+              (normAlgo.indexOf('/CBC') !== -1 || normAlgo.indexOf('/ECB') !== -1)) {
+            return (function(norm) {
+              var _cMode = 2, _cKeyBytes = null, _cIvBytes = null;
+              var useEcb = norm.indexOf('/ECB') !== -1;
+              var noPadding = norm.indexOf('NOPADDING') !== -1;
+              function cToBytes(v) {
+                if (!v) return [];
+                if (typeof v.getEncoded === 'function') { try { return cToBytes(v.getEncoded()); } catch (_) {} }
+                if (v.key) return cToBytes(v.key);
+                if (v.bytes) return cToBytes(v.bytes);
+                if (v.encoded) return cToBytes(v.encoded);
+                if (typeof v.length === 'number') {
+                  var out = [];
+                  for (var i = 0; i < v.length; i++) out.push(v[i] & 0xff);
+                  return out;
+                }
+                return [];
+              }
+              function cBytesToWA(C, bytes) {
+                var words = [];
+                for (var i = 0; i < bytes.length; i++) {
+                  words[i >>> 2] = (words[i >>> 2] || 0) | ((bytes[i] & 0xff) << (24 - (i % 4) * 8));
+                }
+                return C.lib.WordArray.create(words, bytes.length);
+              }
+              function cWaToBytes(wa) {
+                var words = wa.words, len = wa.sigBytes, arr = [];
+                for (var i = 0; i < len; i++) arr.push((words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff);
+                return arr;
+              }
+              return {
+                init: function(mode, keySpec, paramSpec) {
+                  _cMode = (typeof mode === 'number') ? mode : 2;
+                  _cKeyBytes = cToBytes(keySpec);
+                  _cIvBytes = useEcb ? null : cToBytes((paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null));
+                },
+                doFinal: function(data) {
+                  var C = (typeof CryptoJS !== 'undefined') ? CryptoJS : (global.CryptoJS || null);
+                  if (!C || !C.AES) throw new Error('AES/CBC: CryptoJS missing');
+                  var payload = cToBytes(data);
+                  var keyWA = cBytesToWA(C, _cKeyBytes);
+                  var opt = {
+                    mode: useEcb ? C.mode.ECB : C.mode.CBC,
+                    padding: noPadding ? C.pad.NoPadding : C.pad.Pkcs7
+                  };
+                  if (!useEcb) {
+                    opt.iv = cBytesToWA(C, _cIvBytes || [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]);
+                  }
+                  var out;
+                  if (_cMode === 1) {
+                    out = C.AES.encrypt(cBytesToWA(C, payload), keyWA, opt).ciphertext;
+                  } else {
+                    out = C.AES.decrypt({ ciphertext: cBytesToWA(C, payload) }, keyWA, opt);
+                    if (out.sigBytes < 0) throw new Error('AES/CBC: BadPadding');
+                  }
+                  return new Uint8Array(cWaToBytes(out));
+                }
+              };
+            })(normAlgo);
           }
           if (_origCipher && typeof _origCipher.getInstance === 'function') {
             return _origCipher.getInstance(algo, provider);
