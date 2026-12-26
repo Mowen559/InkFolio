@@ -56,10 +56,12 @@ class DslDetailHeroHeader extends StatelessWidget {
         .toList();
     final tmdbMatched = props['tmdbMatched'] == true;
     final ratingNum = double.tryParse('${props['rating'] ?? 0}') ?? 0;
-    final headerOverlapTop = isWide ? (132.0 + topInset * 0.4) : (topInset + 64.0);
+    final headerOverlapTop = fullBleed
+        ? (isWide ? (132.0 + topInset * 0.4) : (topInset + 64.0))
+        : (isWide ? 22.0 : 16.0);
 
     return ClipRRect(
-      borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(24),
+      borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(18),
       child: Stack(
         children: [
           if (bgImage.isNotEmpty)
@@ -107,9 +109,9 @@ class DslDetailHeroHeader extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   isWide ? 28 : 16,
-                  bgImage.isNotEmpty ? headerOverlapTop : (fullBleed ? topInset + 64 : 24),
+                  bgImage.isNotEmpty ? headerOverlapTop : (fullBleed ? topInset + 64 : 16),
                   isWide ? 28 : 16,
-                  18,
+                  fullBleed ? 18 : 16,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -120,7 +122,7 @@ class DslDetailHeroHeader extends StatelessWidget {
                       children: [
                         if (cover.isNotEmpty) ...[
                           Container(
-                            width: isWide ? 152 : 96,
+                            width: isWide ? 148 : (fullBleed ? 96 : 86),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(

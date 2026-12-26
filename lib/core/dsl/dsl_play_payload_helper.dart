@@ -11,6 +11,48 @@ import 'dsl_hiker_interop_helper.dart';
 class DslPlayPayloadHelper {
   DslPlayPayloadHelper._();
 
+  /// 解析 `playMedia` 剧名与集名：优先尊重显式 `seriesTitle`，防止 `act['title']` 传集名时锁死播放器左上角标题
+  static ({String seriesTitle, String episodeTitle, String fullTitle}) resolveMediaTitles({
+    required Map<String, dynamic> act,
+    required Map<String, dynamic> scope,
+    required String fallbackName,
+  }) {
+    final explicitSeries = '${act['seriesTitle'] ?? ''}'.trim();
+    final explicitEp = '${act['episodeTitle'] ?? ''}'.trim();
+    final rawTitle = '${act['title'] ?? ''}'.trim();
+    final detailMap = scope['state'] is Map && (scope['state'] as Map)['detail'] is Map
+        ? (scope['state'] as Map)['detail'] as Map
+        : const {};
+    final detailTitle = '${detailMap['title'] ?? ''}'.trim();
+    final routeTitle = scope['route'] is Map ? '${(scope['route'] as Map)['title'] ?? ''}'.trim() : '';
+
+    final String series;
+    if (explicitSeries.isNotEmpty) {
+      series = explicitSeries;
+    } else if (explicitEp.isNotEmpty && rawTitle.isNotEmpty) {
+      series = rawTitle;
+    } else if (detailTitle.isNotEmpty) {
+      series = detailTitle;
+    } else if (routeTitle.isNotEmpty && routeTitle != rawTitle) {
+      series = routeTitle;
+    } else if (rawTitle.isNotEmpty) {
+      series = rawTitle;
+    } else {
+      series = fallbackName.trim();
+    }
+
+    final String ep;
+    if (explicitEp.isNotEmpty) {
+      ep = explicitEp;
+    } else if (rawTitle.isNotEmpty && rawTitle != series) {
+      ep = rawTitle;
+    } else {
+      ep = '';
+    }
+    final full = (ep.isNotEmpty && ep != series) ? '$series $ep'.trim() : series;
+    return (seriesTitle: series, episodeTitle: ep, fullTitle: full);
+  }
+
   static String encodeMultiSourcePayload(
     dynamic rawUrls,
     String fallbackUrl, {

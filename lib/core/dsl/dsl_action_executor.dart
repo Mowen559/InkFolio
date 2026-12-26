@@ -411,9 +411,10 @@ class DslActionExecutor {
 
         final isAudio = DslAudioQueueBuilder.isAudioPlayback(
             act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
-        final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
-        final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
-        final fullTitle = '$seriesTitle $epTitle'.trim();
+        final titles = DslPlayPayloadHelper.resolveMediaTitles(act: act, scope: scope, fallbackName: pkg.name);
+        final seriesTitle = titles.seriesTitle;
+        final epTitle = titles.episodeTitle;
+        final fullTitle = titles.fullTitle;
         final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope);
         final isLiveChannelQueue = act['liveChannelQueue'] == true;
         final drawerEpisodes = isLiveChannelQueue
