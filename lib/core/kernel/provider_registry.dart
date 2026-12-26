@@ -15,6 +15,10 @@ class ProviderRegistry {
     _providers.removeWhere((p) => p.providerId == providerId);
   }
 
+  void removeWhere(bool Function(ContributedProviderDescriptor p) test) {
+    _providers.removeWhere(test);
+  }
+
   bool isEnabled(String uniqueKey) => !_disabledKeys.contains(uniqueKey);
 
   void setEnabled(String uniqueKey, bool enabled) {

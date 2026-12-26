@@ -195,8 +195,13 @@ class UserSlotMountStore extends ChangeNotifier {
 
   /// 设定唯一默认主页（`home.surface` 单选互斥；传 `null` 恢复系统默认）
   Future<void> setActiveHomeSurface(String? uniqueKey) async {
-    await ensureLoaded();
     ContributionRegistry.instance.extensions.setActiveHomeSurface(uniqueKey);
+    await saveAssemblyState();
+  }
+
+  /// 设定唯一音频播放背景皮肤（`player.background` 单选互斥；传 `null` 恢复默认纯净背景）
+  Future<void> setActiveAudioBackground(String? uniqueKey) async {
+    ContributionRegistry.instance.extensions.setActiveAudioBackground(uniqueKey);
     await saveAssemblyState();
   }
 
@@ -230,10 +235,20 @@ class UserSlotMountStore extends ChangeNotifier {
     ContributionRegistry.instance.notifyContributionChanged();
   }
 
-  Future<void> upsertMount(SlotMountDescriptor mount) async {
+  void _validateMountTarget(SlotMountDescriptor mount) {
     if (!ContributionRegistry.instance.extensions.acceptsSlotName(mount.slot)) {
       throw FormatException('非法插槽名称: ${mount.slot}');
     }
+    if (mount.slot.startsWith('custom.')) {
+      final customDef = UserCustomSlotStore.instance.findById(mount.slot);
+      if (customDef != null && !customDef.allowedCarriers.contains(mount.carrier)) {
+        throw FormatException('插槽 ${mount.slot} 不允许挂载载体 ${mount.carrier.label}');
+      }
+    }
+  }
+
+  Future<void> upsertMount(SlotMountDescriptor mount) async {
+    _validateMountTarget(mount);
     await ensureLoaded();
     _mounts.removeWhere((m) => m.uniqueKey == mount.uniqueKey);
     _mounts.add(mount);
@@ -241,13 +256,52 @@ class UserSlotMountStore extends ChangeNotifier {
     await _persistAndSync();
   }
 
+  /// 全量校验后原子替换某前端包（`source == 'bundle'`）声明的挂载，自动清理升级废弃的旧槽位
+  Future<void> replaceBundleMounts({
+    required String providerId,
+    required List<SlotMountDescriptor> nextMounts,
+  }) async {
+    for (final m in nextMounts) {
+      _validateMountTarget(m);
+    }
+    await ensureLoaded();
+    final removed = _mounts
+        .where((m) => m.providerId == providerId && m.source == 'bundle')
+        .toList();
+    _mounts.removeWhere((m) => m.providerId == providerId && m.source == 'bundle');
+    final nextKeys = nextMounts.map((m) => m.uniqueKey).toSet();
+    _mounts.removeWhere((m) => nextKeys.contains(m.uniqueKey));
+    _mounts.addAll(nextMounts);
+    _mounts.sort((a, b) => a.order.compareTo(b.order));
+    _syncToKernel();
+    await _pruneAndPersistAfterRemoval(removed);
+  }
+
+  Future<void> _pruneAndPersistAfterRemoval(List<SlotMountDescriptor> removed) async {
+    final ext = ContributionRegistry.instance.extensions;
+    final prevHome = ext.activeHomeSurfaceKey;
+    final prevBg = ext.activeAudioBackgroundKey;
+    ext.pruneMissingActiveKeys();
+    final activeChanged =
+        ext.activeHomeSurfaceKey != prevHome || ext.activeAudioBackgroundKey != prevBg;
+    try {
+      await AppDatabase.instance.putVar(storageKey, jsonEncode(_mounts.map((m) => m.toJson()).toList()));
+    } catch (_) {}
+    if (activeChanged) {
+      await saveAssemblyState();
+    } else {
+      notifyListeners();
+    }
+    await _cleanupOrphanedBundles(removed);
+  }
+
   Future<void> removeMount(String uniqueKey) async {
     await ensureLoaded();
     final removed = _mounts.where((m) => m.uniqueKey == uniqueKey).toList();
     if (removed.isEmpty) return;
     _mounts.removeWhere((m) => m.uniqueKey == uniqueKey);
-    await _persistAndSync();
-    await _cleanupOrphanedBundles(removed);
+    _syncToKernel();
+    await _pruneAndPersistAfterRemoval(removed);
   }
 
   Future<void> removeByProvider(String providerId) async {
@@ -255,8 +309,8 @@ class UserSlotMountStore extends ChangeNotifier {
     final removed = _mounts.where((m) => m.providerId == providerId).toList();
     if (removed.isEmpty) return;
     _mounts.removeWhere((m) => m.providerId == providerId);
-    await _persistAndSync();
-    await _cleanupOrphanedBundles(removed);
+    _syncToKernel();
+    await _pruneAndPersistAfterRemoval(removed);
   }
 
   Future<void> removeBySlot(String slotName) async {
@@ -264,8 +318,8 @@ class UserSlotMountStore extends ChangeNotifier {
     final removed = _mounts.where((m) => m.slot == slotName).toList();
     if (removed.isEmpty) return;
     _mounts.removeWhere((m) => m.slot == slotName);
-    await _persistAndSync();
-    await _cleanupOrphanedBundles(removed);
+    _syncToKernel();
+    await _pruneAndPersistAfterRemoval(removed);
   }
 
   Future<void> _cleanupOrphanedBundles(List<SlotMountDescriptor> removed) async {
@@ -325,6 +379,7 @@ class UserSlotMountStore extends ChangeNotifier {
           source: cur.source,
           target: cur.target,
           permissions: cur.permissions,
+          presentation: cur.presentation,
         );
       }
     }

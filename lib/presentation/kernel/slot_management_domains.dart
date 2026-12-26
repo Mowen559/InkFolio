@@ -104,6 +104,12 @@ const Map<SlotManageDomain, List<SlotDefinitionMeta>> kSlotDomainDefinitions = {
   ],
   SlotManageDomain.audioPlayer: [
     SlotDefinitionMeta(
+      id: 'player.background',
+      label: '播放背景皮肤（单选）',
+      description: '位于唱片与歌词下方的全屏动态背景层，推荐通过 WebBundle 前端包挂载；未选择时保持默认纯净背景',
+      evalContext: {'mediaType': 'audio'},
+    ),
+    SlotDefinitionMeta(
       id: 'player.overlay',
       label: '音频舞台悬浮层',
       description: '叠加在黑胶播放舞台上的互动弹幕或扩展浮层',
@@ -142,6 +148,23 @@ const Map<SlotManageDomain, List<SlotDefinitionMeta>> kSlotDomainDefinitions = {
   ],
 };
 
+/// 仅校验顶层纯 `mediaType` 原子条件（如 `mediaType == 'video'`），避免复合条件因缺少运行时上下文而在管理页隐身
+bool _matchesDomainMediaTypeHint(String when, Map<String, dynamic> evalCtx) {
+  final target = evalCtx['mediaType']?.toString();
+  if (target == null || target.isEmpty) return true;
+  var clean = when.trim();
+  if (clean.startsWith(r'${') && clean.endsWith('}') && clean.length >= 4) {
+    clean = clean.substring(2, clean.length - 1).trim();
+  }
+  if (clean.isEmpty || clean.contains('||')) return true;
+  for (final rawAtom in clean.split('&&')) {
+    final atom = rawAtom.trim();
+    if (!RegExp(r'^mediaType\s*(==|!=)\s*').hasMatch(atom)) continue;
+    if (!SlotAndExtensionRegistry.matchesWhen(atom, evalCtx)) return false;
+  }
+  return true;
+}
+
 /// 过滤某个域与槽位下匹配的插槽项（包含禁用项以便管理界面切换开关）
 List<ContributedSlotDescriptor> filterDomainSlotEntries(
   List<ContributedSlotDescriptor> allSlots,
@@ -153,12 +176,9 @@ List<ContributedSlotDescriptor> filterDomainSlotEntries(
   for (final s in allSlots) {
     if (!meta.matchesSlot(s.slot)) continue;
     if (!seen.add(s.uniqueKey)) continue;
-    if (meta.evalContext.isNotEmpty) {
-      // 管理视图对依赖运行时状态的表达式（如 room.inRoom）保持可见，仅按 mediaType/surface 做域归类
+    if (meta.evalContext.containsKey('mediaType')) {
       final when = (s.when ?? '').trim();
-      if (when.isNotEmpty &&
-          when.contains('mediaType') &&
-          !SlotAndExtensionRegistry.matchesWhen(when, meta.evalContext)) {
+      if (when.isNotEmpty && !_matchesDomainMediaTypeHint(when, meta.evalContext)) {
         continue;
       }
     }
@@ -299,22 +319,28 @@ Future<void> showMountRuleToSlotDialog(
       ? null
       : "mediaType == '$scopeMedia'";
 
-  await UserSlotMountStore.instance.upsertMount(
-    SlotMountDescriptor(
-      id: 'pin_${DateTime.now().millisecondsSinceEpoch}',
-      providerId: appId,
-      slot: selectedSlot,
-      carrier: isDsl ? SlotCarrier.dsl : SlotCarrier.hiker,
-      label: selectedRule.title,
-      icon: isDsl ? 'widgets' : 'puzzle',
-      when: whenExpr,
-      presentation: selectedPresentation,
-      target: {
-        if (isDsl) 'appId': appId else 'ruleId': selectedRule.id,
-        'entryPage': 'home',
-      },
-    ),
-  );
+  try {
+    await UserSlotMountStore.instance.upsertMount(
+      SlotMountDescriptor(
+        id: 'pin_${DateTime.now().millisecondsSinceEpoch}',
+        providerId: appId,
+        slot: selectedSlot,
+        carrier: isDsl ? SlotCarrier.dsl : SlotCarrier.hiker,
+        label: selectedRule.title,
+        icon: isDsl ? 'widgets' : 'puzzle',
+        when: whenExpr,
+        presentation: selectedPresentation,
+        target: {
+          if (isDsl) 'appId': appId else 'ruleId': selectedRule.id,
+          'entryPage': 'home',
+        },
+      ),
+    );
+  } on FormatException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
 }
 
 Future<void> importWebBundleWithFeedback(BuildContext context) async {
@@ -341,8 +367,8 @@ Future<void> importWebBundleWithFeedback(BuildContext context) async {
   // 覆写升级同 ID 包时，主动失效旧 Token 映射以便 WebView 立即重载新资源
   await WebBundleStaticServer.instance.unmountBundle(res.rootDir!);
   final mf = res.manifest!;
-  for (final decl in mf.slots) {
-    await UserSlotMountStore.instance.upsertMount(
+  final nextMounts = [
+    for (final decl in mf.slots)
       SlotMountDescriptor(
         id: 'bundle_${decl.slot}',
         providerId: mf.id,
@@ -357,7 +383,19 @@ Future<void> importWebBundleWithFeedback(BuildContext context) async {
           'entryHtml': mf.entryHtml,
         },
       ),
+  ];
+  try {
+    await UserSlotMountStore.instance.replaceBundleMounts(
+      providerId: mf.id,
+      nextMounts: nextMounts,
     );
+  } on FormatException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导入失败：${e.message}')),
+      );
+    }
+    return;
   }
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(

@@ -3,6 +3,7 @@ import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../domain/models/rule.dart';
+import 'kernel_slot_action_runner.dart';
 import 'slot_carrier_host.dart';
 
 /// 根据插槽描述在已安装规则列表中查找对应的本地规则/小程序
@@ -132,7 +133,9 @@ List<ContributedSlotDescriptor> resolveSidebarDynamicSlots() {
   for (final item in [...ext.resolveSlot('sidebar.panel'), ...ext.resolveSlot('sidebar.nav')]) {
     if (seen.add(item.uniqueKey)) merged.add(item);
   }
-  merged.sort((a, b) => a.order.compareTo(b.order));
+  merged.sort((a, b) => ext
+      .effectiveOrderOf(a.uniqueKey, a.order)
+      .compareTo(ext.effectiveOrderOf(b.uniqueKey, b.order)));
   return merged;
 }
 
@@ -142,16 +145,19 @@ Widget buildSidebarDynamicSlotHost({
   required List<HikerRule> rules,
   required ValueChanged<HikerRule> onSelectRule,
 }) {
-  return SlotCarrierHost(
-    descriptor: descriptor,
-    onOpenHikerRule: () {
-      final rid = '${descriptor.target['ruleId'] ?? descriptor.providerId}';
-      for (final r in rules) {
-        if (r.id == rid || r.title == descriptor.label) {
-          onSelectRule(r);
-          break;
+  return Builder(
+    builder: (ctx) => SlotCarrierHost(
+      descriptor: descriptor,
+      onActionTriggered: () => runKernelSlotActions(ctx, descriptor),
+      onOpenHikerRule: () {
+        final rid = '${descriptor.target['ruleId'] ?? descriptor.providerId}';
+        for (final r in rules) {
+          if (r.id == rid || r.title == descriptor.label) {
+            onSelectRule(r);
+            break;
+          }
         }
-      }
-    },
+      },
+    ),
   );
 }

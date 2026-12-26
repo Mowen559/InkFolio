@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -47,6 +48,8 @@ class SlotCarrierHost extends StatelessWidget {
   final Map<String, dynamic> readOnlyContext;
   final VoidCallback? onOpenHikerRule;
   final VoidCallback? onActionTriggered;
+  final bool interactive;
+  final bool pushSnapshots;
 
   const SlotCarrierHost({
     super.key,
@@ -54,6 +57,8 @@ class SlotCarrierHost extends StatelessWidget {
     this.readOnlyContext = const {},
     this.onOpenHikerRule,
     this.onActionTriggered,
+    this.interactive = true,
+    this.pushSnapshots = false,
   });
 
   @override
@@ -88,6 +93,8 @@ class SlotCarrierHost extends StatelessWidget {
       SlotCarrier.webBundle => _WebBundleSlotCarrierView(
           descriptor: descriptor,
           readOnlyContext: readOnlyContext,
+          interactive: interactive,
+          pushSnapshots: pushSnapshots,
         ),
       SlotCarrier.action => ActionChip(
           avatar: Icon(KernelSlotBar.resolveSlotIcon(descriptor.icon), size: 16),
@@ -166,10 +173,14 @@ class _HikerSlotCarrierView extends StatelessWidget {
 class _WebBundleSlotCarrierView extends StatefulWidget {
   final ContributedSlotDescriptor descriptor;
   final Map<String, dynamic> readOnlyContext;
+  final bool interactive;
+  final bool pushSnapshots;
 
   const _WebBundleSlotCarrierView({
     required this.descriptor,
     required this.readOnlyContext,
+    this.interactive = true,
+    this.pushSnapshots = false,
   });
 
   @override
@@ -182,12 +193,63 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   List<String> _pendingPerms = const [];
   List<String> _effectivePerms = const [];
   bool _permsReady = false;
+  InAppWebViewController? _webCtrl;
   Map<String, dynamic> _themeTokens = WebBundleBridgeDispatcher.defaultThemeTokens();
 
   @override
   void initState() {
     super.initState();
+    WebBundlePermissionStore.instance.addListener(_onPermissionChanged);
+    if (widget.pushSnapshots) {
+      PlayerSlotBridge.instance.snapshotNotifier.addListener(_pushSnapshotToWeb);
+    }
     _mount();
+  }
+
+  @override
+  void dispose() {
+    WebBundlePermissionStore.instance.removeListener(_onPermissionChanged);
+    PlayerSlotBridge.instance.snapshotNotifier.removeListener(_pushSnapshotToWeb);
+    _webCtrl = null;
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebBundleSlotCarrierView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pushSnapshots != widget.pushSnapshots) {
+      if (widget.pushSnapshots) {
+        PlayerSlotBridge.instance.snapshotNotifier.addListener(_pushSnapshotToWeb);
+      } else {
+        PlayerSlotBridge.instance.snapshotNotifier.removeListener(_pushSnapshotToWeb);
+      }
+    }
+    final changed = oldWidget.descriptor.providerId != widget.descriptor.providerId ||
+        oldWidget.descriptor.target['bundlePath'] != widget.descriptor.target['bundlePath'] ||
+        oldWidget.descriptor.target['entryHtml'] != widget.descriptor.target['entryHtml'];
+    if (changed) {
+      _entryUrl = null;
+      _error = null;
+      _mount();
+    }
+  }
+
+  void _pushSnapshotToWeb() {
+    final ctrl = _webCtrl;
+    if (ctrl == null || !_effectivePerms.contains('player.read')) return;
+    final json = jsonEncode(PlayerSlotBridge.instance.snapshotNotifier.value.toJson())
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029');
+    ctrl.evaluateJavascript(source: 'window.__mohaiOnSnapshot && window.__mohaiOnSnapshot($json);');
+  }
+
+  void _onPermissionChanged() {
+    if (!mounted) return;
+    final pid = widget.descriptor.providerId;
+    final declared = widget.descriptor.permissions;
+    setState(() {
+      _effectivePerms = WebBundlePermissionStore.instance.effectivePermissions(pid, declared);
+    });
   }
 
   @override
@@ -269,10 +331,10 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   }
 
   WebBundleBridgeDispatcher _buildDispatcher() {
-    final perms = _effectivePerms;
     return WebBundleBridgeDispatcher(
       providerId: widget.descriptor.providerId,
-      permissions: perms,
+      permissions: _effectivePerms,
+      permissionsProvider: () => _effectivePerms,
       readOnlyContextProvider: () => widget.readOnlyContext,
       playerSnapshotProvider: () => PlayerSlotBridge.instance.snapshotNotifier.value.toJson(),
       themeTokensProvider: () => _themeTokens,
@@ -281,21 +343,21 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
       storageRemove: AppDatabase.instance.clearVar,
       playerCommand: (command, payload) => PlayerSlotBridge.instance.dispatchCommand(
         command: command,
-        grantedPermissions: perms,
+        grantedPermissions: _effectivePerms,
         payload: payload,
       ),
       frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000, maxWidth, quality = 80}) =>
           PlayerSlotBridge.instance.captureFrame(
-        grantedPermissions: perms,
+        grantedPermissions: _effectivePerms,
         format: format,
         timeoutMs: timeoutMs,
         maxWidth: maxWidth,
         quality: quality,
       ),
       capabilitiesProvider: () =>
-          PlayerSlotBridge.instance.getCapabilities(grantedPermissions: perms),
+          PlayerSlotBridge.instance.getCapabilities(grantedPermissions: _effectivePerms),
       configApplier: (patch) =>
-          PlayerSlotBridge.instance.configure(grantedPermissions: perms, patch: patch),
+          PlayerSlotBridge.instance.configure(grantedPermissions: _effectivePerms, patch: patch),
       roleInvoker: ({
         required role,
         required pipeline,
@@ -380,16 +442,42 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
     if (url == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
 
     final dispatcher = _buildDispatcher();
-    return InAppWebView(
+    final allowedUri = Uri.tryParse(url);
+    final webView = InAppWebView(
       key: ValueKey('web_bundle_${widget.descriptor.providerId}_$url'),
       initialUrlRequest: URLRequest(url: WebUri(url)),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, transparentBackground: true),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        transparentBackground: true,
+        useShouldOverrideUrlLoading: true,
+      ),
+      shouldOverrideUrlLoading: (_, action) async {
+        final target = action.request.url;
+        if (target == null) return NavigationActionPolicy.ALLOW;
+        final scheme = target.scheme.toLowerCase();
+        if (scheme == 'about' || scheme == 'data' || scheme == 'blob') {
+          return NavigationActionPolicy.ALLOW;
+        }
+        final sameOrigin = allowedUri != null &&
+            scheme == allowedUri.scheme &&
+            target.host == allowedUri.host &&
+            target.port == allowedUri.port;
+        return sameOrigin ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+      },
       onWebViewCreated: (controller) {
+        _webCtrl = controller;
         controller.addJavaScriptHandler(
           handlerName: 'mohaiBridge',
           callback: dispatcher.handleRawArgs,
         );
       },
+      onLoadStop: (_, __) {
+        if (widget.pushSnapshots) _pushSnapshotToWeb();
+      },
     );
+    if (!widget.interactive) {
+      return IgnorePointer(child: ExcludeFocus(child: webView));
+    }
+    return webView;
   }
 }

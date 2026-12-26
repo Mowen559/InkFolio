@@ -83,18 +83,45 @@ class AudioSlotBridgeHelper {
     final applied = <String, dynamic>{};
     final rejected = <String>[];
 
+    double? parseDouble(dynamic raw) {
+      if (raw is num) {
+        final d = raw.toDouble();
+        return d.isFinite ? d : null;
+      }
+      if (raw is String) {
+        final d = double.tryParse(raw.trim());
+        return (d != null && d.isFinite) ? d : null;
+      }
+      return null;
+    }
+
+    int? parseInt(dynamic raw) {
+      if (raw is int) return raw;
+      if (raw is num && raw.isFinite && raw == raw.roundToDouble()) return raw.toInt();
+      if (raw is String) return int.tryParse(raw.trim());
+      return null;
+    }
+
     for (final entry in patch.entries) {
       final k = entry.key;
       final v = entry.value;
       switch (k) {
         case 'volume':
-          final nextVol = (v as num).toDouble();
+          final nextVol = parseDouble(v);
+          if (nextVol == null) {
+            rejected.add(k);
+            break;
+          }
           _isMuted = nextVol <= 0;
           if (nextVol > 0) _volumeBeforeMute = nextVol;
           await audio.setMasterVolume(nextVol / 100.0);
           applied[k] = nextVol;
         case 'muted':
-          final nextMuted = v == true;
+          if (v is! bool) {
+            rejected.add(k);
+            break;
+          }
+          final nextMuted = v;
           if (nextMuted) {
             final curVol = audio.volume;
             if (curVol > 0) _volumeBeforeMute = curVol;
@@ -108,7 +135,11 @@ class AudioSlotBridgeHelper {
           }
           applied[k] = nextMuted;
         case 'playbackRate':
-          final rate = (v as num).toDouble();
+          final rate = parseDouble(v);
+          if (rate == null || rate <= 0 || rate > 4.0) {
+            rejected.add(k);
+            break;
+          }
           await audio.setPlaybackRate(rate);
           applied[k] = audio.playbackRate;
         case 'loopMode':
@@ -120,11 +151,19 @@ class AudioSlotBridgeHelper {
             applied[k] = matched.name;
           }
         case 'sleepTimerMinutes':
-          final mins = v as int;
+          final mins = parseInt(v);
+          if (mins == null || mins < 0) {
+            rejected.add(k);
+            break;
+          }
           timer.startTimer(mins);
           applied[k] = mins;
         case 'stopAfterChapters':
-          final chapters = v as int;
+          final chapters = parseInt(v);
+          if (chapters == null || chapters < 0) {
+            rejected.add(k);
+            break;
+          }
           timer.setStopAfterChapters(chapters);
           applied[k] = chapters;
         case 'eqPreset':
@@ -139,11 +178,19 @@ class AudioSlotBridgeHelper {
             rejected.add(k);
           }
         case 'pitchRate':
-          final rate = (v as num).toDouble();
+          final rate = parseDouble(v);
+          if (rate == null || rate <= 0) {
+            rejected.add(k);
+            break;
+          }
           sfx.setPitchRate(rate);
           applied[k] = rate;
         case 'lyricOffsetDeltaMs':
-          final delta = v as int;
+          final delta = parseInt(v);
+          if (delta == null) {
+            rejected.add(k);
+            break;
+          }
           if (delta == 0) {
             audio.resetLyricOffset();
           } else {

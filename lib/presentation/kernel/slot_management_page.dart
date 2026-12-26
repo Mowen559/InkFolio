@@ -55,6 +55,23 @@ class _SlotManagementPageState extends State<SlotManagementPage>
   SlotManageDomain get _currentDomain =>
       SlotManageDomain.values[_tabController.index];
 
+  bool _isExclusiveSlot(String slotId) =>
+      slotId == 'home.surface' || slotId == 'player.background';
+
+  String? _activeKeyFor(String slotId) {
+    final ext = ContributionRegistry.instance.extensions;
+    if (slotId == 'home.surface') return ext.activeHomeSurfaceKey;
+    if (slotId == 'player.background') return ext.activeAudioBackgroundKey;
+    return null;
+  }
+
+  Future<void> _setActiveKeyFor(String slotId, String? uniqueKey) {
+    if (slotId == 'home.surface') {
+      return UserSlotMountStore.instance.setActiveHomeSurface(uniqueKey);
+    }
+    return UserSlotMountStore.instance.setActiveAudioBackground(uniqueKey);
+  }
+
   String? _presetMediaTypeFor(SlotManageDomain domain) => switch (domain) {
         SlotManageDomain.videoPlayer => 'video',
         SlotManageDomain.audioPlayer => 'audio',
@@ -159,8 +176,8 @@ class _SlotManagementPageState extends State<SlotManagementPage>
     for (final def in defs) {
       final items = filterDomainSlotEntries(allSlots, def, orderMap: orderMap);
       totalCount += items.length;
-      if (def.id == 'home.surface') {
-        final activeKey = ext.activeHomeSurfaceKey;
+      if (_isExclusiveSlot(def.id)) {
+        final activeKey = _activeKeyFor(def.id);
         enabledCount += (activeKey != null && items.any((s) => s.uniqueKey == activeKey)) ? 1 : 0;
       } else {
         enabledCount += items.where((s) => ext.isSlotEnabled(s.uniqueKey)).length;
@@ -274,9 +291,9 @@ class _SlotManagementPageState extends State<SlotManagementPage>
                     );
                   }),
                 ],
-                if (meta.id == 'home.surface' && ext.activeHomeSurfaceKey != null)
+                if (_isExclusiveSlot(meta.id) && _activeKeyFor(meta.id) != null)
                   TextButton(
-                    onPressed: () => UserSlotMountStore.instance.setActiveHomeSurface(null),
+                    onPressed: () => _setActiveKeyFor(meta.id, null),
                     child: const Text('恢复默认'),
                   ),
                 TextButton.icon(
@@ -310,8 +327,8 @@ class _SlotManagementPageState extends State<SlotManagementPage>
                 meta.id,
                 items,
                 i,
-                meta.id == 'home.surface'
-                    ? ext.activeHomeSurfaceKey == items[i].uniqueKey
+                _isExclusiveSlot(meta.id)
+                    ? _activeKeyFor(meta.id) == items[i].uniqueKey
                     : ext.isSlotEnabled(items[i].uniqueKey),
               ),
             ],
@@ -332,7 +349,8 @@ class _SlotManagementPageState extends State<SlotManagementPage>
     final cs = theme.colorScheme;
     final carrier = SlotCarrier.fromKey(desc.carrier);
     final canRemove = desc.source != 'author';
-    final isSingleHome = slotName == 'home.surface';
+    final isExclusive = _isExclusiveSlot(slotName);
+    final activeBadgeText = slotName == 'home.surface' ? '当前主页' : '当前背景';
     final showPresentationBadge = slotName == 'player.sidePanel' ||
         slotName.startsWith('player.bottomBar.');
     final rawLabel = desc.label.isNotEmpty ? desc.label : desc.providerId;
@@ -347,8 +365,8 @@ class _SlotManagementPageState extends State<SlotManagementPage>
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      onTap: isSingleHome
-          ? () => UserSlotMountStore.instance.setActiveHomeSurface(enabled ? null : desc.uniqueKey)
+      onTap: isExclusive
+          ? () => _setActiveKeyFor(slotName, enabled ? null : desc.uniqueKey)
           : null,
       leading: CircleAvatar(
         radius: 17,
@@ -372,7 +390,7 @@ class _SlotManagementPageState extends State<SlotManagementPage>
               color: enabled ? null : theme.hintColor,
             ),
           ),
-          if (isSingleHome && enabled) _buildMiniTag('当前主页', cs.primaryContainer),
+          if (isExclusive && enabled) _buildMiniTag(activeBadgeText, cs.primaryContainer),
           _buildMiniTag(sourceLabel, canRemove ? cs.secondaryContainer : cs.surfaceContainerHighest),
           _buildMiniTag(carrier.label, cs.surfaceContainerHighest),
           if (showPresentationBadge)
@@ -392,7 +410,7 @@ class _SlotManagementPageState extends State<SlotManagementPage>
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!isSingleHome && items.length > 1) ...[
+          if (!isExclusive && items.length > 1) ...[
             IconButton(
               icon: const Icon(Icons.arrow_upward_rounded, size: 16),
               tooltip: '上移',
@@ -410,12 +428,12 @@ class _SlotManagementPageState extends State<SlotManagementPage>
                   : () => UserSlotMountStore.instance.moveSlotItem(slotName, items, index, index + 1),
             ),
           ],
-          if (isSingleHome)
+          if (isExclusive)
             Radio<String>(
               value: desc.uniqueKey,
-              groupValue: ContributionRegistry.instance.extensions.activeHomeSurfaceKey,
+              groupValue: _activeKeyFor(slotName),
               toggleable: true,
-              onChanged: (val) => UserSlotMountStore.instance.setActiveHomeSurface(val),
+              onChanged: (val) => _setActiveKeyFor(slotName, val),
             )
           else
             Switch.adaptive(

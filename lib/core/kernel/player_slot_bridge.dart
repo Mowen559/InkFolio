@@ -23,6 +23,10 @@ class PlayerSlotContextSnapshot {
   final double playbackRate;
   final bool fullscreen;
   final String ruleTitle;
+  final String lyricText;
+  final String nextLyricText;
+  final int lyricIndex;
+  final String dominantColor;
 
   const PlayerSlotContextSnapshot({
     this.mediaType = 'video',
@@ -41,6 +45,10 @@ class PlayerSlotContextSnapshot {
     this.playbackRate = 1.0,
     this.fullscreen = false,
     this.ruleTitle = '',
+    this.lyricText = '',
+    this.nextLyricText = '',
+    this.lyricIndex = -1,
+    this.dominantColor = '',
   });
 
   /// 媒体身份键：仅在影片/剧集/曲目切换时变化，纯播放进度跳动保持不变。
@@ -64,6 +72,10 @@ class PlayerSlotContextSnapshot {
         'playbackRate': playbackRate,
         'fullscreen': fullscreen,
         'ruleTitle': ruleTitle,
+        if (lyricText.isNotEmpty) 'lyricText': lyricText,
+        if (nextLyricText.isNotEmpty) 'nextLyricText': nextLyricText,
+        if (lyricIndex >= 0) 'lyricIndex': lyricIndex,
+        if (dominantColor.isNotEmpty) 'dominantColor': dominantColor,
       };
 }
 
@@ -199,13 +211,15 @@ class PlayerSlotBridge {
     _activeToken = null;
   }
 
-  /// 按 ~4Hz 节流广播脱敏播放快照；媒体身份变化或状态切换时自动立即推送
+  /// 按 ~4Hz 节流广播脱敏播放快照；媒体身份变化或歌词行切换时自动立即推送
   void publishSnapshot(PlayerSlotContextSnapshot snap, {bool force = false}) {
-    final identityChanged =
-        snapshotNotifier.value.mediaIdentityKey != snap.mediaIdentityKey;
+    final prev = snapshotNotifier.value;
+    final identityChanged = prev.mediaIdentityKey != snap.mediaIdentityKey;
+    final lyricChanged = prev.lyricIndex != snap.lyricIndex || prev.lyricText != snap.lyricText;
     final now = DateTime.now();
     if (!force &&
         !identityChanged &&
+        !lyricChanged &&
         now.difference(_lastPush).inMilliseconds < 250) {
       return;
     }

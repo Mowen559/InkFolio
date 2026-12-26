@@ -144,12 +144,28 @@ class ReaderSlotBridgeHelper {
   }) {
     final applied = <String, dynamic>{};
     final rejected = <String>[];
+    double? parseDouble(dynamic raw) {
+      if (raw is num) {
+        final d = raw.toDouble();
+        return d.isFinite ? d : null;
+      }
+      if (raw is String) {
+        final d = double.tryParse(raw.trim());
+        return (d != null && d.isFinite) ? d : null;
+      }
+      return null;
+    }
+
     for (final entry in patch.entries) {
       final k = entry.key;
       final v = entry.value;
       switch (k) {
         case 'fontSize':
-          final size = (v as num).toDouble();
+          final size = parseDouble(v);
+          if (size == null || size <= 0) {
+            rejected.add(k);
+            break;
+          }
           onFontSize(size);
           applied[k] = size;
         case 'readerTheme':
@@ -161,13 +177,19 @@ class ReaderSlotBridgeHelper {
             applied[k] = mode.name;
           }
         case 'pageFlipMode':
-          final flip = v == true;
-          onPageFlipMode(flip);
-          applied[k] = flip;
+          if (v is! bool) {
+            rejected.add(k);
+            break;
+          }
+          onPageFlipMode(v);
+          applied[k] = v;
         case 'overlayHidden':
-          final hidden = v == true;
-          onOverlayHidden(hidden);
-          applied[k] = hidden;
+          if (v is! bool) {
+            rejected.add(k);
+            break;
+          }
+          onOverlayHidden(v);
+          applied[k] = v;
         default:
           rejected.add(k);
       }
@@ -248,9 +270,12 @@ class ReaderSlotBridgeHelper {
             applied[k] = mode;
           }
         case 'overlayHidden':
-          final hidden = v == true;
-          onOverlayHidden(hidden);
-          applied[k] = hidden;
+          if (v is! bool) {
+            rejected.add(k);
+            break;
+          }
+          onOverlayHidden(v);
+          applied[k] = v;
         default:
           rejected.add(k);
       }
