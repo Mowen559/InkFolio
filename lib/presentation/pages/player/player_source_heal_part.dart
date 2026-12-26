@@ -11,16 +11,16 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       );
 
   Future<bool> _configureAndOpenMedia(String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false, String? audioUrl}) async {
-    final mpd = await DashMpdResolver.unwrapForPlayback(mediaUrl, existingAudioUrl: audioUrl, headers: headers);
+    final (:url, headers: effHeaders) = await PngHlsUnwrapper.resolveMediaIfDisguised(mediaUrl, headers);
+    final mpd = await DashMpdResolver.unwrapForPlayback(url, existingAudioUrl: audioUrl, headers: effHeaders);
     if (!_isCurrentEpisode(request) || mpd.blocked) return false;
-    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(mpd.videoUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy);
+    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(mpd.videoUrl, headers: effHeaders, ruleTitle: widget.ruleTitle, forceProxy: forceProxy);
     if (DslEpisodePlayResolver.isOpaqueNetdiskToken(prepared.url)) return false;
-    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(mpd.audioUrl, headers: headers, ruleTitle: widget.ruleTitle);
+    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(mpd.audioUrl, headers: effHeaders, ruleTitle: widget.ruleTitle);
     if (!_isCurrentEpisode(request)) return false;
     _resolvedPlayUrl = prepared.url;
     if (!prepared.proxied) _currentHeaders = prepared.headers;
-    _nativeQualityUrls.clear();
-    _masterPlaylistUrls.clear();
+    _nativeQualityUrls.clear(); _masterPlaylistUrls.clear();
     if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
     if (!_isCurrentEpisode(request)) return false;
     await configurePlayerExternalAudio(_player, audioUrl: null);
@@ -50,6 +50,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<bool> _initPlayer(String targetUrl, {Duration? inheritPosition, bool preserveExistingTracks = false}) async {
+    unawaited(PngHlsUnwrapper.logSinkReady());
     final preTracks = preserveExistingTracks ? List<M3u8Track>.of(_m3u8Tracks) : const <M3u8Track>[];
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     _qualitySwitchEpoch++;
