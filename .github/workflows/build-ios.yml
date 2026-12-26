@@ -18,6 +18,13 @@ on:
         description: 'Flutter SDK Version'
         required: false
         default: '3.29.3'
+      macos_runner:
+        description: 'macOS 构建机类型（macos-latest arm64 资源紧张时可选 macos-15-intel）'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15-intel
+        default: macos-latest
       include_apple_jvm:
         description: '是否注入预构建的 iOS 15.5 Zero JVM 运行时（默认关闭，保持常规 IPA 体积）'
         type: boolean
@@ -38,7 +45,7 @@ on:
 jobs:
   build-ios:
     name: Build iOS IPA (Unsigned)
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.macos_runner || 'macos-latest' }}
     timeout-minutes: 45
     permissions:
       contents: write
