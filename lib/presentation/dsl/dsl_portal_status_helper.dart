@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../theme/deep_ui_tokens.dart';
 
 /// DSL 门户页空态与上游网络诊断判定辅助（防止非列表/嵌套状态/自处理错误页误报）
 class DslPortalStatusHelper {
@@ -176,9 +177,9 @@ class DslPortalStatusPill extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 420),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: Theme.of(context).cardColor.withOpacity(0.94),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Theme.of(context).dividerColor),
+            color: DeepUiTokens.of(context).surfaceElevated,
+            borderRadius: BorderRadius.circular(DeepUiTokens.of(context).radiusCard),
+            border: Border.all(color: DeepUiTokens.of(context).borderSubtle),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

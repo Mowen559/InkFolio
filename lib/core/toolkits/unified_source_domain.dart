@@ -44,6 +44,40 @@ class UnifiedSourceDomain {
         _ => '影视与直播',
       };
 
+  /// 面向普通用户的极简中文能力短标签（未识别的内部契约名返回空串，避免英文噪音泄漏）
+  static String shortLabelForRole(String role) => switch (role.trim().toLowerCase()) {
+        'audio-search' => '搜歌',
+        'audio-resolver' || 'video-resolver' => '解析',
+        'audio-discover' => '歌单',
+        'lyrics-provider' => '歌词',
+        'searchable-source' => '搜索',
+        'video-discover' || 'catalog-provider' => '发现',
+        'audiobook-source' => '听书',
+        'novel-source' || 'book-source' => '书源',
+        'comic-source' => '漫画',
+        'tool-api' => '接口',
+        'ad-filter' => '去广',
+        'danmaku-provider' => '弹幕',
+        _ => '',
+      };
+
+  /// 无显式 role 时按条目 `kind` 兜底展示极简中文短标签（让订阅包内直播/解析/辅助条目一目了然）
+  static String shortLabelForKind(String kind) => switch (kind.trim().toLowerCase()) {
+        'live_playlist' => '直播',
+        'tvbox_parses' => '解析',
+        'tvbox_env_deps' => '环境',
+        'tvbox_repo_bookmarks' => '仓库',
+        'tvbox_py' => 'Py源',
+        'tvbox_js' => 'JS源',
+        'tvbox_jar' => 'JAR源',
+        'tvbox_cat' => '猫源',
+        'tvbox_cms' => 'CMS',
+        'hls_ad_rule' => '去广',
+        'danmaku_api' => '弹幕',
+        'danmaku_rule' => '弹幕',
+        _ => '',
+      };
+
   static String normalize(String raw) {
     final lower = raw.trim().toLowerCase();
     if (allDomains.contains(lower)) return lower;

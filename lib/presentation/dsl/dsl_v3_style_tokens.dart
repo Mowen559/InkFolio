@@ -1,57 +1,41 @@
 import 'package:flutter/material.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'dsl_floating_capsule_shell.dart';
 
 class DslV3StyleTokens {
   DslV3StyleTokens._();
 
-  static const double mobileBreakpointDp = 768.0;
-
-  static const Map<String, Color> _brandAccentSeeds = {
-    'rose': Color(0xFFE11D48),
-    'crimson': Color(0xFFDC2626),
-    'indigo': Color(0xFF4F46E5),
-    'ocean': Color(0xFF0284C7),
-    'emerald': Color(0xFF059669),
-    'amber': Color(0xFFD97706),
-    'violet': Color(0xFF7C3AED),
-  };
-
   static ThemeData applyBrandAccent(ThemeData base, String? brandAccent) {
-    final seed = brandAccent != null ? _brandAccentSeeds[brandAccent] : null;
+    final seed = brandAccent != null ? DeepUiTokens.brandAccentSeeds[brandAccent] : null;
     if (seed == null) return base;
     final nextScheme = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: base.brightness,
     );
-    return base.copyWith(colorScheme: nextScheme);
+    final currentTokens = base.extension<DeepUiTokens>() ??
+        DeepUiTokens.fromAppearance(brightness: base.brightness, accent: base.colorScheme.primary);
+    final updatedTokens = DeepUiTokens.fromAppearance(
+      brightness: base.brightness,
+      accent: seed,
+      liquidGlass: currentTokens.liquidGlass,
+      hasWallpaper: currentTokens.hasWallpaper,
+    );
+    return base.copyWith(colorScheme: nextScheme, extensions: [updatedTokens]);
   }
 
   static Map<String, dynamic> buildEnvScope(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final isMobile = width < 600.0;
-    final isTablet = width >= 600.0 && width < 1200.0;
-    final isDesktop = width >= 1200.0;
-    return {
-      'viewportWidth': width.round(),
-      'isMobile': isMobile,
-      'isTablet': isTablet,
-      'isDesktop': isDesktop,
-      'breakpoint': isMobile ? 'mobile' : (isTablet ? 'tablet' : 'desktop'),
-    };
+    return DeepBreakpoints.buildEnvScope(MediaQuery.sizeOf(context).width);
   }
 
   static Map<String, dynamic> resolveEffectiveStyle(
-      BuildContext context, Map<String, dynamic> rawStyle) {
-    if (rawStyle.isEmpty) return const {};
-    final resp = rawStyle['responsive'];
-    if (resp is! Map) return rawStyle;
-    final isMobile = MediaQuery.sizeOf(context).width < mobileBreakpointDp;
-    final bpKey = isMobile ? 'mobile' : 'desktop';
-    final override = resp[bpKey];
-    if (override is! Map) return rawStyle;
-    return {...rawStyle, ...Map<String, dynamic>.from(override)}
-      ..remove('responsive');
+      BuildContext context, Map<String, dynamic> rawStyle, {double? availableWidth}) {
+    final width = availableWidth ?? MediaQuery.sizeOf(context).width;
+    return DeepBreakpoints.resolveResponsiveStyle(
+      availableWidth: width,
+      rawStyle: rawStyle,
+    );
   }
 
   static double? parseSpace(dynamic raw) {
@@ -158,7 +142,7 @@ class DslV3StyleTokens {
         .where((c) => !(c.style['flex'] is num && (c.style['flex'] as num) > 0))
         .length;
     final wrapThreshold =
-        (nonFlexCount * 110.0).clamp(mobileBreakpointDp, 1120.0);
+        (nonFlexCount * 110.0).clamp(DeepBreakpoints.compactMax, 1120.0);
     final alignStr = '${props['align'] ?? 'center'}';
     final justStr = '${props['justify'] ?? 'start'}';
     return LayoutBuilder(
@@ -318,33 +302,49 @@ class DslV3StyleTokens {
 
   static Widget wrapNodeStyle(
       BuildContext context, Map<String, dynamic> rawStyle, Widget child) {
-    final s = resolveEffectiveStyle(context, rawStyle);
+    final hasResponsive = rawStyle['responsive'] is Map;
+    if (!hasResponsive) {
+      return _applyResolvedStyle(context, rawStyle, child);
+    }
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(ctx).width;
+        final s = resolveEffectiveStyle(ctx, rawStyle, availableWidth: width);
+        return _applyResolvedStyle(ctx, s, child);
+      },
+    );
+  }
+
+  static Widget _applyResolvedStyle(
+      BuildContext context, Map<String, dynamic> s, Widget child) {
     if (s.isEmpty) return child;
-    final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
     final surface = s['surface']?.toString();
     final border = s['border']?.toString();
     final pad = parseSpace(s['padding']);
     final margin = parseSpace(s['margin']);
-    final radius = parseRadius(s['radius']);
+    final radius = s['radius'] != null ? parseRadius(s['radius']) : tokens.radiusMd;
     final minH = double.tryParse('${s['minHeight'] ?? ''}');
     final maxW = double.tryParse('${s['maxWidth'] ?? ''}');
 
     Color? bgColor;
     if (surface == 'subtle') {
-      bgColor = theme.colorScheme.surfaceContainerHighest.withOpacity(0.45);
+      bgColor = tokens.surfaceSubtle;
     } else if (surface == 'card') {
-      bgColor = theme.colorScheme.surfaceContainerLow;
+      bgColor = tokens.surface;
     } else if (surface == 'elevated') {
-      bgColor = theme.colorScheme.surfaceContainerHigh;
+      bgColor = tokens.surfaceElevated;
     } else if (surface == 'glass') {
-      bgColor = theme.colorScheme.surface.withOpacity(0.72);
+      bgColor = tokens.surface.withOpacity(tokens.glassOpacity);
     }
 
     BoxBorder? boxBorder;
     if (border == 'hairline') {
-      boxBorder = Border.all(color: theme.dividerColor.withOpacity(0.6));
+      boxBorder = Border.all(color: tokens.borderSubtle, width: 0.8);
     } else if (border == 'accent') {
-      boxBorder = Border.all(color: theme.colorScheme.primary.withOpacity(0.6));
+      boxBorder = Border.all(color: tokens.borderStrong, width: 1.0);
     }
 
     Widget out = child;
@@ -370,5 +370,81 @@ class DslV3StyleTokens {
       out = Padding(padding: EdgeInsets.all(margin), child: out);
     }
     return out;
+  }
+
+  /// 容器优先的分栏布局（基于自身 `LayoutBuilder` 宽度决定横向分栏或纵向堆叠）。
+  static Widget buildContainerSplitRow({
+    required double gap,
+    required List<int> ratios,
+    required List<Widget> children,
+  }) {
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(ctx).width;
+        if (DeepBreakpoints.canSplitColumns(width) && children.length >= 2) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) SizedBox(width: gap),
+                Expanded(
+                  flex: i < ratios.length && ratios[i] > 0 ? ratios[i] : 50,
+                  child: children[i],
+                ),
+              ],
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) SizedBox(height: gap),
+              children[i],
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  /// 容器优先的 Bento 面板布局（基于自身可用宽度自适应单列/多列）。
+  static Widget buildContainerBentoBoard({
+    required double gap,
+    required int preferredColumns,
+    required List<Widget> children,
+  }) {
+    return LayoutBuilder(
+      builder: (ctx, c) {
+        final width =
+            c.maxWidth.isFinite ? c.maxWidth : MediaQuery.sizeOf(ctx).width;
+        final cols = DeepBreakpoints.canSplitColumns(width)
+            ? preferredColumns.clamp(1, 4)
+            : 1;
+        if (cols == 1) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) SizedBox(height: gap),
+                children[i],
+              ],
+            ],
+          );
+        }
+        final cellW =
+            ((width - gap * (cols - 1)) / cols).clamp(120.0, double.infinity);
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final child in children) SizedBox(width: cellW, child: child),
+          ],
+        );
+      },
+    );
   }
 }

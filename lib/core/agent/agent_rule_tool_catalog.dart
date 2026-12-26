@@ -287,6 +287,65 @@ class AgentRuleToolCatalog {
 
   static const _string = {'type': 'string'};
   static const _object = {'type': 'object'};
+  static const _patchOpItem = {
+    'type': 'object',
+    'required': ['op', 'path'],
+    'properties': {
+      'op': {
+        'type': 'string',
+        'enum': ['add', 'replace', 'remove', 'test']
+      },
+      'path': {'type': 'string', 'description': 'RFC 6901 JSON Pointer，如 /find_rule'},
+      'value': {'description': 'add/replace/test 操作的新值或预期值'},
+    },
+  };
+  static const _assertionsSchema = {
+    'type': 'object',
+    'properties': {
+      'minItems': {'type': 'integer', 'minimum': 0, 'description': '最小返回条目数'},
+      'requiredFields': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': '每条结果必须非空的字段路径列表（支持点号或 JSON Pointer）'
+      },
+      'allowedUrlSchemes': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': '允许的 url 协议头列表，如 ["http","https"]'
+      },
+      'contains': {
+        'type': 'object',
+        'required': ['field', 'value'],
+        'properties': {
+          'field': {'type': 'string'},
+          'value': {},
+        },
+        'description': '至少一条结果的 field 等于 value'
+      },
+      'distinctFromCase': {'type': 'string', 'description': '与先前用例 ID 的翻页结果做去重对比'},
+      'identityField': {'type': 'string', 'description': '翻页去重对比使用的唯一身份字段名'},
+    },
+  };
+  static const _caseItem = {
+    'type': 'object',
+    'properties': {
+      'id': {'type': 'string', 'description': '唯一用例标识（兼容 caseId）'},
+      'entry': {
+        'type': 'string',
+        'enum': ['home', 'search', 'detail', 'page']
+      },
+      'keyword': _string,
+      'targetUrl': _string,
+      'pagePath': _string,
+      'page': {'type': 'integer', 'minimum': 1},
+      'pipeline': _string,
+      'state': _object,
+      'env': _object,
+      'params': _object,
+      'timeoutMs': {'type': 'integer', 'minimum': 2000, 'maximum': 60000},
+      'assertions': _assertionsSchema,
+    },
+  };
   static const _save = {
     'intent': {
       'type': 'string',
@@ -336,9 +395,9 @@ class AgentRuleToolCatalog {
             'type': 'array',
             'minItems': 1,
             'maxItems': 8,
-            'items': _object
+            'items': _caseItem
           },
-          'assertions': _object,
+          'assertions': _assertionsSchema,
         };
       case 'get_rule_debug_logs':
         return {
@@ -353,7 +412,7 @@ class AgentRuleToolCatalog {
             'type': 'array',
             'minItems': 1,
             'maxItems': 64,
-            'items': _object,
+            'items': _patchOpItem,
             'description': '可选：未传 rule 时在 targetRuleId + expectedContentHash 基线上直接应用的 JSON Pointer 增量补丁'
           },
           'receiptOnly': {'type': 'boolean'}
@@ -390,7 +449,9 @@ class AgentRuleToolCatalog {
                   'dsl_primitive',
                   'role_provider',
                   'authoring',
-                  'ui_assets'
+                  'ui_assets',
+                  'external_ui_blocks',
+                  'oss_widgets'
                 ]
               },
           }
@@ -409,7 +470,7 @@ class AgentRuleToolCatalog {
               'type': 'array',
               'minItems': 1,
               'maxItems': 64,
-              'items': _object
+              'items': _patchOpItem
             }
           },
           'required': ['rule', 'baseContentHash', 'ops']

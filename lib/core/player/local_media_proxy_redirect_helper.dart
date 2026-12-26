@@ -92,6 +92,25 @@ class LocalMediaProxyRedirectHelper {
     throw StateError('Exceeded redirect limit');
   }
 
+  /// 判断上游响应头是否可安全转发给下游 HttpServer response。
+  ///
+  /// Dart 会拒绝含控制字符（含 C1）或非 ASCII 的头值：上游中文文件名若以 UTF-8 字节
+  /// 被按 Latin-1 解码为 "æ¬¢è¿..."，原样 add 会抛 FormatException 导致整个分片代理失败。
+  static bool isSafeForwardResponseHeader(String name, String value) {
+    const skipped = <String>{
+      'transfer-encoding', 'content-encoding', 'connection', 'keep-alive',
+      'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'upgrade',
+      'content-disposition', 'set-cookie',
+    };
+    if (skipped.contains(name.toLowerCase())) return false;
+    if (value.isEmpty) return false;
+    for (final code in value.codeUnits) {
+      if (code == 0x09) continue;
+      if (code < 0x20 || code > 0x7E) return false;
+    }
+    return true;
+  }
+
   /// 带背压控制的流转发：当下游暂停消费时暂停上游读取，下游关闭时立刻取消上游连接
   static Future<void> pipeWithBackpressure(
     HttpClientResponse remoteRes,
@@ -102,11 +121,11 @@ class LocalMediaProxyRedirectHelper {
     res.statusCode = remoteRes.statusCode;
 
     remoteRes.headers.forEach((name, values) {
-      final lower = name.toLowerCase();
-      if (lower != 'transfer-encoding' && lower != 'content-encoding' && lower != 'connection') {
-        for (final v in values) {
+      for (final v in values) {
+        if (!isSafeForwardResponseHeader(name, v)) continue;
+        try {
           res.headers.add(name, v);
-        }
+        } catch (_) {}
       }
     });
     res.headers.set('Access-Control-Allow-Origin', '*');
@@ -189,6 +208,87 @@ class LocalMediaProxyRedirectHelper {
     }
   }
 
+  /// 有界首部读取：读满 [maxBytes] 后立即取消上游并**正常返回**（不抛错），兼容忽略 Range 直接返回 200 的 CDN
+  static Future<Uint8List> readFirstBytes(
+    Stream<List<int>> stream, {
+    required int maxBytes,
+    Duration timeout = const Duration(milliseconds: 1400),
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    final done = Completer<Uint8List>();
+    late final StreamSubscription<List<int>> sub;
+    sub = stream.listen(
+      (chunk) {
+        if (done.isCompleted) return;
+        final remain = maxBytes - builder.length;
+        if (remain <= 0) {
+          unawaited(sub.cancel().catchError((_) {}));
+          done.complete(builder.takeBytes());
+          return;
+        }
+        if (chunk.length >= remain) {
+          builder.add(Uint8List.sublistView(Uint8List.fromList(chunk), 0, remain));
+          unawaited(sub.cancel().catchError((_) {}));
+          done.complete(builder.takeBytes());
+          return;
+        }
+        builder.add(chunk);
+      },
+      onError: (Object e, StackTrace st) {
+        if (!done.isCompleted) {
+          final partial = builder.takeBytes();
+          if (partial.length >= 188) {
+            done.complete(partial);
+          } else {
+            done.completeError(e, st);
+          }
+        }
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete(builder.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    try {
+      return await done.future.timeout(timeout);
+    } on TimeoutException {
+      unawaited(sub.cancel().catchError((_) {}));
+      final partial = builder.takeBytes();
+      if (partial.length >= 188) return partial;
+      rethrow;
+    }
+  }
+
+  /// 探测 TS 分片前部字节（自动跟随 3xx 重定向 + Range 优先 + 200 整片优雅截断不抛错）
+  static Future<Uint8List?> fetchSegmentHead({
+    required HttpClient client,
+    required Uri uri,
+    Map<String, String> headers = const {},
+    Duration timeout = const Duration(milliseconds: 1400),
+    int maxBytes = 8192,
+  }) async {
+    try {
+      final cleanHeaders = Map<String, String>.from(headers)
+        ..removeWhere((k, _) => k.toLowerCase() == 'range' || k.toLowerCase() == 'host');
+      final res = await openWithManualRedirects(
+        client: client,
+        initialUri: uri,
+        requestHeaders: cleanHeaders,
+        rangeHeader: 'bytes=0-4095',
+        maxHops: 4,
+        requestTimeout: timeout,
+      );
+      final resp = res.response;
+      if (resp.statusCode != HttpStatus.ok && resp.statusCode != HttpStatus.partialContent) {
+        unawaited(resp.drain<void>().catchError((_) {}));
+        return null;
+      }
+      return await readFirstBytes(resp, maxBytes: maxBytes, timeout: timeout);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 动态重写 M3U8 并直接写入本地代理 HTTP 响应
   static Future<void> writeRewrittenM3u8Response({
     required HttpRequest request,
@@ -241,7 +341,7 @@ class LocalMediaProxyRedirectHelper {
     required int fallbackPort,
     String? headersJson,
     bool cleanAds = true,
-    bool propagateNoClean = false,
+    bool? propagateNoClean,
   }) {
     final isLivePlaylist = m3u8Content.contains('#EXTM3U') &&
         !m3u8Content.contains('#EXT-X-STREAM-INF') &&
@@ -254,7 +354,7 @@ class LocalMediaProxyRedirectHelper {
     final baseUri = Uri.tryParse(baseUrl);
     final lines = cleanedContent.split('\n');
     final sb = StringBuffer();
-    final noCleanFlag = propagateNoClean || !cleanAds;
+    final noCleanFlag = propagateNoClean ?? !cleanAds;
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();

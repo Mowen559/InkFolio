@@ -276,7 +276,28 @@ class FilesystemPathResolver {
     final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
     if (segments.isEmpty) return null;
 
-    return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+    final relJoined = segments.join(Platform.pathSeparator);
+    final sep = Platform.pathSeparator;
+    final candidates = <String>[
+      '$rootPath${sep}deepcloud_hiker_files$sep$relJoined',
+      '$rootPath${sep}rules$sep$relJoined',
+      '$rootPath${sep}deepcloud_hiker_files${sep}rules$sep$relJoined',
+    ];
+    final altRoots = <String>[
+      if (_persistentRootDirectory != null) _persistentRootDirectory!,
+      legacyTempRootDirectory,
+    ];
+    for (final alt in altRoots) {
+      if (alt.isEmpty || alt == rootPath) continue;
+      for (final sub in <String>['deepcloud_hiker_files', 'rules', 'deepcloud_hiker_files${sep}rules']) {
+        final candidate = '$alt$sep$sub$sep$relJoined';
+        if (File(candidate).existsSync()) return File(candidate);
+      }
+    }
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) return File(candidate);
+    }
+    return File('$rootPath$sep$relJoined');
   }
 
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询）

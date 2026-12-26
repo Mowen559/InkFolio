@@ -45,6 +45,8 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
     String effectiveSourceUrl = (sourceUrl ?? '').trim();
     String effectiveExtraJson =
         ResilientTableLoader.clampHistoryExtraJson((extraJson ?? '').trim());
+    effectivePicUrl ??=
+        HistoryEpisodeSnapshot.extractCoverFromExtraJson(effectiveExtraJson);
     String effectiveMediaType = normalizedType;
     final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
@@ -99,6 +101,21 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
             effectiveDuration = oldDuration;
           }
         }
+      }
+      if (effectivePicUrl == null &&
+          HistoryDedupeHelper.isRealDetailUrl(effectiveDetailUrl)) {
+        final favRows = await txn.query(
+          'hk_favorites',
+          columns: ['pic_url'],
+          where:
+              "(detail_url = ? OR id = ?) AND pic_url IS NOT NULL AND pic_url != ''",
+          whereArgs: [effectiveDetailUrl, effectiveDetailUrl],
+          limit: 1,
+        );
+        final favPic = favRows.isNotEmpty
+            ? (favRows.first['pic_url']?.toString().trim() ?? '')
+            : '';
+        if (favPic.isNotEmpty) effectivePicUrl = favPic;
       }
       await _deleteMatchedRows(txn, matchedRows);
       await txn.insert(
@@ -187,5 +204,28 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
       updateTime: now,
       allowResetProgress: allowResetProgress,
     );
+  }
+
+  Future<String?> _resolveEffectiveFavoritePic(
+    Database db, {
+    required String id,
+    required String detailUrl,
+    String? picUrl,
+  }) async {
+    final direct = picUrl?.trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+    final oldFav = await db.query('hk_favorites', columns: ['pic_url'], where: 'id = ?', whereArgs: [id], limit: 1);
+    final oldFavPic = oldFav.isNotEmpty ? (oldFav.first['pic_url']?.toString().trim() ?? '') : '';
+    if (oldFavPic.isNotEmpty) return oldFavPic;
+    final hist = await db.query(
+      'hk_history',
+      columns: ['pic_url'],
+      where: "(detail_url = ? OR detail_url = ?) AND pic_url IS NOT NULL AND pic_url != ''",
+      whereArgs: [detailUrl, id],
+      orderBy: 'update_time DESC',
+      limit: 1,
+    );
+    final histPic = hist.isNotEmpty ? (hist.first['pic_url']?.toString().trim() ?? '') : '';
+    return histPic.isNotEmpty ? histPic : null;
   }
 }

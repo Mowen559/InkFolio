@@ -8,6 +8,7 @@ import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../player/player_picture_config_service.dart';
+import 'dsl_core_runtime_aliases.dart';
 import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_pack_sync_service.dart';
 import 'dsl_resource_source_store.dart';
@@ -20,6 +21,8 @@ import 'netdisk_share_resolver.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'runtime_env_detector_service.dart';
 import 'runtime_env_installer_service.dart';
+import '../player/external_media_config.dart';
+import '../sync/trakt_sync_coordinator.dart';
 import 'series_tracker_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_parse_resolver.dart';
@@ -308,6 +311,34 @@ class DslExtendedToolkitRouter {
         return const <Map<String, dynamic>>[];
       case 'checkUpdates':
         return SeriesTrackerService.checkUpdates(dio, cancelToken: cancelToken);
+      case 'getSyncConfig':
+        return (await ExternalMediaConfigStore.load()).toJson();
+      case 'saveSyncConfig':
+        final existing = (await ExternalMediaConfigStore.load()).toJson();
+        final rawCfg = step['config'] is Map
+            ? Map<String, dynamic>.from(step['config'] as Map)
+            : Map<String, dynamic>.from(step);
+        for (final entry in rawCfg.entries) {
+          final v = entry.value;
+          if (v == null || (v is String && v.trim().isEmpty)) continue;
+          if (entry.key == 'watchedThresholdPercent' || entry.key == 'minDurationSeconds' || entry.key == 'countdownSeconds') {
+            final parsed = int.tryParse('$v'.trim());
+            if (parsed != null) existing[entry.key] = parsed;
+          } else {
+            existing[entry.key] = v;
+          }
+        }
+        final nextCfg = ExternalMediaIntegrationConfig.fromJson(existing);
+        await ExternalMediaConfigStore.save(nextCfg);
+        return nextCfg.toJson();
+      case 'flushTraktOutbox':
+        final cfg = await ExternalMediaConfigStore.load();
+        final res = await TraktSyncCoordinator().flushOutbox(cfg);
+        return {
+          'syncedCount': res.syncedCount,
+          'pendingCount': res.pendingCount,
+          if (res.error != null) 'error': res.error,
+        };
       case 'list':
       case 'tracked':
       default:

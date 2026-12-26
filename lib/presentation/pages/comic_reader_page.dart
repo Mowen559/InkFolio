@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
+import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../domain/models/rule.dart';
+import '../kernel/kernel_slot_bar.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/comic_episodes_sheet.dart';
 import 'reader/comic_reader_fullscreen_controller.dart';
 import 'reader/comic_scroll_page_tracker.dart';
 import 'reader/reader_offline_actions.dart';
+import 'reader/reader_slot_bridge_helper.dart';
 import 'reader/reader_tv_helper.dart';
 
 part 'comic_reader_page_controls.dart';
@@ -73,6 +76,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   final _chapterLoader = HikerReaderChapterLoader();
   final _fullscreenController = ComicReaderFullscreenController();
   int _episodeRequest = 0;
+  int? _slotBridgeToken;
 
   @override
   void initState() {
@@ -84,6 +88,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     _currentImages = widget.images;
     _pageController = PageController();
 
+    _attachComicSlotBridge();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _fullscreenController.initialize();
     if (widget.episodes.isEmpty || widget.images.isNotEmpty) {
@@ -93,8 +98,61 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     }
   }
 
+  void _attachComicSlotBridge() {
+    PlayerSlotBridge.instance.publishSnapshot(
+      PlayerSlotContextSnapshot(
+        mediaType: 'comic',
+        title: widget.comicTitle,
+        episodeTitle: _currentEpisodeTitle,
+        detailUrl: widget.detailUrl ?? '',
+        ruleTitle: widget.rule?.title ?? '',
+      ),
+      force: true,
+    );
+    _slotBridgeToken = PlayerSlotBridge.instance.attachHandler(
+      (cmd, payload) => ReaderSlotBridgeHelper.handleComicCommand(
+        cmd,
+        payload,
+        currentEpisodeIndex: _currentIndex,
+        totalEpisodes: widget.episodes.length,
+        totalPages: _currentImages.length,
+        onSelectEpisode: _loadEpisode,
+        onJumpPage: (idx) {
+          if (!mounted) return;
+          setState(() => _currentPageIndex = idx);
+          if (_mode == ComicReadingMode.flip && _pageController.hasClients) {
+            _pageController.jumpToPage(idx);
+          }
+          ReaderSlotBridgeHelper.publishComicSnapshot(
+            title: widget.comicTitle, episodeTitle: _currentEpisodeTitle,
+            detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+            pageIndex: idx, pageCount: _currentImages.length,
+          );
+        },
+      ),
+      capabilitiesProvider: () => ReaderSlotBridgeHelper.buildComicCapabilities(
+        readingMode: _mode.name,
+        showControls: _showControls,
+        episodeIndex: _currentIndex,
+        episodeCount: widget.episodes.length,
+        pageIndex: _currentPageIndex,
+        pageCount: _currentImages.length,
+      ),
+      configApplier: (patch) async => ReaderSlotBridgeHelper.applyComicConfig(
+        patch,
+        onReadingMode: (m) {
+          if (!mounted) return;
+          setState(() => _mode = m == 'flip' ? ComicReadingMode.flip : ComicReadingMode.scroll);
+        },
+        onOverlayHidden: (h) { if (mounted) setState(() => _showControls = !h); },
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    PlayerSlotBridge.instance.detachHandler(_slotBridgeToken);
+    _slotBridgeToken = null;
     SystemUiStyleHelper.restoreFromPlatformBrightness();
     _fullscreenController.restoreAndDispose();
     _readerFocusNode.dispose();
@@ -168,6 +226,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     if (_pageController.hasClients) _pageController.jumpToPage(0);
     _recordHistory();
+    ReaderSlotBridgeHelper.publishComicSnapshot(
+      title: widget.comicTitle, episodeTitle: _currentEpisodeTitle,
+      detailUrl: widget.detailUrl ?? '', ruleTitle: widget.rule?.title ?? '',
+      pageIndex: _currentPageIndex, pageCount: _currentImages.length,
+    );
     if (_showControls) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

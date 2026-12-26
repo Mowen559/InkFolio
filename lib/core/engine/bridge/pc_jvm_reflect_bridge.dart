@@ -23,6 +23,8 @@ class PcJvmReflectBridge {
   static bool get isDesktopSupported =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
+  static bool get hasActiveSession => _port != null && _proc != null;
+
   static Future<String?> _materializeJavaSource(Directory cacheDir) async {
     final candidates = [
       '${Directory.current.path}${Platform.pathSeparator}packages${Platform.pathSeparator}hiker-shims${Platform.pathSeparator}jvm${Platform.pathSeparator}PcJavaReflectHost.java',

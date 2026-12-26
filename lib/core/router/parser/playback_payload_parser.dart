@@ -17,7 +17,7 @@ class PlaybackPayloadParser {
     caseSensitive: false,
   );
   static final _videoProtocol =
-      RegExp(r'^(?:video://|hiker://video\??)', caseSensitive: false);
+      RegExp(r'^(?:video://|x5play://|hiker://video\??)', caseSensitive: false);
 
   static RegExp get audioMarkerExposed => _audioMarker;
   static RegExp get videoMarkerExposed => _videoMarker;

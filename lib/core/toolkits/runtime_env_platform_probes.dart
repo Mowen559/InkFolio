@@ -174,11 +174,14 @@ class RuntimeEnvPlatformProbes {
             : hasManagedShims
                 ? '外置受管 JRE · 免 javac'
                 : 'JRE ${verNum.isNotEmpty ? verNum : "已就绪"}';
+    final cleanJavaVer = verNum.isNotEmpty ? 'Java $verNum' : (javaRawVer.isNotEmpty ? javaRawVer : '');
+    final javacVerNum = RegExp(r'(\d+(?:\.\d+)+)').firstMatch(javacRawVer)?.group(1) ?? '';
+    final cleanJavacVer = javacVerNum.isNotEmpty ? 'javac $javacVerNum' : javacRawVer;
     final verDisplay = [
-      if (javaRawVer.isNotEmpty) javaRawVer,
-      if (javacRawVer.isNotEmpty) 'javac: $javacRawVer',
-      if (!hasJavac && hasManagedShims) 'tvbox-jar-shims 已就绪',
-      if (hasUnidbgPack) 'unidbg 原生桥已就绪',
+      if (cleanJavaVer.isNotEmpty) cleanJavaVer,
+      if (cleanJavacVer.isNotEmpty) cleanJavacVer,
+      if (!hasJavac && hasManagedShims) '受管垫片就绪',
+      if (hasUnidbgPack) 'unidbg 就绪',
     ].join(' · ');
     final missing = [
       if (!hasJava) 'java',
@@ -188,8 +191,8 @@ class RuntimeEnvPlatformProbes {
       if (!hasUnidbgPack) 'tvbox-unidbg-pack(ARM加固壳模拟)',
     ];
     final jarHint = tvboxReady
-        ? (hasUnidbgPack ? 'TVBox 全套 (.jar/.dex/.guard/unidbg) 与 Java 反射已完备' : '基础 TVBox (.jar/.dex) 与 Java 反射已就绪（待补 unidbg 原生壳模拟）')
-        : (hasJava ? '基础 Java 就绪（待补齐: ${missing.join(" / ")}）' : '未检测到 java');
+        ? (hasUnidbgPack ? 'TVBox 全套与 Java 反射已完备' : '基础 TVBox 已就绪（待补 unidbg）')
+        : (hasJava ? '基础 Java 就绪，待补齐 ${missing.length} 项' : '未检测到 java');
     return RuntimeEnvItem(
       id: 'java',
       name: 'Java / Jar 运行时',

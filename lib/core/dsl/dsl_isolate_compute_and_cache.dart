@@ -107,12 +107,20 @@ class DslIsolateComputeAndCache {
     }
   }
 
+  static const int maxSwrDiskBytes = 512 * 1024;
+
   static Future<void> writeSwrDiskSnapshot(String cacheKey, dynamic data) async {
     try {
-      if (data is List && data.isNotEmpty) {
-        final trimmed = data.take(24).toList();
-        await AppDatabase.instance.putVar(_buildSwrStorageKey(cacheKey), jsonEncode(trimmed));
+      if (data is! List || data.isEmpty) return;
+      final key = _buildSwrStorageKey(cacheKey);
+      for (final limit in const [24, 12, 6, 3]) {
+        final encoded = jsonEncode(data.take(limit).toList());
+        if (utf8.encode(encoded).length <= maxSwrDiskBytes) {
+          await AppDatabase.instance.putVar(key, encoded);
+          return;
+        }
       }
+      // 单条仍超过 Android CursorWindow 安全上限时跳过落盘，避免触发 Row too big
     } catch (_) {}
   }
 }

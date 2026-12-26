@@ -2,9 +2,11 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/config/appearance_config_service.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 import '../theme/liquid_glass_style.dart';
 import 'dsl_floating_capsule_shell.dart';
 import 'dsl_floating_toolbar.dart';
@@ -142,6 +144,16 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         return Icons.vpn_key_rounded;
       case 'list':
         return Icons.playlist_play_rounded;
+      case 'palette':
+        return Icons.palette_rounded;
+      case 'play':
+        return Icons.play_circle_rounded;
+      case 'chart':
+      case 'dashboard':
+        return Icons.bar_chart_rounded;
+      case 'nav':
+      case 'breadcrumb':
+        return Icons.alt_route_rounded;
       default:
         return Icons.circle_outlined;
     }
@@ -295,7 +307,7 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
       decoration: LiquidGlassStyle.chromeDecoration(
         brightness: theme.brightness,
         accent: theme.colorScheme.primary,
-        fallbackColor: theme.cardColor,
+        fallbackColor: DeepUiTokens.of(context).surface,
         fallbackBorder: border,
         liquidGlass: glass,
       ),
@@ -327,7 +339,7 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         !DeviceProfile.isDesktop(context) &&
         mediaSize.shortestSide < 600 &&
         mediaSize.width > mediaSize.height;
-    final isWide = !isPhoneLandscape && (mediaSize.width >= 720 || DeviceProfile.isTv(context));
+    final isWide = !isPhoneLandscape && (DeepBreakpoints.canSplitColumns(mediaSize.width) || DeviceProfile.isTv(context));
     final topPad = isWide
         ? ((DeviceProfile.isDesktop(context) && WindowService.isWindows && !DeviceProfile.isTv(context)) ? 38.0 : 22.0)
         : 12.0;

@@ -15,6 +15,7 @@ import '../workbench/code_environment_config.dart';
 import 'magnet_tracker_store.dart';
 import 'runtime_env_archive_extractor.dart';
 import 'runtime_env_detector_service.dart';
+import 'runtime_env_python_helper.dart';
 import 'runtime_env_uninstaller.dart';
 import 'tvbox_runtime_manifest_helper.dart';
 
@@ -58,6 +59,32 @@ class RuntimeEnvInstallerService {
           ),
         );
     final fileName = _deriveFileName(cleanUrl);
+    if (runtimeId == 'python' && cleanUrl.toLowerCase().split('?').first.endsWith('.json')) {
+      final plat = kIsWeb ? 'web' : Platform.operatingSystem;
+      final platKey = RuntimeEnvPythonHelper.resolvePlatformKey(plat, abiHint: targetAbiOverride);
+      try {
+        final res = await RuntimeEnvPythonHelper.downloadAndInstallFromManifest(
+          client: client,
+          manifestUrl: cleanUrl,
+          targetDir: targetDir,
+          platformKey: platKey,
+          targetAbiOverride: targetAbiOverride,
+          onProgress: (r, t, label, phase) => progressNotifier.value =
+              RuntimeDownloadProgress(runtimeId: runtimeId, label: label, receivedBytes: r, totalBytes: t, phase: phase),
+        );
+        if (res['ok'] == true) {
+          final installedPath = '${res['installedPath'] ?? ''}';
+          final savedCfg = await _persistRuntimePath(runtimeId, installedPath);
+          final probed = await RuntimeEnvDetectorService.probeRuntime(runtimeId, config: savedCfg);
+          return {'ok': true, 'runtimeId': runtimeId, 'installedPath': installedPath, 'item': probed.toJson(), 'message': '已从清单安装预装 Python: $installedPath'};
+        }
+        return res;
+      } catch (e) {
+        return {'ok': false, 'runtimeId': runtimeId, 'message': '拉取 Python 清单失败: $e'};
+      } finally {
+        progressNotifier.value = null;
+      }
+    }
     progressNotifier.value = RuntimeDownloadProgress(runtimeId: runtimeId, label: fileName, receivedBytes: 0, totalBytes: -1, phase: '正在连接');
     try {
       final resp = await client.get<List<int>>(
@@ -221,9 +248,6 @@ class RuntimeEnvInstallerService {
     };
   }
 
-  static const Map<String, String> _pyPkgAliases = {
-    'bs4': 'beautifulsoup4',
-  };
   static const List<String> _defaultPyDeps = [
     'requests',
     'urllib3',
@@ -253,21 +277,12 @@ class RuntimeEnvInstallerService {
     final rawPkgs = (packages != null && packages.isNotEmpty)
         ? packages
         : (probed.missingItems.isNotEmpty
-            ? probed.missingItems.map((m) => _pyPkgAliases[m] ?? m).toList()
+            ? probed.missingItems.map((m) => RuntimeEnvPythonHelper.pkgAliases[m] ?? m).toList()
             : _defaultPyDeps);
     final targetPkgs = rawPkgs.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
     if (targetPkgs.isEmpty) {
       return {'ok': true, 'runtimeId': 'python', 'installed': const <String>[], 'message': 'Python 常用依赖均已就绪'};
     }
-    final cleanIndex = (indexUrl ?? '').trim();
-    final args = <String>[
-      '-m',
-      'pip',
-      'install',
-      '--upgrade',
-      ...targetPkgs,
-      if (cleanIndex.startsWith('http://') || cleanIndex.startsWith('https://')) ...['-i', cleanIndex],
-    ];
     progressNotifier.value = RuntimeDownloadProgress(
       runtimeId: 'python',
       label: targetPkgs.join(', '),
@@ -276,25 +291,13 @@ class RuntimeEnvInstallerService {
       phase: 'pip 安装依赖',
     );
     try {
-      final res = commandRunnerOverride != null
-          ? await commandRunnerOverride(exe, args, false)
-          : await _runPip(exe, args);
-      if (res.exitCode != 0) {
-        final errLine = res.stderr.trim().isNotEmpty ? res.stderr.trim() : res.stdout.trim();
-        return {
-          'ok': false,
-          'runtimeId': 'python',
-          'message': 'pip 安装失败: ${errLine.isEmpty ? "exitCode=${res.exitCode}" : errLine}',
-        };
-      }
-      final refreshed = await RuntimeEnvDetectorService.probePython();
-      return {
-        'ok': true,
-        'runtimeId': 'python',
-        'installed': targetPkgs,
-        'item': refreshed.toJson(),
-        'message': 'Python 依赖已安装完成 (${targetPkgs.join(", ")})',
-      };
+      return await RuntimeEnvPythonHelper.installPythonDepsResilient(
+        exe: exe,
+        targetPkgs: targetPkgs,
+        indexUrl: indexUrl,
+        runner: (bin, args) => commandRunnerOverride != null ? commandRunnerOverride(bin, args, false) : _runPip(bin, args),
+        onRefreshProbe: () async => (await RuntimeEnvDetectorService.probePython()).toJson(),
+      );
     } catch (e) {
       return {'ok': false, 'runtimeId': 'python', 'message': '执行 pip 失败: $e'};
     } finally {
@@ -387,13 +390,15 @@ class RuntimeEnvInstallerService {
     final folder = id.startsWith('tvbox-jvm') ? 'tvbox-jvm' : id;
     final targetDir = Directory(p.join(root, 'tvbox_runtime', folder));
     final client = dio ?? Dio();
-    return TvboxRuntimeManifestHelper.installFromMirrors(
+    final res = await TvboxRuntimeManifestHelper.installFromMirrors(
       dio: client,
       manifest: manifest,
       component: component,
       targetDir: targetDir,
       isIosPlatform: isIosOverride ?? (!kIsWeb && Platform.isIOS),
     );
+    if (res['ok'] == true) PcJarRuntimeBridge.invalidateCaches();
+    return res;
   }
 
   static Future<Map<String, dynamic>> installTvboxManagedBundle({
@@ -428,9 +433,12 @@ class RuntimeEnvInstallerService {
           );
         },
       );
-      if (res['ok'] == true && platformOverride == null) {
-        final probed = await RuntimeEnvDetectorService.probeJava();
-        return {...res, 'item': probed.toJson()};
+      if (res['ok'] == true) {
+        PcJarRuntimeBridge.invalidateCaches();
+        if (platformOverride == null) {
+          final probed = await RuntimeEnvDetectorService.probeJava();
+          return {...res, 'item': probed.toJson()};
+        }
       }
       return res;
     } finally {
@@ -448,12 +456,14 @@ class RuntimeEnvInstallerService {
     final id = '${component['id'] ?? ''}'.trim();
     final folder = id.startsWith('tvbox-jvm') ? 'tvbox-jvm' : id;
     final targetDir = Directory(p.join(root, 'tvbox_runtime', folder));
-    return TvboxRuntimeManifestHelper.installFromOfflineZip(
+    final res = await TvboxRuntimeManifestHelper.installFromOfflineZip(
       zipFile: zipFile,
       component: component,
       targetDir: targetDir,
       isIosPlatform: isIosOverride ?? (!kIsWeb && Platform.isIOS),
     );
+    if (res['ok'] == true) PcJarRuntimeBridge.invalidateCaches();
+    return res;
   }
 
   /// 卸载并清理指定沙盒运行时

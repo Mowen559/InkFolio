@@ -6,6 +6,7 @@ import '../kernel/mcp_contribution_bridge.dart';
 import 'agent_hiker_http_bridge.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
+import 'mcp_prompt_catalog.dart';
 import 'mcp_rule_dev_resources.dart';
 
 /// 端侧轻量 MCP / HTTP RPC 网关 (LocalAgentMcpServer)
@@ -27,6 +28,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
   String _pairingToken = '';
   bool _starting = false;
   List<String> _lanIps = const [];
+  VoidCallback? onUnexpectedClose;
 
   LocalAgentMcpServer({
     required this.bus,
@@ -152,9 +154,19 @@ class LocalAgentMcpServer extends ChangeNotifier {
         throw const SocketException('无法绑定可用的本地 MCP 端口');
       }
       _server = bound;
-      bound.listen(_handleRequest, onError: (e) {
-        debugPrint('[LocalAgentMcpServer] HTTP 连接异常: $e');
-      });
+      bound.listen(
+        _handleRequest,
+        onError: (e) {
+          debugPrint('[LocalAgentMcpServer] HTTP 连接异常: $e');
+        },
+        onDone: () {
+          if (identical(_server, bound)) {
+            _server = null;
+            notifyListeners();
+            onUnexpectedClose?.call();
+          }
+        },
+      );
       if (allowLan) {
         await refreshLanIps();
       } else {
@@ -313,15 +325,40 @@ class LocalAgentMcpServer extends ChangeNotifier {
     }
     final id = rpc['id'];
     final method = rpc['method']?.toString() ?? '';
+    final isNotification = !rpc.containsKey('id') || (id == null && method.startsWith('notifications/'));
+    if (isNotification) {
+      req.response.statusCode = HttpStatus.accepted;
+      unawaited(req.response.close());
+      return;
+    }
     final params = rpc['params'] is Map ? Map<String, dynamic>.from(rpc['params'] as Map) : const <String, dynamic>{};
 
     switch (method) {
+      case 'ping':
+        _writeJson(req, HttpStatus.ok, _rpcResult(id, const {}));
       case 'initialize':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
           'protocolVersion': '2024-11-05',
-          'capabilities': {'tools': {}, 'resources': {}},
+          'capabilities': {'tools': {}, 'resources': {}, 'prompts': {}},
           'serverInfo': {'name': 'deepcloud-mobile-agent', 'version': '1.0.0'},
+          'instructions': McpPromptCatalog.serverInstructions,
         }));
+      case 'prompts/list':
+        _writeJson(req, HttpStatus.ok, _rpcResult(id, {
+          'prompts': McpPromptCatalog.descriptors,
+        }));
+      case 'prompts/get':
+        final promptName = params['name']?.toString().trim() ?? '';
+        final rawPromptArgs = params['arguments'];
+        final promptArgs = rawPromptArgs is Map
+            ? Map<String, dynamic>.from(rawPromptArgs)
+            : const <String, dynamic>{};
+        final promptPayload = McpPromptCatalog.getPrompt(promptName, promptArgs);
+        if (promptPayload == null) {
+          _writeJson(req, HttpStatus.ok, _rpcError(id, -32602, 'Unknown prompt name: $promptName'));
+        } else {
+          _writeJson(req, HttpStatus.ok, _rpcResult(id, promptPayload));
+        }
       case 'resources/list':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
           'resources': McpRuleDevResources.descriptors,

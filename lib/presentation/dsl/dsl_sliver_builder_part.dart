@@ -250,7 +250,7 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                 _buildBoxWidget(context, node,
                     onQuickPlayFirst:
                         node.type == 'DetailHeader' ? quickPlayFirst : null),
-                bottomGap: 10)));
+                bottomGap: node.type == 'DetailHeader' ? 14 : 10)));
       }
     }
 

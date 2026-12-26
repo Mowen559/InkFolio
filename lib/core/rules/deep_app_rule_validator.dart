@@ -1,3 +1,4 @@
+import '../agent/generated_oss_widgets.g.dart';
 import '../ui_assets/ui_asset_data.dart';
 import '../ui_assets/ui_asset_providers.dart';
 import 'dart:convert';
@@ -172,6 +173,7 @@ class DeepAppRuleValidator {
             Map<String, dynamic>.from(root),
             'pages.$pKey.root',
             pageKeys: pageKeys,
+            pipelineKeys: expanded.pipelines.keys.toSet(),
             components: rawComps,
             supportsMobile: supportsMobile,
             errors: errors,
@@ -277,6 +279,7 @@ class DeepAppRuleValidator {
     Map<String, dynamic> node,
     String path, {
     required Set<String> pageKeys,
+    Set<String> pipelineKeys = const {},
     required Map<String, dynamic> components,
     required bool supportsMobile,
     required List<HikerValidationIssue> errors,
@@ -292,12 +295,62 @@ class DeepAppRuleValidator {
           message: '引用了未在 components 中定义的自定义复合组件 "$type"',
         ));
       }
+    } else if (type.startsWith('oss:')) {
+      if (!kGeneratedOssWidgetIds.contains(type)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.type',
+          severity: 'error',
+          message: '未知的开源直通组件类型 "$type"',
+        ));
+      }
     } else if (!DeepAppDevGuide.allBuiltinComponents.contains(type)) {
       errors.add(HikerValidationIssue(
         field: '$path.type',
         severity: 'error',
         message: '未知组件类型 "$type"',
       ));
+    }
+
+    if (type == 'BlockRef') {
+      final props = node['props'] is Map ? node['props'] as Map : const {};
+      final blockId = props['block']?.toString().trim() ?? '';
+      if (blockId.isEmpty) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.block',
+          severity: 'error',
+          message: 'BlockRef 必须指定非空的 props.block（内置积木 ID 或 provider:<appId>:<kind>:<localId>）',
+        ));
+      } else if (blockId.startsWith('provider:')) {
+        if (!RegExp(r'^provider:[a-zA-Z0-9_.-]+:(block|component):[a-zA-Z0-9_.-]+$').hasMatch(blockId)) {
+          errors.add(HikerValidationIssue(
+            field: '$path.props.block',
+            severity: 'error',
+            message: '跨包小组件引用格式非法: "$blockId"，应为 provider:<appId>:<block|component>:<localId>',
+          ));
+        } else {
+          warnings.add(HikerValidationIssue(
+            field: '$path.props.block',
+            severity: 'warning',
+            message: '跨包引用外部小组件 "$blockId"，运行期需对应提供方已安装并启用（缺失时将展示降级占位提示）',
+          ));
+        }
+      }
+      final navPage = props['navigatePage']?.toString().trim() ?? '';
+      if (navPage.isNotEmpty && !pageKeys.contains(navPage)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.navigatePage',
+          severity: 'error',
+          message: 'BlockRef.props.navigatePage 引用了不存在的页面 "$navPage"',
+        ));
+      }
+      final targetPipe = props['pipeline']?.toString().trim() ?? '';
+      if (targetPipe.isNotEmpty && !pipelineKeys.contains(targetPipe)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.props.pipeline',
+          severity: 'error',
+          message: 'BlockRef.props.pipeline 引用了不存在的数据管道 "$targetPipe"',
+        ));
+      }
     }
 
     if (supportsMobile &&
@@ -360,7 +413,7 @@ class DeepAppRuleValidator {
     }
     for (final b in branchList) {
       _validateNode(Map<String, dynamic>.from(b.value as Map), '$path.${b.key}',
-        pageKeys: pageKeys, components: components, supportsMobile: supportsMobile, errors: errors, warnings: warnings);
+        pageKeys: pageKeys, pipelineKeys: pipelineKeys, components: components, supportsMobile: supportsMobile, errors: errors, warnings: warnings);
     }
     if (node['children'] is List) {
       final list = node['children'] as List;
@@ -370,6 +423,7 @@ class DeepAppRuleValidator {
             Map<String, dynamic>.from(list[i] as Map),
             '$path.children[$i]',
             pageKeys: pageKeys,
+            pipelineKeys: pipelineKeys,
             components: components,
             supportsMobile: supportsMobile,
             errors: errors,

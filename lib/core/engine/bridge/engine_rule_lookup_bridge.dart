@@ -5,6 +5,7 @@ import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../database/rule_dao.dart';
 import '../../network/hiker_virtual_protocol_resolver.dart';
+import '../vfs/hiker_vfs.dart';
 import '../builtin_meta_templates.dart';
 import 'engine_filesystem_bridge.dart';
 import 'js_code_sanitizer.dart';
@@ -210,6 +211,11 @@ class EngineRuleLookupBridge {
       final ruleTitle = map['rule']?.toString().trim() ?? '';
       final pagePath = map['path']?.toString().trim() ?? '';
       if (pagePath.isEmpty) return '';
+
+      // hiker://assets/* 统一经 HikerVfs 内置资产挂载点直达。
+      if (HikerVfs.isAssetUri(pagePath)) {
+        return HikerVfs.resolveAssetSync(pagePath) ?? '';
+      }
 
       if (ruleTitle.isEmpty || ruleTitle == currentRule.title) {
         final localCode = findPageCodeFromJson(currentRule.pages, pagePath);

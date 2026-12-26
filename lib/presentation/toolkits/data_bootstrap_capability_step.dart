@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../core/database/app_database.dart';
+import '../../core/dsl/dsl_app_repository.dart';
+import '../../core/kernel/contribution_registry.dart';
 import '../../core/market/market_service.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
 
 typedef CapabilityListLoader = Future<List<MarketRuleItem>> Function({bool forceRefresh});
@@ -33,7 +36,18 @@ class CapabilityStepController {
   int totalToInstall = 0;
   String? loadError;
 
-  bool isInstalled(MarketRuleItem item) => installedByTitle.containsKey(item.title);
+  HikerRule? _findInstalledRule(MarketRuleItem item) {
+    final normId = CapabilityBaseRegistry.normalizeKey(item.id);
+    for (final rule in installedByTitle.values) {
+      if (CapabilityBaseRegistry.normalizeKey(rule.id) == normId ||
+          rule.url.trim() == 'deepapp://$normId') {
+        return rule;
+      }
+    }
+    return installedByTitle[item.title];
+  }
+
+  bool isInstalled(MarketRuleItem item) => _findInstalledRule(item) != null;
 
   bool get allInstalled => items.isNotEmpty && items.every(isInstalled);
 
@@ -75,6 +89,7 @@ class CapabilityStepController {
   }
 
   Future<bool> installSelected(VoidCallback onUpdate) async {
+    if (loadError != null && items.isEmpty) return false;
     final targets = items.where((it) => !isInstalled(it) && selectedIds.contains(it.id)).toList();
     if (targets.isEmpty) return true;
 
@@ -109,15 +124,21 @@ class CapabilityStepController {
   }
 
   Future<void> uninstall(MarketRuleItem item, VoidCallback onUpdate) async {
-    final existing = installedByTitle[item.title];
+    final existing = _findInstalledRule(item);
     if (existing == null) return;
     if (uninstallerOverride != null) {
       await uninstallerOverride!(existing.id);
     } else {
+      final normAppId = CapabilityBaseRegistry.normalizeKey(item.id);
       await AppDatabase.instance.deleteRule(existing.id);
+      await CapabilityBaseRegistry.instance.forgetEntryKeys([existing.id, normAppId]);
+      if (normAppId.isNotEmpty) {
+        await DslAppRepository.removeInstalledApp(normAppId);
+        ContributionRegistry.instance.unregisterPackage(normAppId);
+      }
       RuleImportService.changeNotifier.notifyRuleChanged();
     }
-    installedByTitle = Map<String, HikerRule>.from(installedByTitle)..remove(item.title);
+    installedByTitle = Map<String, HikerRule>.from(installedByTitle)..remove(existing.title);
     selectedIds.add(item.id);
     onUpdate();
   }

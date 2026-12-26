@@ -19,14 +19,16 @@ class VinylTurntable extends StatefulWidget {
 }
 
 class _VinylTurntableState extends State<VinylTurntable>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _discController;
   late final AnimationController _needleController;
   late final Animation<double> _needleAngle;
+  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _discController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 24),
@@ -63,7 +65,18 @@ class _VinylTurntableState extends State<VinylTurntable>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed && widget.isPlaying) {
+      if (!_discController.isAnimating) _discController.repeat();
+    } else if (_discController.isAnimating) {
+      _discController.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _discController.dispose();
     _needleController.dispose();
     super.dispose();
@@ -102,10 +115,12 @@ class _VinylTurntableState extends State<VinylTurntable>
                 ),
               ),
 
-              // 2. 旋转黑胶唱盘主体
-              RotationTransition(
-                turns: _discController,
-                child: _buildVinylDisc(discSize, theme),
+              // 2. 旋转黑胶唱盘主体（独立重绘层避免污染外围背景）
+              RepaintBoundary(
+                child: RotationTransition(
+                  turns: _discController,
+                  child: _buildVinylDisc(discSize, theme),
+                ),
               ),
 
               // 3. 拟物机械唱针 (固定在唱盘右上角顶端并旋转落地)

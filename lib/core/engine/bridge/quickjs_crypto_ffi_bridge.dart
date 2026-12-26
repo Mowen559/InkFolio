@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:pointycastle/export.dart';
+import 'quickjs_crypto_digest_ffi.dart';
 import 'quickjs_direct_ffi_binder.dart';
 
 /// QuickJS 原生 AES-CTR/NoPadding 密码学加速通道
@@ -17,6 +18,7 @@ class QuickJsCryptoFfiBridge {
   /// 为当前 [jsRuntime] 注册会话隔离的原生 AES-CTR 加速函数
   static void registerChannels(JavascriptRuntime jsRuntime) {
     if (!QuickJsDirectFfiBinder.isSupported(jsRuntime)) return;
+    QuickJsCryptoDigestFfi.registerChannels(jsRuntime);
 
     final engines = <int, ({Uint8List keyCopy, AESEngine engine})>{};
     var nextKeyId = 1;

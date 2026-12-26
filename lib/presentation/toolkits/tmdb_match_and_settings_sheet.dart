@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/browser/browser_app_launcher.dart';
 import '../../core/network/http_client.dart';
 import '../../core/toolkits/tmdb_toolkit_service.dart';
 
 /// TMDB 刮削器凭据配置与手动搜片匹配弹窗
 class TmdbMatchAndSettingsSheet {
   TmdbMatchAndSettingsSheet._();
+
+  static const String tmdbApiApplyUrl = 'https://www.themoviedb.org/settings/api';
 
   static Future<bool> showSettingsDialog(BuildContext context) async {
     final current = await TmdbToolkitService.loadConfig();
@@ -32,6 +36,57 @@ class TmdbMatchAndSettingsSheet {
                   const Text(
                     '此工具包支持独立搜片刮削、本地剧集文件名解析，并自动赋能所有 Forward / CapyPlayer 组件中的 Widget.tmdb 调用。所有凭据仅保存于本地，绝不内置或上传任何 API Key。',
                     style: TextStyle(fontSize: 12.5, height: 1.4),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Theme.of(ctx).colorScheme.outlineVariant.withOpacity(0.5),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.help_outline_rounded, size: 15),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text('如何免费获取 TMDB 密钥', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: () {
+                                Clipboard.setData(const ClipboardData(text: tmdbApiApplyUrl));
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(content: Text('已复制 TMDB 申请地址')),
+                                );
+                              },
+                              icon: const Icon(Icons.copy_rounded, size: 14),
+                              label: const Text('复制地址', style: TextStyle(fontSize: 11.5)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          '1. 注册并登录 themoviedb.org 账号（完成邮箱验证）；\n'
+                          '2. 打开设置 → API → 点击申请 Developer 密钥；\n'
+                          '3. 用途选个人学习/非商业，填写任意本地应用名即可秒批；\n'
+                          '4. 复制「API 密钥 (v3)」或「API 读访问令牌 (v4)」粘贴到下方并测试连通。',
+                          style: TextStyle(fontSize: 11.5, height: 1.45),
+                        ),
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                          onPressed: () => BrowserAppLauncher.openUrl(ctx, tmdbApiApplyUrl),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                          label: const Text('去 TMDB 官网申请密钥', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(

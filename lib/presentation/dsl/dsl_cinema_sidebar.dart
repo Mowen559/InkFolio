@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 
 /// 影院样式 DSL 主题包装器，沿用宿主的全局背景模式与语义配色。
 class DslCinemaThemeScope extends StatelessWidget {
@@ -17,15 +18,16 @@ class DslCinemaThemeScope extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!enabled) return child;
     final parent = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
     final colors = parent.colorScheme;
     final cinemaTheme = parent.copyWith(
       scaffoldBackgroundColor: parent.scaffoldBackgroundColor,
-      cardColor: parent.cardColor,
-      dividerColor: colors.outlineVariant,
-      hintColor: colors.onSurfaceVariant,
+      cardColor: tokens.surface,
+      dividerColor: tokens.borderSubtle,
+      hintColor: tokens.textMuted,
       colorScheme: colors.copyWith(
         surface: parent.scaffoldBackgroundColor,
-        surfaceContainerHighest: parent.cardColor,
+        surfaceContainerHighest: tokens.surface,
       ),
     );
     return Theme(
@@ -78,15 +80,20 @@ class DslCinemaSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final width = isTv ? 156.0 : 142.0;
+    final width = isTv ? 148.0 : 124.0;
     return Container(
       width: width,
       height: double.infinity,
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border(right: BorderSide(color: colors.outlineVariant, width: 0.8)),
+        border: Border(
+          right: BorderSide(
+            color: colors.outlineVariant.withOpacity(0.32),
+            width: 0.5,
+          ),
+        ),
       ),
-      padding: EdgeInsets.fromLTRB(10, topSafe + 10, 10, 20),
+      padding: EdgeInsets.fromLTRB(10, topSafe + 14, 10, 20),
       child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         child: Column(
@@ -97,14 +104,13 @@ class DslCinemaSidebar extends StatelessWidget {
             final rawLabel = opt['label']?.toString() ?? val;
             final label = idx == 0 && (rawLabel == '最新更新' || rawLabel == '最新热播') ? '首页' : rawLabel;
             final selected = val == activeCategory;
-            final icon = resolveCategoryIcon(rawLabel, idx);
 
             return Padding(
-              padding: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.only(bottom: 3),
               child: TvFocusable(
                 focusNode: idx < focusNodes.length ? focusNodes[idx] : null,
-                scaleMultiplier: 1.03,
-                borderRadius: BorderRadius.circular(10),
+                scaleMultiplier: 1.02,
+                borderRadius: BorderRadius.circular(8),
                 focusBorderColor: colors.primary,
                 showFocusBorder: true,
                 onTap: () => onSelectCategory?.call(val, opt['label']),
@@ -132,31 +138,42 @@ class DslCinemaSidebar extends StatelessWidget {
                 builder: (_, focused) {
                   final highlighted = selected || focused;
                   return AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: isTv ? 10 : 8.5),
+                    duration: const Duration(milliseconds: 140),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: isTv ? 10 : 8.5,
+                    ),
                     decoration: BoxDecoration(
                       color: focused
-                          ? colors.primary.withOpacity(0.16)
-                          : (selected ? colors.surfaceContainerHighest : Colors.transparent),
-                      borderRadius: BorderRadius.circular(10),
+                          ? colors.primary.withOpacity(0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
                       children: [
-                        Icon(
-                          icon,
-                          size: isTv ? 19 : 17,
-                          color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          width: 3,
+                          height: highlighted ? 14 : 0,
+                          margin: EdgeInsets.only(right: highlighted ? 8 : 0),
+                          decoration: BoxDecoration(
+                            color: colors.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
-                        const SizedBox(width: 11),
                         Expanded(
                           child: Text(
                             label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: isTv ? 14.5 : 13.5,
-                              fontWeight: highlighted ? FontWeight.w700 : FontWeight.w400,
-                              color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
+                              fontSize: isTv ? 15.5 : 14,
+                              letterSpacing: 0.1,
+                              fontWeight:
+                                  highlighted ? FontWeight.w700 : FontWeight.w400,
+                              color: highlighted
+                                  ? colors.onSurface
+                                  : colors.onSurfaceVariant.withOpacity(0.82),
                             ),
                           ),
                         ),

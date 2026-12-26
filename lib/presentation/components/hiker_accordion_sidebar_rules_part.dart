@@ -152,15 +152,15 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
         badge: '$totalApps'
       ),
       (
-        id: SidebarNavSection.downloads,
-        label: '离线缓存',
-        icon: Icons.download_for_offline_outlined,
+        id: SidebarNavSection.sources,
+        label: '源管理',
+        icon: Icons.dns_outlined,
         badge: null
       ),
       (
-        id: SidebarNavSection.repo,
-        label: '规则仓库',
-        icon: Icons.cloud_download_outlined,
+        id: SidebarNavSection.downloads,
+        label: '离线缓存',
+        icon: Icons.download_for_offline_outlined,
         badge: null
       ),
       (
@@ -170,18 +170,17 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
         badge: capabilityCount > 0 ? '$capabilityCount' : null,
       ),
       (
+        id: SidebarNavSection.slots,
+        label: '插槽管理',
+        icon: Icons.widgets_outlined,
+        badge: null,
+      ),
+      (
         id: SidebarNavSection.share,
         label: '规则分享',
         icon: Icons.share_outlined,
         badge: null
       ),
-      if (!offlineOnly)
-        (
-          id: SidebarNavSection.invite,
-          label: '我的邀请',
-          icon: Icons.confirmation_number_outlined,
-          badge: null
-        ),
       (
         id: SidebarNavSection.more,
         label: '工具管理',

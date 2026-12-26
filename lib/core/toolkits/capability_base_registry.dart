@@ -229,6 +229,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       title: rule.title,
       roles: mergedRoles,
       customRoles: prev?.customRoles ?? const [],
+      customRolesOverridden: prev?.customRolesOverridden ?? false,
       description: description.trim().isNotEmpty ? description.trim() : meta.description,
       source: source,
       registeredAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -277,19 +278,30 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 仅清理能力底座注册表元数据（供规则替代清理使用，绝不删除用户源数据或凭据）
+  Future<void> forgetEntryKeys(Iterable<String> rawKeys) async {
+    await ensureLoaded();
+    var changed = false;
+    for (final raw in rawKeys) {
+      final k = normalizeKey(raw);
+      if (k.isEmpty) continue;
+      if (_entries.remove(k) != null) changed = true;
+      if (_unhiddenKeys.remove(k)) changed = true;
+    }
+    if (changed) {
+      await _persist();
+      notifyListeners();
+    }
+  }
+
   Future<void> updateCustomRoles(CapabilityBaseSnapshot snap, List<String> roles) async {
     await ensureLoaded();
     final clean = roles.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
     final prev = _entries[snap.key];
     _entries[snap.key] = CapabilityBaseEntry(
-      key: snap.key,
-      ruleId: snap.ruleId,
-      appId: snap.appId,
-      title: snap.title,
-      roles: prev?.roles ?? snap.roles,
-      customRoles: clean,
-      description: snap.description,
-      source: prev?.source ?? snap.source,
+      key: snap.key, ruleId: snap.ruleId, appId: snap.appId, title: snap.title,
+      roles: prev?.roles ?? snap.roles, customRoles: clean, customRolesOverridden: true,
+      description: snap.description, source: prev?.source ?? snap.source,
       registeredAtMs: prev?.registeredAtMs ?? DateTime.now().millisecondsSinceEpoch,
     );
     await _persist();
@@ -314,6 +326,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       title: incoming.title,
       roles: incoming.roles,
       customRoles: incoming.customRoles,
+      customRolesOverridden: incoming.customRolesOverridden,
       description: incoming.description,
       source: incoming.source,
       registeredAtMs: incoming.registeredAtMs,
@@ -326,12 +339,14 @@ class CapabilityBaseRegistry extends ChangeNotifier {
   Future<void> setCapabilityEnabled(String appId, bool enabled) async {
     if (appId.trim().isEmpty) return;
     await ContributionRegistry.instance.setPackageEnabled(appId, enabled);
+    applyCustomRolesToKernel();
     notifyListeners();
   }
 
-  /// 将用户在注册表中追加的自定义角色补充同步到微内核 ProviderRegistry
+  /// 将用户在注册表中追加或删改的自定义角色全量同步到微内核 ProviderRegistry
   void applyCustomRolesToKernel() {
     final reg = ContributionRegistry.instance;
+    reg.providers.removeWhere((p) => p.id.startsWith('dynamic-role:'));
     for (final entry in _entries.values) {
       if (entry.customRoles.isEmpty) continue;
       final providerId = entry.appId.isNotEmpty ? entry.appId : entry.key;
@@ -339,17 +354,11 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       for (final role in entry.customRoles) {
         final existing = reg.providers.listByRole(role, onlyEnabled: false);
         if (existing.any((p) => p.providerId == providerId)) continue;
-        reg.providers.register(
-          ContributedProviderDescriptor(
-            id: 'dynamic-role:$role',
-            providerId: providerId,
-            role: role,
-            pipeline: _defaultPipelineForRole(role),
-            description: '动态注册能力角色（${entry.title}）',
-            priority: 40,
-            fromLegacyRole: true,
-          ),
-        );
+        reg.providers.register(ContributedProviderDescriptor(
+          id: 'dynamic-role:$role', providerId: providerId, role: role,
+          pipeline: _defaultPipelineForRole(role), description: '动态注册能力角色（${entry.title}）',
+          priority: 40, fromLegacyRole: true,
+        ));
       }
     }
   }
@@ -362,6 +371,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
         'searchable-source' => 'search',
         'widget-provider' => 'listWidgets',
         'system-utility' => 'probeAll',
+        'browser-provider' => 'openUrl',
         _ => role,
       };
 
@@ -439,7 +449,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     DeepAppPackage? pkg,
     ContributionBundle? bundle,
   }) {
-    if (entry != null && entry.customRoles.isNotEmpty) {
+    if (entry != null && (entry.customRolesOverridden || entry.customRoles.isNotEmpty)) {
       return entry.customRoles;
     }
     return <String>{

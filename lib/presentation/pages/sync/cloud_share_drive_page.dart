@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
@@ -342,7 +343,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                   children: [
                     Icon(Icons.cloud_off_rounded, size: 48, color: theme.hintColor),
                     const SizedBox(height: 12),
-                    const Text('尚未登录云端通行证', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    const Text('未登录账号', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     Text(
                       '登录云端通行证后可上传、管理并跨端同步您的个人规则云空间。',
@@ -364,7 +365,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         onRefresh: _reload,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 720;
+            final isWide = DeepBreakpoints.canSplitColumns(constraints.maxWidth);
             return ListView(
               padding: EdgeInsets.symmetric(
                 horizontal: isWide ? 20 : 12,

@@ -108,7 +108,7 @@ class _CacheDetailAlertDialogState extends State<_CacheDetailAlertDialog> {
             children: [
               Text('一、临时与加速缓存（可安全随时清理）：', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: theme.colorScheme.primary)),
               const SizedBox(height: 4),
-              _cleanRow('图片缓存', _report.formattedImageCache, _report.imageCacheBytes > 0 ? () => _runClean(CacheManagerService.instance.clearImageCache) : null),
+              _cleanRow('图片视频缓存', _report.formattedImageCache, () => _runClean(CacheManagerService.instance.clearImageCache)),
               _cleanRow('规则/沙箱缓存', '${_report.ruleCacheEntries} 条快照 + ${_report.formattedSandboxCache}', (_report.ruleCacheEntries > 0 || _report.sandboxCacheBytes > 0) ? () => _runClean(CacheManagerService.instance.clearRuleAndSandboxCache) : null),
               _cleanRow('弹幕缓存', '${_danmakuEntries.length} 集 (${_report.formattedDanmakuCache})', _danmakuEntries.isNotEmpty ? () => _runClean(CacheManagerService.instance.clearDanmakuCache) : null),
               _cleanRow('其它临时分片', _report.formattedTempFiles, _report.tempFilesBytes > 0 ? () => _runClean(CacheManagerService.instance.clearTempFiles) : null),
@@ -170,7 +170,7 @@ class _CacheDetailAlertDialogState extends State<_CacheDetailAlertDialog> {
               ],
               const SizedBox(height: 8),
               const Text(
-                '注：“清理全部临时缓存”绝不会删掉您主动离线下载的视频、音乐、听书、小说或图片。',
+                '清理缓存不会删除离线下载内容。',
                 style: TextStyle(fontSize: 11.5, color: Colors.green),
               ),
             ],

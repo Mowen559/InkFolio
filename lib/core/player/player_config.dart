@@ -215,7 +215,7 @@ Map<String, String> buildDeepCloudStreamingProperties({
       'demuxer-lavf-o': '',
       'stream-lavf-o': '',
       'vd-lavc-fast': 'yes',
-      'vd-lavc-threads': '0',
+      'vd-lavc-threads': isMobile ? '2' : '0',
       'video-align-x': '0',
       'video-align-y': '0',
       'keepaspect': 'yes',
@@ -249,7 +249,7 @@ Map<String, String> buildDeepCloudStreamingProperties({
     'cache-pause': 'yes',
     'hls-bitrate': isLiveStream ? 'auto' : 'max',
     'vd-lavc-fast': 'yes',
-    'vd-lavc-threads': '0',
+    'vd-lavc-threads': isMobile ? '2' : '0',
     'network-timeout': '$networkTimeoutSeconds',
     'tls-verify': 'no',
     'demuxer-lavf-o': lavfOpts,
@@ -410,6 +410,9 @@ Future<void> configurePlayerDirectAndUa(
 Future<void> _reapplySoftwareDecodeOverrides(dynamic platform) async {
   await platform.setProperty('hwdec', 'no');
   await platform.setProperty('vd-lavc-dr', 'no');
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    await platform.setProperty('vd-lavc-threads', '4');
+  }
   await platform.setProperty('demuxer-lavf-probesize', '4194304');
   await platform.setProperty('demuxer-lavf-analyzeduration', '2.5');
 }

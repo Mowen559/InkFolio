@@ -5,10 +5,12 @@ import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../database/sync_timestamp_helper.dart';
+import 'cloud_sync_doc_service.dart';
 import 'sync_models.dart';
 import 'webdav_domain_merger.dart';
 import 'webdav_domain_snapshot_builder.dart';
 import 'webdav_domain_sync_models.dart';
+import 'webdav_domain_transfer_helper.dart';
 import 'webdav_sync_service.dart';
 import 'webdav_sync_state.dart';
 
@@ -53,23 +55,22 @@ class WebDavDomainSyncService {
     return dio;
   }
 
-  Future<Response<dynamic>> _putJsonBytes(Dio dio, String url, List<int> bytes) {
+  Future<Response<dynamic>> _putBytes(Dio dio, String url, List<int> bytes, {String contentType = 'application/json; charset=utf-8'}) {
     final data = Uint8List.fromList(bytes);
     return dio.put(
       url,
       data: Stream<List<int>>.fromIterable([data]),
       options: Options(headers: {
-        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Type': contentType,
         'Content-Length': '${data.length}',
       }),
     );
   }
 
   Future<Map<String, dynamic>?> _getJson(Dio dio, String url) async {
-    final res = await dio.get<String>(url, options: Options(responseType: ResponseType.plain));
-    if (res.statusCode == 200 && res.data != null && res.data!.trim().isNotEmpty) {
-      final decoded = jsonDecode(res.data!);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    final res = await dio.get<List<int>>(url, options: Options(responseType: ResponseType.bytes));
+    if (res.statusCode == 200 && res.data != null && res.data!.isNotEmpty) {
+      return WebDavDomainTransferHelper.decodeJsonBytes(res.data!);
     }
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw StateError('HTTP_${res.statusCode}');
@@ -78,7 +79,7 @@ class WebDavDomainSyncService {
   }
 
   Future<void> _ensureV2Dirs(Dio dio, WebDavConfig cfg) async {
-    for (final sub in ['', '/domains', '/domains/rules']) {
+    for (final sub in ['', '/domains', '/domains/rules', '/snapshots']) {
       final dirUrl = WebDavSyncService.instance.resolveUrl(
         cfg.url,
         '${cfg.remoteDir}/${WebDavDomainCodec.baseSubDir}$sub',
@@ -91,13 +92,16 @@ class WebDavDomainSyncService {
     }
   }
 
-  Future<int> _putJson(Dio dio, WebDavConfig cfg, String relPath, Object payload) async {
-    final bytes = utf8.encode(jsonEncode(payload));
+  Future<int> _putJson(Dio dio, WebDavConfig cfg, String relPath, Object payload, {bool compressGzip = false}) async {
+    final bytes = compressGzip
+        ? WebDavDomainTransferHelper.encodeGzipJson(payload)
+        : utf8.encode(jsonEncode(payload));
+    final contentType = compressGzip ? 'application/octet-stream' : 'application/json; charset=utf-8';
     final url = _v2Url(cfg, relPath);
-    var res = await _putJsonBytes(dio, url, bytes);
+    var res = await _putBytes(dio, url, bytes, contentType: contentType);
     if (res.statusCode == 404 || res.statusCode == 409) {
       await _ensureV2Dirs(dio, cfg);
-      res = await _putJsonBytes(dio, url, bytes);
+      res = await _putBytes(dio, url, bytes, contentType: contentType);
     }
     if (res.statusCode != 200 && res.statusCode != 201 && res.statusCode != 204) {
       throw StateError('PUT $relPath failed (HTTP ${res.statusCode})');
@@ -147,13 +151,20 @@ class WebDavDomainSyncService {
             }
           }
 
+          final domainErrors = <String>[];
           Future<void> pullDomain(String name, Future<void> Function(Map<String, dynamic>) applier) async {
             final meta = remoteManifest.domains[name];
             if (meta == null || meta.hash == state.syncV2Hashes[name]) return;
-            final data = await _getJson(dio, _v2Url(config, meta.file));
-            if (data != null) {
-              await applier(data);
-              pulledCount++;
+            try {
+              final data = await _getJson(dio, _v2Url(config, meta.file));
+              if (data != null) {
+                await applier(data);
+                pulledCount++;
+              }
+            } catch (e) {
+              if (e is StateError && (e.message == 'HTTP_401' || e.message == 'HTTP_403')) rethrow;
+              domainErrors.add(name);
+              debugPrint('[WebDavDomainSyncService] domain $name pull skipped: $e');
             }
           }
 
@@ -190,6 +201,7 @@ class WebDavDomainSyncService {
                 if ('${row['title'] ?? ''}'.isNotEmpty) '${row['title']}': row,
             };
             final changedRules = <Map<String, dynamic>>[];
+            final rulesToPull = <WebDavRuleIndexItem>[];
             for (final item in items) {
               if (item.id.isEmpty || item.file.isEmpty) continue;
               if (item.hash == state.syncV2RuleHashes[item.id]) continue;
@@ -203,16 +215,27 @@ class WebDavDomainSyncService {
                   continue;
                 }
               }
-              final ruleJson = await _getJson(dio, _v2Url(config, 'domains/${item.file}'));
-              if (ruleJson != null) {
-                changedRules.add(ruleJson);
-                mergedRuleHashes[item.id] = item.hash;
-              }
+              rulesToPull.add(item);
             }
+            final conc = WebDavDomainTransferHelper.recommendedConcurrency(config.url);
+            await WebDavDomainTransferHelper.runBounded<WebDavRuleIndexItem>(
+              rulesToPull,
+              concurrency: conc,
+              task: (item) async {
+                final ruleJson = await _getJson(dio, _v2Url(config, 'domains/${item.file}'));
+                if (ruleJson != null) {
+                  changedRules.add(ruleJson);
+                  mergedRuleHashes[item.id] = item.hash;
+                }
+              },
+            );
             if (changedRules.isNotEmpty) {
               await AppDatabase.instance.importSnapshot({'rules': changedRules});
               pulledCount += changedRules.length;
             }
+          }
+          if (domainErrors.isNotEmpty) {
+            debugPrint('[WebDavDomainSyncService] isolated domain errors: ${domainErrors.join(",")}');
           }
         }
       });
@@ -221,30 +244,69 @@ class WebDavDomainSyncService {
       final localBundle = await WebDavDomainSnapshotBuilder.buildAll();
       final remoteIdxMatch = remoteManifest?.domains['rules_index']?.hash ==
           localBundle.manifest.domains['rules_index']?.hash;
+      final conc = WebDavDomainTransferHelper.recommendedConcurrency(config.url);
+      final rulesToPush = <WebDavRuleIndexItem>[];
       for (final item in localBundle.ruleIndexItems) {
         if (remoteIdxMatch) break;
         final syncedHash = remoteRuleHashes != null
             ? remoteRuleHashes![item.id]
             : state.syncV2RuleHashes[item.id];
         if (syncedHash == item.hash && remoteManifest != null) continue;
-        final rulePayload = localBundle.rulePayloadsById[item.id];
-        if (rulePayload != null) {
-          bytesTransferred += await _putJson(dio, config, 'domains/${item.file}', rulePayload);
-          mergedRuleHashes[item.id] = item.hash;
-          pushedCount++;
+        if (localBundle.rulePayloadsById.containsKey(item.id)) {
+          rulesToPush.add(item);
         }
       }
+      await WebDavDomainTransferHelper.runBounded<WebDavRuleIndexItem>(
+        rulesToPush,
+        concurrency: conc,
+        task: (item) async {
+          final rulePayload = localBundle.rulePayloadsById[item.id]!;
+          bytesTransferred += await _putJson(dio, config, 'domains/${item.file}', rulePayload, compressGzip: true);
+          mergedRuleHashes[item.id] = item.hash;
+          pushedCount++;
+        },
+      );
 
       for (final entry in localBundle.domainPayloads.entries) {
         final k = entry.key;
         final localMeta = localBundle.manifest.domains[k]!;
         final remoteMeta = remoteManifest?.domains[k];
         if (remoteMeta != null && remoteMeta.hash == localMeta.hash) continue;
-        bytesTransferred += await _putJson(dio, config, localMeta.file, entry.value);
+        bytesTransferred += await _putJson(dio, config, localMeta.file, entry.value, compressGzip: true);
         pushedCount++;
       }
 
+      var nextSnapshots = state.snapshotFiles;
       if (pushedCount > 0 || remoteManifest == null) {
+        // 写入 manifest 前二次校验远端版本，防多端并发提交互相覆盖清单哈希
+        if (remoteManifest != null) {
+          final latestRaw = await _getJson(dio, _v2Url(config, WebDavDomainCodec.manifestRelPath));
+          if (latestRaw != null) {
+            final latestManifest = WebDavSyncManifestV2.fromJson(latestRaw);
+            if (latestManifest.updatedAt != remoteManifest.updatedAt ||
+                latestManifest.deviceId != remoteManifest.deviceId) {
+              return SyncResult(
+                success: false,
+                message: '检测到另一台设备刚完成同步，已中止覆盖远端清单，请重试同步以合并最新变更',
+              );
+            }
+          }
+        }
+        // Archive previous remote manifest into snapshots/ (latest 5) before committing the new manifest.
+        if (remoteManifest != null && manifestRaw != null) {
+          try {
+            final snapPath = 'snapshots/manifest-${DateTime.now().millisecondsSinceEpoch}.json';
+            await _putJson(dio, config, snapPath, manifestRaw);
+            final prevSet = state.snapshotFiles;
+            nextSnapshots = WebDavDomainTransferHelper.appendSnapshotEntry(prevSet, snapPath);
+            final keepSet = nextSnapshots.toSet();
+            for (final stale in prevSet.where((p) => !keepSet.contains(p))) {
+              try {
+                await dio.delete(_v2Url(config, stale));
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
         bytesTransferred += await _putJson(dio, config, WebDavDomainCodec.manifestRelPath, localBundle.manifest.toJson());
       }
 
@@ -258,9 +320,13 @@ class WebDavDomainSyncService {
           syncV2Hashes: nextHashes,
           syncV2RuleHashes: mergedRuleHashes,
           lastV2Stats: localBundle.stats,
+          snapshotFiles: nextSnapshots,
           cloudDeletedDetectedAt: 0,
         ),
       );
+      try {
+        await CloudSyncDocService.instance.markOversizedWebDavBackedUp();
+      } catch (_) {}
 
       final s = localBundle.stats;
       final kb = (bytesTransferred / 1024).toStringAsFixed(1);

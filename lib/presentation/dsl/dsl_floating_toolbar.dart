@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
+import '../theme/liquid_glass_style.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_icon_or_image.dart';
 
@@ -105,25 +107,30 @@ class _DslFloatingBarState extends State<DslFloatingBar> {
     final ctrl = DslStageFocusScope.maybeOf(context);
     ctrl?.focusToolbar = _focusFirst;
     final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
+    final pillRadius = BorderRadius.circular(999);
+    final useGlass = tokens.liquidGlass || tokens.hasWallpaper;
 
     return FocusScope(
       node: _barScope,
       onKeyEvent: _handleKey,
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
-        child: Container(
+        child: LiquidGlassStyle.wrapFrosted(
+          enabled: useGlass,
+          borderRadius: pillRadius,
+          sigma: LiquidGlassStyle.pillBlurSigma,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: theme.dividerColor, width: 0.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.06),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ],
+          decoration: LiquidGlassStyle.chromeDecoration(
+            brightness: theme.brightness,
+            accent: tokens.accent,
+            borderRadius: pillRadius,
+            fallbackColor: tokens.surfaceElevated,
+            fallbackBorder: Border.all(
+              color: tokens.borderSubtle.withOpacity(0.75),
+              width: 0.6,
+            ),
+            liquidGlass: useGlass,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -250,9 +257,27 @@ class DslActionIconButton extends StatelessWidget {
       case 'home':
         return Icons.home_rounded;
       case 'back':
+      case 'arrow_back':
         return Icons.arrow_back_rounded;
+      case 'forward':
+      case 'arrow_forward':
+        return Icons.arrow_forward_rounded;
       case 'close':
         return Icons.close_rounded;
+      case 'bookmark_add':
+        return Icons.bookmark_add_outlined;
+      case 'cleaning_services':
+        return Icons.cleaning_services_outlined;
+      case 'smartphone':
+        return Icons.smartphone_rounded;
+      case 'desktop_windows':
+        return Icons.desktop_windows_rounded;
+      case 'star':
+        return Icons.star_rounded;
+      case 'star_border':
+        return Icons.star_border_rounded;
+      case 'tab':
+        return Icons.tab_rounded;
       case 'delete':
       case 'delete_outline':
       case 'clear':
@@ -272,14 +297,17 @@ class DslActionIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final iconOnly = props['iconOnly'] == true || variant == 'icon';
+    final label = props['label']?.toString() ?? '';
+    final tooltipText = props['tooltip']?.toString().trim() ?? '';
+    final iconOnly = props['iconOnly'] == true ||
+        variant == 'icon' ||
+        (node.type == 'IconButton' && props['showLabel'] != true);
     final isPrimary = variant == 'primary';
     final isDanger = variant == 'danger' || props['tone'] == 'danger';
     final isTonal = variant == 'tonal' || variant == 'soft';
     final isGhost = variant == 'ghost';
     final isDisabled = props['disabled'] == true;
     final isActive = props['active'] == true || props['checked'] == true;
-    final label = props['label']?.toString() ?? '';
     final rawIcon = '${props['icon'] ?? ''}';
     final iconData = (isActive && rawIcon == 'favorite')
         ? Icons.favorite_rounded
@@ -292,7 +320,7 @@ class DslActionIconButton extends StatelessWidget {
     return Opacity(
       opacity: isDisabled ? 0.42 : 1,
       child: Tooltip(
-        message: iconOnly ? label : '',
+        message: iconOnly ? (tooltipText.isNotEmpty ? tooltipText : label) : tooltipText,
         child: TvFocusable(
           scaleMultiplier: 1.04,
           borderRadius: BorderRadius.circular(999),

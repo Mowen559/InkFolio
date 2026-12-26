@@ -21,10 +21,17 @@ class TorrentFileItem {
     );
   }
 
-  /// 判定该文件是否为常见多媒体视频文件
+  /// 判定该文件是否为光盘原盘镜像（ISO）
+  bool get isDiscImage {
+    final lower = fileName.toLowerCase();
+    return lower.endsWith('.iso');
+  }
+
+  /// 判定该文件是否为常见多媒体视频文件（含蓝光/DVD ISO 原盘镜像）
   bool get isVideo {
     final lower = fileName.toLowerCase();
-    return lower.endsWith('.mp4') ||
+    return isDiscImage ||
+        lower.endsWith('.mp4') ||
         lower.endsWith('.mkv') ||
         lower.endsWith('.ts') ||
         lower.endsWith('.flv') ||
@@ -94,11 +101,13 @@ class MagnetStreamResult {
   final String taskId;
   final String streamUrl;
   final String? engineId;
+  final String? fileName;
 
   const MagnetStreamResult({
     required this.taskId,
     required this.streamUrl,
     this.engineId,
+    this.fileName,
   });
 
   factory MagnetStreamResult.fromMap(Map<dynamic, dynamic> map) {
@@ -106,6 +115,7 @@ class MagnetStreamResult {
       taskId: (map['taskId'] ?? '').toString(),
       streamUrl: (map['streamUrl'] ?? '').toString(),
       engineId: map['engineId']?.toString(),
+      fileName: map['fileName']?.toString(),
     );
   }
 }

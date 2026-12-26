@@ -1,5 +1,4 @@
 import 'dart:async';
-import '../config/hiker_java_policy.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -10,6 +9,7 @@ import '../market/rule_key_vault_service.dart';
 import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_debug_console.dart';
 import 'hiker_network_bridge.dart';
+import 'hiker_runner_engine_probe.dart';
 import 'hiker_ui_actions.dart';
 import 'hiker_x5_event_bus.dart';
 import 'isolate/isolate_assets_and_storage.dart';
@@ -95,7 +95,6 @@ class HikerIsolateRunner {
   Map<String, dynamic> pageParams = {};
   int webViewRequests = 0;
   int webViewFailures = 0;
-
   Future<void> initSandbox({
     required String currentUrl,
     int page = 1,
@@ -173,18 +172,12 @@ class HikerIsolateRunner {
     ]);
   }
 
-  static Map<String, dynamic> _decodeRuleConfigSnapshot(
-    String ruleTitle,
-    Map<String, String> mergedVars,
-  ) {
+  static Map<String, dynamic> _decodeRuleConfigSnapshot(String ruleTitle, Map<String, String> mergedVars) {
     final cleanTitle = ruleTitle.trim();
     if (cleanTitle.isEmpty) return const {};
     final raw = mergedVars['__rule_config__:$cleanTitle'];
     if (raw == null || raw.trim().isEmpty) return const {};
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    } catch (_) {}
+    try { final decoded = jsonDecode(raw); if (decoded is Map) return Map<String, dynamic>.from(decoded); } catch (_) {}
     return const {};
   }
 
@@ -219,7 +212,11 @@ class HikerIsolateRunner {
     );
   }
   Future<void> _start() async {
-    _javaEnhanced = await HikerJavaPolicy.capture(rule);
+    final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
+    _javaEnhanced = await HikerRunnerEngineProbe.resolveJavaEnhanced(
+      rule,
+      filesDirectory: effectiveFilesDir,
+    );
     final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory, poolScope: '$poolScope:java=$_javaEnhanced');
     if (poolable) {
       final pooled = HikerIsolateWarmPool.instance.acquire(signature);
@@ -244,7 +241,6 @@ class HikerIsolateRunner {
     }
     final messages = ReceivePort();
     _ready.future.ignore();
-    final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
     final syncPort = await _registerHost(replies.path, effectiveFilesDir);
     try {
       final isolate = await Isolate.spawn(

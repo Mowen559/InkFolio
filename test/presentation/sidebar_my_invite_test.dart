@@ -4,19 +4,16 @@ import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_invite_quota_service.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_accordion_sidebar.dart';
+import 'package:deepcloud_mobile/presentation/pages/sync/cloud_auth_form_widgets.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/cloud_sidebar_invite_pane.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('侧边栏显示「我的邀请」导航并在点击时切换至邀请面板', (tester) async {
-    CloudAuthService.instance.setSessionForTesting(loggedIn: false);
-    var openedPassport = false;
+  testWidgets('「我的邀请」已从侧边栏迁入云端通行证顶部，并同步展示粉丝数徽章', (tester) async {
+    CloudAuthService.instance.setSessionForTesting(loggedIn: true, userId: '1', username: 'admin');
 
-    await tester.binding.setSurfaceSize(const Size(375, 812));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    await tester.binding.setSurfaceSize(const Size(375, 812));
+    await tester.binding.setSurfaceSize(const Size(600, 812));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
@@ -29,24 +26,34 @@ void main() {
             onSelectRule: (_) {},
             onRefreshRules: () {},
             onOpenImport: () {},
-            onOpenCloudPassport: () => openedPassport = true,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
 
-    final inviteNav = find.byKey(const ValueKey('sidebar_nav_invite'));
-    expect(inviteNav, findsOneWidget);
-    expect(find.text('我的邀请'), findsOneWidget);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CloudAuthLoggedInView(
+              auth: CloudAuthService.instance,
+              onLoggedOut: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
 
-    await tester.tap(inviteNav);
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('cloud_auth_follower_badge')), findsOneWidget);
+    final inviteBtn = find.byKey(const ValueKey('cloud_auth_my_invite_btn'));
+    expect(inviteBtn, findsOneWidget);
 
-    expect(find.text('登录后管理我的邀请码'), findsOneWidget);
-    await tester.tap(find.text('前往登录'));
-    await tester.pump();
-    expect(openedPassport, isTrue);
+    await tester.tap(inviteBtn);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(CloudSidebarInvitePane), findsOneWidget);
   });
 
   testWidgets('CloudSidebarInvitePane 已登录有额度展示我的邀请码并支持生成，无额度展示清晰提示', (tester) async {

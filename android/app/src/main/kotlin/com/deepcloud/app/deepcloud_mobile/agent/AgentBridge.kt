@@ -25,6 +25,8 @@ object AgentBridge {
     private var pendingDeepLink: String? = null
     @Volatile
     private var pendingOpenFile: String? = null
+    @Volatile
+    private var pendingOpenUrl: String? = null
     private var mediaSessionManager: AgentMediaSessionManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fileCopyExecutor = Executors.newSingleThreadExecutor()
@@ -46,6 +48,11 @@ object AgentBridge {
                     val filePath = pendingOpenFile
                     pendingOpenFile = null
                     result.success(filePath)
+                }
+                "consumePendingOpenUrl" -> {
+                    val url = pendingOpenUrl
+                    pendingOpenUrl = null
+                    result.success(url)
                 }
                 "syncDynamicShortcuts" -> {
                     val raw = call.argument<List<Map<String, Any?>>>("shortcuts") ?: emptyList()
@@ -76,6 +83,15 @@ object AgentBridge {
                 mainHandler.post { ch.invokeMethod("onDeepLink", data) }
             } else {
                 pendingDeepLink = data
+            }
+            return
+        }
+        if (data != null && (data.startsWith("http://", ignoreCase = true) || data.startsWith("https://", ignoreCase = true))) {
+            val ch = channel
+            if (ch != null) {
+                mainHandler.post { ch.invokeMethod("onOpenUrl", data) }
+            } else {
+                pendingOpenUrl = data
             }
             return
         }

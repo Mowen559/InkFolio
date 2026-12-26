@@ -7,7 +7,10 @@ import 'hiker_action_models.dart';
 class ScriptActionParser {
   ScriptActionParser._();
 
-  static final RegExp _leadingTagsRegex = RegExp(r'^(?:#[^#]+#)+');
+  static final RegExp _leadingTagsRegex = RegExp(
+    r'^(?:(?:#[^#]+#)+|(?:x5play|video):\/\/)+',
+    caseSensitive: false,
+  );
   static final RegExp _trailingTagRegex = RegExp(r'#[^#]+#');
   static final RegExp _headerSuffixRegex = RegExp(
     r'^(?:[;@]\s*(?:\{|%7B)|[;@]\s*(?:Headers|User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])',
@@ -70,8 +73,61 @@ class ScriptActionParser {
       if (decoded is Map || decoded is List) {
         return (decoded: decoded, jsonSlice: jsonSlice, suffix: suffix);
       }
-    } catch (_) {}
+    } catch (_) {
+      // 兼容海阔 x5Play://{urls:[...],names:[...],headers:[...]} 未加引号键名的 JS 对象字面量
+      try {
+        final quoted = _quoteUnquotedObjectKeys(jsonSlice);
+        final decoded = jsonDecode(quoted);
+        if (decoded is Map || decoded is List) {
+          return (decoded: decoded, jsonSlice: quoted, suffix: suffix);
+        }
+      } catch (_) {}
+    }
     return null;
+  }
+
+  /// 仅在字符串字面量之外为未加引号的 JS 对象键名补双引号（如 `{urls:[` -> `{"urls":[`）
+  static String _quoteUnquotedObjectKeys(String input) {
+    final buf = StringBuffer();
+    var inStr = false;
+    var quote = '';
+    var escaped = false;
+    final identRe = RegExp(r'^([a-zA-Z_$][a-zA-Z0-9_$]*)(\s*:)');
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      if (escaped) {
+        buf.write(ch);
+        escaped = false;
+        continue;
+      }
+      if (inStr) {
+        buf.write(ch);
+        if (ch == r'\') {
+          escaped = true;
+        } else if (ch == quote) {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        inStr = true;
+        quote = ch;
+        buf.write(ch);
+        continue;
+      }
+      final prev = i > 0 ? input.substring(0, i).trimRight() : '';
+      final afterKeyBoundary = prev.isEmpty || prev.endsWith('{') || prev.endsWith(',');
+      if (afterKeyBoundary) {
+        final m = identRe.firstMatch(input.substring(i));
+        if (m != null) {
+          buf.write('"${m.group(1)}"${m.group(2)}');
+          i += m.group(0)!.length - 1;
+          continue;
+        }
+      }
+      buf.write(ch);
+    }
+    return buf.toString();
   }
 
   static bool isJsonPayload(String text) => extractJsonPayload(text) != null;

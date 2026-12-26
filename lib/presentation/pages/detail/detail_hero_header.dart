@@ -4,7 +4,10 @@ import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_image.dart';
 import '../../components/hiker_rich_text.dart';
+import '../../components/media_detail_primitives.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../theme/deep_ui_primitives.dart';
+import '../../theme/deep_ui_tokens.dart';
 
 /// 详情页顶部 Hero 封面与交互横幅组件 (DetailHeroHeader)
 ///
@@ -59,77 +62,107 @@ class DetailHeroHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     if (isInlinePlayerActive) {
-      return _buildCompactInlineHeader(context, theme);
+      return _buildCompactInlineHeader(context, theme, tokens);
     }
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 封面图
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 105,
-                  height: 145,
-                  child: HikerImage(
-                    imageUrl: item.img,
-                    fit: BoxFit.cover,
+    final hasCover = item.img != null && item.img!.trim().isNotEmpty;
+    final cardRadius = BorderRadius.circular(tokens.radiusLg);
+
+    return ClipRRect(
+      borderRadius: cardRadius,
+      child: Container(
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: cardRadius,
+          border: Border.all(color: tokens.borderSubtle, width: 0.9),
+          boxShadow: [
+            BoxShadow(
+              color: tokens.shadowColor,
+              blurRadius: tokens.shadowCardBlur,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            if (hasCover)
+              Positioned.fill(
+                child: Opacity(
+                  opacity: isDark ? 0.30 : 0.20,
+                  child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
+                ),
+              ),
+            if (hasCover)
+              Positioned.fill(
+                child: DetailBackdropScrim(bottomTargetColor: tokens.surface),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 精致立体封面图
+                      Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(tokens.radiusMd),
+                          border: Border.all(
+                            color: isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.9),
+                            width: 1.0,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(isDark ? 0.42 : 0.16),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: SizedBox(
+                          width: 112,
+                          height: 154,
+                          child: HikerImage(
+                            imageUrl: item.img,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 18),
+                      // 标题、来源与简介
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            HikerRichText(
+                              text: item.title,
+                              style: DeepTypography.display(tokens, size: 19),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 8),
+                            SharedStatusPill(label: rule.title),
+                            const SizedBox(height: 10),
+                            if (item.desc != null && item.desc!.isNotEmpty)
+                              HikerRichText(
+                                text: item.desc!,
+                                style: DeepTypography.body(tokens, size: 12.5),
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              // 标题、来源与简介
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    HikerRichText(
-                      text: item.title,
-                      style: const TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.bold),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        rule.title,
-                        style: TextStyle(
-                            fontSize: 11, color: theme.colorScheme.primary),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (item.desc != null && item.desc!.isNotEmpty)
-                      HikerRichText(
-                        text: item.desc!,
-                        style: TextStyle(fontSize: 12, color: theme.hintColor),
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          // 播放主行动按钮行
-          Row(
-            children: [
+                  const SizedBox(height: 18),
+                  // 播放主行动按钮行
+                  Row(
+                    children: [
               Expanded(
                 child: Builder(
                   builder: (_) {
@@ -172,12 +205,12 @@ class DetailHeroHeader extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                         ),
                         icon: isOpeningTarget
-                            ? const SizedBox(
+                            ? SizedBox(
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Colors.white,
+                                  color: DeepTypography.onColor(tokens.accent),
                                 ),
                               )
                             : Icon(
@@ -224,18 +257,23 @@ class DetailHeroHeader extends StatelessWidget {
           ),
         ],
       ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildCompactInlineHeader(BuildContext context, ThemeData theme) {
+  Widget _buildCompactInlineHeader(BuildContext context, ThemeData theme, DeepUiTokens tokens) {
     bool showDesc = false;
     final hasDesc = item.desc != null && item.desc!.trim().isNotEmpty;
     return StatefulBuilder(
       builder: (ctx, setLocalState) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.36),
-          borderRadius: BorderRadius.circular(14),
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(tokens.radiusCard),
+          border: Border.all(color: tokens.borderSubtle, width: 0.85),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

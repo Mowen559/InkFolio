@@ -6,6 +6,7 @@ import '../../../domain/models/rule.dart';
 import '../../components/compact_filter_dropdown.dart';
 import '../sync/cloud_auth_subpage.dart';
 import 'market_plaza_card.dart';
+import 'plaza_author_group_list.dart';
 import 'plaza_publish_dialog.dart';
 import 'plaza_rule_detail_sheet.dart';
 
@@ -29,6 +30,7 @@ class _MarketPlazaTabViewState extends State<MarketPlazaTabView> {
   bool _loading = true;
   int? _importingId;
   List<PlazaRuleCard> _cards = [];
+  final Set<int> _expandedAuthorIds = <int>{};
   InkSummary? _inkSummary;
 
   static const Map<String, String> _catToApi = {
@@ -465,26 +467,21 @@ class _MarketPlazaTabViewState extends State<MarketPlazaTabView> {
                             ),
                           ),
                         )
-                      : ListView.separated(
-                          padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 8 : 16, vertical: 8),
-                          itemCount: _cards.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (_, idx) {
-                            final card = _cards[idx];
-                            final mine = _isMineCard(card);
-                            return MarketPlazaCard(
-                              card: card,
-                              isMine: mine,
-                              importing: _importingId == card.id,
-                              onTapCard: () => PlazaRuleDetailSheet.show(
-                                context,
-                                card,
-                                _loadAll,
-                                onOpenRule: widget.onOpenRule,
-                              ),
-                              onQuickImport: () => _handleQuickImport(card),
-                            );
-                          },
+                      : PlazaAuthorGroupList(
+                          cards: _cards,
+                          expandedAuthorIds: _expandedAuthorIds,
+                          autoExpandAll: _searchCtrl.text.trim().isNotEmpty,
+                          groupByAuthor: effectiveScope != 'mine',
+                          embedded: widget.embedded,
+                          importingId: _importingId,
+                          isMineCard: _isMineCard,
+                          onToggleAuthor: (ownerId) => setState(() {
+                            if (!_expandedAuthorIds.add(ownerId)) _expandedAuthorIds.remove(ownerId);
+                          }),
+                          onTapCard: (card) => PlazaRuleDetailSheet.show(
+                            context, card, _loadAll, onOpenRule: widget.onOpenRule),
+                          onQuickImport: _handleQuickImport,
+                          onOpenRule: widget.onOpenRule,
                         ),
         ),
       ],

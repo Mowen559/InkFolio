@@ -4,6 +4,13 @@ class ModuleResolverApiScript {
 
   static String build() {
     return '''
+      var \$ = (typeof global !== 'undefined' && global && global['\$']) ? global['\$'] : (function() {
+        var _fn = function(arg) {
+          return { lazyRule: function(fn) { return '@lazyRule=.' + String(fn == null ? '' : fn); }, toString: function() { return String(arg == null ? '' : arg); } };
+        };
+        if (typeof global !== 'undefined' && global) global['\$'] = _fn;
+        return _fn;
+      })();
       function _isOfflineJsValid(raw) {
         if (raw === null || raw === undefined) return false;
         var s = String(raw).trim();
@@ -150,7 +157,7 @@ class ModuleResolverApiScript {
         var pathStr = _stripRuleSchemePrefix(path);
         path = pathStr;
         log('[require call] ' + pathStr);
-        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
+        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil && global.CryptoUtil.Data) {
           return global.CryptoUtil;
         }
         var cleanPath = pathStr;

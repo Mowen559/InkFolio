@@ -108,7 +108,7 @@ class DslHostBridge {
       case 'nodeWorker': return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio, cancelToken: cancelToken);
       case 'pythonSpider': return NeutralWorkerRuntimeBridge.executePythonSpider(step);
       case 'androidJarBridge':
-      case 'bytecodeReflect': return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step, dio: dio);
+      case 'bytecodeReflect': return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step, dio: dio, cancelToken: cancelToken);
       case 'jsEval': return NeutralJsEvalBridge.execute(step, dio);
       case 'lanRpc': return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
       case 'resourceStore': return _executeResourceStoreQuery(step, ctx: ctx, appId: appId);

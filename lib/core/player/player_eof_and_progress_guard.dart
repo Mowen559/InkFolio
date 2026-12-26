@@ -7,12 +7,14 @@ class PlayerEofAndProgressGuard {
   Duration lastValidPosition = Duration.zero;
   Duration? _lastEofJumpTarget;
   bool _manualSeekProgressResetAllowed = false;
+  int _backwardJumpStreak = 0;
 
   void resetForNewEpisode() {
     earlyEofRetryCount = 0;
     lastValidPosition = Duration.zero;
     _lastEofJumpTarget = null;
     _manualSeekProgressResetAllowed = false;
+    _backwardJumpStreak = 0;
   }
 
   void resetRetryCountOnly() {
@@ -48,6 +50,30 @@ class PlayerEofAndProgressGuard {
   void recordManualSeek(Duration target) {
     lastValidPosition = target;
     _manualSeekProgressResetAllowed = true;
+    _backwardJumpStreak = 0;
+  }
+
+  /// 全段单调防回跳守卫：非用户手动拖进度条时，拦截广告断层/PTS 复位造成的任意大跨度回跳（含 ≥ 5s 回跳）；
+  /// 若底层连续上报 5 次稳定低位坐标则放行以防死锁。
+  bool shouldIgnoreTransientBackwardPosition(
+    Duration pos, {
+    required bool isUserSeeking,
+  }) {
+    if (isUserSeeking || _manualSeekProgressResetAllowed) {
+      _backwardJumpStreak = 0;
+      return false;
+    }
+    if (lastValidPosition <= const Duration(seconds: 10) ||
+        pos >= lastValidPosition - const Duration(seconds: 5)) {
+      _backwardJumpStreak = 0;
+      return false;
+    }
+    _backwardJumpStreak++;
+    if (_backwardJumpStreak <= 4) {
+      return true;
+    }
+    _backwardJumpStreak = 0;
+    return false;
   }
 
   bool consumeManualSeekProgressResetPermission() {

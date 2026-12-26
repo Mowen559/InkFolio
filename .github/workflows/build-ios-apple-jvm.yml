@@ -1,0 +1,144 @@
+name: Prebuild iOS Zero JVM (TVAppleRuntime iOS 15.5)
+
+on:
+  push:
+    tags:
+      - 'apple-jvm-v*'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target (ios or ios-simulator)'
+        required: false
+        default: 'ios'
+      ios_min_version:
+        description: 'Minimum iOS deployment target'
+        required: false
+        default: '15.5'
+      dex2jar_url:
+        description: 'Optional pure-Java dex2jar zip URL to bundle into JavaHost/lib'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish prebuilt tarball to GitHub Release'
+        type: boolean
+        default: true
+
+jobs:
+  build-apple-jvm:
+    name: Build TVAppleRuntime XCFramework (Zero, iOS 15.5)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Build Prerequisites
+        run: brew install autoconf automake libtool pkg-config
+
+      - name: Fetch Pure-Java Dependencies from Mowen559/lib
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/deps" "${RUNNER_TEMP}/dex2jar_lib"
+          # 1. Fetch tvbox-runtime-deps-jvm.jar via tvbox/manifest.json (SHA-256 verified).
+          curl -fL --retry 2 "https://raw.githubusercontent.com/Mowen559/lib/main/tvbox/manifest.json" -o "${RUNNER_TEMP}/tvbox-manifest.json"
+          python3 - "${RUNNER_TEMP}/tvbox-manifest.json" "${RUNNER_TEMP}/deps/tvbox-runtime-deps-jvm.jar" <<'PY'
+          import hashlib, json, sys, urllib.request
+          mf_path, dst = sys.argv[1], sys.argv[2]
+          pc = json.load(open(mf_path, 'r', encoding='utf-8'))['pc']
+          urllib.request.urlretrieve(pc['rawUrl'], dst)
+          actual = hashlib.sha256(open(dst, 'rb').read()).hexdigest().lower()
+          expected = pc['sha256'].lower()
+          if actual != expected:
+              raise SystemExit(f"tvbox-runtime-deps-jvm.jar sha256 mismatch: {actual} != {expected}")
+          print(f"Verified tvbox-runtime-deps-jvm.jar ({actual[:12]}...)")
+          PY
+          echo "TVBOX_DEPS_JAR=${RUNNER_TEMP}/deps/tvbox-runtime-deps-jvm.jar" >> "$GITHUB_ENV"
+
+          # 2. Fetch pure-Java dex2jar jars (explicit override URL or extract ONLY dex2jar/lib/*.jar from Mowen559/lib).
+          if [ -n "${{ github.event.inputs.dex2jar_url }}" ]; then
+            mkdir -p "${RUNNER_TEMP}/dex2jar_raw"
+            curl -fL --retry 2 "${{ github.event.inputs.dex2jar_url }}" -o "${RUNNER_TEMP}/dex2jar.zip"
+            unzip -q "${RUNNER_TEMP}/dex2jar.zip" -d "${RUNNER_TEMP}/dex2jar_raw"
+            LIB_DIR=$(find "${RUNNER_TEMP}/dex2jar_raw" -type d -name lib | head -n 1 || true)
+            [ -n "$LIB_DIR" ] && cp "$LIB_DIR"/*.jar "${RUNNER_TEMP}/dex2jar_lib/"
+          else
+            curl -fL --retry 2 "https://raw.githubusercontent.com/Mowen559/lib/main/tvbox/tvbox-runtime-manifest.json" -o "${RUNNER_TEMP}/tvbox-runtime-manifest.json"
+            python3 - "${RUNNER_TEMP}/tvbox-runtime-manifest.json" "${RUNNER_TEMP}/dex2jar_lib" "${RUNNER_TEMP}/tvbox-jvm.zip" <<'PY'
+          import hashlib, json, os, pathlib, sys, urllib.request, zipfile
+          mf_path, out_dir, zip_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          comps = json.load(open(mf_path, 'r', encoding='utf-8'))['components']
+          jvm = next((c for c in comps if c.get('id') == 'tvbox-jvm-win-x64'), None)
+          if not jvm:
+              raise SystemExit("tvbox-jvm-win-x64 component not found in manifest")
+          urllib.request.urlretrieve(jvm['url'], zip_path)
+          actual = hashlib.sha256(open(zip_path, 'rb').read()).hexdigest().lower()
+          if actual != jvm['sha256'].lower():
+              raise SystemExit(f"tvbox-jvm-win-x64 sha256 mismatch: {actual}")
+          count = 0
+          with zipfile.ZipFile(zip_path, 'r') as zf:
+              for info in zf.infolist():
+                  norm = info.filename.replace('\\', '/')
+                  if (norm.startswith('dex2jar/lib/') or '/dex2jar/lib/' in norm) and norm.lower().endswith('.jar'):
+                      dest = os.path.join(out_dir, pathlib.PurePosixPath(norm).name)
+                      with zf.open(info) as src, open(dest, 'wb') as dst:
+                          dst.write(src.read())
+                      count += 1
+          if count == 0:
+              raise SystemExit("No dex2jar/lib/*.jar entries found in tvbox-jvm-win-x64.zip")
+          print(f"Extracted {count} pure-Java dex2jar jars (discarded Windows binaries)")
+          PY
+          fi
+          echo "DEX2JAR_LIB_DIR=${RUNNER_TEMP}/dex2jar_lib" >> "$GITHUB_ENV"
+
+      - name: Build OpenJDK Mobile Zero & Package TVAppleRuntime
+        id: build
+        env:
+          IOS_MIN_VERSION: ${{ github.event.inputs.ios_min_version || '15.5' }}
+          JOBS: 4
+        shell: bash
+        run: |
+          chmod +x ios/apple_runtime/*.sh
+          TARGET="${{ github.event.inputs.target || 'ios' }}"
+          bash ios/apple_runtime/package-apple-runtime.sh "${TARGET}"
+          PLATFORM="iphoneos"
+          if [ "${TARGET}" = "ios-simulator" ]; then PLATFORM="iphonesimulator"; fi
+          OUT_DIR="build/apple-runtime/dist/${PLATFORM}"
+          mkdir -p dist-apple-jvm
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" != "push" ]; then
+            TAG="apple-jvm-ios${IOS_MIN_VERSION}-$(date -u '+%Y%m%d')"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          tar -czf "dist-apple-jvm/TVAppleRuntime-${PLATFORM}-iOS${IOS_MIN_VERSION}.tar.gz" \
+            -C "${OUT_DIR}" TVAppleRuntime.xcframework Resources
+          ls -lh dist-apple-jvm
+
+      - name: Upload Prebuilt Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVAppleRuntime-iOS15.5
+          path: dist-apple-jvm/*.tar.gz
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish Release Asset
+        if: ${{ github.event_name == 'push' || github.event.inputs.publish_release != 'false' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.build.outputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          RESOLVED_TAG="${TAG:-apple-jvm-ios15.5}"
+          if gh release view "${RESOLVED_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${RESOLVED_TAG}" dist-apple-jvm/*.tar.gz --repo "${REPO}" --clobber
+          else
+            gh release create "${RESOLVED_TAG}" dist-apple-jvm/*.tar.gz \
+              --repo "${REPO}" \
+              --target "${GITHUB_SHA}" \
+              --title "TVAppleRuntime ${RESOLVED_TAG}" \
+              --notes "Prebuilt Phase 1 OpenJDK Mobile Zero interpreter (iOS 15.5, no Unicorn/unidbg). See ios/apple_runtime/README.md for license notices." \
+              --prerelease
+          fi

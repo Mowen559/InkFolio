@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../core/workbench/code_environment_config.dart';
 import '../../../core/workbench/code_language.dart';
 import '../../../core/workbench/code_sandbox_runner.dart';
@@ -267,8 +268,8 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, rootConstraints) {
-            final isCompactToolbar = rootConstraints.maxWidth < 760;
-            final isWide = rootConstraints.maxWidth >= 840;
+            final isCompactToolbar = rootConstraints.maxWidth < DeepBreakpoints.mediumMax;
+            final isWide = rootConstraints.maxWidth >= DeepBreakpoints.mediumMax;
 
             return Column(
               children: [

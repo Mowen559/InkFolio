@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/player/video_thumbnail_catalog.dart';
+import '../../../core/player/video_thumbnail_decoder_policy.dart';
 import '../../../core/player/video_thumbnail_frame_generator.dart';
 import '../../../core/player/video_thumbnail_track_service.dart';
 import '../../../core/player/video_thumbnail_work_lifecycle.dart';
@@ -133,7 +135,16 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
     if (targetChanged) _syncPreviewTarget();
   }
 
+  void _syncSchedulerTiming() {
+    final isNet = VideoThumbnailDecoderPolicy.isNetworkSource(widget.source);
+    _scheduler.updateTiming(
+      debounce: Duration(milliseconds: isNet ? 320 : 110),
+      minInterval: Duration(milliseconds: isNet ? 650 : 0),
+    );
+  }
+
   void _syncPreviewTarget() {
+    _syncSchedulerTiming();
     final target = widget.previewPosition;
     if (!_canRun) {
       if (widget.isPreviewActive && target != null) {
@@ -151,38 +162,40 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
       return;
     }
     if (widget.isPreviewActive && target != null && !kIsWeb) {
+      _idleReleaseTimer?.cancel();
+      _idleReleaseTimer = null;
       final bucket = VideoThumbnailFrameGenerator.bucketStart(
         target,
         widget.duration,
       );
+      if (widget.catalog.hasExactCueFor(target)) {
+        _trace('preview exact cue available=${target.inSeconds}s');
+        _scheduler.cancel();
+        return;
+      }
       if (_captureToken != null &&
           !_captureToken!.isCancelled &&
           bucket != null &&
           _activeBucket == bucket) {
         return;
       }
+      // 不在跨桶拖动时粗暴取消在途网络抓帧：交由调度器防抖限频合并，仅追抓最新目标
+      _trace('preview target queued=${target.inSeconds}s');
+      _scheduler.request(target);
+      return;
     }
-    _captureToken?.cancel('seek target changed');
+    _captureToken?.cancel('preview closed');
     _captureToken = null;
     _activeBucket = null;
-    if (widget.isPreviewActive && target != null && !kIsWeb) {
+    _scheduler.cancel();
+    if (!widget.isPreviewActive) {
       _idleReleaseTimer?.cancel();
-      _idleReleaseTimer = null;
-      if (widget.catalog.cueAt(target) == null) {
-        _trace('preview target queued=${target.inSeconds}s');
-        _scheduler.request(target);
-      } else {
-        _trace('preview cue available=${target.inSeconds}s');
-        _scheduler.cancel();
-      }
-    } else {
-      _scheduler.cancel();
-      if (!widget.isPreviewActive) {
-        _idleReleaseTimer?.cancel();
-        _idleReleaseTimer = Timer(const Duration(seconds: 10), () {
-          if (mounted && !widget.isPreviewActive) _decoder.release();
-        });
-      }
+      final idleDelay = (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+          ? const Duration(seconds: 4)
+          : const Duration(seconds: 10);
+      _idleReleaseTimer = Timer(idleDelay, () {
+        if (mounted && !widget.isPreviewActive) _decoder.release();
+      });
     }
   }
 
@@ -279,12 +292,12 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
         isCurrent: () => _isSessionAlive(identity, session),
       );
       if (!ready) {
-        if (_isCaptureCurrent(identity, session, requestId, token)) {
+        if (_isCapturePublishable(identity, session, token)) {
           _rememberFailure(bucket.inMilliseconds);
         }
         return;
       }
-      if (!_isCaptureCurrent(identity, session, requestId, token)) return;
+      if (!_isCapturePublishable(identity, session, token)) return;
       final cue =
           await VideoThumbnailFrameGenerator(cache: _trackService).captureAt(
         source: source,
@@ -295,23 +308,23 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
         cancelToken: token,
         capture: (time) => _decoder.capture(
           time,
-          isCurrent: () => _isCaptureCurrent(identity, session, requestId, token),
+          isCurrent: () => _isCapturePublishable(identity, session, token),
         ),
       );
       if (cue != null &&
-          _isCaptureCurrent(identity, session, requestId, token)) {
+          _isCapturePublishable(identity, session, token)) {
         widget.catalog.publish(identity, cue);
         _failedBuckets.remove(bucket.inMilliseconds);
         _consecutiveFailures = 0;
         _trace('published frame bucket=${bucket.inSeconds}s');
-      } else if (!_isCaptureCurrent(identity, session, requestId, token)) {
+      } else if (!_isCapturePublishable(identity, session, token)) {
         return;
       } else {
         _trace('no frame produced bucket=${bucket.inSeconds}s');
         _rememberFailure(bucket.inMilliseconds);
       }
     } catch (_) {
-      if (_isCaptureCurrent(identity, session, requestId, token)) {
+      if (_isCapturePublishable(identity, session, token)) {
         _trace('frame capture failed');
         _rememberFailure(bucket.inMilliseconds);
       }
@@ -324,16 +337,14 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
     }
   }
 
-  bool _isCaptureCurrent(
+  bool _isCapturePublishable(
     String identity,
     int session,
-    int requestId,
     CancelToken token,
   ) =>
       _isSessionAlive(identity, session) &&
       !widget.isBuffering &&
       widget.isPreviewActive &&
-      _scheduler.isCurrent(requestId) &&
       !token.isCancelled;
 
   bool _isSessionAlive(String identity, int session) =>
@@ -345,7 +356,10 @@ class _PlayerSeekThumbnailWorkerState extends State<PlayerSeekThumbnailWorker> {
       _sessionGeneration == session;
 
   void _rememberFailure(int bucket) {
-    _failedBuckets[bucket] = DateTime.now().add(const Duration(seconds: 3));
+    final backoffSecs = _consecutiveFailures == 0
+        ? 3
+        : (_consecutiveFailures == 1 ? 10 : 30);
+    _failedBuckets[bucket] = DateTime.now().add(Duration(seconds: backoffSecs));
     if (_failedBuckets.length > 128) {
       _failedBuckets.remove(_failedBuckets.keys.first);
     }

@@ -366,12 +366,14 @@ class CloudAuthService extends ChangeNotifier {
     _userId = user['id']?.toString() ?? user['userId']?.toString() ?? '1';
     _username = user['username']?.toString() ?? fallbackUsername; _profile = _profile.mergeFromUser(user);
     _isLoggedIn = true; _hasLoggedInOnce = true; _isOfflineGuestMode = false; _isSessionHydrated = true;
+    final switched = await AppDatabase.instance.switchDatabaseForUser(_userId, openIfClosed: AppDatabase.isInitialized);
     await CloudAuthVaultStore.instance.persistSession(
       putDbVar: AppDatabase.instance.putVar, token: token, refresh: refresh,
       userInfoJson: jsonEncode(_profile.toStorageMap(id: _userId, username: _username)),
     );
     unawaited(refreshUserProfile());
-    final pulled = await pullWebDavConfigFromCloud();
+    final emptyRules = switched && AppDatabase.isInitialized && (await AppDatabase.instance.getAllRuleMetadata()).isEmpty;
+    final pulled = await pullWebDavConfigFromCloud(triggerDataSync: true, forceFull: emptyRules);
     if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
     unawaited(SyncManager.instance.syncCloudAccount());
     notifyListeners();
@@ -433,10 +435,10 @@ class CloudAuthService extends ChangeNotifier {
   /// 统一带 401 自动刷新重试的授权请求入口
   Future<Response<dynamic>?> executeAuthorizedRequest(
     String method, String path, {
-    dynamic data, dynamic Function()? dataBuilder, ProgressCallback? onSendProgress, CancelToken? cancelToken, Dio? client,
+    dynamic data, dynamic Function()? dataBuilder, Map<String, String>? extraHeaders, ProgressCallback? onSendProgress, CancelToken? cancelToken, Dio? client,
   }) => CloudAuthTokenHelper.executeAuthorizedRequest(
         dio: client ?? _dio, serverBaseUrl: _serverBaseUrl, method: method, path: path,
-        data: data, dataBuilder: dataBuilder, onSendProgress: onSendProgress, cancelToken: cancelToken,
+        data: data, dataBuilder: dataBuilder, extraHeaders: extraHeaders, onSendProgress: onSendProgress, cancelToken: cancelToken,
         hasToken: () => _isLoggedIn && _token != null && _token!.isNotEmpty,
         buildHeaders: buildAuthorizedHeaders, refreshAccessToken: refreshAccessToken,
       );
@@ -486,6 +488,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_offline_mode', '');
     await UserRuleRepoBootstrapService.clearCloudBoundRepoBindings();
     await CloudAuthVaultStore.instance.clearSessionEntries();
+    await AppDatabase.instance.switchDatabaseForUser(null, openIfClosed: false);
     await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();
   }

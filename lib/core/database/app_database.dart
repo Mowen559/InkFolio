@@ -19,6 +19,7 @@ import 'history_page_loader.dart';
 import '../history/history_dedupe_maintenance.dart';
 import 'rule_dao.dart';
 import 'sync_tombstone_helper.dart';
+import 'user_db_scope_resolver.dart';
 import 'variable_dao.dart';
 
 /// 移动端本地核心 SQLite 数据库门面 (支持规则、隔离变量、历史记录、收藏夹、离线下载与多端增量同步)
@@ -27,7 +28,9 @@ class AppDatabase {
   static Database? _database;
   static bool _ffiInitialized = false;
   static String? lastInitError;
+  static String _activeDbFileName = UserDbScopeResolver.legacyDbFileName;
   static int dbInstanceEpoch = 0;
+  static String get activeDbFileName => _activeDbFileName;
   static int kvMutationEpoch = 0;
 
   /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
@@ -170,19 +173,11 @@ class AppDatabase {
 
   /// 标记数据库句柄失效并强制重置，彻底重连底层 SQLite 原生句柄
   static Future<void> invalidateAndResetDatabase() async {
-    final oldDb = _database;
-    _database = null;
-    dbInstanceEpoch++;
-    kvMutationEpoch++;
-    VariableDao.syncCacheEpoch(dbInstanceEpoch);
-    DeltaSyncDao.clearCachedDeviceId();
-    DatabaseSchemaMigrator.cachedRuleColumns = null;
+    final oldDb = _database; _database = null;
+    dbInstanceEpoch++; kvMutationEpoch++; VariableDao.syncCacheEpoch(dbInstanceEpoch);
+    DeltaSyncDao.clearCachedDeviceId(); DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
-    if (oldDb != null && oldDb.isOpen) {
-      try {
-        await oldDb.close();
-      } catch (_) {}
-    }
+    if (oldDb != null && oldDb.isOpen) { try { await oldDb.close(); } catch (_) {} }
   }
 
   /// 统一的高阶自愈数据库执行器：全局互斥锁 + SQLITE_MISUSE (21) 自动重连重试（锁外派发变更通知，避免同步器继承锁 Zone）
@@ -244,36 +239,36 @@ class AppDatabase {
     _openCompleter = completer;
 
     try {
-      _database = await _initDB('deepcloud_mobile.db');
-      lastInitError = null;
-      completer.complete(_database!);
-      return _database!;
-    } catch (e, st) {
-      lastInitError = e.toString();
-      completer.completeError(e, st);
-      rethrow;
-    } finally {
-      _openCompleter = null;
-    }
+      _database = await _initDB(_activeDbFileName = await UserDbScopeResolver.instance.resolveForStartup());
+      lastInitError = null; completer.complete(_database!); return _database!;
+    } catch (e, st) { lastInitError = e.toString(); completer.completeError(e, st); rethrow; }
+    finally { _openCompleter = null; }
   }
 
-  /// 主动将 WAL 日志合并回主库（未初始化时不触发建库）
   Future<void> checkpointWal({bool truncate = true}) async {
     if (!isInitialized) return;
-    await runWithDb(
-        (db) => DatabaseSchemaMigrator.checkpointWal(db, truncate: truncate));
+    await runWithDb((db) => DatabaseSchemaMigrator.checkpointWal(db, truncate: truncate));
+  }
+
+  /// 按当前登录用户切换本地 SQLite 库并清空全部内存缓存
+  Future<bool> switchDatabaseForUser(String? userId, {bool openIfClosed = true}) async {
+    final target = await UserDbScopeResolver.instance.resolveAndPersistForUser(userId);
+    if (target == _activeDbFileName && _database != null && _database!.isOpen) return false;
+    if (!openIfClosed && _database == null) { _activeDbFileName = target; return false; }
+    return _dbLock.synchronized(() async {
+      if (target == _activeDbFileName && _database != null && _database!.isOpen) return false;
+      if (_database != null && _database!.isOpen) { try { await DatabaseSchemaMigrator.checkpointWal(_database!, truncate: true); } catch (_) {} }
+      await invalidateAndResetDatabase(); _activeDbFileName = target;
+      if (openIfClosed) { _database = await _initDB(target); lastInitError = null; }
+      return true;
+    });
   }
 
   Future<Database> _initDB(String filePath) async {
     ensureFfiInitialized();
     final path = await DatabaseSchemaMigrator.resolveDatabaseFilePath(filePath);
-    return await openDatabase(
-      path,
-      version: 9,
-      onCreate: DatabaseSchemaMigrator.createDB,
-      onUpgrade: DatabaseSchemaMigrator.onUpgrade,
-      onOpen: DatabaseSchemaMigrator.onOpen,
-    );
+    return openDatabase(path, version: 9,
+        onCreate: DatabaseSchemaMigrator.createDB, onUpgrade: DatabaseSchemaMigrator.onUpgrade, onOpen: DatabaseSchemaMigrator.onOpen);
   }
 
   // --- 1. 规则 CRUD 与分组管理 (委托 RuleDao) ---

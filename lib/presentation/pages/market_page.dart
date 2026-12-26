@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/market/market_replaced_rule_cleanup.dart';
 import '../../core/market/market_service.dart';
 import '../../core/toolkits/capability_base_onboarding_service.dart';
 import '../../domain/dsl/deep_app_onboarding_guide.dart';
@@ -6,24 +7,36 @@ import '../../domain/models/rule.dart';
 import '../toolkits/capability_base_onboarding_dialog.dart';
 import '../toolkits/pre_import_compatibility_guard.dart';
 import 'market_top_filter_bar.dart';
+import 'market/market_dependency_guard.dart';
 import 'market/market_plaza_tab_view.dart';
 import 'market/market_rule_card.dart';
 import 'market_update_banner.dart';
 import 'market_version_history_sheet.dart';
 import 'rules/rule_import_group_selector.dart';
 import 'rules/rule_import_post_prompt.dart';
-import 'sync/rule_sources_subpage.dart';
+import 'sync/rule_repo_settings_tile.dart';
+
+/// 规则仓库展示作用域（用于将原单一「规则仓库」拆入「我的程序」与「能力底座」）
+enum MarketRuleScope { all, apps, capabilities }
 
 /// 规则仓库与生态市场中心 (MarketPage)
 class MarketPage extends StatefulWidget {
   final String? initialCategory;
   final bool embedded;
+  final MarketRuleScope scope;
+  final bool hidePlazaTab;
+  final bool hideSourceConfigButton;
+  final String? embeddedTitle;
   final ValueChanged<HikerRule>? onOpenRule;
 
   const MarketPage({
     super.key,
     this.initialCategory,
     this.embedded = false,
+    this.scope = MarketRuleScope.all,
+    this.hidePlazaTab = false,
+    this.hideSourceConfigButton = false,
+    this.embeddedTitle,
     this.onOpenRule,
   });
 
@@ -46,11 +59,21 @@ class _MarketPageState extends State<MarketPage> {
   int _batchTotal = 0;
   String? _installingId;
   int _marketTab = 0;
+  ReplacedRuleCleanupPolicy _cleanupPolicy = ReplacedRuleCleanupPolicy.prompt;
+
+  /// 按作用域过滤后的可见规则集合
+  List<MarketRuleItem> get _scopedRules => switch (widget.scope) {
+        MarketRuleScope.capabilities =>
+          _allMarketRules.where((r) => r.isCapabilityBase).toList(),
+        MarketRuleScope.apps =>
+          _allMarketRules.where((r) => !r.isCapabilityBase).toList(),
+        MarketRuleScope.all => _allMarketRules,
+      };
 
   /// 从远程市场返回的数据动态聚合分类，绝对不硬编码静态分类
   List<String> get _categories {
     final set = <String>{'全部'};
-    for (final r in _allMarketRules) {
+    for (final r in _scopedRules) {
       if (r.category.trim().isNotEmpty) {
         set.add(r.category.trim());
       }
@@ -89,6 +112,7 @@ class _MarketPageState extends State<MarketPage> {
       final installedInterfaces =
           await MarketService.instance.getInstalledInterfaceVersions();
       final installedHashes = await MarketService.instance.getInstalledHashes();
+      final cleanupPolicy = await MarketReplacedRuleCleanup.loadPolicy();
       if (!mounted) return;
       setState(() {
         _hasConfiguredSource = hasSource;
@@ -96,6 +120,7 @@ class _MarketPageState extends State<MarketPage> {
         _installedMap = installed;
         _installedInterfaces = installedInterfaces;
         _installedHashes = installedHashes;
+        _cleanupPolicy = cleanupPolicy;
         _isLoading = false;
         if (!_appliedInitialCategory && widget.initialCategory != null) {
           _selectedCategory =
@@ -123,7 +148,7 @@ class _MarketPageState extends State<MarketPage> {
       _installedInterfaces.containsKey(item.id);
 
   List<MarketRuleItem> get _updatableRules =>
-      _allMarketRules.where(_hasItemUpdate).toList();
+      _scopedRules.where(_hasItemUpdate).toList();
 
   Future<void> _handleBatchUpdate(List<MarketRuleItem> items) async {
     if (items.isEmpty || _isBatchUpdating) return;
@@ -157,7 +182,7 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   List<MarketRuleItem> get _filteredRules {
-    final filtered = _allMarketRules.where((r) {
+    final filtered = _scopedRules.where((r) {
       final matchCategory =
           _selectedCategory == '全部' || r.category == _selectedCategory;
       final matchKeyword = _searchKeyword.isEmpty ||
@@ -179,18 +204,44 @@ class _MarketPageState extends State<MarketPage> {
     return [...updatable, ...others];
   }
 
+  void _openRepoSettings(BuildContext context) {
+    Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const RuleRepoSettingsPage()))
+        .then((_) => _loadMarketData(forceRefresh: true));
+  }
+
   List<Widget> _marketActions(BuildContext context) => [
-        IconButton(
-          icon: const Icon(Icons.source_outlined),
-          tooltip: '管理规则仓库源',
-          onPressed: () {
-            Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const RuleSourcesSubpage()))
-                .then((_) => _loadMarketData(forceRefresh: true));
-          },
-        ),
+        if (!widget.hideSourceConfigButton) ...[
+          PopupMenuButton<ReplacedRuleCleanupPolicy>(
+            icon: const Icon(Icons.cleaning_services_outlined),
+            tooltip: '旧规则清理策略',
+            initialValue: _cleanupPolicy,
+            onSelected: (policy) async {
+              await MarketReplacedRuleCleanup.savePolicy(policy);
+              if (!mounted) return;
+              setState(() => _cleanupPolicy = policy);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('已将旧规则清理策略设为「${policy.label}」')),
+              );
+            },
+            itemBuilder: (_) => ReplacedRuleCleanupPolicy.values
+                .map((p) => PopupMenuItem(
+                      value: p,
+                      child: Row(children: [
+                        Icon(p == _cleanupPolicy ? Icons.check_rounded : Icons.circle_outlined, size: 16),
+                        const SizedBox(width: 8),
+                        Text(p == ReplacedRuleCleanupPolicy.prompt ? '${p.label}（默认）' : p.label),
+                      ]),
+                    ))
+                .toList(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.source_outlined),
+            tooltip: '管理规则仓库源',
+            onPressed: () => _openRepoSettings(context),
+          ),
+        ],
         IconButton(
           icon: const Icon(Icons.refresh),
           tooltip: '强制同步最新规则索引',
@@ -201,9 +252,10 @@ class _MarketPageState extends State<MarketPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final showPlazaSwitch = !widget.embedded && !widget.hidePlazaTab;
     final body = Column(
       children: [
-        if (!widget.embedded)
+        if (showPlazaSwitch)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
             child: SizedBox(
@@ -224,7 +276,7 @@ class _MarketPageState extends State<MarketPage> {
               ),
             ),
           ),
-        if (!widget.embedded && _marketTab == 1)
+        if (showPlazaSwitch && _marketTab == 1)
           Expanded(
               child: MarketPlazaTabView(
                   embedded: widget.embedded, onOpenRule: widget.onOpenRule))
@@ -233,7 +285,7 @@ class _MarketPageState extends State<MarketPage> {
             embedded: widget.embedded,
             selectedCategory: _selectedCategory,
             categories: _categories,
-            allRules: _allMarketRules,
+            allRules: _scopedRules,
             onSearchChanged: (val) => setState(() => _searchKeyword = val),
             onSelectCategory: (cat) => setState(() => _selectedCategory = cat),
           ),
@@ -250,15 +302,8 @@ class _MarketPageState extends State<MarketPage> {
                 : _filteredRules.isEmpty
                     ? MarketEmptyStateView(
                         hasConfiguredSource: _hasConfiguredSource,
-                        hasAnyRemoteRules: _allMarketRules.isNotEmpty,
-                        onManageSources: () {
-                          Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                      builder: (_) =>
-                                          const RuleSourcesSubpage()))
-                              .then((_) => _loadMarketData(forceRefresh: true));
-                        },
+                        hasAnyRemoteRules: _scopedRules.isNotEmpty,
+                        onManageSources: () => _openRepoSettings(context),
                       )
                     : ListView.separated(
                         padding: EdgeInsets.symmetric(
@@ -286,6 +331,8 @@ class _MarketPageState extends State<MarketPage> {
     );
 
     if (widget.embedded) {
+      final headerTitle = widget.embeddedTitle ?? '规则仓库';
+      if (headerTitle.isEmpty) return body;
       return Column(
         children: [
           Padding(
@@ -295,11 +342,11 @@ class _MarketPageState extends State<MarketPage> {
                 Icon(Icons.cloud_download_outlined,
                     size: 17, color: theme.colorScheme.primary),
                 const SizedBox(width: 6),
-                const Expanded(
-                  child: Text('规则仓库',
+                Expanded(
+                  child: Text(headerTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontSize: 13.5, fontWeight: FontWeight.w700)),
                 ),
                 ..._marketActions(context),
@@ -335,6 +382,11 @@ class _MarketPageState extends State<MarketPage> {
     final compatOk =
         await PreImportCompatibilityGuard.confirmMarketInstall(context, item);
     if (!compatOk || !mounted) return;
+    final depsReady = await MarketDependencyGuard.ensureInstalled(
+      context, item: item, allMarketRules: _allMarketRules,
+      onInstallDependency: (depItem) => MarketService.instance.installOrUpdateRule(depItem, setActive: false, useAutoGroupRecommendation: true),
+    );
+    if (!depsReady || !mounted) return;
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled && !item.isCapabilityBase) {
       final previewRule = item.toHikerRule();
@@ -355,6 +407,20 @@ class _MarketPageState extends State<MarketPage> {
         targetGroup: groupChoice?.targetGroup,
         useAutoGroupRecommendation: groupChoice?.useAutoRecommendation ?? false,
       );
+      final replacedIds = MarketReplacedRuleCleanup.extractReplacedIds(
+        item: item,
+        rule: importedRule,
+      );
+      if (mounted && replacedIds.isNotEmpty) {
+        await MarketReplacedRuleCleanup.handleAfterInstall(
+          context,
+          newRuleTitle: importedRule.title,
+          newRuleId: importedRule.id,
+          replacedIds: replacedIds,
+        );
+        final nextPolicy = await MarketReplacedRuleCleanup.loadPolicy();
+        if (mounted) _cleanupPolicy = nextPolicy;
+      }
       final installed = await MarketService.instance.getInstalledRuleMap();
       final installedInterfaces =
           await MarketService.instance.getInstalledInterfaceVersions();

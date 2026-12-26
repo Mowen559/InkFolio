@@ -18,19 +18,33 @@ void main() {
       expect(assetFile.readAsStringSync(), equals(rootFile.readAsStringSync()));
     });
 
-    test('按周大周期与天小周期正确解析一句话更新条目', () {
+    test('同时解析版本节与按周历史归档', () {
       final content = File('assets/CHANGELOG.md').readAsStringSync();
-      final weeks = ChangelogParser.parse(content);
-      expect(weeks.length, greaterThanOrEqualTo(3));
-      expect(weeks.first.weekLabel, contains('第2周'));
-      expect(weeks.first.days.first.dateLabel, '12-12');
-      expect(weeks.first.days.any((d) => d.dateLabel == '12-08'), isTrue);
-      expect(weeks.first.days.first.entries.first.title, isNotEmpty);
-      expect(weeks.first.days.first.entries.first.summary, isNotEmpty);
+      final sections = ChangelogParser.parse(content);
+      expect(sections.length, greaterThanOrEqualTo(3));
+
+      final versions = sections.where((s) => s.isVersion).toList();
+      final weeks = sections.where((s) => !s.isVersion).toList();
+      expect(versions.first.versionTag, 'v1.1.1');
+      expect(versions.first.dateHint, '2026-12-24');
+      expect(versions.any((v) => v.versionTag == 'v1.1.0'), isTrue);
+      expect(weeks, isNotEmpty);
+
+      for (final sec in sections) {
+        expect(sec.days, isNotEmpty);
+        for (final day in sec.days) {
+          expect(day.dateLabel, isNotEmpty);
+          expect(day.entries, isNotEmpty);
+          for (final entry in day.entries) {
+            expect(entry.title, isNotEmpty);
+            expect(entry.summary, isNotEmpty);
+          }
+        }
+      }
     });
   });
 
-  group('PostUpdateChangelogGate 版本升级单次弹窗回归测试', () {
+  group('PostUpdateChangelogGate 与版本/按周切换弹窗', () {
     late Map<String, String> memoryPrefs;
 
     setUp(() async {
@@ -48,18 +62,21 @@ void main() {
       AppSettings.debugVarWriterOverride = null;
     });
 
-    testWidgets('更新到新版本首次启动自动弹出一次，确认后同版本不再弹出，再升级新版本再次弹出',
-        (tester) async {
+    testWidgets('默认只展示最新一版，点击查看更多后可按版本和按周切换', (tester) async {
       const sampleMd = '''
-## 2026-12 第2周（12-08 ~ 12-14）
-### 12-08
-- **防卡死治理**：修复播放器与桥接卡死问题。
+## v1.1.1（2026-12-24）
+### 新增
+- **JS 源**：支持本地运行。
+
+## v1.1.0（2026-12-12）
+### 修复
+- **防卡死**：修复切源卡死。
 
 ## 2026-12 第1周（12-01 ~ 12-07）
 ### 12-07
-- **音效均衡器**：新增音乐 10 段音效均衡器。
+- **音效均衡器**：新增 10 段音效。
 ''';
-      var currentVersion = 'v1.0.7+2022';
+      var currentVersion = 'v1.1.1';
 
       Future<void> pumpGate(Key key) async {
         final navKey = GlobalKey<NavigatorState>();
@@ -80,43 +97,45 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      // 1) 更新到 v1.0.7+2022：首次启动自动弹出，默认显示本周，历史周折叠
       await pumpGate(const ValueKey('launch-1'));
       expect(find.byType(PostUpdateChangelogDialog), findsOneWidget);
-      expect(find.text('当前版本 v1.0.7+2022'), findsOneWidget);
-      expect(find.textContaining('修复播放器与桥接卡死问题'), findsOneWidget);
-      expect(find.textContaining('新增音乐 10 段音效均衡器'), findsNothing);
+      expect(find.text('v1.1.1'), findsOneWidget);
+      expect(find.textContaining('支持本地运行'), findsOneWidget);
+      // 默认不展示历史版本/周内容与选择器
+      expect(find.textContaining('修复切源卡死'), findsNothing);
+      expect(find.text('v1.1.0'), findsNothing);
 
-      // 展开历史周后可见旧周详情
+      // 点击查看更多展开版本/按周选择器
+      await tester.tap(find.text('查看更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('版本'), findsOneWidget);
+      expect(find.text('按周'), findsOneWidget);
+      expect(find.text('v1.1.0'), findsOneWidget);
+
+      // 切换到旧版本 v1.1.0
+      await tester.tap(find.text('v1.1.0'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('修复切源卡死'), findsOneWidget);
+
+      // 切换到无版本号历史周
       await tester.tap(find.text('2026-12 第1周（12-01 ~ 12-07）'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('新增音乐 10 段音效均衡器'), findsOneWidget);
+      expect(find.textContaining('新增 10 段音效'), findsOneWidget);
 
-      // 点击确认关闭，记录已读版本
+      // 关闭后同版本不再弹出，升级后再弹
       await tester.tap(find.text('我知道了'));
       await tester.pumpAndSettle();
-      expect(find.byType(PostUpdateChangelogDialog), findsNothing);
-      expect(AppSettings.instance.lastSeenAppVersion, 'v1.0.7+2022');
-      expect(
-        memoryPrefs[AppSettings.keyLastSeenAppVersion],
-        'v1.0.7+2022',
-      );
+      expect(AppSettings.instance.lastSeenAppVersion, 'v1.1.1');
 
-      // 2) 同版本二次启动：不再自动弹出
       await pumpGate(const ValueKey('launch-2'));
       expect(find.byType(PostUpdateChangelogDialog), findsNothing);
 
-      // 3) 再次升级到新版本 v1.0.8+2023：再次自动弹出一次
-      currentVersion = 'v1.0.8+2023';
+      currentVersion = 'v1.1.2';
       await pumpGate(const ValueKey('launch-3'));
       expect(find.byType(PostUpdateChangelogDialog), findsOneWidget);
-      expect(find.text('当前版本 v1.0.8+2023'), findsOneWidget);
-      await tester.tap(find.text('我知道了'));
-      await tester.pumpAndSettle();
-      expect(AppSettings.instance.lastSeenAppVersion, 'v1.0.8+2023');
     });
 
-    testWidgets('未同意用户协议时不弹出更新日志，避免双重弹窗重叠', (tester) async {
+    testWidgets('未同意用户协议时不弹出更新日志', (tester) async {
       await AppSettings.instance.setUserAgreementStateForTest(
         version: '',
         acceptedAt: '',
@@ -127,7 +146,7 @@ void main() {
         MaterialApp(
           home: PostUpdateChangelogGate(
             enableInTests: true,
-            versionLoader: () async => 'v1.0.7+2022',
+            versionLoader: () async => 'v1.1.1',
             markdownLoader: () async => '## 2026-12 第2周\n### 12-08\n- **核心**：测试。',
             child: const Scaffold(body: Text('home')),
           ),

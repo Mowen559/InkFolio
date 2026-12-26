@@ -7,6 +7,7 @@ import '../tv_focusable_card.dart';
 import '../../pages/market/plaza_author_profile_sheet.dart';
 import '../../pages/market/plaza_comment_tile.dart';
 import '../../pages/sync/cloud_auth_subpage.dart';
+import 'developer_manual_entry_card.dart';
 import 'tutorial_share_dialog.dart';
 import 'tutorial_video_preview_dialog.dart';
 
@@ -200,6 +201,8 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
             children: [
               if (_policy.showBuiltinGuide) ...[
                 _buildBuiltinSection(theme, colors),
+                const SizedBox(height: 10),
+                DeveloperManualEntryCard(onCloseSidebar: widget.onCloseSidebar),
                 const SizedBox(height: 14),
               ],
               if (_policy.showVideoGuides) ...[

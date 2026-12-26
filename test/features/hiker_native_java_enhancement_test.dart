@@ -29,6 +29,8 @@ void main() {
     expect(await HikerJavaPolicy.capture(newPage), true);
     expect(newPage.toMap().containsKey('nativeJavaCompatibility'), false);
     expect(SyncStorageFilter.isLocalOnlyStorageKey(HikerJavaPolicy.key), true);
+    expect(SyncStorageFilter.isLocalOnlyStorageKey(HikerJavaPolicy.rhinoModeKey), true);
+    expect(SyncStorageFilter.isLocalOnlyStorageKey('${HikerJavaPolicy.ruleRhinoModePrefix}demo'), true);
     HikerJavaPolicy.debugReader = null;
     HikerJavaPolicy.debugWriter = null;
   });
@@ -61,6 +63,50 @@ void main() {
     expect(HikerJavaPolicy.enabled, true);
     await HikerJavaPolicy.save(false);
     HikerJavaPolicy.debugWriter = null;
+  });
+
+  testWidgets('Android Rhino 3-mode radio options persist disableRhino and forceRhino', (tester) async {
+    final kv = <String, String>{};
+    HikerJavaPolicy.resetRhinoStateForTesting();
+    HikerJavaPolicy.debugKvReader = (k) async => kv[k];
+    HikerJavaPolicy.debugKvWriter = (k, v) async { kv[k] = v; };
+    HikerJavaPolicy.debugWriter = (_) async {};
+    addTearDown(() {
+      HikerJavaPolicy.resetRhinoStateForTesting();
+      HikerJavaPolicy.debugKvReader = null;
+      HikerJavaPolicy.debugKvWriter = null;
+      HikerJavaPolicy.debugWriter = null;
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: HikerJavaSettings(
+          key: const ValueKey('rhino_3mode_settings'),
+          probe: () async => true,
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(find.text('智能按需'), findsOneWidget);
+    expect(find.text('纯 QuickJS 垫片（默认）'), findsOneWidget);
+    expect(find.text('宿主可用'), findsOneWidget);
+
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.disableRhino);
+    await tester.tap(find.text('智能按需'));
+    await tester.pumpAndSettle();
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.auto);
+    expect(kv[HikerJavaPolicy.rhinoModeKey], 'auto');
+
+    await tester.tap(find.text('纯 QuickJS 垫片（默认）'));
+    await tester.pumpAndSettle();
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.disableRhino);
+    expect(kv[HikerJavaPolicy.rhinoModeKey], 'disableRhino');
+
+    await tester.tap(find.text('强制原生 Rhino'));
+    await tester.pumpAndSettle();
+    expect(HikerJavaPolicy.rhinoMode, HikerAndroidRhinoMode.forceRhino);
+    expect(kv[HikerJavaPolicy.rhinoModeKey], 'forceRhino');
   });
 
   test('Flutter PC bridge runs enhanced varargs while legacy still fails to match', () async {

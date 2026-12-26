@@ -466,7 +466,12 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         fit: StackFit.expand,
         children: [
           renderer,
-          if (_pkg.isAppShell) DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
+          if (_pkg.isAppShell)
+            DslShellWindowBar(
+              onOpenRuleDrawer: widget.onOpenRuleDrawer,
+              enableDragBar: !_pkg.isViewportBrowserShell,
+              top: _pkg.isViewportBrowserShell ? 7 : 0,
+            ),
           if (showStatusPill)
             DslPortalStatusPill(
               effectiveError: effectiveError,

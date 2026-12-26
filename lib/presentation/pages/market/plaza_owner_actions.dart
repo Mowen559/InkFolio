@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/market/community_plaza_service.dart';
 import '../../../core/market/rule_import_service.dart';
+import '../../../core/toolkits/source_pool_share_codec.dart';
 import '../../../domain/models/rule.dart';
 import '../sync/cloud_auth_subpage.dart';
 
@@ -123,8 +124,22 @@ Future<void> pullAndImportPlazaRule(
   setImporting(true);
   try {
     final pulled = await CommunityPlazaService.instance.pullPlazaRule(card.id);
+    final rawPulled = (pulled.contentText ?? '').trim();
+    final sourceShareRes = await SourcePoolShareCodec.tryImportPlazaSourceShare(rawPulled);
+    if (sourceShareRes != null) {
+      if (!context.mounted) return;
+      onUnlocked();
+      onChanged();
+      showMsg(
+        sourceShareRes.ok
+            ? '${sourceShareRes.message}${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'
+            : '⚠️ ${sourceShareRes.message}',
+        isError: !sourceShareRes.ok,
+      );
+      return;
+    }
     final res = await RuleImportService.instance.parseAndImport(
-      (pulled.contentText ?? '').trim(),
+      rawPulled,
       useAutoGroupRecommendation: true,
       activateImported: false,
     );

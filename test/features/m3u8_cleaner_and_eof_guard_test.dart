@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/player/m3u8_cleaner_service.dart';
 import 'package:deepcloud_mobile/core/player/player_eof_and_progress_guard.dart';
+import 'package:deepcloud_mobile/core/player/player_recovery_coordinator.dart';
 
 String _buildMainSegments(String base, int count, {int dur = 10}) {
   final sb = StringBuffer();
@@ -313,6 +314,64 @@ https://cdn-b.com/2.png
       expect(guard.shouldBlockBackwardHistoryOverwrite(const Duration(seconds: 12)), isTrue);
       guard.recordManualSeek(const Duration(seconds: 12));
       expect(guard.shouldBlockBackwardHistoryOverwrite(const Duration(seconds: 12)), isFalse);
+    });
+
+    test('9. 全段防回跳守卫拦截非手动 >=5s PTS 回退并在连续 5 次后放行防死锁', () {
+      final guard = PlayerEofAndProgressGuard();
+      guard.recordPosition(
+        const Duration(seconds: 120),
+        isRecovering: false,
+        isResolving: false,
+        isResumePending: false,
+      );
+      for (var i = 0; i < 4; i++) {
+        expect(guard.shouldIgnoreTransientBackwardPosition(const Duration(seconds: 12), isUserSeeking: false), isTrue);
+      }
+      expect(guard.shouldIgnoreTransientBackwardPosition(const Duration(seconds: 12), isUserSeeking: false), isFalse);
+      expect(guard.shouldIgnoreTransientBackwardPosition(const Duration(seconds: 12), isUserSeeking: true), isFalse);
+    });
+
+    test('10. 偶发超时/5xx 不触发 no_clean=1 回退关闭去广告', () {
+      final step = PlayerRecoveryCoordinator.decideRecoveryStep(
+        errorText: 'HTTP 502 Bad Gateway timeout',
+        activeUrl: 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fcdn.example%2Findex.m3u8',
+        upstreamUrl: 'https://cdn.example/index.m3u8',
+        tracker: EpisodeRecoveryTracker(),
+        hasRemainingTracksOrBackups: true,
+        hasLazyAction: false,
+      );
+      expect(step, isNot(RecoveryStep.noCleanM3u8Fallback));
+
+      final parseStep = PlayerRecoveryCoordinator.decideRecoveryStep(
+        errorText: 'Invalid data found when processing input',
+        activeUrl: 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fcdn.example%2Findex.m3u8',
+        upstreamUrl: 'https://cdn.example/index.m3u8',
+        tracker: EpisodeRecoveryTracker(),
+        hasRemainingTracksOrBackups: true,
+        hasLazyAction: false,
+      );
+      expect(parseStep, RecoveryStep.noCleanM3u8Fallback);
+    });
+
+    test('11. 同域同扩展同加密块剔除广告后不再补插多余 DISCONTINUITY', () {
+      final manifest = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        _buildMainSegments('https://cdn.movie.com/v1', 6),
+        '#EXT-X-DISCONTINUITY',
+        '#EXTINF:5.0,',
+        'https://ad.server.cn/ad1.ts',
+        '#EXT-X-DISCONTINUITY',
+        _buildMainSegments('https://cdn.movie.com/v2', 6),
+        '#EXT-X-ENDLIST',
+      ].join('\n');
+
+      final cleaned = M3u8CleanerService.instance.fixM3u8(
+        'https://cdn.movie.com/index.m3u8',
+        manifest,
+      );
+      expect(cleaned.contains('ad.server.cn'), isFalse);
+      expect(cleaned.contains('#EXT-X-DISCONTINUITY'), isFalse);
     });
   });
 }

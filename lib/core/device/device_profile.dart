@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/col_type.dart';
 import '../database/app_database.dart';
+import 'deep_breakpoints.dart';
 
 /// 屏幕窗口尺寸级别 (对齐 Material 3 Breakpoints 规范)
 enum WindowSizeClass {
@@ -185,7 +186,6 @@ class DeviceProfile {
   ///    - 电视 UI 模式 / 电视硬件特征 / (Leanback 且无触屏) 直接判为 TV（抵抗低分辨率 DPI 与外接飞鼠干扰）；
   ///    - 带触屏的非电视设备绝不因外接键盘 `directional` 或 16:9 横屏误入 TV，按 `shortestSide >= 600` 区分平板与手机；
   /// 2. 无原生特征时回退尺寸与导航模式启发式，且小屏（`< 500dp`）禁止仅凭 `directional` 判 TV。
-  @visibleForTesting
   static DeviceFormFactor resolveNonDesktopFormFactor({
     required Size size,
     required Orientation orientation,
@@ -235,7 +235,7 @@ class DeviceProfile {
     return '$label ($source)';
   }
 
-  /// 依据设备形态与可用宽度统一解析 DSL 网格列数（避免横屏手机与低宽缩放 TV 错配）
+  /// 依据设备形态与容器可用宽度统一解析 DSL 网格列数（避免横屏手机与低宽缩放 TV 错配）
   static int resolveGridColumns(
     BuildContext context,
     Map<dynamic, dynamic> columns, {
@@ -247,19 +247,17 @@ class DeviceProfile {
     int maxCols = 8,
   }) {
     final factor = getFormFactor(context);
-    final int raw;
-    if (factor == DeviceFormFactor.tv) {
-      raw = int.tryParse('${columns['tv'] ?? columns['desktop'] ?? tvFallback}') ?? tvFallback;
-    } else if (factor == DeviceFormFactor.phone) {
-      raw = int.tryParse('${columns['mobile'] ?? mobileFallback}') ?? mobileFallback;
-    } else if (availableWidth >= 1100) {
-      raw = int.tryParse('${columns['tv'] ?? columns['desktop'] ?? tvFallback}') ?? tvFallback;
-    } else if (availableWidth >= 720) {
-      raw = int.tryParse('${columns['desktop'] ?? desktopFallback}') ?? desktopFallback;
-    } else {
-      raw = int.tryParse('${columns['mobile'] ?? mobileFallback}') ?? mobileFallback;
-    }
-    return raw.clamp(minCols, maxCols);
+    return DeepBreakpoints.resolveGridColumns(
+      availableWidth: availableWidth,
+      columns: columns,
+      isTv: factor == DeviceFormFactor.tv,
+      isPhone: factor == DeviceFormFactor.phone,
+      tvFallback: tvFallback,
+      desktopFallback: desktopFallback,
+      mobileFallback: mobileFallback,
+      minCols: minCols,
+      maxCols: maxCols,
+    );
   }
 
   /// 根据设备形态给出退出全屏后应当恢复的默认屏幕方向列表
@@ -302,12 +300,22 @@ class DeviceProfile {
     return getFormFactor(context) == DeviceFormFactor.desktop;
   }
 
+  /// 获取当前屏幕/窗口四档统一断点级别
+  static DeepBreakpointTier breakpointTier(BuildContext context) {
+    return DeepBreakpoints.ofContext(context);
+  }
+
   /// 获取当前屏幕/窗口尺寸级别 (响应分屏与窗口伸缩)
   static WindowSizeClass sizeClass(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    if (width < 600) return WindowSizeClass.compact;
-    if (width < 840) return WindowSizeClass.medium;
-    return WindowSizeClass.expanded;
+    switch (breakpointTier(context)) {
+      case DeepBreakpointTier.compact:
+        return WindowSizeClass.compact;
+      case DeepBreakpointTier.medium:
+        return WindowSizeClass.medium;
+      case DeepBreakpointTier.expanded:
+      case DeepBreakpointTier.large:
+        return WindowSizeClass.expanded;
+    }
   }
 
   /// 是否为紧凑型小窗口 (手机竖屏或平板分屏)

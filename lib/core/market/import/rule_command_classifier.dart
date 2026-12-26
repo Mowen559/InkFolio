@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../../../domain/dsl/deep_page_models.dart';
+import '../../toolkits/source_pool_share_codec.dart';
 import '../rule_cloud_paste_resolver.dart';
 import '../rule_command_splitter.dart';
 import '../rule_repo_auto_registrar.dart';
@@ -67,6 +68,10 @@ class RuleCommandClassifier {
 
     if (RegExp(r'^dcapp1j?:[A-Za-z0-9+/_=-]{8,}').hasMatch(text) ||
         RegExp(r'^dccloud:\/\/[A-Za-z0-9]{6,32}(?:@[^\s\r\n]+)?$', caseSensitive: false).hasMatch(text)) {
+      return true;
+    }
+
+    if (SourcePoolShareCodec.looksLikeSourceShareText(text)) {
       return true;
     }
 
@@ -147,6 +152,7 @@ class RuleCommandClassifier {
   static bool canLocallyResolveClipboardCommand(String rawInput) {
     final text = rawInput.trim();
     if (!isRuleCommand(text)) return false;
+    if (SourcePoolShareCodec.looksLikeSourceShareText(text)) return true;
     final units = RuleCommandSplitter.splitCommandUnits(text);
     if (units.isEmpty) return false;
     for (final unit in units) {
@@ -232,6 +238,18 @@ class RuleCommandClassifier {
     if (text.startsWith('dcapp1:') || text.contains('"deep-dsl-v1"')) return '新一代微应用';
     if (text.isEmpty) return '扩展规则';
 
+    final mSourcePool = RegExp(r'源集合[：:]\s*([^\r\n]+)').firstMatch(text);
+    if (mSourcePool != null) {
+      final t = mSourcePool.group(1)!.trim();
+      if (t.isNotEmpty) return t;
+    }
+
+    final mSourceBracket = RegExp(r'墨海源分享【([^】]+)】').firstMatch(text);
+    if (mSourceBracket != null) {
+      final t = mSourceBracket.group(1)!.trim();
+      if (t.isNotEmpty) return t;
+    }
+
     final mSub = RegExp(r'小程序[：:]\s*([^\r\n]+)').firstMatch(text);
     if (mSub != null) {
       final t = mSub.group(1)!.trim();
@@ -268,6 +286,10 @@ class RuleCommandClassifier {
     final units = RuleCommandSplitter.splitCommandUnits(rawInput);
     if (units.length > 1) return '批量口令 (${units.length}条)';
     final text = rawInput.trim();
+    if (SourcePoolShareCodec.looksLikeSourceShareText(text) ||
+        RegExp(r'源集合[：:]').hasMatch(text)) {
+      return '源集合';
+    }
     if (RegExp(r'^dccloud:\/\/', caseSensitive: false).hasMatch(text)) return '墨海云空间分享';
     if (text.startsWith('dcapp1:') || text.contains('"deep-dsl-v1"')) return '新一代微应用';
     if (text.contains('云6oooole') || text.contains('云60000le') || text.contains('pasteme')) return '云剪切板 6';

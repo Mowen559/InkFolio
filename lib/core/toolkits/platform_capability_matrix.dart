@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import '../engine/catvod/ios_node_host_bridge.dart';
 import '../market/market_rule_item.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'runtime_env_detector_service.dart';
 
@@ -95,17 +97,26 @@ class PlatformCapabilityMatrix {
         endpoint = (await NeutralLanRpcBridge.loadConfig()).endpoint.trim();
       } catch (_) {}
     }
-    return buildFromReport(platform: plat, envReport: env, lanEndpoint: endpoint);
+    final iosNode = plat == 'ios' ? await IosNodeHostBridge.isAvailable() : false;
+    return buildFromReport(
+      platform: plat,
+      envReport: env,
+      lanEndpoint: endpoint,
+      iosNodeAvailable: iosNode,
+    );
   }
 
   static PlatformCapabilityReport buildFromReport({
     required String platform,
     RuntimeEnvReport? envReport,
     String lanEndpoint = '',
+    bool? iosZeroJvmAvailable,
+    bool iosNodeAvailable = false,
   }) {
     final plat = detectPlatform(platform);
     final hasRelay = lanEndpoint.trim().isNotEmpty;
     final isApple = plat == 'ios' || plat == 'macos';
+    final iosZeroJvm = iosZeroJvmAvailable ?? (plat == 'ios' && IosJarRuntimeBridge.isSupported);
     final py = envReport?.byId('python');
     final node = envReport?.byId('node');
     final java = envReport?.byId('java');
@@ -119,8 +130,8 @@ class PlatformCapabilityMatrix {
         summary: isApple ? '系统 JavaScriptCore 原生高速求值' : '内置 QuickJS Isolate 沙箱求值',
       ),
       _evalPython(plat, py),
-      _evalNode(plat, node, hasRelay),
-      _evalJava(plat, java, hasRelay),
+      _evalNode(plat, node, hasRelay, iosNodeAvailable: iosNodeAvailable),
+      _evalJava(plat, java, hasRelay, iosZeroJvm: iosZeroJvm),
       _evalMagnet(plat, magnet, hasRelay),
       const PlatformCapabilityItem(
         id: 'audio_media_playback',
@@ -190,7 +201,20 @@ class PlatformCapabilityMatrix {
     );
   }
 
-  static PlatformCapabilityItem _evalNode(String plat, RuntimeEnvItem? node, bool hasRelay) {
+  static PlatformCapabilityItem _evalNode(
+    String plat,
+    RuntimeEnvItem? node,
+    bool hasRelay, {
+    bool iosNodeAvailable = false,
+  }) {
+    if (plat == 'ios' && iosNodeAvailable) {
+      return const PlatformCapabilityItem(
+        id: 'node_extension',
+        title: 'Node.js / CatVod 猫源引擎',
+        level: CapabilitySupportLevel.native,
+        summary: '已检测到自签包内建 L2 NodeMobile 运行时（支持 worker_threads 与按需 polywasm）',
+      );
+    }
     if (node?.available == true && node?.binaryPath == 'javascriptcore-inprocess') {
       return PlatformCapabilityItem(
         id: 'node_extension',
@@ -227,13 +251,24 @@ class PlatformCapabilityMatrix {
     );
   }
 
-  static PlatformCapabilityItem _evalJava(String plat, RuntimeEnvItem? java, bool hasRelay) {
+  static PlatformCapabilityItem _evalJava(String plat, RuntimeEnvItem? java, bool hasRelay, {bool iosZeroJvm = false}) {
     if (java?.available == true) {
       return const PlatformCapabilityItem(
         id: 'java_jar_sandbox',
         title: 'Java / TVBox JAR 爬虫沙箱',
         level: CapabilitySupportLevel.native,
         summary: '本地 Java / JAR 沙箱已就绪',
+      );
+    }
+    if (plat == 'ios' && iosZeroJvm) {
+      return PlatformCapabilityItem(
+        id: 'java_jar_sandbox',
+        title: 'Java / TVBox JAR 爬虫沙箱',
+        level: CapabilitySupportLevel.degradedFallback,
+        summary: hasRelay
+            ? '已启用 iOS 进程内 Zero JVM，并绑定局域网协同兜底原生 .so 壳'
+            : '已启用 iOS 进程内无 JIT Zero JVM（支持纯 Java/DEX JAR）',
+        fallbackHint: '含 Android 原生 .so 加密壳或低内存机型可配对局域网节点加速',
       );
     }
     if (plat == 'ios' || plat == 'ohos' || plat == 'web') {

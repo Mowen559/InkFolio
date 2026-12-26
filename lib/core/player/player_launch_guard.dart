@@ -184,6 +184,19 @@ class PlayerLaunchGuard {
     return _trackVideoPush<T>(() => navigator.push<T>(route));
   }
 
+  /// 使用已知 Navigator 独占式压入自定义全屏视频 `Route`（供小窗形变展开使用）
+  static Future<T?> pushVideoPlayerRouteWithNavigator<T extends Object?>(
+    NavigatorState? navigator,
+    Route<T> route, {
+    bool pauseExistingVideo = true,
+  }) {
+    if (navigator == null || !navigator.mounted || !canPushVideoPlayer()) {
+      return Future<T?>.value(null);
+    }
+    if (pauseExistingVideo) ActiveMediaCoordinator.instance.pauseActiveVideo();
+    return _trackVideoPush<T>(() => navigator.push<T>(route));
+  }
+
   static Future<T?> _trackVideoPush<T extends Object?>(
     Future<T?> Function() pushFn,
   ) {

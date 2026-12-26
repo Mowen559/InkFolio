@@ -5,8 +5,11 @@ import '../../../core/auth/cloud_auth_profile_helper.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/auth/cloud_invite_quota_service.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
+import '../../../core/market/community_plaza_service.dart';
+import 'cloud_auth_header_actions.dart';
 import 'cloud_bind_email_dialog.dart';
 import 'cloud_developer_apps_page.dart';
+import 'cloud_github_binding_tile.dart';
 import 'cloud_invite_redeem_card.dart';
 import 'cloud_profile_edit_dialog.dart';
 import 'cloud_qr_scanner_page.dart';
@@ -27,6 +30,7 @@ class CloudAuthLoggedInView extends StatefulWidget {
 class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
   MyInviteSummaryInfo? _inviteSummary;
   CloudShareDriveSummary? _driveSummary;
+  int? _followerCount;
   bool _loadingMeta = true;
 
   @override
@@ -40,6 +44,7 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
     // 资料刷新独立异步执行，避免测试 stub 或未就绪本地库阻塞/打断邀请与云盘额度加载
     unawaited(widget.auth.refreshUserEmail().catchError((_) => false));
     try {
+      final uid = int.tryParse(widget.auth.userId ?? '');
       final results = await Future.wait([
         CloudInviteQuotaService.instance.fetchMyInviteSummary().catchError((_) => null),
         CloudShareDriveService.instance.fetchMyDrive().catchError((_) => const CloudShareDriveSummary(
@@ -49,11 +54,15 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
               quotaEnabled: false,
               files: [],
             )),
+        if (uid != null && uid > 0)
+          CommunityPlazaService.instance.fetchAuthorProfile(uid).then<AuthorPlazaProfile?>((p) => p).catchError((_) => null),
       ]);
       if (!mounted) return;
+      final profile = results.length > 2 ? results[2] as AuthorPlazaProfile? : null;
       setState(() {
         _inviteSummary = results[0] as MyInviteSummaryInfo?;
         _driveSummary = results[1] as CloudShareDriveSummary?;
+        _followerCount = profile?.followerCount;
       });
     } finally {
       if (mounted) setState(() => _loadingMeta = false);
@@ -116,11 +125,28 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    widget.auth.username ?? '已登录用户',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          widget.auth.username ?? '已登录用户',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      CloudAuthFollowerBadge(
+                        userId: widget.auth.userId,
+                        username: widget.auth.username ?? '已登录用户',
+                        avatar: widget.auth.avatar,
+                        followerCount: _followerCount,
+                        onChanged: _loadAccountQuotas,
+                        onCountSynced: (count) {
+                          if (mounted) setState(() => _followerCount = count);
+                        },
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -134,6 +160,9 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
                 ],
               ),
             ),
+            const SizedBox(width: 6),
+            const CloudAuthMyInviteButton(),
+            const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
@@ -286,6 +315,8 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
         CloudProfileActionTile(auth: widget.auth),
         const SizedBox(height: 10),
         CloudBindEmailActionTile(currentEmail: widget.auth.email),
+        const SizedBox(height: 10),
+        CloudGitHubBindingTile(auth: widget.auth),
         const SizedBox(height: 16),
 
         // 4. 底部轻量并排操作栏（去重且主次分明）

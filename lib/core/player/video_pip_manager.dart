@@ -169,6 +169,7 @@ class VideoPipManager extends ChangeNotifier {
   static const MethodChannel _pipChannel = MethodChannel('deepcloud/pip');
 
   VideoPipSession? _session;
+  Rect? _morphFromRect;
   int? _pipVideoSlotToken;
   bool _channelInitialized = false;
   bool? _lastAutoPipEnabled;
@@ -176,7 +177,9 @@ class VideoPipManager extends ChangeNotifier {
   final ValueNotifier<int> systemPipDismissedTick = ValueNotifier<int>(0);
 
   VideoPipSession? get session => _session;
+  Rect? get morphFromRect => _morphFromRect;
   bool get hasActivePip => _session != null;
+  void clearMorphFromRect() { _morphFromRect = null; }
 
   void ensureChannelInitialized() {
     if (_channelInitialized) return;
@@ -198,12 +201,13 @@ class VideoPipManager extends ChangeNotifier {
   }
 
   /// 开启应用内悬浮小窗（关闭 PlayerPage 后继续在其他页面边看边刷）
-  void enterInAppPip(VideoPipSession session) {
+  void enterInAppPip(VideoPipSession session, {Rect? morphFromRect}) {
     ensureChannelInitialized();
     final previous = _session;
     if (previous != null && !identical(previous.player, session.player)) {
       disposePlayerSafely(previous.player);
     }
+    _morphFromRect = morphFromRect;
     _session = session;
     _pipVideoSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
       player: session.player, onPause: pausePip,
@@ -261,6 +265,7 @@ class VideoPipManager extends ChangeNotifier {
           episodeTitle: parsed.episodeTitle,
           detailUrl: s.detailUrl!,
           videoUrl: s.currentTrack?.url ?? s.videoUrl,
+          picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(s.detailExtra ?? const {}),
           mediaType: 'video',
           sourceUrl: epSourceUrl,
           extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(
@@ -361,7 +366,8 @@ class VideoPipManager extends ChangeNotifier {
     required bool resolvingSource,
     required bool hasPlaybackError,
     required bool isPlaying,
-  }) {
+    String? title,
+  }) async {
     final allow = SystemPipReadiness.shouldAllowAutoPip(
       embeddedMode: embeddedMode,
       handedOffToPip: handedOffToPip,
@@ -371,7 +377,43 @@ class VideoPipManager extends ChangeNotifier {
       hasPlaybackError: hasPlaybackError,
       isPlaying: isPlaying,
     );
-    return setAutoPipOnLeave(allow);
+    await setAutoPipOnLeave(allow);
+    if (allow || isInSystemPip.value) {
+      await updateKeepaliveMeta(title: title, isPlaying: isPlaying);
+    }
+  }
+
+  String? _lastMetaKey;
+
+  @visibleForTesting
+  Future<void> Function(String method, Map<String, dynamic> args)? debugInvokeOverride;
+
+  @visibleForTesting
+  void resetKeepaliveForTest() {
+    _lastAutoPipEnabled = null;
+    _lastMetaKey = null;
+    debugInvokeOverride = null;
+  }
+
+  /// 同步当前标题与播放态至 Android 前台保活通知（带去重，避免频繁跨通道调用）
+  Future<void> updateKeepaliveMeta({String? title, required bool isPlaying}) async {
+    if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid)) return;
+    final cleanTitle = (title ?? session?.title ?? '').trim();
+    final key = '$cleanTitle|$isPlaying';
+    if (_lastMetaKey == key) return;
+    _lastMetaKey = key;
+    final args = <String, dynamic>{
+      if (cleanTitle.isNotEmpty) 'title': cleanTitle,
+      'isPlaying': isPlaying,
+    };
+    try {
+      if (debugInvokeOverride != null) {
+        await debugInvokeOverride!('updateKeepaliveMeta', args);
+      } else {
+        ensureChannelInitialized();
+        await _pipChannel.invokeMethod('updateKeepaliveMeta', args);
+      }
+    } catch (_) {}
   }
 
   /// 向原生查询并校正当前真实的系统画中画状态，防止回到前台后控制栏仍被误隐藏

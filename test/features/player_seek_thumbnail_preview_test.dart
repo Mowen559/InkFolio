@@ -278,7 +278,7 @@ void main() {
       isBuffering: false,
       previewPosition: const Duration(seconds: 30),
     ));
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pump();
     expect(spy.prepareCount, 1);
     expect(spy.releaseCount, 0);
@@ -299,7 +299,7 @@ void main() {
       isBuffering: false,
       previewPosition: const Duration(seconds: 40),
     ));
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pump();
     expect(spy.captureCount, greaterThanOrEqualTo(3));
     expect(spy.releaseCount, 0);
@@ -313,7 +313,7 @@ void main() {
         isBuffering: false,
         previewPosition: Duration(seconds: sec),
       ));
-      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pump(const Duration(milliseconds: 700));
       await tester.pump();
     }
     expect(spy.releaseCount, 1);
@@ -375,7 +375,7 @@ void main() {
       previewPosition: const Duration(minutes: 14, seconds: 12),
     ));
     await tester.pump(const Duration(milliseconds: 900));
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 360));
     expect(spy.prepareCount, 1);
     expect(spy.lastInitialPosition, const Duration(minutes: 14, seconds: 12));
 
@@ -406,7 +406,7 @@ void main() {
       isBuffering: false,
       previewPosition: const Duration(minutes: 15),
     ));
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pump();
     expect(spy.prepareCount, 1);
     expect(spy.releaseCount, 0);

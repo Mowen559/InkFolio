@@ -5,6 +5,9 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../sync/cloud_sync_doc_service.dart';
+import '../toolkits/capability_base_registry.dart';
+import '../toolkits/source_pool_share_codec.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -68,6 +71,8 @@ class RuleImportService {
     bool activateImported = false,
     int depth = 0,
     String? ruleFilesDirectory,
+    String? originKind,
+    String? originCode,
   }) async {
     final text = rawInput.trim();
     if (text.isEmpty) {
@@ -83,6 +88,15 @@ class RuleImportService {
         success: true,
         rules: const [],
         message: '已识别并导入${adblock.label}（共 ${adblock.rules.length} 条）',
+      );
+    }
+
+    final sourceShare = await SourcePoolShareCodec.tryImportPlazaSourceShare(text);
+    if (sourceShare != null) {
+      return RuleImportResult(
+        success: sourceShare.ok,
+        rules: const [],
+        message: sourceShare.message,
       );
     }
 
@@ -225,6 +239,7 @@ class RuleImportService {
         mergedRules.add(await RuleMediaExternalizer.externalizeIfNeeded(effectiveRule));
       }
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
+      final registeredBases = <String>[];
       for (final r in mergedRules) {
         HikerIsolateWarmPool.instance.invalidateRule(r.title);
         if (r.isDeepApp && (r.sourceJson?.trim().isNotEmpty ?? false)) {
@@ -234,6 +249,26 @@ class RuleImportService {
               final rawMap = Map<String, dynamic>.from(decoded);
               if (DeepAppPackage.isValidJson(rawMap)) {
                 await MarketIndexCache.syncDeepAppIfApplicable(rawMap);
+              }
+              final appMap = rawMap['app'] is Map ? rawMap['app'] as Map : const {};
+              final typeLower = (r.type ?? '').trim().toLowerCase();
+              final isCap = rawMap['capabilityBase'] == true ||
+                  appMap['capabilityBase'] == true ||
+                  appMap['hiddenInLauncher'] == true ||
+                  '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability' ||
+                  typeLower == 'capability' ||
+                  typeLower == 'capability_base';
+              if (isCap) {
+                final roles = rawMap['roles'] is List
+                    ? (rawMap['roles'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+                    : const <String>[];
+                await CapabilityBaseRegistry.instance.registerRule(
+                  r,
+                  extraRoles: roles,
+                  description: '${appMap['description'] ?? rawMap['description'] ?? ''}'.trim(),
+                  source: 'import',
+                );
+                registeredBases.add(r.title);
               }
             }
           } catch (_) {}
@@ -251,12 +286,32 @@ class RuleImportService {
         syncAllRuleSources: false,
       );
 
+      // 仅对单条规则导入记录轻量来源引用（显式传入优先，否则仅从单行引用口令自动识别；含密钥 URL 会被内部拦截）
+      if (mergedRules.length == 1) {
+        final explicitCode = (originCode ?? '').trim();
+        final explicitKind = (originKind ?? '').trim();
+        final detected = (explicitCode.isNotEmpty && explicitKind.isNotEmpty)
+            ? (kind: explicitKind, code: explicitCode)
+            : CloudSyncIndexHelper.detectOriginFromInput(text);
+        if (detected != null) {
+          try {
+            await CloudSyncDocService.instance.recordRuleOrigin(
+              mergedRules.first,
+              originKind: detected.kind,
+              originCode: detected.code,
+            );
+          } catch (_) {}
+        }
+      }
+
       changeNotifier.notifyRuleChanged();
 
       final warnSuffix = warnings.isNotEmpty ? '（另有 ${warnings.length} 条解析失败）' : '';
       final String summaryMsg;
       if (mergedRules.length == 1 && importedInterfaces.isEmpty) {
-        summaryMsg = '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
+        summaryMsg = registeredBases.isNotEmpty
+            ? '成功导入并注册能力底座: ${mergedRules.first.title}$warnSuffix'
+            : '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
       } else {
         summaryMsg = '成功批量导入 ${allImported.length} 个规则/接口$warnSuffix';
       }

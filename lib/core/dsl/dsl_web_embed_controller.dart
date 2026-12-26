@@ -73,12 +73,25 @@ abstract class DslWebEmbedHandle {
 
 /// 隔离于单个 DSL 页面实例的 WebEmbed 控制器注册表
 class DslWebEmbedRegistry {
+  static const int _maxPendingPerTarget = 16;
+  static const Duration _pendingTtl = Duration(seconds: 2);
+
   final Map<String, DslWebEmbedHandle> _handles = {};
+  final Map<String, List<({DateTime at, Map<String, dynamic> act})>> _pending = {};
 
   void register(String targetId, DslWebEmbedHandle handle) {
     final key = targetId.trim();
     if (key.isEmpty) return;
     _handles[key] = handle;
+    final queued = _pending.remove(key);
+    if (queued != null && queued.isNotEmpty) {
+      final now = DateTime.now();
+      for (final item in queued) {
+        if (now.difference(item.at) <= _pendingTtl) {
+          unawaited(dispatchCommand(item.act));
+        }
+      }
+    }
   }
 
   void unregister(String targetId, DslWebEmbedHandle handle) {
@@ -99,8 +112,21 @@ class DslWebEmbedRegistry {
       return (ok: false, error: 'webCommand 缺少目标组件 target ID');
     }
     final tabId = act['tabId']?.toString().trim() ?? '';
-    final handle = (tabId.isNotEmpty ? _handles['$target::$tabId'] : null) ?? _handles[target];
+    final slotKey = tabId.isNotEmpty ? '$target::$tabId' : target;
+    final handle = (tabId.isNotEmpty ? _handles[slotKey] : null) ?? _handles[target];
     if (handle == null) {
+      final cmd = act['command']?.toString().trim() ?? '';
+      if (cmd == 'closeTab') {
+        return (ok: true, error: null);
+      }
+      if (const {'loadUrl', 'setUa', 'setMuted', 'reload'}.contains(cmd)) {
+        final queue = _pending.putIfAbsent(slotKey, () => []);
+        final now = DateTime.now();
+        queue.removeWhere((item) => now.difference(item.at) > _pendingTtl);
+        if (queue.length >= _maxPendingPerTarget) queue.removeAt(0);
+        queue.add((at: now, act: Map<String, dynamic>.from(act)));
+        return (ok: true, error: null);
+      }
       return (ok: false, error: '未找到存活的 WebEmbed 实例: $target');
     }
     final command = act['command']?.toString().trim() ?? '';

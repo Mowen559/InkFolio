@@ -8,6 +8,7 @@ import '../../presentation/pages/rules/clipboard_media_action_dialog.dart';
 import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
+import '../device/device_profile.dart';
 import '../database/app_database.dart';
 import '../together/together_invite_clipboard_parser.dart';
 import '../together/together_party_codec.dart';
@@ -57,8 +58,31 @@ class RuleClipboardDetector {
   BuildContext Function()? _foregroundContextProvider;
   bool Function()? _canPromptProvider;
 
+  static const List<Duration> defaultFocusRetryDelays = [
+    Duration(milliseconds: 120),
+    Duration(milliseconds: 350),
+    Duration(milliseconds: 800),
+    Duration(milliseconds: 1500),
+  ];
+
   @visibleForTesting
   Future<bool> Function(String inviteCode)? debugJoinTogetherInviteOverride;
+  @visibleForTesting
+  List<Duration>? debugFocusRetryDelaysOverride;
+  @visibleForTesting
+  Future<String?> Function()? debugReadClipboardOverride;
+  @visibleForTesting
+  bool? debugIsDesktopOverride;
+  @visibleForTesting
+  bool? debugIsAndroidOverride;
+
+  Future<String> _readClipboardText() async {
+    if (debugReadClipboardOverride != null) {
+      return (await debugReadClipboardOverride!())?.trim() ?? '';
+    }
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    return clip?.text?.trim() ?? '';
+  }
 
   void beginSuppress() => _suppressDepth++;
   void endSuppress() {
@@ -111,12 +135,24 @@ class RuleClipboardDetector {
     _canPromptProvider = null;
   }
 
+  static const Duration desktopForegroundPollInterval = Duration(milliseconds: 450);
+  static const Duration androidForegroundPollInterval = Duration(milliseconds: 2500);
+
   void _restartForegroundTimer() {
     _foregroundTimer?.cancel();
-    final isDesktop =
-        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-    if (!isDesktop || _foregroundContextProvider == null) return;
-    _foregroundTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+    final isDesktop = debugIsDesktopOverride ??
+        (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux));
+    final isAndroid =
+        debugIsAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+    // iOS 周期读取会频繁触发系统粘贴横幅，保留前台多阶退避补检即可
+    if ((!isDesktop && !isAndroid) || _foregroundContextProvider == null) {
+      return;
+    }
+    final interval = isDesktop
+        ? desktopForegroundPollInterval
+        : androidForegroundPollInterval;
+    _foregroundTimer = Timer.periodic(interval, (_) {
+      if (DeviceProfile.playerFullscreenNotifier.value) return;
       final ctx = _foregroundContextProvider?.call();
       if (ctx == null || !ctx.mounted) return;
       if (_canPromptProvider != null && !_canPromptProvider!()) return;
@@ -132,9 +168,12 @@ class RuleClipboardDetector {
       return;
     }
     try {
-      final clip = await Clipboard.getData(Clipboard.kTextPlain);
-      final text = clip?.text?.trim() ?? '';
-      if (text == _lastObservedClipboardText) return;
+      final text = await _readClipboardText();
+      if (text.isEmpty) {
+        _lastObservedClipboardText = '';
+        return;
+      }
+      if (text == _lastHandledText || text == _lastExportedText) return;
       if (!context.mounted) return;
       await checkAndPrompt(context);
     } catch (_) {}
@@ -144,8 +183,8 @@ class RuleClipboardDetector {
     if (!AppSettings.instance.autoDetectClipboard) return null;
 
     try {
-      final clip = await Clipboard.getData(Clipboard.kTextPlain);
-      return await detectText(clip?.text ?? '');
+      final text = await _readClipboardText();
+      return await detectText(text);
     } catch (e) {
       debugPrint('[RuleClipboardDetector] 剪贴板读取异常: $e');
       return null;
@@ -213,8 +252,11 @@ class RuleClipboardDetector {
   }
 
   /// 触发剪贴板扫描并弹出确认导入对话框（导入后询问打开/不打开，不默认跳转）
-  Future<void> checkAndPrompt(BuildContext context,
-      {bool retryAfterFocusDelay = false}) async {
+  Future<void> checkAndPrompt(
+    BuildContext context, {
+    bool retryAfterFocusDelay = false,
+    int focusRetryStep = 0,
+  }) async {
     if (_suppressDepth > 0 ||
         _isDialogShowing ||
         _isChecking ||
@@ -227,14 +269,30 @@ class RuleClipboardDetector {
       _isChecking = false;
     }
     if (detection == null) {
-      if (retryAfterFocusDelay && context.mounted) {
+      final delays = debugFocusRetryDelaysOverride ?? defaultFocusRetryDelays;
+      // 若读到已处理/已导出的非空文本则停止退避；若因焦点未就绪读到空串或瞬时异常则按阶梯补检
+      final lastObs = _lastObservedClipboardText ?? '';
+      final settledHandled = lastObs.isNotEmpty &&
+          (lastObs == _lastHandledText || lastObs == _lastExportedText);
+      if (retryAfterFocusDelay &&
+          !settledHandled &&
+          focusRetryStep < delays.length &&
+          context.mounted) {
         _delayedRetryTimer?.cancel();
-        _delayedRetryTimer = Timer(const Duration(milliseconds: 260), () {
-          if (context.mounted) unawaited(checkAndPrompt(context));
+        _delayedRetryTimer = Timer(delays[focusRetryStep], () {
+          if (!context.mounted) return;
+          if (_canPromptProvider != null && !_canPromptProvider!()) return;
+          unawaited(checkAndPrompt(
+            context,
+            retryAfterFocusDelay: true,
+            focusRetryStep: focusRetryStep + 1,
+          ));
         });
       }
       return;
     }
+    _delayedRetryTimer?.cancel();
+    _delayedRetryTimer = null;
     if (!context.mounted) return;
 
     _lastHandledText = detection.rawText;

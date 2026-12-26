@@ -314,20 +314,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     _switchTrack(_m3u8Tracks[nextIdx]);
   }
 
-  void _cycleFitMode() {
-    _mutateState(() {
-      if (_fitMode == BoxFit.contain) {
-        _fitMode = BoxFit.cover;
-        _showOsd(text: '铺满裁剪消除黑边', icon: Icons.aspect_ratio);
-      } else if (_fitMode == BoxFit.cover) {
-        _fitMode = BoxFit.fill;
-        _showOsd(text: '强制拉伸', icon: Icons.aspect_ratio);
-      } else {
-        _fitMode = BoxFit.contain;
-        _showOsd(text: '默认比例保持黑边', icon: Icons.aspect_ratio);
-      }
-    });
-  }
+  void _cycleFitMode() => _applyFitMode(PlayerVideoFitHelper.nextMode(_fitMode));
 
   void _toggleControls() {
     final now = DateTime.now();
@@ -479,7 +466,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     });
     _syncAutoPipPolicy();
     _clock.reset();
-    _skipController.resetForNewEpisode();
+    _skipController.resetForNewEpisode(); _extMediaController.resetForNewEpisode(); unawaited(_prepareExternalMedia());
     _avTrackController.resetForNewEpisode();
     _pendingRuleSubtitles = const [];
     _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');

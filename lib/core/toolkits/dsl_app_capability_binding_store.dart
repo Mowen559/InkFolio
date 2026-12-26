@@ -80,10 +80,14 @@ class DslAppCapabilityBindingStore {
     bool isAppActive(String targetAppId) {
       if (targetAppId.trim().isEmpty) return false;
       final bundle = reg.bundleFor(targetAppId);
-      if (bundle == null) return false;
-      if (!reg.isPackageEnabled(targetAppId)) return false;
-      if (isDisabledSync(hostAppId, targetAppId)) return false;
-      return true;
+      if (bundle != null && reg.isPackageEnabled(targetAppId) && !isDisabledSync(hostAppId, targetAppId)) {
+        return true;
+      }
+      final replacementId = reg.findActiveReplacementId(targetAppId);
+      if (replacementId != null && !isDisabledSync(hostAppId, replacementId)) {
+        return true;
+      }
+      return false;
     }
 
     for (final bundle in reg.registeredBundles) {

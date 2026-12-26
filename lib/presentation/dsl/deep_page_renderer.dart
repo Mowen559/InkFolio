@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../../core/ui_assets/external_ui_block_resolver.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../components/browser/quark_browser_shell.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_capability_providers_panel.dart';
 import 'dsl_atomic_and_cards.dart';
@@ -22,6 +26,7 @@ import 'dsl_shell_widgets.dart';
 import 'dsl_v3_controls_builder.dart';
 import 'dsl_v3_style_tokens.dart';
 import 'dsl_v3_widgets.dart';
+import 'kit/oss_widgets_registry.g.dart';
 
 export 'dsl_controls_and_host.dart' show DeepAppHostPage;
 
@@ -29,6 +34,12 @@ part 'dsl_freeform_builder_part.dart';
 part 'dsl_page_build_part.dart';
 part 'dsl_sliver_builder_part.dart';
 
+/// DeepPage DSL 核心渲染器。
+///
+/// 架构冻结守卫（P3）：存量组件保留兼容，禁止在此文件或手写胶水中继续新增重型第三方
+/// UI 库代理。新增开源 Flutter 控件请通过 `packages/deep-page-dsl/src/oss-widgets-manifest.json`
+/// + `npm run sync:oss-widgets`（轨道 B `oss:<lib>:<Widget>`）；自定义 Web 生态请走
+/// `WebBundle` + `packages/mohai-web-bridge/`（轨道 C）。
 class DeepPageRenderer extends StatefulWidget {
   final DeepAppPackage pkg;
   final DeepNodeDefinition root;
@@ -156,7 +167,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
   Widget _constrainWidth(BuildContext context, Widget child,
       {double bottomGap = 14}) {
-    final hPad = MediaQuery.sizeOf(context).width >= 760 ? 28.0 : 16.0;
+    final hPad = DeepBreakpoints.canSplitColumns(MediaQuery.sizeOf(context).width) ? 28.0 : 16.0;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1520),
@@ -231,7 +242,15 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       return const SizedBox.shrink();
     }
     if (node.type == 'BlockRef') {
-      final expanded = resolveDslBlockRefNode(node);
+      final blockId = node.props['block']?.toString().trim() ?? '';
+      final nextDepth = componentDepth + 1;
+      if (nextDepth > DslV3ControlsBuilder.maxComponentDepth) {
+        return const DslV3TruncationBanner(text: 'BlockRef 引用超出嵌套深度上限');
+      }
+      final expanded = resolveDslBlockRefNode(
+        node,
+        externalBlocks: ExternalUiBlockResolver.resolve(ContributionRegistry.instance),
+      );
       if (expanded != null) {
         return _buildBoxWidget(context, expanded,
             fullBleedHero: fullBleedHero,
@@ -243,7 +262,13 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
             compProps: compProps,
             slotChildren: slotChildren,
             compEvents: compEvents,
-            componentDepth: componentDepth);
+            componentDepth: nextDepth);
+      }
+      if (blockId.startsWith('provider:')) {
+        return Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text('外部组件未就绪: $blockId', style: Theme.of(context).textTheme.bodySmall),
+        );
       }
     }
     final customOrSlot = DslV3ControlsBuilder.buildCustomOrSlot(
@@ -317,10 +342,27 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       onTrigger: scopedTrigger,
       webRegistry: widget.webRegistry,
       boundedViewport: boundedViewport,
+      hostAppId: widget.pkg.id,
       item: item,
       index: index,
     );
     if (v3Widget != null) return wrapStyle(v3Widget);
+
+    if (node.type.startsWith('oss:')) {
+      return wrapStyle(DslOssWidgetRegistry.build(
+        context: context,
+        type: node.type,
+        props: props,
+        bound: bound,
+        onClick: node.onClick.isNotEmpty
+            ? () => scopedTrigger(node.onClick, item: item, index: index)
+            : null,
+        onChange: node.onChange.isNotEmpty
+            ? (val) => scopedTrigger(node.onChange,
+                item: item, index: index, event: {'value': val})
+            : null,
+      ));
+    }
 
     switch (node.type) {
       case 'FilterBar':

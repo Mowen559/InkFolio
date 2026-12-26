@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../theme/deep_ui_tokens.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
 import '../tv_focusable_card.dart';
@@ -84,28 +85,24 @@ class PicCardTile {
     VoidCallback onTap, [
     void Function(RuleItem)? onLongPress,
   ]) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
 
     if (item.colType == ArticleColType.cardPic22Left) {
       return TvFocusable(
         onTap: onTap,
         onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
         scaleMultiplier: 1.03,
         child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: theme.cardColor.withOpacity(isDark ? 0.88 : 0.96),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
-              width: 0.7,
-            ),
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(tokens.radiusCard),
+            border: Border.all(color: tokens.borderSubtle, width: 0.75),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.22 : 0.045),
-                blurRadius: 8,
+                color: tokens.shadowColor,
+                blurRadius: tokens.shadowCardBlur,
                 offset: const Offset(0, 2),
               ),
             ],
@@ -146,7 +143,7 @@ class PicCardTile {
                         style: TextStyle(
                           fontSize: 11,
                           fontFeatures: const [FontFeature.tabularFigures()],
-                          color: theme.colorScheme.onSurfaceVariant.withOpacity(0.78),
+                          color: tokens.textMuted,
                         ),
                       ),
                     ],
@@ -185,18 +182,18 @@ class PicCardTile {
         children: [
           Container(
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
-              borderRadius: BorderRadius.circular(14),
+              color: tokens.surfaceSubtle,
+              borderRadius: BorderRadius.circular(tokens.radiusCard),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.28 : 0.06),
-                  blurRadius: 10,
+                  color: tokens.shadowColor,
+                  blurRadius: tokens.shadowCardBlur,
                   offset: const Offset(0, 3),
                 ),
               ],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(tokens.radiusCard),
               child: Stack(
                 children: [
                   mediaBox,
@@ -204,13 +201,8 @@ class PicCardTile {
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isDark
-                                ? Colors.white.withOpacity(0.1)
-                                : Colors.black.withOpacity(0.05),
-                            width: 0.7,
-                          ),
+                          borderRadius: BorderRadius.circular(tokens.radiusCard),
+                          border: Border.all(color: tokens.borderSubtle, width: 0.7),
                         ),
                       ),
                     ),
@@ -244,7 +236,7 @@ class PicCardTile {
                     style: TextStyle(
                       fontSize: 11,
                       fontFeatures: const [FontFeature.tabularFigures()],
-                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.78),
+                      color: tokens.textMuted,
                     ),
                   ),
                 ],
@@ -263,15 +255,14 @@ class PicCardTile {
     VoidCallback onTap, [
     void Function(RuleItem)? onLongPress,
   ]) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
     final isCenter = item.colType == ArticleColType.cardPic3Center;
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
         scaleMultiplier: 1.04,
         child: Column(
           crossAxisAlignment: isCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -279,18 +270,18 @@ class PicCardTile {
           children: [
             Container(
               decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
-                borderRadius: BorderRadius.circular(12),
+                color: tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.24 : 0.05),
-                    blurRadius: 8,
+                    color: tokens.shadowColor,
+                    blurRadius: tokens.shadowCardBlur,
                     offset: const Offset(0, 2.5),
                   ),
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
                 child: Stack(
                   children: [
                     AspectRatio(
@@ -304,13 +295,8 @@ class PicCardTile {
                       child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withOpacity(0.1)
-                                  : Colors.black.withOpacity(0.05),
-                              width: 0.7,
-                            ),
+                            borderRadius: BorderRadius.circular(tokens.radiusMd),
+                            border: Border.all(color: tokens.borderSubtle, width: 0.7),
                           ),
                         ),
                       ),

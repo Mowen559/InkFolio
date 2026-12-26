@@ -4,16 +4,19 @@ import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
+import 'dsl_core_runtime_aliases.dart';
 import 'dsl_extended_toolkit_router.dart';
 import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'lan_tvbox_relay_helper.dart';
 import 'live_playlist_catalog_helper.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_catalog_helper.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_drpy_local_helper.dart';
 import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
@@ -145,6 +148,10 @@ class DslToolkitCatalogRouter {
     final cover = '${step['cover'] ?? ''}'.trim();
 
     if (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_js') {
+      final drpyHit = await NeutralDrpyLocalHelper.tryRunCatalogStage(entry, stage: stage, step: step, dio: dio);
+      if (drpyHit.handled) {
+        return TvBoxParseResolver.finalizeIfPlayStage(stage, drpyHit.data, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
+      }
       final relay = await LanTvboxRelayHelper.tryRelayOnDesktop(
         entry,
         stage: stage,
@@ -160,7 +167,8 @@ class DslToolkitCatalogRouter {
             flag: '${step['flag'] ?? ''}');
       }
       final isRestrictedBin = LanTvboxRelayHelper.isIosOrRestricted &&
-          entry.kind == 'tvbox_jar';
+          entry.kind == 'tvbox_jar' &&
+          !IosJarRuntimeBridge.isSupported;
       if (isRestrictedBin && !relay.handled) {
         return LanTvboxRelayHelper.buildDesktopGuidance(
           stage: stage,
@@ -214,7 +222,7 @@ class DslToolkitCatalogRouter {
         }
       }
       if ((entry.kind == 'tvbox_jar' &&
-              LanTvboxRelayHelper.isDesktopNonAndroid) ||
+              (LanTvboxRelayHelper.isDesktopNonAndroid || LanTvboxRelayHelper.isIosOrRestricted)) ||
           (LanTvboxRelayHelper.isIosOrRestricted && entry.kind == 'tvbox_py')) {
         if (LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
           final fallbackRelay = await LanTvboxRelayHelper.tryRelayOnDesktop(
@@ -456,7 +464,7 @@ class DslToolkitCatalogRouter {
     if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
       final out = await exec.execute(
         pkg,
-        'resolveCatalogStage',
+        DslCoreRuntimeAliases.resolvePipelineName(pkg, 'toolkit-tvbox-live-hub', 'resolveCatalogStage'),
         {'params': params, 'state': const {}, 'route': const {}},
         cancelToken: cancelToken,
         bypassCache: true,
@@ -472,7 +480,7 @@ class DslToolkitCatalogRouter {
       return {
         'id': itemId,
         'title': title,
-        'description': '未安装目录解析 DSL 工具包（如 toolkit-tvbox-live-hub），请先从市场安装。',
+        'description': '未安装目录解析 DSL 能力底座，请先从市场安装。',
         'playlists': const []
       };
     }

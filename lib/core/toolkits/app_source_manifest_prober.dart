@@ -58,6 +58,11 @@ class AppSourceManifestProber {
       final roles = item['roles'] is List
           ? (item['roles'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
           : const <String>[];
+      final declaredUrl = '${item['url'] ?? item['baseUrl'] ?? ''}'.trim();
+      final pipelineName = '${item['pipeline'] ?? ''}'.trim();
+      final resolvedUrl = declaredUrl.isNotEmpty
+          ? declaredUrl
+          : _findFederateUrl(pkg, pipelineName, srcId);
       out.add(
         ToolkitResourceEntry(
           id: id,
@@ -66,10 +71,10 @@ class AppSourceManifestProber {
           originType: UnifiedSourceDomain.originRuleRegistered,
           ownerAppId: pkg.id,
           title: title,
-          baseUrl: '${item['url'] ?? item['baseUrl'] ?? ''}'.trim(),
+          baseUrl: resolvedUrl,
           group: UnifiedSourceDomain.labelForDomain(domain),
           ext: srcId,
-          pipeline: '${item['pipeline'] ?? ''}'.trim(),
+          pipeline: pipelineName,
           enabled: item['enabledByDefault'] != false,
           sortOrder: int.tryParse('${item['priority'] ?? ''}') ?? ((i + 1) * 10),
           roles: roles,
@@ -78,6 +83,26 @@ class AppSourceManifestProber {
       );
     }
     return out;
+  }
+
+  static String _findFederateUrl(DeepAppPackage pkg, String pipelineName, String srcId) {
+    final candidatePipes = pipelineName.isNotEmpty && pkg.pipelines.containsKey(pipelineName)
+        ? [pkg.pipelines[pipelineName]!]
+        : pkg.pipelines.values;
+    for (final steps in candidatePipes) {
+      for (final step in steps) {
+        if ('${step['op'] ?? ''}'.trim() != 'federate') continue;
+        final sources = step['sources'];
+        if (sources is! List) continue;
+        for (final s in sources.whereType<Map>()) {
+          if ('${s['id'] ?? ''}'.trim() == srcId) {
+            final u = '${s['url'] ?? s['baseUrl'] ?? ''}'.trim();
+            if (u.isNotEmpty) return u;
+          }
+        }
+      }
+    }
+    return '';
   }
 
   static List<ToolkitResourceEntry> _probeFromDeepAppPipelines(DeepAppPackage pkg, HikerRule rule) {
@@ -223,8 +248,18 @@ class AppSourceManifestProber {
           toUpsert.add(inc.copyWith(
             enabled: prev.enabled,
             sortOrder: prev.sortOrder,
+            sharedToPool: prev.sharedToPool,
+            overriddenUrl: prev.overriddenUrl,
+            backupUrls: prev.backupUrls.isNotEmpty ? prev.backupUrls : inc.backupUrls,
+            proxyEnabled: prev.proxyEnabled,
             group: prev.group.isNotEmpty ? prev.group : inc.group,
             secret: prev.secret.isNotEmpty ? prev.secret : inc.secret,
+            supportedPlatforms: prev.supportedPlatforms.isNotEmpty ? prev.supportedPlatforms : inc.supportedPlatforms,
+            supportedActions: prev.supportedActions.isNotEmpty ? prev.supportedActions : inc.supportedActions,
+            supportedQualities: prev.supportedQualities.isNotEmpty ? prev.supportedQualities : inc.supportedQualities,
+            lastLatencyMs: prev.lastLatencyMs ?? inc.lastLatencyMs,
+            lastOkAtMs: prev.lastOkAtMs ?? inc.lastOkAtMs,
+            failCount: prev.failCount,
           ));
         }
       }
@@ -241,14 +276,22 @@ class AppSourceManifestProber {
   static Future<int> probeAndSyncAllRules(List<HikerRule> rules) =>
       syncRuleSourcesBatch(rules);
 
-  /// 返回规则在宿主中枢被用户禁用的子源短 ID (`ext`) 与生效优先序
-  static Future<({Set<String> disabledSubIds, List<String> orderedSubIds})> resolveRuntimePolicy(
+  /// 返回规则在宿主中枢被用户禁用的子源短 ID (`ext`)、生效优先序及宿主覆写层
+  static Future<({
+    Set<String> disabledSubIds,
+    List<String> orderedSubIds,
+    Map<String, ({String overriddenUrl, List<String> backupUrls, bool proxyEnabled})> overrides,
+  })> resolveRuntimePolicy(
     String ownerAppId, {
     String domainFilter = '',
   }) async {
     final cleanOwner = ownerAppId.trim();
     if (cleanOwner.isEmpty) {
-      return (disabledSubIds: const <String>{}, orderedSubIds: const <String>[]);
+      return (
+        disabledSubIds: const <String>{},
+        orderedSubIds: const <String>[],
+        overrides: const <String, ({String overriddenUrl, List<String> backupUrls, bool proxyEnabled})>{},
+      );
     }
     final all = await DslResourceSourceStore.loadAll(
       domainFilter: domainFilter.isEmpty ? null : domainFilter,
@@ -257,6 +300,7 @@ class AppSourceManifestProber {
       ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
     final disabled = <String>{};
     final ordered = <String>[];
+    final overrides = <String, ({String overriddenUrl, List<String> backupUrls, bool proxyEnabled})>{};
     for (final e in owned) {
       final subId = e.ext.trim().isNotEmpty ? e.ext.trim() : e.id;
       if (!e.enabled) {
@@ -264,8 +308,44 @@ class AppSourceManifestProber {
       } else {
         ordered.add(subId);
       }
+      if (e.overriddenUrl.trim().isNotEmpty || e.backupUrls.isNotEmpty || e.proxyEnabled) {
+        overrides[subId] = (
+          overriddenUrl: e.overriddenUrl.trim(),
+          backupUrls: e.backupUrls,
+          proxyEnabled: e.proxyEnabled,
+        );
+      }
     }
-    return (disabledSubIds: disabled, orderedSubIds: ordered);
+    return (disabledSubIds: disabled, orderedSubIds: ordered, overrides: overrides);
+  }
+
+  /// 通用将宿主覆写层（禁用、排序、URL 覆写、备用域名、代理）应用到任意 DeepApp `federate` 源列表
+  static List<Map> applyHostPolicyToSources(
+    List<Map> rawSources, {
+    required Set<String> disabledSubIds,
+    required List<String> orderedSubIds,
+    Map<String, ({String overriddenUrl, List<String> backupUrls, bool proxyEnabled})> overrides = const {},
+  }) {
+    final filtered = rawSources
+        .where((s) => !disabledSubIds.contains('${s['id'] ?? ''}'.trim()))
+        .map<Map>((s) {
+      final ov = overrides['${s['id'] ?? ''}'.trim()];
+      if (ov == null) return s;
+      final copy = Map<String, dynamic>.from(s);
+      if (ov.overriddenUrl.isNotEmpty) copy['url'] = ov.overriddenUrl;
+      if (ov.backupUrls.isNotEmpty) {
+        final primary = '${copy['url'] ?? ''}'.trim();
+        final existing = copy['urls'] is List ? (copy['urls'] as List).map((e) => '$e') : const <String>[];
+        copy['urls'] = <String>{if (primary.isNotEmpty) primary, ...existing, ...ov.backupUrls}.toList();
+      }
+      if (ov.proxyEnabled) copy['proxyEnabled'] = true;
+      return copy;
+    }).toList();
+    if (orderedSubIds.isEmpty) return filtered;
+    final orderIndex = <String, int>{for (var i = 0; i < orderedSubIds.length; i++) orderedSubIds[i]: i};
+    filtered.sort((a, b) => (orderIndex['${a['id'] ?? ''}'.trim()] ?? 1 << 20)
+        .compareTo(orderIndex['${b['id'] ?? ''}'.trim()] ?? 1 << 20));
+    return filtered;
   }
 
   /// 判断单条规则贡献/探测的子源是否在墨海本体处于启用状态（未纳管时默认放行）

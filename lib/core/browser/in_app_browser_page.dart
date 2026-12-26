@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../presentation/components/webview/embedded_webview_bridge.dart';
 import '../../presentation/components/webview/embedded_webview_content_resolver.dart';
+import '../../presentation/components/webview/webview_image_long_press_helper.dart';
 import '../auth/oidc_webview_bridge.dart';
 import '../market/import/rule_click_import_handler.dart';
 import '../network/http_client.dart';
@@ -274,6 +275,8 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
                   _recordMediaCandidate(u);
                 }
               },
+              onLongPressHitTestResult: (c, hit) =>
+                  WebviewImageLongPressHelper.handleHitTest(context, c, hit),
             ),
             if (_progress < 1.0) LinearProgressIndicator(value: _progress, minHeight: 3),
           ],

@@ -45,7 +45,13 @@ object AndroidJavaBridge {
                             val value = if (op == "capabilities") {
                                 // Exercise reflection, rather than infer readiness from Platform.isAndroid.
                                 Class.forName("java.lang.String").getMethod("valueOf", Int::class.javaPrimitiveType).invoke(null, 1)
-                                mapOf("androidRuntime" to true, "nativeClassBridge" to true, "dexExecution" to true, "nativeJavaEnhancement" to session.enhanced)
+                                mapOf(
+                                    "androidRuntime" to true,
+                                    "nativeClassBridge" to true,
+                                    "dexExecution" to true,
+                                    "nativeJavaEnhancement" to session.enhanced,
+                                    "rhinoEnhancement" to (session.enhanced && com.deepcloud.app.deepcloud_mobile.java.RhinoJavaEnhancer.isAvailable()),
+                                )
                             } else {
                                 synchronized(session) {
                                     if (op == "load" && !request["path"].toString().let { it == "null" || it.isEmpty() }) {
@@ -76,7 +82,7 @@ object AndroidJavaBridge {
         val appRoot = context.filesDir.parentFile!!.canonicalFile
         require(root.path.startsWith(appRoot.path + File.separator)) { "Rule root must be app-private" }
         root.mkdirs()
-        return Session(root, JavaReflectionSession(context.classLoader, enhanced), enhanced).also { sessions[id] = it }
+        return Session(root, JavaReflectionSession(context.classLoader, enhanced).apply { setCacheDir(context.cacheDir) }, enhanced).also { sessions[id] = it }
     }
 
     private fun loadDex(context: Context, root: File, raw: String): ClassLoader {

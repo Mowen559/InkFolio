@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../network/friendly_network_error.dart';
 
 /// 云端邮箱认证请求辅助工具（发送验证码 / 邮箱登录 / 邮箱重置密码）
 class CloudAuthEmailHelper {
@@ -124,16 +125,20 @@ class CloudAuthEmailHelper {
           return msg.toString().trim();
         }
       }
-      if (error.type == DioExceptionType.connectionError ||
+      if (error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
           error.type == DioExceptionType.connectionTimeout) {
+        return FriendlyNetworkError.timeoutMessage;
+      }
+      if (error.type == DioExceptionType.connectionError) {
         return '无法连接云端服务 ($serverBaseUrl)';
       }
       final status = error.response?.statusCode;
-      if (status == 404) return '云端认证接口未找到 (HTTP 404)，请检查服务地址 ($serverBaseUrl) 是否正确';
+      if (status == 404) return '接口未找到 (HTTP 404)，请检查服务地址';
       if (status != null && status >= 500) return '云端服务异常 (HTTP $status)，请稍后重试';
       if (status != null) return '请求失败 (HTTP $status)';
+      return FriendlyNetworkError.formatDio(error, fallback: fallback);
     }
-    final text = error.toString().replaceFirst('Exception: ', '').trim();
-    return text.isNotEmpty ? text : fallback;
+    return FriendlyNetworkError.format(error, fallback: fallback);
   }
 }

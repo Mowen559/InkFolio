@@ -88,6 +88,7 @@ class PlayerStallRecoveryHelper {
     bool hasRenderedFirstFrame = false,
     EpisodeRecoveryTracker? recoveryTracker,
     Future<bool> Function()? trySoftwareDecodeReopen,
+    Future<bool> Function()? fallbackToExternalPlayer,
     bool? isAndroidOverride,
   }) async {
     final request = episodeRequest;
@@ -138,8 +139,12 @@ class PlayerStallRecoveryHelper {
       onBackupIndexChanged: onBackupIndexChanged,
       showOsd: showOsd,
     );
-    if (!failedOver && isCurrentEpisode(request) && hasRenderedFirstFrame) {
-      watchdog.markRecoveryExhausted();
+    if (!failedOver && isCurrentEpisode(request)) {
+      if (fallbackToExternalPlayer != null) {
+        showOsd('内置播放器无法解码，尝试外部播放器', null);
+        if (await fallbackToExternalPlayer()) return true;
+      }
+      if (hasRenderedFirstFrame) watchdog.markRecoveryExhausted();
     }
     return failedOver;
   }

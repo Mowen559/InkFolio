@@ -6,6 +6,7 @@ import '../../../domain/models/rule.dart';
 import '../../components/hiker_image.dart';
 import '../../components/hiker_rich_text.dart';
 import '../../components/tv_focusable_card.dart';
+import 'media_cover_thumbnail.dart';
 
 /// 我的收藏网格视图页签
 class FavoritesGridTabView extends StatelessWidget {
@@ -73,7 +74,7 @@ class FavoritesGridTabView extends StatelessWidget {
       itemBuilder: (ctx, idx) {
         final item = favorites[idx];
         final title = HikerRichText.getPlainText(item['title']?.toString() ?? '未知影片');
-        final picUrl = item['pic_url']?.toString();
+        final picUrl = MediaCoverThumbnail.resolveCoverUrl(item);
         final ruleTitle = item['rule_title']?.toString() ?? '默认';
         final detailUrl = item['detail_url']?.toString() ?? '';
 
@@ -97,7 +98,7 @@ class FavoritesGridTabView extends StatelessWidget {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: (picUrl == null || picUrl.trim().isEmpty) &&
+                      child: picUrl.isEmpty &&
                               DslFavoriteReplayHelper.isAudioFavoriteEntry(
                                 detailUrl: detailUrl,
                                 title: title,

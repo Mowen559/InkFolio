@@ -123,6 +123,22 @@ class MarketIndexCache {
     } catch (_) {}
   }
 
+  /// 移除已清理旧规则的内容指纹记录
+  static Future<void> removeInstalledHashes(Iterable<String> itemIds) async {
+    final targets = itemIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    if (targets.isEmpty) return;
+    try {
+      final current = await getInstalledHashes();
+      var changed = false;
+      for (final id in targets) {
+        if (current.remove(id) != null) changed = true;
+      }
+      if (changed) {
+        await AppDatabase.instance.putVar(_installedHashesVarKey, jsonEncode(current));
+      }
+    } catch (_) {}
+  }
+
   /// 批量同步多个 DeepApp 到 `DslAppRepository` 并驱逐各自管道缓存
   static Future<void> syncDeepAppsBatchIfApplicable(List<Map<String, dynamic>> rawApps) async {
     for (final raw in rawApps) {

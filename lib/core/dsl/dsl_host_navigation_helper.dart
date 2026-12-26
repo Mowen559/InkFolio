@@ -5,6 +5,7 @@ import '../../presentation/pages/market_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../../presentation/toolkits/data_bootstrap_wizard_page.dart';
+import '../browser/browser_app_launcher.dart';
 import '../database/app_database.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
@@ -92,6 +93,10 @@ class DslHostNavigationHelper {
       case 'desktop':
         Navigator.of(context).popUntil((r) => r.isFirst);
         return true;
+      case 'openBrowser':
+        final rawUrl = '${params?['url'] ?? ''}'.trim();
+        if (!BrowserAppLauncher.isHttpUrl(rawUrl)) return false;
+        return BrowserAppLauncher.openUrl(context, rawUrl);
       case 'pinToDesktop':
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

@@ -60,6 +60,7 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
   final Set<int> _loadingReplyRoots = {};
   PlazaCommentItem? _replyTarget;
   bool _loadingComments = true;
+  String? _commentLoadError;
   bool _importing = false;
   bool _postingComment = false;
 
@@ -87,7 +88,10 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
       if (_loadingMoreComments || _nextCursorId == null || _nextCursorId!.isEmpty) return;
       setState(() => _loadingMoreComments = true);
     } else {
-      setState(() => _loadingComments = true);
+      setState(() {
+        _loadingComments = true;
+        _commentLoadError = null;
+      });
     }
     try {
       final page = await CommunityPlazaService.instance.fetchCommentsPage(
@@ -105,10 +109,14 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
             _commentCount = math.max(page.total, _comments.length);
           }
           _nextCursorId = page.nextCursorId;
+          _commentLoadError = null;
         });
       }
     } catch (e) {
       debugPrint('[PlazaRuleDetailSheet] 加载评论失败: $e');
+      if (mounted && !append) {
+        setState(() => _commentLoadError = e.toString().replaceFirst('Exception: ', ''));
+      }
     }
     if (mounted) {
       setState(() {
@@ -400,8 +408,20 @@ class _PlazaRuleDetailSheetState extends State<PlazaRuleDetailSheet> {
           Expanded(
             child: _loadingComments
                 ? const Center(child: CircularProgressIndicator())
-                : _comments.isEmpty
-                    ? Center(child: Text('暂无评论，来抢占沙发', style: TextStyle(color: theme.hintColor)))
+                : _commentLoadError != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('评论加载失败：$_commentLoadError',
+                                textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: theme.colorScheme.error)),
+                            const SizedBox(height: 6),
+                            TextButton(onPressed: _loadComments, child: const Text('重试')),
+                          ],
+                        ),
+                      )
+                    : _comments.isEmpty
+                        ? Center(child: Text('暂无评论，来抢占沙发', style: TextStyle(color: theme.hintColor)))
                     : ListView.separated(
                         itemCount: _comments.length + (_nextCursorId != null && _nextCursorId!.isNotEmpty ? 1 : 0),
                         separatorBuilder: (_, __) => const Divider(height: 1),

@@ -61,8 +61,9 @@ extension _TvSettingsPanelLayout on _TvSettingsPanelState {
   Widget _buildPanel(BuildContext context) {
     final size = MediaQuery.sizeOf(context),
         colors = Theme.of(context).colorScheme;
-    final width =
-        size.width < 720 ? size.width : math.min(760.0, size.width * .78);
+    final width = DeepBreakpoints.isCompactWidth(size.width)
+        ? size.width
+        : math.min(760.0, size.width * .78);
     return Align(
         alignment: Alignment.centerRight,
         child: SizedBox(

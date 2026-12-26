@@ -7,6 +7,7 @@ import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
+import '../../../core/history/history_episode_snapshot.dart';
 import '../../../core/player/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/player/player_launch_guard.dart';
@@ -79,6 +80,7 @@ class DetailPlaybackRouter {
   List<RuleItem> get _detailItems => detailItemsProvider();
   List<Map<String, String>> get _episodes => episodesProvider();
   List<ClusteredEpisode> get _clusteredEpisodes => clusteredEpisodesProvider();
+  String? get _resolvedCoverUrl => HistoryEpisodeSnapshot.resolveDetailCoverUrl(rootItem, _detailItems);
 
   void playDetectedMedia(String url, String title) {
     HikerMediaRouter.openDetected(
@@ -114,7 +116,7 @@ class DetailPlaybackRouter {
     final dedupeKey = 'detail:${item.title}:${item.url ?? ''}';
     final cleanSeries = HikerRichText.getPlainText(rootItem.title).replaceFirst(RegExp(r'^剧名[:：]\s*'), '').trim();
     final dispatchItem = item.copyWith(
-      img: (item.img != null && item.img!.trim().isNotEmpty) ? item.img : rootItem.img,
+      img: (item.img != null && item.img!.trim().isNotEmpty) ? item.img : _resolvedCoverUrl,
       extra: ComicContextHelper.buildClickExtra(item: item, seriesTitle: cleanSeries, detailUrl: cleanTargetUrl, frameItems: _detailItems),
     );
     PlayerLaunchGuard.runGuardedAction(
@@ -306,7 +308,7 @@ class DetailPlaybackRouter {
 
     final mergedDetailExtra = <String, dynamic>{
       ...rootItem.extra,
-      if (rootItem.img != null && rootItem.img!.trim().isNotEmpty) '__coverUrl': rootItem.img!.trim(),
+      if (_resolvedCoverUrl != null) '__coverUrl': _resolvedCoverUrl,
       if (rootItem.desc != null && rootItem.desc!.trim().isNotEmpty) '__desc': rootItem.desc!.trim(),
     };
 
@@ -417,7 +419,7 @@ class DetailPlaybackRouter {
     };
     final matchedItem = _detailItems.where((it) => it.url == url).firstOrNull;
     final dispatchItem = (matchedItem ?? RuleItem(title: title, url: url)).copyWith(
-      img: (matchedItem?.img != null && matchedItem!.img!.trim().isNotEmpty) ? matchedItem.img : rootItem.img,
+      img: (matchedItem?.img != null && matchedItem!.img!.trim().isNotEmpty) ? matchedItem.img : _resolvedCoverUrl,
       extra: {...?matchedItem?.extra, ...extraContext},
     );
     HikerActionDispatcher.dispatchClick(
@@ -479,7 +481,7 @@ class DetailPlaybackRouter {
       artist: AudioMetadataCleaner.cleanArtist(cleanSeries, fallbackArtist: rule.title),
       album: audiobook && cleanSeries.isNotEmpty ? cleanSeries : null,
       url: url,
-      coverUrl: rootItem.img,
+      coverUrl: _resolvedCoverUrl,
       isAudiobook: audiobook,
       bookId: audiobook && cleanTargetUrl.isNotEmpty ? cleanTargetUrl : null,
       chapterIndex: episodeIndex,

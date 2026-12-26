@@ -64,6 +64,8 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     if (state == AppLifecycleState.resumed) {
       GlobalAudioService.instance.syncOnResume();
       _syncRotation();
+    } else if (_rotationController.isAnimating) {
+      _rotationController.stop();
     }
   }
 
@@ -132,11 +134,14 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist);
     final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle);
     final playbackErr = audio.lastPlaybackError;
+    final trackSourceSummary = '${track.pageParams?['sourceSummary'] ?? ''}'.trim();
     final subtext = (playbackErr != null && playbackErr.isNotEmpty)
         ? playbackErr
         : (audio.currentLyricLine.isNotEmpty
             ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
-            : cleanArtist);
+            : (trackSourceSummary.isNotEmpty
+                ? '$cleanArtist · $trackSourceSummary'
+                : cleanArtist));
 
     final bridge = FloatingOverlayFocusBridge.instance;
     final isOverlayFocused = bridge.isAudioFocused || bridge.audioScopeNode.hasFocus;

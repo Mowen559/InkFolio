@@ -5,7 +5,15 @@ import '../engine/audio_script_source_runner.dart';
 import '../engine/neutral_source_injection_bridge.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
+import '../kernel/role_contract_registry.dart';
+import '../player/danmaku/danmaku_matcher_utils.dart';
+import '../player/danmaku/dynamic_danmaku_plugin_coordinator.dart';
+import '../player/danmaku_plugin_provider.dart';
+import '../player/danmaku_service.dart';
+import 'danmaku_source_bridge.dart';
 import 'dsl_resource_source_store.dart';
+import 'source_circuit_breaker.dart';
+import 'source_grant_store.dart';
 import 'toolkit_models.dart';
 import 'unified_source_domain.dart';
 
@@ -40,8 +48,13 @@ class HostSourceProviderMaterializer {
     var count = 0;
 
     for (final entry in enabledEntries) {
-      if (entry.originType != UnifiedSourceDomain.originUserImported) continue;
-      if (!entry.isAudioDomain) continue;
+      // 防止规则弹幕投影与内置兜底通道回环物化成重复「宿主托管音源」节点
+      if (entry.kind == DanmakuSourceBridge.kindRule) continue;
+      if (entry.id == DanmakuSourceBridge.fallbackAId || entry.id == DanmakuSourceBridge.fallbackBId) continue;
+      if (entry.id.startsWith('danmaku_rule_hostsrc:')) continue;
+      final isShareable = entry.originType == UnifiedSourceDomain.originUserImported ||
+          (entry.isAppContributed && entry.sharedToPool);
+      if (!isShareable) continue;
       final roles = entry.effectiveRoles;
       if (roles.isEmpty) continue;
 
@@ -49,13 +62,14 @@ class HostSourceProviderMaterializer {
       final priority = 10000 - entry.sortOrder;
 
       for (final role in roles) {
+        final desc = role == DanmakuSourceBridge.roleDanmaku ? '弹幕源: ${entry.title}' : '宿主托管音源: ${entry.title}';
         reg.register(
           ContributedProviderDescriptor(
             id: role,
             providerId: pid,
             role: role,
             pipeline: _defaultPipelineFor(role),
-            description: '宿主托管音源: ${entry.title}',
+            description: desc,
             priority: priority,
             customInvoker: (params) => _invokeHostEntry(entry, role, params, httpClient),
           ),
@@ -74,30 +88,103 @@ class HostSourceProviderMaterializer {
         _ => role,
       };
 
+  /// 解析某宿主通道的候选请求地址列表（优先宿主覆写 `effectiveUrl`，其后按序降级 `backupUrls`）
+  static List<String> resolveCandidateUrls(ToolkitResourceEntry entry) => <String>{
+        if (entry.effectiveUrl.trim().isNotEmpty) entry.effectiveUrl.trim(),
+        for (final b in entry.backupUrls)
+          if (b.trim().isNotEmpty) b.trim(),
+      }.toList(growable: false);
+
+  static Map<String, String> _extractCustomHeaders(ToolkitResourceEntry entry) {
+    final raw = entry.ext.trim();
+    if (!raw.startsWith('{')) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['headers'] is Map) {
+        return {
+          for (final e in (decoded['headers'] as Map).entries)
+            if ('${e.key}'.trim().isNotEmpty && '${e.value}'.trim().isNotEmpty)
+              '${e.key}'.trim(): '${e.value}'.trim(),
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
+
   static Future<dynamic> _invokeHostEntry(
     ToolkitResourceEntry entry,
     String role,
     Map<String, dynamic> params,
     Dio dio,
   ) async {
-    if (entry.kind == 'audio_custom_script' && role == 'audio-resolver') {
-      return AudioScriptSourceRunner.resolveAudio(entry, params, dio);
-    }
+      final callerAppId = '${params['callerAppId'] ?? params['appId'] ?? ''}'.trim();
+      if (callerAppId.isNotEmpty) {
+        final policy = await SourceGrantStore.loadForApp(callerAppId, declaredDomains: {entry.effectiveDomain});
+        if (!SourceGrantStore.isEntryAllowedForApp(policy, entry)) return null;
+      }
+      if (role == DanmakuSourceBridge.roleDanmaku && entry.kind == DanmakuSourceBridge.kindApi) {
+        return _invokeDanmakuApiEntry(entry, params);
+      }
+      if (entry.kind == 'audio_custom_script' && role == 'audio-resolver') {
+        final rawAction = '${params['action'] ?? 'musicUrl'}'.trim();
+        final action = (rawAction == 'lyric' || rawAction == 'pic') ? rawAction : 'musicUrl';
+        final sourceTag = AudioScriptSourceRunner.inferSourceTag(params);
+        if (!entry.supportsAudioRoute(sourceTag: sourceTag, action: action)) return null;
+        if (SourceCircuitBreaker.instance.isOpen(entry.id)) return null;
+        final out = action == 'musicUrl'
+            ? await AudioScriptSourceRunner.resolveAudio(
+                entry,
+                params,
+                dio,
+                timeout: const Duration(seconds: 6),
+              )
+            : await AudioScriptSourceRunner.resolveAction(
+                entry,
+                action,
+                params,
+                dio,
+                timeout: const Duration(seconds: 5),
+              );
+        if (out != null) {
+          SourceCircuitBreaker.instance.recordSuccess(entry.id);
+        } else {
+          SourceCircuitBreaker.instance.recordFailure(entry.id);
+        }
+        return out;
+      }
 
-    final rawUrl = entry.baseUrl.trim();
-    if (rawUrl.isEmpty) return null;
-    final evaluated = DslExpressionAndExtractors.evaluate(rawUrl, {
+    final candidates = resolveCandidateUrls(entry);
+    if (candidates.isEmpty) return null;
+    final ctx = {
       'params': params,
       'state': params,
       'route': params,
       'keyword': params['keyword'] ?? params['title'] ?? '',
-    }).toString();
-
-    final resp = await dio
-        .get<String>(evaluated, options: Options(responseType: ResponseType.plain, validateStatus: (_) => true))
-        .timeout(const Duration(seconds: 6));
-    if (resp.statusCode == null || resp.statusCode! < 200 || resp.statusCode! >= 400) return null;
-    final body = resp.data?.trim() ?? '';
+    };
+    final customHeaders = _extractCustomHeaders(entry);
+    String body = '';
+    for (final rawUrl in candidates) {
+      final evaluated = DslExpressionAndExtractors.evaluate(rawUrl, ctx).toString();
+      try {
+        final resp = await dio
+            .get<String>(
+              evaluated,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: customHeaders.isEmpty ? null : customHeaders,
+                validateStatus: (_) => true,
+              ),
+            )
+            .timeout(const Duration(seconds: 6));
+        if (resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 400) {
+          final text = resp.data?.trim() ?? '';
+          if (text.isNotEmpty) {
+            body = text;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
     if (body.isEmpty) return null;
 
     try {
@@ -111,12 +198,54 @@ class HostSourceProviderMaterializer {
         }
         return null;
       }
-      if (decoded is List) return decoded;
-      if (decoded is Map && decoded['data'] is List) return decoded['data'];
-      if (decoded is Map && decoded['items'] is List) return decoded['items'];
+      if (decoded is List) return RoleContractRegistry.instance.normalize(role, decoded);
+      if (decoded is Map && decoded['data'] is List) return RoleContractRegistry.instance.normalize(role, decoded['data']);
+      if (decoded is Map && decoded['items'] is List) return RoleContractRegistry.instance.normalize(role, decoded['items']);
       return decoded;
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<dynamic> _invokeDanmakuApiEntry(ToolkitResourceEntry entry, Map<String, dynamic> params) async {
+    final action = '${params['action'] ?? 'fetch'}'.trim().toLowerCase();
+    final candidates = resolveCandidateUrls(entry);
+    if (candidates.isEmpty) return null;
+    if (action == 'search') {
+      final kw = '${params['keyword'] ?? params['query'] ?? params['seriesTitle'] ?? ''}'.trim();
+      final epNum = DanmakuMatcherUtils.extractEpisodeNumber('${params['episodeTitle'] ?? ''}');
+      for (final base in candidates) {
+        final list = await DanmakuService.instance.searchCandidatesForUi(kw, episode: epNum, baseUrlOverride: base, sourceLabel: entry.title);
+        if (list.isNotEmpty) {
+          return list
+              .take(24)
+              .map((c) => DanmakuPluginSearchCandidate(
+                    providerId: '$prefix${entry.id}',
+                    sourceLabel: entry.title,
+                    title: c.animeTitle,
+                    episodeTitle: c.episodeTitle,
+                    subtitle: c.animeTitle,
+                    rawPayload: {'__customBaseUrl': base, '__episodeId': c.episodeId, '__animeTitle': c.animeTitle, '__episodeTitle': c.episodeTitle},
+                  ))
+              .toList(growable: false);
+        }
+      }
+      return const <DanmakuPluginSearchCandidate>[];
+    }
+    if (action == 'load') {
+      final raw = params['candidate'] is Map ? Map<String, dynamic>.from(params['candidate'] as Map) : const <String, dynamic>{};
+      final epId = (raw['__episodeId'] is num) ? (raw['__episodeId'] as num).toInt() : 0;
+      final base = '${raw['__customBaseUrl'] ?? candidates.first}'.trim();
+      if (epId <= 0 || base.isEmpty) return null;
+      final items = await DanmakuService.instance.fetchCommentsByEpisodeId(epId, baseUrlOverride: base);
+      return items.isEmpty ? null : DanmakuMatchResult(items: items, sourceLabel: entry.title, matchedTitle: '${params['matchedTitle'] ?? ''}'.trim());
+    }
+    for (final base in candidates) {
+      final hit = await DanmakuService.instance.fetchDanmakuWithInfo(seriesTitle: '${params['seriesTitle'] ?? ''}', episodeTitle: '${params['episodeTitle'] ?? ''}', baseUrlOverride: base);
+      if (hit != null && hit.items.isNotEmpty) {
+        return DanmakuMatchResult(items: hit.items, sourceLabel: entry.title, matchedTitle: '${hit.candidate.animeTitle} ${hit.candidate.episodeTitle}'.trim());
+      }
+    }
+    return null;
   }
 }

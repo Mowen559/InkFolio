@@ -259,8 +259,8 @@ void main() {
         isNotNull);
   });
 
-  test('联系我们初始化含默认3条地址，同步云端管理员配置后实时更新列表', () async {
-    expect(CommunitySupportLinks.contactLinks.length, equals(3));
+  test('联系我们初始化含默认4条地址，同步云端管理员配置后实时更新列表', () async {
+    expect(CommunitySupportLinks.contactLinks.length, equals(4));
 
     CloudAuthService.instance.dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
@@ -313,6 +313,7 @@ void main() {
         .pumpWidget(const MaterialApp(home: Scaffold(body: ContactUsDialog())));
     await tester.pumpAndSettle();
     expect(find.text('云端新频道'), findsOneWidget);
-    expect(find.text('云端动态更新的联系地址'), findsOneWidget);
+    expect(find.text('云端动态更新的联系地址'), findsNothing);
+    expect(find.textContaining('https://'), findsNothing);
   });
 }

@@ -181,6 +181,31 @@ void main() {
       expect(triggeredIdx, 34);
     });
 
+    testWidgets('DslDetailHeroHeader 超长继续播放文案在窄屏下省略不溢出', (tester) async {
+      const longLabel = '继续播放 My.heart.will.go.on.and.on.2026.2160p.WEB-DL.DDP5.1.H265 · 05:05';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              child: DslDetailHeroHeader(
+                props: const {'title': '长片测试'},
+                onQuickPlayFirst: () {},
+                quickPlayLabel: longLabel,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      final textWidget = tester.widget<Text>(find.text(longLabel));
+      expect(textWidget.maxLines, 1);
+      expect(textWidget.overflow, TextOverflow.ellipsis);
+      expect(textWidget.softWrap, false);
+    });
+
     test('syncResumeAndMaybeAutoPlay 支持跨源命中、单次自动续播防重及关闭开关不触发', () async {
       await AppDatabase.instance.recordHistory(
         ruleTitle: '外部影视源',

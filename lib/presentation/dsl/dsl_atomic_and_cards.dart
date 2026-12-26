@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'dsl_action_types.dart';
 import 'dsl_clean_poster_card.dart';
 import 'dsl_detail_and_episodes.dart';
@@ -14,6 +16,7 @@ import 'dsl_immersive_hero_banner.dart';
 import 'dsl_media_experience_widgets.dart';
 import 'dsl_media_network_image.dart';
 import 'dsl_modern_media_card.dart';
+import 'dsl_poster_template_runtime.dart';
 import 'dsl_v3_style_tokens.dart';
 
 export 'dsl_action_types.dart' show DslActionCallback;
@@ -70,21 +73,16 @@ class DslAtomicAndCards {
     required DslNodeBuilder buildChild,
   }) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
 
     switch (node.type) {
       case 'Box':
         final boxContent = Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: EdgeInsets.symmetric(horizontal: tokens.spaceMd + 4, vertical: tokens.spaceMd),
           decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF1E293B).withOpacity(0.65)
-                : const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color:
-                    isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                width: 0.8),
+            color: tokens.surfaceSubtle,
+            borderRadius: BorderRadius.circular(tokens.radiusCard),
+            border: Border.all(color: tokens.borderSubtle, width: 0.8),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -97,7 +95,7 @@ class DslAtomicAndCards {
         if (node.onClick.isEmpty) return boxContent;
         return TvFocusable(
           scaleMultiplier: 1.01,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(tokens.radiusCard),
           onTap: () => onTrigger(node.onClick, item: item, index: index),
           child: boxContent,
         );
@@ -109,8 +107,8 @@ class DslAtomicAndCards {
 
       case 'Row':
         final gap = double.tryParse(props['gap']?.toString() ?? '8') ?? 8;
-        final isNarrow = MediaQuery.sizeOf(context).width < 600;
-        final isMobileViewport = MediaQuery.sizeOf(context).width < 720;
+        final isNarrow = DeepBreakpoints.isCompactWidth(MediaQuery.sizeOf(context).width);
+        final isMobileViewport = DeepBreakpoints.ofContext(context) == DeepBreakpointTier.compact;
         Widget wrapBetweenNarrow() => SizedBox(
               width: double.infinity,
               child: Wrap(
@@ -129,7 +127,7 @@ class DslAtomicAndCards {
               gap: gap,
               renderChild: (c) => buildChild(c, item: item, index: index),
             ) ??
-            (props['justify'] == 'between' && node.children.length == 2
+            ((props['justify'] == 'between' || props['justify'] == 'space-between') && node.children.length == 2
                 ? (isNarrow
                     ? wrapBetweenNarrow()
                     : Row(
@@ -169,7 +167,7 @@ class DslAtomicAndCards {
           children: node.children,
           props: props,
           boundedViewport: boundedViewport,
-          overlayFloatingTop: MediaQuery.sizeOf(context).width < 720,
+          overlayFloatingTop: DeepBreakpoints.isCompactWidth(MediaQuery.sizeOf(context).width),
           renderChild: (c) => buildChild(c, item: item, index: index),
         );
 
@@ -287,6 +285,16 @@ class DslAtomicAndCards {
         );
 
       case 'MediaCard':
+        if (variant == 'custom-poster' || props['template'] != null) {
+          return DslPosterTemplateRuntime.buildCustomPoster(
+            context: context,
+            node: node,
+            props: props,
+            record: item ?? const <String, dynamic>{},
+            index: index ?? 0,
+            onTrigger: onTrigger,
+          );
+        }
         if (variant == 'clean-poster' || variant == 'immersive-poster') {
           return DslCleanPosterCard(
               node: node,

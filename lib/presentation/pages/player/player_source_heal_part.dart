@@ -11,35 +11,35 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       );
 
   Future<bool> _configureAndOpenMedia(String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false, String? audioUrl}) async {
-    final mpd = await DashMpdResolver.unwrapForPlayback(mediaUrl, existingAudioUrl: audioUrl, headers: headers);
-    if (!_isCurrentEpisode(request) || mpd.blocked) return false;
-    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(mpd.videoUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy);
-    if (DslEpisodePlayResolver.isOpaqueNetdiskToken(prepared.url)) return false;
-    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(mpd.audioUrl, headers: headers, ruleTitle: widget.ruleTitle);
-    if (!_isCurrentEpisode(request)) return false;
-    _resolvedPlayUrl = prepared.url;
-    if (!prepared.proxied) _currentHeaders = prepared.headers;
-    _nativeQualityUrls.clear();
+    final target = await defaultMediaSourcePipeline.run(
+      MediaSourceContext(url: mediaUrl, headers: headers, audioUrl: audioUrl, ruleTitle: widget.ruleTitle, forceProxy: forceProxy),
+      isStillValid: () => _isCurrentEpisode(request),
+    );
+    if (target.blocked || !_isCurrentEpisode(request)) return false;
+    final preparedAudio = target.audioUrl;
+    _resolvedPlayUrl = target.url;
+    if (!target.proxied) _currentHeaders = target.headers;
+    _nativeQualityUrls.clear(); _masterPlaylistUrls.clear();
     if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
     if (!_isCurrentEpisode(request)) return false;
     await configurePlayerExternalAudio(_player, audioUrl: null);
     if (!_isCurrentEpisode(request)) return false;
-    final isP2p = PlayerStallWatchdog.isLocalTorrentStreamUrl(prepared.url) || MagnetStreamingManager.isMagnetOrThunder(mediaUrl);
-    final isCloud = PlayerRecoveryCoordinator.needsCloudProxyForUrl(mpd.videoUrl);
-    _stallWatchdog.setStreamMode(isP2pStream: isP2p, isCloudStream: isCloud, isLiveStream: PlayerStallWatchdog.isLikelyLiveUrl(mpd.videoUrl));
-    debugPrint('[PlayerPage] 打开媒体流: proxied=${prepared.proxied}, cloud=$isCloud, host=${Uri.tryParse(mpd.videoUrl)?.host ?? ''}');
+    final isP2p = PlayerStallWatchdog.isLocalTorrentStreamUrl(target.url) || MagnetStreamingManager.isMagnetOrThunder(mediaUrl);
+    final isCloud = PlayerRecoveryCoordinator.needsCloudProxyForUrl(target.sourceUrl);
+    _stallWatchdog.setStreamMode(isP2pStream: isP2p, isCloudStream: isCloud, isLiveStream: PlayerStallWatchdog.isLikelyLiveUrl(target.sourceUrl));
+    debugPrint('[PlayerPage] 打开媒体流: proxied=${target.proxied}, cloud=$isCloud, host=${Uri.tryParse(target.sourceUrl)?.host ?? ''}');
     try { await _controller.platform.future.timeout(const Duration(seconds: 2)); } catch (_) {}
     if (!_isCurrentEpisode(request)) return false;
-    final isLocalTarget = !prepared.url.startsWith('http://') && !prepared.url.startsWith('https://');
-    if (!isLocalTarget && !_stallWatchdog.isLiveStream && !isCloud && M3u8QualityService.instance.isM3u8(mpd.videoUrl)) {
+    final isLocalTarget = !target.url.startsWith('http://') && !target.url.startsWith('https://');
+    if (!isLocalTarget && !_stallWatchdog.isLiveStream && !isCloud && M3u8QualityService.instance.isM3u8(target.sourceUrl)) {
       final prewarmHeaders = headers.isNotEmpty ? headers : _currentHeaders;
-      unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(mpd.videoUrl, headers: prewarmHeaders.isNotEmpty ? prewarmHeaders : null, cancelled: request.future));
+      unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(target.sourceUrl, headers: prewarmHeaders.isNotEmpty ? prewarmHeaders : null, cancelled: request.future));
     }
-    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'], targetUrl: prepared.url, playbackRate: _playbackRate, networkTimeoutSeconds: isP2p ? 90 : (prepared.proxied ? 45 : 15), isLocalFile: isLocalTarget, isLiveStream: _stallWatchdog.isLiveStream, isCancelled: () => !_isCurrentEpisode(request));
+    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? target.headers['User-Agent'], targetUrl: target.url, playbackRate: _playbackRate, networkTimeoutSeconds: isP2p ? 90 : (target.proxied ? 45 : 15), isLocalFile: isLocalTarget, isLiveStream: _stallWatchdog.isLiveStream, isCancelled: () => !_isCurrentEpisode(request));
     await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     await _applyPlaybackRate();
     if (startOffset != null && startOffset.inSeconds > 3 && !_stallWatchdog.isLiveStream && !_isResumePending) _setupResumeGuard(startOffset.inSeconds);
-    final media = Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null, start: startOffset);
+    final media = Media(target.url, httpHeaders: target.headers.isNotEmpty ? target.headers : null, start: startOffset);
     if (!await openMediaWhileCurrent(_player, media, isCurrent: () => !_isPageDisposed && _isCurrentEpisode(request))) return false;
     _mutateState(() => _resolvingSource = false); _syncAutoPipPolicy();
     if (_pendingRuleSubtitles.isNotEmpty) unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
@@ -49,6 +49,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<bool> _initPlayer(String targetUrl, {Duration? inheritPosition, bool preserveExistingTracks = false}) async {
+    unawaited(PngHlsUnwrapper.logSinkReady());
     final preTracks = preserveExistingTracks ? List<M3u8Track>.of(_m3u8Tracks) : const <M3u8Track>[];
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     _qualitySwitchEpoch++;
@@ -71,7 +72,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (_isCurrentEpisode(request)) _handleMagnetTarget(trimmedTarget, request, inheritPosition);
       return false;
     }
-    if (DiscPlaybackResolver.isDiscTarget(trimmedTarget)) {
+    if (DiscPlaybackResolver.isDiscTarget(trimmedTarget, fileNameHint: _effectiveTitle)) {
       unawaited(_handleDiscTarget(trimmedTarget, request, inheritPosition));
       return false;
     }
@@ -169,7 +170,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_isCurrentEpisode(request)) return;
       MagnetEpisodeSheet.show(context, magnetUrl: trimmedTarget, title: _effectiveTitle,
-          onStreamReady: (s) { if (_isCurrentEpisode(request)) _initPlayer(s.streamUrl, inheritPosition: inheritPosition); });
+          onStreamReady: (s) {
+            if (!_isCurrentEpisode(request)) return;
+            if (DiscPlaybackResolver.isDiscTarget(s.streamUrl, fileNameHint: s.fileName)) { unawaited(_handleDiscTarget(s.streamUrl, request, inheritPosition)); } else { _initPlayer(s.streamUrl, inheritPosition: inheritPosition); }
+          });
     });
   }
 
@@ -265,7 +269,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       position: swPos, pendingResumePosition: _pendingResumePosition, isCurrentEpisode: (_) => stillStalled(),
       openAlternateTrack: (track, request) => _openAlternateTrack(track, request, stillNeeded: stillStalled),
       initPlayer: _initPlayerPreservingTracks,
-      onBackupIndexChanged: (i) => _mutateState(() => _currentBackupIndex = i), showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+      onBackupIndexChanged: (i) => _mutateState(() => _currentBackupIndex = i), showOsd: (text, icon) => _showOsd(text: text, icon: icon), headers: _currentHeaders, title: _currentTrack?.label,
       hasRenderedFirstFrame: _hasRenderedFirstFrame, recoveryTracker: _recoveryTracker,
       trySoftwareDecodeReopen: () => PlayerTrackController.reopenWithSoftwareDecode(
         player: _player, request: req, targetUrl: _currentTrack?.url ?? _resolvedPlayUrl, headers: _currentHeaders,
@@ -334,11 +338,21 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<void> _switchTrack(M3u8Track track) async {
+    if (PlayerQualityBadgeHelper.isNativeTrackUrl(track.url)) {
+      if (await PlayerQualityBadgeHelper.trySwitchNativeTrack(_player, track)) {
+        _manualQualityLocked = true;
+        _showOsd(text: '已切换至: ${track.label}', icon: Icons.high_quality);
+      }
+      return;
+    }
     final prevRequest = _episodeRequest;
     if (prevRequest == null || !_isCurrentEpisode(prevRequest) || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
     _stallWatchdog.resetRecoveryExhausted();
     _manualQualityLocked = true;
-    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl));
+    final hasMultiQuality = PlayerTrackQualityEnricher.hasMultipleQualityTiers(
+      PlayerTrackQualityEnricher.filterVisibleMenuTracks(_m3u8Tracks, masterUrls: _masterPlaylistUrls));
+    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(
+      track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, persistGlobal: hasMultiQuality));
     final badge = M3u8QualityService.isGenericRouteLabel(track.label)
         ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url)
         : M3u8QualityService.sanitizeRouteLabel(track.label);
@@ -347,6 +361,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!_isCurrentEpisode(prevRequest) || epoch != _qualitySwitchEpoch) return;
     if (native) {
       _mutateState(() => _currentTrack = track);
+      _rememberCurrentEpisodeTracks();
       _showOsd(text: '已无缝切换至: $badge', icon: Icons.high_quality);
       return;
     }
@@ -371,11 +386,12 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     final nextReq = _episodeRequest = Completer<void>();
     final cutPos = prep.isLive ? null : (_position > Duration.zero ? _position : null);
-    _currentHeaders = prep.chosen.headers; _resolvedPlayUrl = prep.chosen.url;
     _mutateState(() { _playbackError = null; _resolvingSource = true; _clearResumeGuard(); });
     final ok = await _configureAndOpenMedia(prep.chosen.url, prep.chosen.headers, cutPos, nextReq, audioUrl: prep.audioUrl);
     if (!_isCurrentEpisode(nextReq)) return;
     if (ok) {
+      _currentHeaders = prep.chosen.headers;
+      _resolvedPlayUrl = prep.chosen.url;
       _mutateState(() { _m3u8Tracks = prep.mergedTracks; _currentTrack = prep.chosen; });
       _syncDecodedVideoDimensionsToTracks();
       _rememberCurrentEpisodeTracks();
@@ -389,6 +405,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       _currentHeaders = prevHeaders; _resolvedPlayUrl = prevUrl;
       _mutateState(() { _m3u8Tracks = rollbackTracks; _currentTrack = prevTrack; });
       restoredPrev = await _configureAndOpenMedia(prevUrl, prevHeaders, cutPos, nextReq, audioUrl: prevTrack?.audioUrl);
+      if (restoredPrev && mounted && _isCurrentEpisode(nextReq)) {
+        _syncDecodedVideoDimensionsToTracks();
+      }
     }
     if (!mounted || !_isCurrentEpisode(nextReq)) return;
     if (!restoredPrev) _mutateState(() { _resolvingSource = false; _isBuffering = false; _playbackError = '切换线路失败，请重试或选择其他线路'; });

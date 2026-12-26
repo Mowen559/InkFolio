@@ -3,6 +3,8 @@ import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../player/models/music_track.dart';
+import 'history_cover_resolver.dart';
+import 'history_episode_sanitizer.dart';
 
 /// 播放足迹全集选集快照与详情页上下文序列化工具
 ///
@@ -39,8 +41,13 @@ class HistoryEpisodeSnapshot {
           if (primaryUrl.isNotEmpty && primaryUrl != url) 'primaryUrl': primaryUrl,
         });
       }
-      if (compact.isNotEmpty) {
-        payload['episodes'] = compact;
+      final cleaned = HistoryEpisodeSanitizer.sanitizeSnapshotList(
+        compact,
+        originalIndex: episodeIndex,
+      );
+      payload['episodeIndex'] = cleaned.index;
+      if (cleaned.episodes.isNotEmpty) {
+        payload['episodes'] = cleaned.episodes;
       }
     }
 
@@ -170,7 +177,7 @@ class HistoryEpisodeSnapshot {
         if (primaryUrl.isNotEmpty) 'primaryUrl': primaryUrl,
       });
     }
-    return out;
+    return HistoryEpisodeSanitizer.sanitizeSnapshotList(out).episodes;
   }
 
   /// 在已恢复的选集列表中精准定位上次观看的集数索引
@@ -237,17 +244,17 @@ class HistoryEpisodeSnapshot {
     return null;
   }
 
-  static String? extractPersistedCoverUrl(Map<String, dynamic> extra, {String? rowPicUrl}) {
-    final direct = rowPicUrl?.trim() ?? '';
-    if (direct.isNotEmpty) return direct;
-    final rawDetail = extra['detailExtra'];
-    if (rawDetail is Map) {
-      final cover = rawDetail['__coverUrl']?.toString().trim() ?? '';
-      if (cover.isNotEmpty) return cover;
-    }
-    final fallback = extra['coverUrl']?.toString().trim() ?? '';
-    return fallback.isNotEmpty ? fallback : null;
-  }
+  static String? extractPersistedCoverUrl(Map<String, dynamic> extra, {String? rowPicUrl}) =>
+      HistoryCoverResolver.extractPersistedCoverUrl(extra, rowPicUrl: rowPicUrl);
+
+  static String? extractCoverFromExtraJson(String? extraJson) =>
+      HistoryCoverResolver.extractCoverFromExtraJson(extraJson);
+
+  static String? resolveDetailCoverUrl(RuleItem rootItem, List<RuleItem> detailItems) =>
+      HistoryCoverResolver.resolveDetailCoverUrl(rootItem, detailItems);
+
+  static RuleItem withResolvedCover(RuleItem rootItem, List<RuleItem> detailItems) =>
+      HistoryCoverResolver.withResolvedCover(rootItem, detailItems);
 
   static String? extractPersistedDesc(Map<String, dynamic> extra) {
     final rawDetail = extra['detailExtra'];

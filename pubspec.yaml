@@ -67,9 +67,18 @@ dependencies:
   url_launcher: ^6.3.1
   file_picker: ^11.0.3
   archive: ^3.6.1
+  image: 4.3.0
   serious_python: ^0.9.4
   native_dio_adapter: ^1.7.0
   http2: ^2.3.1
+  shadcn_ui: 0.16.3
+  mix: 1.5.4
+  flutter_animate: 4.5.2
+  skeletonizer: 1.4.3
+  forui: ^0.7.0
+  fluent_ui: ^4.9.2
+  macos_ui: ^2.2.0
+  flex_color_scheme: ^8.0.2
 
 dev_dependencies:
   integration_test:
@@ -94,12 +103,16 @@ flutter:
     - assets/CHANGELOG.md
     - assets/images/
     - assets/shims/
+    - assets/shims/polywasm/
     - assets/shims/tvbox-jar-shim/android/content/
     - assets/shims/tvbox-jar-shim/com/deepcloud/tvbox/
     - assets/shims/tvbox-jar-shim/com/github/catvod/crawler/
     - assets/shims/skulpt/
     - assets/python/
-    - assets/shaders/
+    - assets/shaders/CAS.glsl
+    - assets/shaders/FSRCNNX_x2_8-0-4-1.glsl
+    - assets/shaders/Anime4K_Restore_CNN_S.glsl
+    - assets/shaders/Anime4K_Deblur_DoG.glsl
   shaders:
     - assets/shaders/image_cas.frag
 
@@ -112,7 +125,8 @@ msix_config:
   capabilities: internetClient, privateNetworkClientServer
   install_certificate: false
   languages: zh-CN, en-US
-  file_extension: hkzip, hiker, hkpkg, dcbackup, db, mp4, mkv, mp3, flac
+  # MSIX 仅声明墨海云笈自有专属格式，绝不抢占 .json/.py/.mp4/.mp3 等系统默认打开方式
+  file_extension: hkzip, hiker, hkpkg, dcbackup, dcskin, dcapp, dcsnap
   output_path: dist
   output_name: 墨海云笈_Windows_v1.1.0
 

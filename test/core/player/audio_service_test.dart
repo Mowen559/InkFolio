@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/player/audio_service.dart';
+import 'package:deepcloud_mobile/core/player/hiker_media_action.dart';
 import 'package:deepcloud_mobile/core/player/local_media_proxy_service.dart';
 
 void main() {
@@ -106,6 +107,35 @@ void main() {
       } finally {
         await proxy.stop();
       }
+    });
+
+    test('resolveHikerAudioSource 放行 LX 音源动态 .php 音频代理直链并继续拦截普通网页', () async {
+      final lxProxy = await resolveHikerAudioSource(
+        'http://audio-proxy.example/wy/wy.php?type=mp3&id=3446326232&level=exhigh',
+        ruleTitle: '枕音',
+      );
+      expect(lxProxy, isNotNull);
+      expect(lxProxy!.url, 'http://audio-proxy.example/wy/wy.php?type=mp3&id=3446326232&level=exhigh');
+
+      final audioCtxProxy = await resolveHikerAudioSource(
+        'http://audio-proxy.example/api/song.php?id=999',
+        ruleTitle: '枕音',
+        detailUrl: 'deepapp://zhenyin-music/detail?id=1&mediaType=audio',
+      );
+      expect(audioCtxProxy, isNotNull);
+
+      final plainPhpPage = await resolveHikerAudioSource(
+        'http://site.example/play.php?id=123',
+        ruleTitle: '未知站点',
+      );
+      expect(plainPhpPage, isNull);
+
+      final htmlPage = await resolveHikerAudioSource(
+        'http://site.example/song.html?type=mp3',
+        ruleTitle: '枕音',
+        detailUrl: 'deepapp://zhenyin-music/detail?id=1&mediaType=audio',
+      );
+      expect(htmlPage, isNull);
     });
   });
 }

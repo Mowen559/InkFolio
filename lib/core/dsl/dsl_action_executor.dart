@@ -348,6 +348,7 @@ class DslActionExecutor {
         var actionHeaders = DslHikerInteropHelper.coerceHeaderMap(act['headers'] ?? act['header']);
         final resolvePipe = act['resolvePlayPipeline']?.toString();
         final didResolvePlay = resolvePipe != null && resolvePipe.isNotEmpty;
+        var resolvedSourceSummary = '';
         if (didResolvePlay) {
           late final DslPipelineOutcome res;
           try {
@@ -367,6 +368,9 @@ class DslActionExecutor {
             return;
           }
           final resolvedData = DslCredentialBroker.resolve(res.data, DslIsolateExecutor.principalFor(pkg));
+          if (resolvedData is Map && '${resolvedData['sourceSummary'] ?? ''}'.trim().isNotEmpty) {
+            resolvedSourceSummary = '${resolvedData['sourceSummary']}'.trim();
+          }
           final outcome = DslHikerInteropHelper.applyResolvedPlayOutcome(
             resolvedData: resolvedData,
             initialUrl: streamUrl,
@@ -407,9 +411,10 @@ class DslActionExecutor {
 
         final isAudio = DslAudioQueueBuilder.isAudioPlayback(
             act: act, scope: scope, streamUrl: streamUrl, candidateUrls: candidateUrls);
-        final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
-        final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
-        final fullTitle = '$seriesTitle $epTitle'.trim();
+        final titles = DslPlayPayloadHelper.resolveMediaTitles(act: act, scope: scope, fallbackName: pkg.name);
+        final seriesTitle = titles.seriesTitle;
+        final epTitle = titles.episodeTitle;
+        final fullTitle = titles.fullTitle;
         final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope);
         final isLiveChannelQueue = act['liveChannelQueue'] == true;
         final drawerEpisodes = isLiveChannelQueue
@@ -444,24 +449,16 @@ class DslActionExecutor {
 
         if (isAudio) {
           final queue = DslAudioQueueBuilder.buildQueue(
-            pkg: pkg,
-            rawAct: rawAct,
-            evaluatedAct: act,
-            scope: scope,
+            pkg: pkg, rawAct: rawAct, evaluatedAct: act, scope: scope,
             resolvedUrl: streamUrl.isNotEmpty ? streamUrl : playPayload,
-            siblingItems: siblingItems,
+            siblingItems: siblingItems, sourceSummary: resolvedSourceSummary,
           );
           HikerMediaRouter.open(
-            context,
-            HikerNavigation(kind: HikerNavKind.audio, url: queue.current.url),
-            title: fullTitle,
-            coverUrl: playbackCtx.coverUrl.isNotEmpty ? playbackCtx.coverUrl : null,
-            ruleTitle: pkg.name,
-            detailUrl: playbackCtx.detailUri.isNotEmpty ? playbackCtx.detailUri : null,
-            sourceUrl: playbackCtx.sourceRef,
-            pageParams: queue.current.pageParams,
-            explicitTrack: queue.current,
-            explicitPlaylist: queue.playlist,
+            context, HikerNavigation(kind: HikerNavKind.audio, url: queue.current.url),
+            title: fullTitle, coverUrl: playbackCtx.coverUrl.isNotEmpty ? playbackCtx.coverUrl : null,
+            ruleTitle: pkg.name, detailUrl: playbackCtx.detailUri.isNotEmpty ? playbackCtx.detailUri : null,
+            sourceUrl: playbackCtx.sourceRef, pageParams: queue.current.pageParams,
+            explicitTrack: queue.current, explicitPlaylist: queue.playlist,
           );
           return;
         }

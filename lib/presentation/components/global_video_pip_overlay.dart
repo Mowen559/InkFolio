@@ -9,10 +9,11 @@ import '../../core/history/history_episode_snapshot.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/player/video_pip_manager.dart';
+import '../pages/player/player_session_handoff.dart';
 import 'video_pip_controls_overlay.dart';
 
 /// 全局应用内悬浮视频小窗 (兼容手机 / 平板 / 桌面 / TV)
-/// 支持任意页面顶部悬浮、手势拖拽定位、TV 遥控器四国角落切换、快捷进度/暂停/播放、无损还原全屏播放器与一键关闭。
+/// 支持任意页面顶部悬浮、手势拖拽定位与边缘磁吸、TV 遥控器四国角落切换、快捷进度/暂停/播放、无损形变还原全屏播放器与一键关闭。
 class GlobalVideoPipOverlay extends StatefulWidget {
   final GlobalKey<NavigatorState> navigatorKey;
 
@@ -25,12 +26,20 @@ class GlobalVideoPipOverlay extends StatefulWidget {
   State<GlobalVideoPipOverlay> createState() => _GlobalVideoPipOverlayState();
 }
 
-class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
+class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final GlobalKey _pipBoxKey = GlobalKey();
+  late final AnimationController _morphCtrl;
+  Rect? _morphStartRect;
   double? _left;
   double? _top;
+  double? _snapStartLeft;
+  double? _snapStartTop;
+  bool _isDragging = false;
   int _cornerIndex = 0; // 0: 右下, 1: 左下, 2: 左上, 3: 右上
   bool _showControls = true;
   bool _isPlaying = true;
+  bool _resumeOnForeground = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   StreamSubscription<bool>? _playingSub;
@@ -49,14 +58,44 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
   @override
   void initState() {
     super.initState();
+    _morphCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    )..addListener(() {
+        if (mounted) setState(() {});
+      })..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          _morphStartRect = null;
+          _snapStartLeft = null;
+          _snapStartTop = null;
+        }
+      });
     FloatingOverlayFocusBridge.instance.registerPipEntryNode(_playPauseFocusNode);
+    WidgetsBinding.instance.addObserver(this);
     FloatingOverlayFocusBridge.instance.addListener(_onPipChanged);
     VideoPipManager.instance.addListener(_onPipChanged);
     _syncSessionBindings();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final session = _boundSession;
+    if (session == null) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _resumeOnForeground = _isPlaying || session.player.state.playing;
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _resumeOnForeground));
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(_resumeOnForeground));
+    } else if (state == AppLifecycleState.resumed && _resumeOnForeground) {
+      _resumeOnForeground = false;
+      if (!session.player.state.playing) unawaited(session.player.play());
+      unawaited(VideoPipManager.instance.syncSystemPipState());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _morphCtrl.dispose();
     _hideTimer?.cancel();
     _playingSub?.cancel();
     _posSub?.cancel();
@@ -91,8 +130,20 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
     _posSub?.cancel();
     _durSub?.cancel();
     _boundSession = session;
+    if (session == null) {
+      _resumeOnForeground = false;
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(false));
+    }
 
     if (session != null) {
+      final morphFrom = VideoPipManager.instance.morphFromRect;
+      if (morphFrom != null) {
+        VideoPipManager.instance.clearMorphFromRect();
+        _morphStartRect = morphFrom;
+        _snapStartLeft = null;
+        _snapStartTop = null;
+        _morphCtrl.forward(from: 0.0);
+      }
       _isPlaying = session.player.state.playing;
       _position = session.player.state.position;
       _duration = session.player.state.duration;
@@ -101,7 +152,11 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
 
       _playingSub = session.player.stream.playing.listen((playing) {
         if (mounted) setState(() => _isPlaying = playing);
+        unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: playing));
+        unawaited(VideoPipManager.instance.setAutoPipOnLeave(playing));
       });
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _isPlaying));
+      unawaited(VideoPipManager.instance.setAutoPipOnLeave(_isPlaying));
       int lastSavedSec = session.player.state.position.inSeconds;
       _posSub = session.player.stream.position.listen((pos) {
         if (!mounted) return;
@@ -137,6 +192,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
       episodeTitle: parsed.episodeTitle,
       detailUrl: session.detailUrl!,
       videoUrl: session.currentTrack?.url ?? session.videoUrl,
+      picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(session.detailExtra ?? const {}),
       mediaType: 'video',
       sourceUrl: epSourceUrl,
       extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(
@@ -169,6 +225,11 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
     if (navigator == null || !navigator.mounted || !PlayerLaunchGuard.canPushVideoPlayer()) {
       return;
     }
+    Rect? pipRect;
+    final box = _pipBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize) {
+      pipRect = box.localToGlobal(Offset.zero) & box.size;
+    }
     FloatingOverlayFocusBridge.instance.releaseToPageFocus();
     final rawSession = VideoPipManager.instance.takeSession();
     if (rawSession == null) return;
@@ -183,22 +244,10 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
       wasPlaying: rawSession.player.state.playing || _isPlaying,
     );
     unawaited(
-      PlayerLaunchGuard.pushNamedVideoPlayerWithNavigator(
+      PlayerSessionHandoff.pushRestoredPlayerRoute(
         navigator,
-        pauseExistingVideo: false,
-        arguments: {
-          'videoUrl': session.videoUrl,
-          'sourceUrl': session.sourceUrl,
-          'title': session.title,
-          'seriesTitle': session.seriesTitle,
-          'ruleTitle': session.ruleTitle,
-          'detailUrl': session.detailUrl,
-          if (session.detailInlineRule != null) 'detailInlineRule': session.detailInlineRule,
-          if (session.detailExtra != null) 'detailExtra': session.detailExtra,
-          'episodes': session.episodes,
-          'initialEpisodeIndex': session.currentEpIndex,
-          'restoredSession': session,
-        },
+        session,
+        sourceRect: pipRect,
       ),
     );
   }
@@ -222,6 +271,9 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
   }
 
   void _cyclePipCorner(double minLeft, double maxLeft, double minTop, double maxTop) {
+    _snapStartLeft = _left ?? maxLeft;
+    _snapStartTop = _top ?? maxTop;
+    _morphStartRect = null;
     setState(() {
       _cornerIndex = (_cornerIndex + 1) % 4;
       switch (_cornerIndex) {
@@ -239,6 +291,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
           _top = minTop;
       }
     });
+    _morphCtrl.forward(from: 0.0);
   }
 
   KeyEventResult _handlePipButtonKey({
@@ -292,21 +345,33 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
     final maxTop = (screenHeight - pipHeight - (isCompact ? 84.0 : 20.0) - media.padding.bottom)
         .clamp(minTop, double.infinity);
 
-    final currentLeft = (_left ?? maxLeft).clamp(minLeft, maxLeft);
-    final currentTop = (_top ?? maxTop).clamp(minTop, maxTop);
+    final targetLeft = (_left ?? maxLeft).clamp(minLeft, maxLeft);
+    final targetTop = (_top ?? maxTop).clamp(minTop, maxTop);
+    final targetRect = Rect.fromLTWH(targetLeft, targetTop, pipWidth, pipHeight);
+    final morphT = Curves.easeOutCubic.transform(_morphCtrl.value);
+    final activeRect = (_morphStartRect != null && _morphCtrl.isAnimating)
+        ? (Rect.lerp(_morphStartRect, targetRect, morphT) ?? targetRect)
+        : (_snapStartLeft != null && _snapStartTop != null && _morphCtrl.isAnimating)
+            ? Rect.fromLTWH(
+                _snapStartLeft! + (targetLeft - _snapStartLeft!) * morphT,
+                _snapStartTop! + (targetTop - _snapStartTop!) * morphT,
+                pipWidth,
+                pipHeight,
+              )
+            : targetRect;
+    final currentRadius = (_morphStartRect != null && _morphCtrl.isAnimating)
+        ? (14.0 * morphT)
+        : 14.0;
     final progress = (_duration.inMilliseconds > 0)
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
 
     final bridge = FloatingOverlayFocusBridge.instance;
     final hasFocus = bridge.isPipFocused || bridge.pipScopeNode.hasFocus;
-    final showOverlay = _showControls || hasFocus;
+    final showOverlay = !_isDragging && (_showControls || hasFocus);
 
-    return Positioned(
-      left: currentLeft,
-      top: currentTop,
-      width: pipWidth,
-      height: pipHeight,
+    return Positioned.fromRect(
+      rect: activeRect,
       child: ExcludeFocus(
         excluding: bridge.isAudioFocused,
         child: FocusScope(
@@ -315,15 +380,36 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
             if (mounted) setState(() {});
           },
           child: Material(
+            key: _pipBoxKey,
             color: Colors.transparent,
             elevation: 14,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(currentRadius),
             child: GestureDetector(
+              onPanStart: (_) {
+                _morphCtrl.stop();
+                _morphStartRect = null;
+                _snapStartLeft = null;
+                _snapStartTop = null;
+                setState(() => _isDragging = true);
+              },
               onPanUpdate: (details) {
                 setState(() {
-                  _left = (currentLeft + details.delta.dx).clamp(minLeft, maxLeft);
-                  _top = (currentTop + details.delta.dy).clamp(minTop, maxTop);
+                  _left = (targetLeft + details.delta.dx).clamp(minLeft, maxLeft);
+                  _top = (targetTop + details.delta.dy).clamp(minTop, maxTop);
                 });
+              },
+              onPanEnd: (_) {
+                final curL = _left ?? targetLeft;
+                final curT = _top ?? targetTop;
+                final snapLeft = (curL + pipWidth / 2) < screenWidth / 2 ? minLeft : maxLeft;
+                _snapStartLeft = curL;
+                _snapStartTop = curT;
+                setState(() {
+                  _isDragging = false;
+                  _left = snapLeft;
+                  _cornerIndex = (snapLeft == maxLeft) ? (curT < screenHeight / 2 ? 3 : 0) : (curT < screenHeight / 2 ? 2 : 1);
+                });
+                _morphCtrl.forward(from: 0.0);
               },
               onTap: () {
                 setState(() => _showControls = !_showControls);
@@ -331,12 +417,11 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
               },
               onDoubleTap: _restoreToFullPlayer,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                borderRadius: BorderRadius.circular(currentRadius),
+                child: Container(
                   decoration: BoxDecoration(
                     color: Colors.black,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(currentRadius),
                     border: Border.all(
                       color: hasFocus ? Theme.of(context).colorScheme.primary : Colors.white24,
                       width: hasFocus ? 2.5 : 1.2,

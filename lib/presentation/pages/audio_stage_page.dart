@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/player/desktop_lyric_controller.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../../core/together/together_playback_coordinator.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../components/audio/audio_background_skin_host.dart';
 import '../components/audio/audio_stage_controls_panel.dart';
 import '../components/audio/audio_stage_more_sheet.dart';
 import '../components/audio/desktop_lyric_settings_sheet.dart';
@@ -15,6 +18,8 @@ import '../components/audio/playlist_drawer.dart';
 import '../components/audio/vinyl_turntable.dart';
 import '../components/player/together_party_overlay.dart';
 import '../components/tv_focusable_card.dart';
+import '../kernel/player_slot_hosts.dart';
+import 'audio/audio_slot_bridge_helper.dart';
 
 enum AudioStageMode { record, lyric, split }
 
@@ -39,16 +44,35 @@ class _AudioStagePageState extends State<AudioStagePage> {
   );
   final FocusScopeNode _lyricScopeNode = FocusScopeNode(debugLabel: 'audio_lyric_scope');
 
+  final AudioSlotBridgeHelper _slotBridgeHelper = AudioSlotBridgeHelper();
+  int? _slotBridgeToken;
+
   @override
   void initState() {
     super.initState();
+    registerTogetherPlayerOverlayAdapter();
+    _slotBridgeToken = PlayerSlotBridge.instance.attachHandler(
+      (cmd, payload) => _slotBridgeHelper.handleCommand(
+        cmd,
+        payload,
+        audio: GlobalAudioService.instance,
+        onSendDanmaku: sendTogetherChatFromSlot,
+      ),
+      capabilitiesProvider: () =>
+          _slotBridgeHelper.readCapabilities(audio: GlobalAudioService.instance),
+      configApplier: (patch) =>
+          _slotBridgeHelper.applyConfig(patch, audio: GlobalAudioService.instance),
+    );
     TogetherPlaybackCoordinator.instance.syncAudioSnapshot(GlobalAudioService.instance);
+    _publishAudioSnapshot(force: true);
     GlobalAudioService.instance.isStageOpen = true;
     GlobalAudioService.instance.addListener(_onAudioUpdate);
   }
 
   @override
   void dispose() {
+    PlayerSlotBridge.instance.detachHandler(_slotBridgeToken);
+    _slotBridgeToken = null;
     GlobalAudioService.instance.isStageOpen = false;
     GlobalAudioService.instance.removeListener(_onAudioUpdate);
     _closeFocusNode.dispose();
@@ -63,7 +87,35 @@ class _AudioStagePageState extends State<AudioStagePage> {
   }
 
   void _onAudioUpdate() {
+    _publishAudioSnapshot();
     if (mounted) setState(() {});
+  }
+
+  void _publishAudioSnapshot({bool force = false}) {
+    final audio = GlobalAudioService.instance;
+    final track = audio.currentTrack;
+    if (track == null) return;
+    final lyrics = audio.parsedLyrics;
+    final idx = audio.currentLyricIndex;
+    final curLyric = (idx >= 0 && idx < lyrics.length) ? lyrics[idx].text : '';
+    final nextLyric = (idx >= 0 && idx + 1 < lyrics.length) ? lyrics[idx + 1].text : '';
+    PlayerSlotBridge.instance.publishSnapshot(
+      PlayerSlotContextSnapshot(
+        mediaType: 'audio',
+        title: track.title,
+        artist: track.artist,
+        album: track.album ?? '',
+        coverUrl: track.coverUrl ?? '',
+        positionMs: audio.position.inMilliseconds,
+        durationMs: audio.duration.inMilliseconds,
+        paused: !audio.isPlaying,
+        playbackRate: audio.playbackRate,
+        lyricText: curLyric,
+        nextLyricText: nextLyric,
+        lyricIndex: idx,
+      ),
+      force: force,
+    );
   }
 
   void _openMoreSheet(BuildContext context, AudioService audio, AudioTrack track) {
@@ -150,7 +202,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
 
     final theme = Theme.of(context);
     final size = MediaQuery.of(context).size;
-    final isWide = size.width >= 720;
+    final isWide = DeepBreakpoints.canSplitColumns(size.width);
     final activeMode = isWide ? AudioStageMode.split : _stageMode;
     final isTv = DeviceProfile.isTv(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -201,8 +253,17 @@ class _AudioStagePageState extends State<AudioStagePage> {
           }
           return KeyEventResult.ignored;
         },
-        child: Scaffold(
-          appBar: AppBar(
+        child: AnimatedBuilder(
+          animation: ContributionRegistry.instance,
+          builder: (context, _) {
+            final hasBgSkin =
+                ContributionRegistry.instance.extensions.resolveActiveAudioBackground() != null;
+            return Scaffold(
+              extendBodyBehindAppBar: hasBgSkin,
+              appBar: AppBar(
+                backgroundColor: hasBgSkin ? Colors.transparent : null,
+                elevation: hasBgSkin ? 0 : null,
+                scrolledUnderElevation: hasBgSkin ? 0 : null,
             leading: Padding(
               padding: const EdgeInsets.all(6),
               child: TvFocusable(
@@ -265,6 +326,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
                     );
                   },
                 ),
+              const AudioBackgroundSkinPickerButton(),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: TvFocusable(
@@ -283,21 +345,30 @@ class _AudioStagePageState extends State<AudioStagePage> {
               const SizedBox(width: 8),
             ],
           ),
-          body: SafeArea(
-            child: Stack(
-              children: [
-                isWide
-                    ? _buildWideSplitLayout(audio, track, isTv)
-                    : _buildCompactLayout(activeMode, audio, track, isTv),
-                const Positioned.fill(
-                  child: TogetherPartyOverlay(
-                    overDarkVideo: false,
-                    showTopStatusPill: false,
-                  ),
+          body: Stack(
+            children: [
+              const AudioBackgroundSkinHost(),
+              SafeArea(
+                child: Stack(
+                  children: [
+                    isWide
+                        ? _buildWideSplitLayout(audio, track, isTv)
+                        : _buildCompactLayout(activeMode, audio, track, isTv),
+                    const Positioned.fill(
+                      child: PlayerOverlaySlotHost(
+                        mediaType: 'audio',
+                        overDarkVideo: false,
+                        showTopStatusPill: false,
+                      ),
+                    ),
+                    const PlayerDanmakuFloatingLayer(),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+        );
+          },
         ),
       ),
     );

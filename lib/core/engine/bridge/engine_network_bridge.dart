@@ -9,6 +9,7 @@ import 'engine_rule_lookup_bridge.dart';
 import 'js_code_sanitizer.dart';
 import 'quickjs_raw_fetch_ffi_bridge.dart';
 import 'shield_webview_fallback.dart';
+import 'sync_fetch_chunk_store.dart';
 
 /// 沙箱网络通信与代理通道桥接器
 ///
@@ -72,6 +73,17 @@ class EngineNetworkBridge {
         lower.contains('系统安全检测');
   }
 
+  /// 同步通道返回值封装：超过安全阈值时改走分块中转，消除引擎侧 256 KiB 静默截断
+  static String _finalizeSyncPayload(String payload) {
+    if (!SyncFetchChunkStore.needsChunking(payload)) return payload;
+    try {
+      return jsonEncode(SyncFetchChunkStore.enqueue(payload));
+    } catch (e) {
+      debugPrint('[EngineNetworkBridge] chunk enqueue error: $e');
+      return payload;
+    }
+  }
+
   /// 注册网络相关 Native 通道
   static void registerChannels(
     JavascriptRuntime jsRuntime, {
@@ -109,6 +121,15 @@ class EngineNetworkBridge {
       return webViewFetch?.call(url, options) ?? '';
     });
 
+    // 256 KiB 静默截断根治：超长正文改走分块中转，JS 侧按 token/index 逐块取回后自校验拼接
+    jsRuntime.onMessage('__native_fetch_chunk', (dynamic args) {
+      final req = SyncFetchChunkStore.parseRequest(args);
+      final token = req.token;
+      final index = req.index;
+      if (token == null || token.isEmpty || index < 0) return '';
+      return SyncFetchChunkStore.slice(token, index) ?? '';
+    });
+
     jsRuntime.onMessage('__native_fetch_sync', (dynamic args) {
       if (isCancelled?.call() ?? false) return '';
       try {
@@ -136,15 +157,15 @@ class EngineNetworkBridge {
             final isMissingTarget = hikerResolved.isEmpty &&
                 (rawUrl.startsWith('hiker://home@') || rawUrl.startsWith('rule://'));
             final statusCode = isMissingTarget ? 404 : 200;
-            return jsonEncode({
+            return _finalizeSyncPayload(jsonEncode({
               'statusCode': statusCode,
               'code': statusCode,
               'headers': {'content-type': 'application/json; charset=utf-8'},
               'body': onlyHeaders ? '' : hikerResolved,
               'url': rawUrl,
-            });
+            }));
           }
-          return hikerResolved;
+          return _finalizeSyncPayload(hikerResolved);
         }
 
         final reqHeaders = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
@@ -256,7 +277,7 @@ class EngineNetworkBridge {
           resp = JsCodeSanitizer.healParameterRedefinitions(resp);
         }
 
-        return resp;
+        return _finalizeSyncPayload(resp);
       } catch (e) {
         debugPrint('[EngineNetworkBridge] __native_fetch_sync error: $e');
         return '';
@@ -377,7 +398,7 @@ class EngineNetworkBridge {
             results[entry.key] = entry.value;
           }
         }
-        return jsonEncode(results);
+        return _finalizeSyncPayload(jsonEncode(results));
       } catch (e) {
         debugPrint('[EngineNetworkBridge] __native_batchFetch 异常: $e');
         return '[]';

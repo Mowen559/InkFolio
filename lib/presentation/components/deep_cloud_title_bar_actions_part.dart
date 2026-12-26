@@ -3,29 +3,23 @@ part of 'deep_cloud_title_bar.dart';
 extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
   /// 构建 PC / TV 统一顶栏全局导航胶囊组（主页 / 收藏 / 设置；隐藏搜索栏时包含搜索）
   Widget _buildTopNavGroup(BuildContext context, bool isTv, bool isCompact, bool onHero) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
+    final isDark = tokens.brightness == Brightness.dark;
     final visibleItems = widget.navItems
         .where((item) => !(widget.showSearch && item.label == '搜索'))
         .toList();
     if (visibleItems.isEmpty) return const SizedBox.shrink();
 
     return Container(
-      height: isTv ? 38 : 32,
-      padding: const EdgeInsets.all(2.5),
+      height: isTv ? 38 : 34,
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: onHero
             ? Colors.black.withOpacity(0.32)
-            : (isDark
-                ? Colors.white.withOpacity(0.07)
-                : Colors.black.withOpacity(0.045)),
-        borderRadius: BorderRadius.circular(20),
+            : tokens.surfaceSubtle.withOpacity(isDark ? 0.85 : 0.9),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
         border: Border.all(
-          color: onHero
-              ? Colors.white.withOpacity(0.18)
-              : (isDark
-                  ? Colors.white.withOpacity(0.10)
-                  : Colors.black.withOpacity(0.06)),
+          color: onHero ? Colors.white.withOpacity(0.18) : tokens.borderSubtle,
           width: 0.8,
         ),
       ),
@@ -35,23 +29,35 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
           final selected = item.index == widget.selectedNavIndex;
           final fgColor = onHero
               ? (selected ? Colors.white : Colors.white.withOpacity(0.78))
-              : (selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onSurfaceVariant);
+              : (selected ? tokens.textPrimary : tokens.textMuted);
 
           final pill = AnimatedContainer(
             duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
             padding: EdgeInsets.symmetric(
               horizontal: isTv ? 14 : (isCompact ? 8 : 11),
-              vertical: isTv ? 5 : 3,
+              vertical: isTv ? 5 : 4,
             ),
             decoration: BoxDecoration(
               color: selected
-                  ? (onHero
-                      ? Colors.white.withOpacity(0.22)
-                      : theme.colorScheme.primary.withOpacity(0.13))
+                  ? (onHero ? Colors.white.withOpacity(0.22) : tokens.surfaceElevated)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(tokens.radiusMd - 3),
+              border: selected
+                  ? Border.all(
+                      color: onHero ? Colors.white.withOpacity(0.24) : tokens.borderSubtle,
+                      width: 0.7,
+                    )
+                  : null,
+              boxShadow: selected && !onHero
+                  ? [
+                      BoxShadow(
+                        color: tokens.shadowColor.withOpacity(isDark ? 0.28 : 0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
+                  : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -59,15 +65,15 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
                 Icon(
                   selected ? item.selectedIcon : item.icon,
                   size: isTv ? 17 : 15,
-                  color: fgColor,
+                  color: selected && !onHero ? tokens.accent : fgColor,
                 ),
                 if (!isCompact) ...[
-                  SizedBox(width: isTv ? 6 : 4),
+                  SizedBox(width: isTv ? 6 : 5),
                   Text(
                     item.label,
                     style: TextStyle(
                       fontSize: isTv ? 13 : 12,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: fgColor,
                     ),
                   ),
@@ -112,7 +118,7 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
           _buildIconButton(
             context: context,
             icon: Icons.history_rounded,
-            tooltip: '历史与足迹',
+            tooltip: '历史',
             isTv: isTv,
             onHero: onHero,
             onTap: widget.onHistoryTap ?? () {
@@ -123,7 +129,7 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
           _buildIconButton(
             context: context,
             icon: Icons.account_circle_outlined,
-            tooltip: '云端同步与账号',
+            tooltip: '云同步',
             isTv: isTv,
             onHero: onHero,
             onTap: widget.onAccountTap ?? () {

@@ -20,6 +20,9 @@ class LocalEphemeralHtmlHandler {
     Duration ttl = const Duration(minutes: 2),
   }) {
     _evictExpired();
+    while (_entries.length >= 64) {
+      _entries.remove(_entries.keys.first);
+    }
     _seq = (_seq + 1) & 0x7fffffff;
     final token =
         '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}_${_seq.toRadixString(36)}_${_rand.nextInt(0xffff).toRadixString(36)}';
@@ -32,8 +35,18 @@ class LocalEphemeralHtmlHandler {
     _entries.remove(token);
   }
 
-  static String buildLocalUrl(int port, String token) =>
-      'http://127.0.0.1:$port$routePrefix$token.html';
+  static String buildLocalUrl(int port, String token, {String? rawUrl}) {
+    var query = '';
+    if (rawUrl != null) {
+      final qIdx = rawUrl.indexOf('?');
+      if (qIdx != -1) {
+        final rawQ = rawUrl.substring(qIdx);
+        final hIdx = rawQ.indexOf('#');
+        query = hIdx != -1 ? rawQ.substring(0, hIdx) : rawQ;
+      }
+    }
+    return 'http://127.0.0.1:$port$routePrefix$token.html$query';
+  }
 
   /// 将脚本以最高优先级同步内联注入 HTML `<head>` 顶部，规避异步 `UserScript` 竞态
   static String injectHeadScript(String html, String scriptSource) {

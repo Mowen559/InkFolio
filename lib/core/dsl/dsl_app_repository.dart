@@ -108,11 +108,43 @@ class DslAppRepository {
         } catch (_) {}
       }
     } catch (_) {}
-    final resolved = best != null
+    var resolved = best != null
         ? BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(best)
         : BuiltinToolkitRegistry.findById(cleanId);
+    resolved ??= await _resolveReplacementApp(cleanId);
     _resolvedAppCache[cleanId] = resolved;
     return resolved;
+  }
+
+  /// 动态按 `replaces` 声明解析替代包（零硬编码规则 ID，同旧 ID 存在多个替代包时取最高版本）
+  static Future<DeepAppPackage?> _resolveReplacementApp(String legacyAppId) async {
+    DeepAppPackage? best;
+    for (final a in await loadInstalledApps()) {
+      if (a.replaces.containsKey(legacyAppId) && (best == null || a.version > best.version)) {
+        best = a;
+      }
+    }
+    try {
+      final rules = await AppDatabase.instance.getRuleSourceProjectionMetadata();
+      for (final r in rules) {
+        if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
+        final raw = r.sourceJson!;
+        if (!raw.contains('"replaces"') || !raw.contains('"$legacyAppId"')) continue;
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            if (!DeepAppPackage.isValidJson(map)) continue;
+            final dbPkg = DeepAppPackage.fromJson(map);
+            if (dbPkg.replaces.containsKey(legacyAppId) &&
+                (best == null || dbPkg.version >= best.version)) {
+              best = dbPkg;
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return best != null ? BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(best) : null;
   }
 
   static Future<void> saveRawPackageJson(Map<String, dynamic> rawPkg) async {
@@ -178,8 +210,9 @@ class DslAppRepository {
             }
             final appMap = map['app'] is Map ? Map<String, dynamic>.from(map['app'] as Map) : const <String, dynamic>{};
             final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
+            final keepInLauncher = appMap['hiddenInLauncher'] == false;
             final hasSidebar = slots is List && slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
-            if (map['capabilityBase'] == true || appMap['capabilityBase'] == true || appMap['hiddenInLauncher'] == true || hasSidebar) {
+            if (!keepInLauncher && (map['capabilityBase'] == true || appMap['capabilityBase'] == true || appMap['hiddenInLauncher'] == true || hasSidebar)) {
               declaredKeys..add(r.id)..add(dbPkg.id);
             }
           }

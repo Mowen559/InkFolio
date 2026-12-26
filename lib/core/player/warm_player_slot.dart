@@ -24,13 +24,20 @@ class WarmPlayerSlot {
   WarmPlayerBundle Function()? debugFactoryOverride;
 
   @visibleForTesting
+  bool? debugIsMobileOverride;
+
+  @visibleForTesting
   bool get hasWarmSlot => _slot != null;
+
+  bool get _isMobile =>
+      debugIsMobileOverride ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
 
   bool get _canCreateNative =>
       debugFactoryOverride != null || (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'));
 
   void scheduleWarmUp({Duration delay = const Duration(milliseconds: 500)}) {
-    if (kIsWeb || _slot != null || _warming || !_canCreateNative) return;
+    // 移动端内存紧张，退出播放器后不再后台常驻闲置 libmpv 实例（避免多实例叠加 OOM）
+    if (kIsWeb || _isMobile || _slot != null || _warming || !_canCreateNative) return;
     _replenishTimer?.cancel();
     _replenishTimer = Timer(delay, () {
       unawaited(warmUp());

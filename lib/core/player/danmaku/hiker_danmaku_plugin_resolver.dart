@@ -37,15 +37,13 @@ class HikerDanmakuPluginResolver {
   );
 
   static HikerRule? findInstalledDanmakuPlugin(List<HikerRule> rules) {
-    HikerRule? fallback;
     for (final r in rules) {
       final t = r.title.trim().toLowerCase();
-      if (t.contains('dm盒子')) return r;
-      if (fallback == null && (t.contains('弹幕') || t.contains('danmaku'))) {
-        fallback = r;
+      if (t.contains('dm盒子') || t.contains('弹幕') || t.contains('danmaku')) {
+        return r;
       }
     }
-    return fallback;
+    return null;
   }
 
   static List<String> extractDanmuSearchSubpages(JsEngineSubpageRegistry registry) {

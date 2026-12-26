@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/device/device_profile.dart';
 import '../../components/hiker_rich_text.dart';
+import '../../components/media_detail_primitives.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../theme/deep_ui_primitives.dart';
+import '../../theme/deep_ui_tokens.dart';
 
 /// 详情页选集矩阵与多线路聚合卡片组件 (DetailEpisodeGrid)
 class DetailEpisodeGrid extends StatelessWidget {
@@ -57,6 +60,7 @@ class DetailEpisodeGrid extends StatelessWidget {
         final epCrossCount = isTv
             ? 6
             : (availW >= 920 ? 6 : (availW >= 680 ? 5 : (availW >= 480 ? 4 : 3)));
+        final epAspect = isTv ? 2.4 : (availW >= 920 ? 2.5 : (availW >= 480 ? 2.3 : 2.15));
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -69,7 +73,7 @@ class DetailEpisodeGrid extends StatelessWidget {
                 crossAxisCount: epCrossCount,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 2.35,
+                childAspectRatio: epAspect,
               ),
               itemCount: displayedEpisodes.length,
               itemBuilder: (ctx, idx) {
@@ -78,7 +82,7 @@ class DetailEpisodeGrid extends StatelessWidget {
                 return _buildEpisodeTile(theme, ep, realIndex, isTv: isTv);
               },
             ),
-            const Divider(height: 36),
+            const SizedBox(height: 24),
           ],
         );
       },
@@ -178,7 +182,8 @@ class DetailEpisodeGrid extends StatelessWidget {
                   Flexible(
                     child: Text(
                       titleText,
-                      style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+                      style: DeepTypography.title(DeepUiTokens.of(context), size: 16.5)
+                          .copyWith(fontFeatures: DeepTypography.tabular),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -219,86 +224,15 @@ class DetailEpisodeGrid extends StatelessWidget {
     final activeIdx = playingEpisodeIndex ?? resumeEpisodeIndex;
     final shouldAutoFocus = isTv && (activeIdx != null ? activeIdx == realIndex : realIndex == 0);
 
-    return Semantics(
-      label: '播放$cleanTitle',
-      button: true,
-      child: TvFocusable(
-        key: ValueKey('hiker-detail-episode-$realIndex'),
-        autoFocus: shouldAutoFocus,
-        onTap: isOpeningMedia ? null : () => onSelectEpisode(ep, realIndex),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        decoration: BoxDecoration(
-          color: (isOpening || isHighlighted)
-              ? theme.colorScheme.primary
-              : theme.colorScheme.primaryContainer.withOpacity(0.5),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: (isOpening || isHighlighted)
-                ? theme.colorScheme.primary
-                : theme.colorScheme.primary.withOpacity(0.2),
-            width: (isOpening || isSelected) ? 1.5 : 1.0,
-          ),
-          boxShadow: (isOpening || isSelected)
-              ? [BoxShadow(color: theme.colorScheme.primary.withOpacity(0.35), blurRadius: 8)]
-              : null,
-        ),
-        child: isOpening
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      cleanTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
-                    ),
-                  ),
-                ],
-              )
-            : isSelected
-                ? Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isPlaying ? Icons.equalizer_rounded : Icons.history_rounded,
-                        size: 14,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          cleanTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  )
-                : Text(
-                    cleanTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: isHighlighted ? Colors.white : theme.colorScheme.primary,
-                    ),
-                  ),
-      ),
-      ),
+    return SharedEpisodeTile(
+      focusKey: ValueKey('hiker-detail-episode-$realIndex'),
+      label: cleanTitle,
+      isPlaying: isPlaying,
+      isResumed: isResumed,
+      isHighlighted: isHighlighted,
+      isOpening: isOpening,
+      autoFocus: shouldAutoFocus,
+      onTap: isOpeningMedia ? null : () => onSelectEpisode(ep, realIndex),
     );
   }
 }

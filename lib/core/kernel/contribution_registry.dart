@@ -77,7 +77,7 @@ class ContributionRegistry extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> get uiAssetPackages => _bundles.values
-      .where((b) => !_disabledPackages.contains(b.providerId))
+      .where((b) => !_disabledPackages.contains(b.providerId) && b.uiAssets.isNotEmpty)
       .map((b) => <String, dynamic>{
             'app': {'id': b.providerId, 'version': b.packageVersion},
             'contributes': {'uiAssets': b.uiAssets}
@@ -138,6 +138,18 @@ class ContributionRegistry extends ChangeNotifier {
   List<String> get registeredPackageIds => List.unmodifiable(_bundles.keys);
 
   ContributionBundle? bundleFor(String providerId) => _bundles[providerId];
+
+  /// 动态查找声明了 `replaces` 替代 [targetAppId] 且当前已启用的微应用包 ID
+  String? findActiveReplacementId(String targetAppId) {
+    final clean = targetAppId.trim();
+    if (clean.isEmpty) return null;
+    for (final b in _bundles.values) {
+      if (!_disabledPackages.contains(b.providerId) && b.replacedAppIds.contains(clean)) {
+        return b.providerId;
+      }
+    }
+    return null;
+  }
 
   List<ContributionBundle> get registeredBundles => List.unmodifiable(_bundles.values);
 

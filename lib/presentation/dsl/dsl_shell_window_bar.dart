@@ -6,8 +6,15 @@ import '../components/tv_focusable_card.dart';
 /// 独立 App-Shell 桌面顶部极简窗口控制浮条（仅 Windows 桌面呈现 - □ × 与轻量切规则开关；TV/手机严格隐藏窗口按钮）
 class DslShellWindowBar extends StatelessWidget {
   final VoidCallback? onOpenRuleDrawer;
+  final bool enableDragBar;
+  final double top;
 
-  const DslShellWindowBar({super.key, this.onOpenRuleDrawer});
+  const DslShellWindowBar({
+    super.key,
+    this.onOpenRuleDrawer,
+    this.enableDragBar = true,
+    this.top = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,14 +25,16 @@ class DslShellWindowBar extends StatelessWidget {
     if (isTv && onOpenRuleDrawer == null) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final showDrag = isWin && enableDragBar;
     return Positioned(
-      top: 0,
-      left: 0,
+      top: top,
+      left: showDrag ? 0 : null,
       right: 0,
       height: 36,
       child: Row(
+        mainAxisSize: showDrag ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          if (isWin)
+          if (showDrag)
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -34,7 +43,7 @@ class DslShellWindowBar extends StatelessWidget {
                 child: const SizedBox.expand(),
               ),
             )
-          else
+          else if (enableDragBar)
             const Spacer(),
           if (onOpenRuleDrawer != null)
             Tooltip(

@@ -52,10 +52,13 @@ class PlayerQualityMemory {
   /// 标准画质等级序（数值越高画质越好）
   static int qualityTierRank(String? qualityLabel) {
     switch (qualityLabel?.toUpperCase()) {
+      case '8K':
+        return 7;
       case '4K':
         return 6;
       case '2K':
         return 5;
+      case '原画':
       case '1080P':
         return 4;
       case '720P':
@@ -95,16 +98,18 @@ class PlayerQualityMemory {
   String? getCachedPreferredQuality({String? ruleTitle, String? detailUrl}) =>
       _seriesPreferredQuality[_seriesKey(ruleTitle, detailUrl)] ?? _globalPreferredQuality;
 
-  /// 记忆用户主动选择的画质偏好（会话内按剧集记忆 + 持久化至本地设置）
+  /// 记忆用户主动选择的画质偏好（仅在真实多画质选择场景持久化全局偏好，避免换线路污染）
   Future<void> rememberUserSelectedQuality(
     M3u8Track track, {
     String? ruleTitle,
     String? detailUrl,
+    bool persistGlobal = true,
   }) async {
     final quality = detectTrackQuality(track);
     if (quality == null) return;
     final normQ = quality.toUpperCase();
     _seriesPreferredQuality[_seriesKey(ruleTitle, detailUrl)] = normQ;
+    if (!persistGlobal) return;
     _globalPreferredQuality = normQ;
     _loadedFromDb = true;
     try {

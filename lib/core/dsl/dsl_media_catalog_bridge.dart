@@ -12,6 +12,7 @@ import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_widget_tmdb_router.dart';
 import '../toolkits/netdisk_share_resolver.dart';
+import 'dsl_catalog_aggregate_search_helper.dart';
 import 'dsl_catalog_category_helper.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
@@ -86,6 +87,17 @@ class DslMediaCatalogBridge {
         cancelToken: cancelToken,
       );
       if (virtualOut != null) return virtualOut;
+    }
+
+    final effectiveScope = '${effectiveStep['scope'] ?? 'source'}'.trim().toLowerCase();
+    if (stage == 'search' && (effectiveScope == 'pack' || effectiveScope == 'all')) {
+      return DslCatalogAggregateSearchHelper.executeAggregateSearch(
+        step: effectiveStep,
+        hostAppId: hostAppId,
+        activeSourceId: effectiveSourceId,
+        dio: dio,
+        cancelToken: cancelToken,
+      );
     }
 
     Future<dynamic> routeTk(dynamic entry) =>

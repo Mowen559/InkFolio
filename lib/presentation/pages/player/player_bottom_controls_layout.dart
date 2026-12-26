@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
+import '../../kernel/player_panel_controller.dart';
 import '../../components/tv_focusable_card.dart';
 
 /// 播放器底部播控栏布局排版器与「居中 / 偏左」实时切换控件
@@ -32,7 +33,10 @@ class PlayerBottomControlsLayout {
       borderRadius: BorderRadius.circular(8),
       onTap: onToggle,
       child: Tooltip(
-        message: isFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F / F11)',
+        message: isFullscreen ? '退出全屏 (Esc)' : '全屏 (F)',
+        verticalOffset: 24,
+        margin: const EdgeInsets.only(right: 8),
+        waitDuration: const Duration(milliseconds: 500),
         child: Padding(
           padding: const EdgeInsets.all(5),
           child: Icon(
@@ -102,7 +106,13 @@ class PlayerBottomControlsLayout {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 reverse: true,
-                child: secondaryActions,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const PlayerBottomReservedSlotsBar(mediaType: 'video'),
+                    secondaryActions,
+                  ],
+                ),
               ),
             ),
           ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -6,8 +7,10 @@ import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_host_bridge.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
+import 'dsl_core_runtime_aliases.dart';
 import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
+import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
@@ -140,8 +143,11 @@ class DslResourcePackSyncService {
 
     final appId = savedPack.kind == 'catvod' ? 'toolkit-catvod-host' : 'toolkit-tvbox-live-hub';
     final pkg = await DslAppRepository.resolveAppById(appId);
-    if (pkg == null || !pkg.pipelines.containsKey('importSubscription')) {
-      return DslPackSyncResult(ok: false, pack: savedPack, message: '未安装对应订阅解析组件 ($appId)');
+    final importPipeline = pkg == null
+        ? 'importSubscription'
+        : DslCoreRuntimeAliases.resolvePipelineName(pkg, appId, 'importSubscription');
+    if (pkg == null || !pkg.pipelines.containsKey(importPipeline)) {
+      return DslPackSyncResult(ok: false, pack: savedPack, message: '未安装对应订阅解析组件 ($appId)，请先在「能力底座」中安装');
     }
 
     final exec = DslIsolateExecutor(
@@ -155,7 +161,7 @@ class DslResourcePackSyncService {
       try {
         final out = (await exec.execute(
           pkg,
-          'importSubscription',
+          importPipeline,
           {
             'params': {
               'url': candidateUrl,
@@ -171,6 +177,8 @@ class DslResourcePackSyncService {
         )).data;
         final items = out is Map && out['items'] is List ? out['items'] as List : const [];
         if (items.isNotEmpty) {
+          final entries = items.whereType<Map>().map((m) => ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(m))).toList();
+          unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(entries, dio: AppHttpClient.instance.dio));
           return DslPackSyncResult(
             ok: true,
             pack: savedPack,
@@ -214,6 +222,7 @@ class DslResourcePackSyncService {
     final savedPack = await DslResourcePackStore.upsert(pack);
     final tagged = entries.map((e) => e.copyWith(packId: savedPack.id)).toList();
     await DslResourceSourceStore.upsertAll(tagged);
+    unawaited(NeutralWorkerRuntimeBridge.warmupTvboxJarSources(tagged));
     return tagged;
   }
 

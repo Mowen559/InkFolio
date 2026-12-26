@@ -108,4 +108,82 @@ class PlayerSessionHandoff {
       pauseExistingVideo: false,
     );
   }
+
+  /// 从应用内悬浮小窗坐标平滑形变展开回全屏播放器（零双 Texture 闪屏 + 曲线缩放过渡）
+  static Future<void> pushRestoredPlayerRoute(
+    NavigatorState navigator,
+    VideoPipSession session, {
+    Rect? sourceRect,
+  }) {
+    return PlayerLaunchGuard.pushVideoPlayerRouteWithNavigator<void>(
+      navigator,
+      PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (_, __, ___) => PlayerPage(
+          videoUrl: session.videoUrl,
+          sourceUrl: session.sourceUrl,
+          title: session.title,
+          seriesTitle: session.seriesTitle,
+          ruleTitle: session.ruleTitle,
+          detailUrl: session.detailUrl,
+          detailInlineRule: session.detailInlineRule,
+          detailExtra: session.detailExtra,
+          episodes: session.episodes,
+          initialEpisodeIndex: session.currentEpIndex,
+          restoredSession: session,
+        ),
+        transitionsBuilder: (ctx, animation, _, child) {
+          final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+          if (sourceRect == null || sourceRect.isEmpty) {
+            return FadeTransition(opacity: curved, child: child);
+          }
+          final size = MediaQuery.sizeOf(ctx);
+          final fullRect = Offset.zero & size;
+          return Stack(
+            children: [
+              AnimatedBuilder(
+                animation: curved,
+                builder: (_, __) {
+                  final alpha = curved.value.clamp(0.0, 1.0);
+                  if (alpha >= 1.0) return const SizedBox.shrink();
+                  return Positioned.fill(
+                    child: ColoredBox(color: Colors.black.withOpacity(alpha)),
+                  );
+                },
+              ),
+              AnimatedBuilder(
+                animation: curved,
+                child: child,
+                builder: (_, animatedChild) {
+                  final t = curved.value.clamp(0.0, 1.0);
+                  if (t >= 1.0) {
+                    return Positioned.fill(child: animatedChild!);
+                  }
+                  final rect = Rect.lerp(sourceRect, fullRect, t) ?? fullRect;
+                  final radius = 14.0 * (1.0 - t);
+                  return Positioned.fromRect(
+                    rect: rect,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(radius),
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox(
+                          width: size.width,
+                          height: size.height,
+                          child: animatedChild,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+        },
+      ),
+      pauseExistingVideo: false,
+    );
+  }
 }

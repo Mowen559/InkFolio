@@ -10,7 +10,7 @@ class UiAssetGuide {
 
 图标请按 examples.context 使用：hiker-image 是 hiker://images/ic_play，不是任意 DSL icon 参数。配方只改当前草稿 styleRecipe，不改编辑器全局主题。
 
-contributes.uiAssets 可显式导出组合模板：[{"id":"notice","kind":"block","title":"提示区","template":{"id":"notice","type":"Text","props":{"text":"中立示例"}}}]。同包组合引用使用 {"type":"AssetRef","asset":"notice"}；引用会先展开，复制到草稿形成版本快照。安装/启用/升级/卸载会刷新目录，不自动修改旧草稿。
+contributes.uiAssets 可显式导出组合模板：[{"id":"notice","kind":"block","title":"提示区","template":{"id":"notice","type":"Text","props":{"text":"中立示例"}}}]。同包组合引用使用 {"type":"AssetRef","asset":"notice"}；安装启用后，其他 DeepApp 规则既可复制模板快照，也可在运行期通过 {"type":"BlockRef","props":{"block":"provider:<appId>:<block|component>:<localId>","props":{"text":"覆盖文本"}}} 直接动态引用（缺失或禁用时显示降级占位提示）。安装/启用/升级/卸载会刷新目录与运行期缓存。
 
 导出最多64项/256KiB，单项64KiB，目录贡献最多512项；依赖深度16，展开节点512。禁止循环、缺失依赖、覆盖他方身份、执行函数和任意原生渲染代码。新原生控件需宿主或受支持插件升级。
 

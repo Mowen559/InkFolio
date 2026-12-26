@@ -1,3 +1,5 @@
+import '../../../network/hiker_crypto_java_rhino_proxy.dart';
+
 /// JS 层加密原语、Java 数组/BigInteger/Base64/SecureRandom 垫片脚本
 class HikerCryptoJsPrimitivesShim {
   HikerCryptoJsPrimitivesShim._();
@@ -8,6 +10,17 @@ class HikerCryptoJsPrimitivesShim {
       var window = (typeof window !== 'undefined') ? window : global;
       var $ = (global && global.$) ? global.$ : {};
 
+      if (typeof global.__native_ffi_digestHex === 'function') {
+        global.md5 = function(val) {
+          return String(global.__native_ffi_digestHex('MD5', String(val != null ? val : '')) || '');
+        };
+        global.sha1 = function(val) {
+          return String(global.__native_ffi_digestHex('SHA-1', String(val != null ? val : '')) || '');
+        };
+        global.sha256 = function(val) {
+          return String(global.__native_ffi_digestHex('SHA-256', String(val != null ? val : '')) || '');
+        };
+      }
       global.md5 = global.md5 || function(val) {
         try {
           if (typeof CryptoJS !== 'undefined' && CryptoJS.MD5) {
@@ -36,18 +49,30 @@ class HikerCryptoJsPrimitivesShim {
       };
 
       global.base64Encode = global.base64Encode || function(val) {
+        if (typeof global.__native_ffi_base64Encode === 'function') {
+          try { return String(global.__native_ffi_base64Encode(String(val != null ? val : '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_base64Encode', String(val != null ? val : '')) || '');
       };
 
       global.base64Decode = global.base64Decode || function(val) {
+        if (typeof global.__native_ffi_base64Decode === 'function') {
+          try { return String(global.__native_ffi_base64Decode(String(val != null ? val : '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_base64Decode', String(val != null ? val : '')) || '');
       };
 
       global.aesEncode = global.aesEncode || function(key, value) {
+        if (typeof global.__native_ffi_aesEncode === 'function') {
+          try { return String(global.__native_ffi_aesEncode(String(key || ''), String(value ?? '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_aesEncode', JSON.stringify({ key: String(key || ''), value: String(value ?? '') })) || '');
       };
 
       global.aesDecode = global.aesDecode || function(key, value) {
+        if (typeof global.__native_ffi_aesDecode === 'function') {
+          try { return String(global.__native_ffi_aesDecode(String(key || ''), String(value ?? '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_aesDecode', JSON.stringify({ key: String(key || ''), value: String(value ?? '') })) || '');
       };
 
@@ -58,6 +83,9 @@ class HikerCryptoJsPrimitivesShim {
       global.rsaDecrypt = global.rsaDecrypt || function(data, key, options) {
         return String(sendMessage('__native_rsaDecrypt', JSON.stringify({ data: String(data ?? ''), key: String(key ?? ''), options: options })) || '');
       };
+''' +
+        HikerCryptoJavaRhinoProxy.attachSnippet +
+        r'''
 
       window.md5 = global.md5;
       window.sha1 = global.sha1;
@@ -247,6 +275,39 @@ class HikerCryptoJsPrimitivesShim {
         }
         return new Int8Array(out);
       }
+
+      // 2.5 android.util.Base64 字节级覆写，防止 Int8Array 被字符串化为 "65,66,67" 再 Base64。
+      if (!global.android) global.android = {};
+      if (!global.android.util) global.android.util = {};
+      global.android.util.Base64 = {
+        DEFAULT: 0, NO_PADDING: 1, NO_WRAP: 2, CRLF: 4, URL_SAFE: 8, NO_CLOSE: 16,
+        encodeToString: function(bytes, flags) {
+          if (bytes == null) return '';
+          if (typeof bytes === 'string') {
+            var utf8 = unescape(encodeURIComponent(bytes));
+            var strBytes = [];
+            for (var si = 0; si < utf8.length; si++) strBytes.push(utf8.charCodeAt(si) & 0xff);
+            bytes = strBytes;
+          } else if (bytes.bytes && typeof bytes.length !== 'number') {
+            bytes = bytes.bytes;
+          }
+          var encoded = _rawBytesToBase64(bytes);
+          var fl = (typeof flags === 'number') ? flags : 0;
+          if (fl & 8) encoded = encoded.replace(/\+/g, '-').replace(/\//g, '_');
+          if (fl & 1) encoded = encoded.replace(/=+$/, '');
+          return encoded;
+        },
+        encode: function(bytes, flags) {
+          var text = global.android.util.Base64.encodeToString(bytes, flags);
+          var out = [];
+          for (var i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 0xff);
+          return out;
+        },
+        decode: function(str, flags) {
+          return _base64ToRawBytes(str);
+        }
+      };
+      if (typeof window !== 'undefined') window.android = global.android;
 
       global.java.util.Base64 = {
         getEncoder: function() {

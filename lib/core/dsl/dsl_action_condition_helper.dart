@@ -5,7 +5,7 @@ import 'dsl_expression_and_extractors.dart';
 /// 支持三种形态：
 /// - `bool`: 直接判定
 /// - `String`: 求值模板后非空且非 `"false"` / `"0"` 即为真
-/// - `Map`: `{ value, eq?, neq?, contains?, regex?, notEmpty?, empty? }`
+/// - `Map`: `{ value, eq?, neq?, contains?, regex?, notEmpty?, empty?, all? }`
 class DslActionConditionHelper {
   DslActionConditionHelper._();
 
@@ -17,6 +17,10 @@ class DslActionConditionHelper {
       return _isTruthy(evaluated);
     }
     if (rawWhen is Map) {
+      final rawAll = rawWhen['all'];
+      if (rawAll is List) {
+        return rawAll.every((item) => matches(item, scope));
+      }
       final evaluated = DslExpressionAndExtractors.evaluate(rawWhen, scope);
       if (evaluated is! Map) return false;
       final val = evaluated['value'];

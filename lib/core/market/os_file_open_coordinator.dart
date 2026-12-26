@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
+import '../../presentation/components/unified_import_sheet.dart';
 import '../../presentation/pages/rules/hiker_file_import_helper.dart';
+import '../../presentation/pages/sync/appearance_skin_sections.dart';
+import '../import/desktop_file_drop_bridge.dart';
+import '../browser/browser_app_launcher.dart';
 import '../player/audio_service.dart';
 import '../player/lyrics/lyric_match_engine.dart';
 import 'os_local_reader_open_helper.dart';
@@ -13,7 +17,7 @@ class OsFileOpenCoordinator {
   static final OsFileOpenCoordinator instance = OsFileOpenCoordinator();
 
   static const Set<String> _ruleOrArchiveExts = {
-    '.hkzip', '.hiker', '.hkpkg', '.dcbackup', '.dcskin', '.dcapp', '.dcsnap', '.zip', '.json', '.txt', '.db',
+    '.hkzip', '.hiker', '.hkpkg', '.dcbackup', '.dcskin', '.dcapp', '.dcsnap', '.zip', '.json', '.txt', '.db', '.py', '.m3u', '.m3u8',
   };
 
   static const Set<String> _videoExts = {
@@ -29,6 +33,7 @@ class OsFileOpenCoordinator {
   static const Set<String> _lyricExts = {'.lrc'};
 
   final List<String> _pendingPaths = [];
+  final List<String> _pendingUrls = [];
   GlobalKey<NavigatorState>? _navigatorKey;
   bool _draining = false;
 
@@ -38,6 +43,8 @@ class OsFileOpenCoordinator {
   Future<void> Function(String route, Object? args)? pushNamedOverride;
   @visibleForTesting
   void Function(String lrc, {String? sourceLabel})? applyLyricOverride;
+  @visibleForTesting
+  Future<bool> Function(BuildContext context, String rawJson, String fileName)? dcSkinImportOverride;
 
   static String? normalizeLaunchArg(String? raw) {
     if (raw == null) return null;
@@ -85,8 +92,20 @@ class OsFileOpenCoordinator {
   static bool isMediaPath(String path) => isVideoPath(path) || isAudioPath(path);
 
   void enqueueLaunchArgs(List<String> args, {bool verifyExists = true}) {
+    final httpUrl = BrowserAppLauncher.extractHttpUrlFromArgs(args);
+    if (httpUrl != null) {
+      enqueueIncomingUrl(httpUrl);
+      return;
+    }
     final path = extractLaunchFilePath(args, verifyExists: verifyExists);
     if (path != null) enqueueFilePath(path);
+  }
+
+  void enqueueIncomingUrl(String? rawUrl) {
+    if (!BrowserAppLauncher.isHttpUrl(rawUrl)) return;
+    final clean = rawUrl!.trim();
+    if (!_pendingUrls.contains(clean)) _pendingUrls.add(clean);
+    _scheduleDrain();
   }
 
   void enqueueFilePath(String? rawPath) {
@@ -98,12 +117,13 @@ class OsFileOpenCoordinator {
 
   void markUiReady(GlobalKey<NavigatorState> navigatorKey) {
     _navigatorKey = navigatorKey;
+    DesktopFileDropBridge.instance.attach(navigatorKey);
     _scheduleDrain();
   }
 
   void _scheduleDrain() {
     final ctx = _navigatorKey?.currentContext;
-    if (ctx == null || _draining || _pendingPaths.isEmpty) return;
+    if (ctx == null || _draining || (_pendingPaths.isEmpty && _pendingUrls.isEmpty)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_drainQueue()));
   }
 
@@ -111,6 +131,12 @@ class OsFileOpenCoordinator {
     if (_draining) return;
     _draining = true;
     try {
+      while (_pendingUrls.isNotEmpty) {
+        final ctx = _navigatorKey?.currentContext;
+        if (ctx == null || !ctx.mounted) break;
+        final nextUrl = _pendingUrls.removeAt(0);
+        await BrowserAppLauncher.openUrl(ctx, nextUrl);
+      }
       while (_pendingPaths.isNotEmpty) {
         final ctx = _navigatorKey?.currentContext;
         if (ctx == null || !ctx.mounted) break;
@@ -151,6 +177,17 @@ class OsFileOpenCoordinator {
         await AudioService.instance.playTrack(track, playlist: [track]);
       }
       await _dispatchRoute('/audio_stage', null);
+      return;
+    }
+
+    if (lower.endsWith('.py') || lower.endsWith('.m3u') || _isLiveM3u8Playlist(filePath, lower)) {
+      if (!context.mounted) return;
+      await UnifiedImportSheet.show(
+        context,
+        initialFilePaths: [filePath],
+        onReloadRules: () async => RuleImportService.changeNotifier.notifyRuleChanged(),
+        onOpenRule: (rule) => RuleImportService.changeNotifier.requestOpenRule(rule),
+      );
       return;
     }
 
@@ -221,6 +258,17 @@ class OsFileOpenCoordinator {
       }
     }
 
+    if (lower.endsWith('.dcskin')) {
+      final rawJson = File(filePath).readAsStringSync();
+      if (!context.mounted) return;
+      if (dcSkinImportOverride != null) {
+        await dcSkinImportOverride!(context, rawJson, p.basename(filePath));
+      } else {
+        await showDcSkinPreviewAndConfirmDialog(context, rawJson: rawJson, fileName: p.basename(filePath));
+      }
+      return;
+    }
+
     if (!context.mounted) return;
     await HikerFileImportHelper.importFileFromPath(
       context,
@@ -228,5 +276,27 @@ class OsFileOpenCoordinator {
       onImported: () async => RuleImportService.changeNotifier.notifyRuleChanged(),
       onOpenRule: (rule) => RuleImportService.changeNotifier.requestOpenRule(rule),
     );
+  }
+
+  static bool _isLiveM3u8Playlist(String filePath, String lower) {
+    if (!lower.endsWith('.m3u8')) return false;
+    try {
+      final raf = File(filePath).openSync();
+      try {
+        final head = raf.readSync(4096);
+        final text = String.fromCharCodes(head);
+        if (!text.contains('#EXTM3U')) return false;
+        if (text.contains('#EXT-X-TARGETDURATION') ||
+            text.contains('#EXT-X-STREAM-INF') ||
+            text.contains('#EXT-X-ENDLIST')) {
+          return false;
+        }
+        return text.contains('group-title=') || text.contains('tvg-id=') || text.contains('#EXTINF:');
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
   }
 }

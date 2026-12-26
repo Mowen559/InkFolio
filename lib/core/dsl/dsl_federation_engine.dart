@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'package:dio/dio.dart';
 import '../toolkits/app_source_manifest_prober.dart';
+import '../toolkits/audio_search_normalizer.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_role_dispatcher.dart';
@@ -265,22 +266,23 @@ class DslFederationEngine {
     });
   }
 
+  /// 通用将宿主覆写层应用到任意 DeepApp `federate` 源列表（委托 AppSourceManifestProber）
+  static List<Map> applyHostPolicyToSources(
+    List<Map> rawSources, {
+    required Set<String> disabledSubIds,
+    required List<String> orderedSubIds,
+    Map<String, ({String overriddenUrl, List<String> backupUrls, bool proxyEnabled})> overrides = const {},
+  }) => AppSourceManifestProber.applyHostPolicyToSources(
+    rawSources, disabledSubIds: disabledSubIds, orderedSubIds: orderedSubIds, overrides: overrides,
+  );
+
   static Future<List<Map>> _applyHostGovernance(String appId, List<Map> rawSources) async {
     if (appId.trim().isEmpty || rawSources.isEmpty) return rawSources;
     final policy = await AppSourceManifestProber.resolveRuntimePolicy(appId);
-    if (policy.disabledSubIds.isEmpty && policy.orderedSubIds.isEmpty) return rawSources;
-    final filtered = rawSources.where((s) => !policy.disabledSubIds.contains('${s['id'] ?? ''}'.trim())).toList();
-    if (policy.orderedSubIds.isEmpty) return filtered;
-    final orderIndex = <String, int>{};
-    for (var i = 0; i < policy.orderedSubIds.length; i++) {
-      orderIndex[policy.orderedSubIds[i]] = i;
-    }
-    filtered.sort((a, b) {
-      final ia = orderIndex['${a['id'] ?? ''}'.trim()] ?? 1 << 20;
-      final ib = orderIndex['${b['id'] ?? ''}'.trim()] ?? 1 << 20;
-      return ia.compareTo(ib);
-    });
-    return filtered;
+    if (policy.disabledSubIds.isEmpty && policy.orderedSubIds.isEmpty && policy.overrides.isEmpty) return rawSources;
+    return AppSourceManifestProber.applyHostPolicyToSources(
+      rawSources, disabledSubIds: policy.disabledSubIds, orderedSubIds: policy.orderedSubIds, overrides: policy.overrides,
+    );
   }
 
   static Future<dynamic> runFederateStep({
@@ -468,6 +470,7 @@ class DslFederationEngine {
           'mode': 'aggregate',
           'params': {'keyword': queryKeyword, 'category': category},
           'fallback': const [],
+          'silentIfMissing': true,
         },
         DslIsolateExecutor(),
         hostAppId: appId,
@@ -475,7 +478,12 @@ class DslFederationEngine {
         customHttpAdapter: customHttpAdapter,
       );
       if (extra is List && extra.isNotEmpty) {
-        return <dynamic>[...baseResult, ...extra];
+        final normalized = augmentRole == 'audio-search'
+            ? AudioSearchNormalizer.normalizeList(extra)
+            : extra;
+        if (normalized.isNotEmpty) {
+          return <dynamic>[...baseResult, ...normalized];
+        }
       }
     } catch (_) {}
     return baseResult;

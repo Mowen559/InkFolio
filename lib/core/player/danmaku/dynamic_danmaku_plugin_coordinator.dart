@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../database/app_database.dart';
 import '../../dsl/dsl_isolate_executor.dart';
 import '../../kernel/contribution_models.dart';
 import '../../kernel/contribution_registry.dart';
+import '../../toolkits/danmaku_source_bridge.dart';
 import '../danmaku_plugin_provider.dart';
 import 'danmaku_plugin_payload_normalizer.dart';
 import 'hiker_danmaku_plugin_resolver.dart';
@@ -155,7 +157,9 @@ class DynamicDanmakuPluginCoordinator {
         } catch (_) {}
       }
     }
-    return _buildProviderList(preferredId: preferredId);
+    final list = _buildProviderList(preferredId: preferredId);
+    if (list.isNotEmpty) unawaited(DanmakuSourceBridge.projectInjectedRulePlugins(list));
+    return list;
   }
 
   static List<DanmakuInjectedPluginInfo> _buildProviderList(
@@ -164,6 +168,10 @@ class DynamicDanmakuPluginCoordinator {
         .listByRole('danmaku-provider', onlyEnabled: false);
     final grouped = <String, List<ContributedProviderDescriptor>>{};
     for (final d in all) {
+      if (d.providerId.startsWith('hostsrc:danmaku_rule_') ||
+          d.providerId.startsWith('hostsrc:builtin_danmaku_fallback_')) {
+        continue;
+      }
       grouped.putIfAbsent(d.providerId, () => []).add(d);
     }
     final out = <DanmakuInjectedPluginInfo>[];
@@ -238,7 +246,7 @@ class DynamicDanmakuPluginCoordinator {
         final rules = await AppDatabase.instance.getAllRules();
         final dmRule =
             HikerDanmakuPluginResolver.findInstalledDanmakuPlugin(rules);
-        if (dmRule != null) {
+        if (dmRule != null && !DanmakuSourceBridge.isRulePluginDisabled(title: dmRule.title)) {
           return await HikerDanmakuPluginResolver.resolve(
             dmRule: dmRule,
             videoUrl: videoUrl,
@@ -458,7 +466,12 @@ class DynamicDanmakuPluginCoordinator {
     for (final d in list) {
       final desc = d.description.trim();
       if (desc.isNotEmpty) {
-        return desc.replaceFirst(RegExp(r'^(?:海阔|扩展)弹幕插件[:：]\s*'), '').trim();
+        var cleaned = desc;
+        final prefixRe = RegExp(r'^(?:宿主托管音源|海阔弹幕插件|扩展弹幕插件|弹幕源)[:：]\s*');
+        while (prefixRe.hasMatch(cleaned)) {
+          cleaned = cleaned.replaceFirst(prefixRe, '').trim();
+        }
+        return cleaned;
       }
     }
     return providerId.replaceFirst(RegExp(r'^hiker:'), '').trim();

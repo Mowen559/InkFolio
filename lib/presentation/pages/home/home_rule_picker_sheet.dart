@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_rule_avatar.dart';
 import '../rules/editor/deep_app_studio_guide_dialog.dart';
+import '../rules/hiker_java_settings.dart';
 import '../rules/hiker_rule_editor_page.dart';
 
 /// 首页视界小程序/规则选择器底部弹窗
@@ -80,7 +81,17 @@ class HomeRulePickerSheet extends StatelessWidget {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
-                if (currentRule != null)
+                if (currentRule != null) ...[
+                  IconButton(
+                    tooltip: '切换执行引擎（Rhino / QuickJS）',
+                    icon: const Icon(Icons.memory_rounded, size: 19),
+                    onPressed: () {
+                      final nav = Navigator.of(context);
+                      final rule = currentRule!;
+                      nav.pop();
+                      showRuleEngineOverrideSheet(nav.context, rule);
+                    },
+                  ),
                   IconButton(
                     tooltip: '编辑当前规则',
                     icon: const Icon(Icons.edit_outlined, size: 19),
@@ -100,6 +111,7 @@ class HomeRulePickerSheet extends StatelessWidget {
                       );
                     },
                   ),
+                ],
                 IconButton(
                   tooltip: '组件仓库与自定义页面',
                   icon: const Icon(Icons.widgets_outlined, size: 19),

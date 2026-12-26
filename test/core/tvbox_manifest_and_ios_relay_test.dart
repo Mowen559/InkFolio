@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/toolkits/lan_tvbox_relay_helper.dart';
 import 'package:deepcloud_mobile/core/toolkits/neutral_lan_rpc_bridge.dart';
+import 'package:deepcloud_mobile/core/toolkits/pc_jar_cache_helper.dart';
 import 'package:deepcloud_mobile/core/toolkits/pc_jar_runtime_bridge.dart';
 import 'package:deepcloud_mobile/core/toolkits/pc_tvbox_credential_sync.dart';
 import 'package:deepcloud_mobile/core/toolkits/pc_unidbg_spider_runner.dart';
@@ -410,6 +411,12 @@ void main() {
       );
       expect(resolved, isNotNull);
       expect(resolved!.unidbgJars.length, 1);
+      File('${packDir.path}/json-20240303.jar').writeAsStringSync('json');
+      final liteDeps = <String>['base-deps.jar'];
+      PcJarCacheHelper.appendOptionalJvmSupportJars(liteDeps, tmp.path);
+      expect(liteDeps.length, 3);
+      expect(liteDeps[1], endsWith('android-stubs.jar'));
+      expect(liteDeps[2], endsWith('json-20240303.jar'));
 
       final item = RuntimeEnvPlatformProbes.buildDesktopJavaItem(
         plat: 'windows',

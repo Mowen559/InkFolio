@@ -419,43 +419,42 @@ void main() {
     await tester.pumpAndSettle();
 
     // 第 1 步仅显示运行环境板块，且推荐项默认选中
-    expect(find.text('第 1 / 3 步'), findsOneWidget);
+    expect(find.text('第 1 步'), findsOneWidget);
+    expect(find.text('共 3 步 · 可随时切换'), findsOneWidget);
     expect(find.text('pip 镜像依赖'), findsOneWidget);
     expect(find.text('TVBox 精选'), findsNothing);
-    expect(find.textContaining('本步已选 1 项'), findsOneWidget);
+    expect(find.textContaining('1 项待初始化'), findsOneWidget);
 
-    // 点击「初始化并下一步」后完成第 1 步并自动进入第 2 步
+    // 点击「初始化并下一步」后完成第 1 步并自动进入第 2 步「规则仓库能力底座」（先装底座再装订阅！）
     await tester.tap(find.byKey(const ValueKey('bootstrap_start_btn')));
     await tester.pumpAndSettle();
-    expect(find.text('第 2 / 3 步'), findsOneWidget);
-    expect(find.text('TVBox 精选'), findsOneWidget);
+    expect(find.text('第 2 步'), findsOneWidget);
+    expect(find.text('网盘解析底座'), findsOneWidget);
+    expect(find.textContaining('1 项待初始化'), findsOneWidget);
 
     // 返回第 1 步校验状态与卸载能力
     await tester.tap(find.text('上一步'));
     await tester.pumpAndSettle();
-    expect(find.text('第 1 / 3 步'), findsOneWidget);
+    expect(find.text('第 1 步'), findsOneWidget);
     expect(find.text('已完成'), findsWidgets);
     await tester.tap(find.text('卸载').first);
     await tester.pumpAndSettle();
     expect(coord.checkpointFor('rt1'), isNull);
 
-    // 跳过第 1 步进入第 2 步，初始化并进入第 3 步「能力底座」
+    // 跳过第 1 步进入第 2 步「能力底座」，先卸载已装底座验证卸载钩子，再点「初始化并下一步」
     await tester.tap(find.text('跳过本步'));
     await tester.pumpAndSettle();
-    expect(find.text('第 2 / 3 步'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('bootstrap_start_btn')));
-    await tester.pumpAndSettle();
-
-    // 第 3 步展示规则仓库能力底座，未装项默认选中
-    expect(find.text('第 3 / 3 步'), findsOneWidget);
-    expect(find.text('网盘解析底座'), findsOneWidget);
-    expect(find.textContaining('本步已选 1 项'), findsOneWidget);
-
-    // 先卸载已装底座验证卸载钩子，再点「初始化并完成」
+    expect(find.text('第 2 步'), findsOneWidget);
     await tester.tap(find.text('卸载').first);
     await tester.pumpAndSettle();
     expect(uninstalledCaps, ['cap_installed']);
 
+    await tester.tap(find.byKey(const ValueKey('bootstrap_start_btn')));
+    await tester.pumpAndSettle();
+
+    // 第 3 步进入 TVBox 订阅源，点击「初始化并完成」结束向导
+    expect(find.text('第 3 步'), findsOneWidget);
+    expect(find.text('TVBox 精选'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('bootstrap_start_btn')));
     await tester.pumpAndSettle();
     expect(installedCaps, containsAll(['cap_installed', 'cap_new']));
@@ -651,7 +650,7 @@ void main() {
     // 本机已有的 Node 与 Python 本体标「本机已具备」且智能取消默认勾选；
     // 仅默认选中缺失的 env-pip（因缺 lxml）、env-java、env-tracker 共 3 项！
     expect(find.text('本机已具备'), findsNWidgets(2));
-    expect(find.text('本步已选 3 项待初始化'), findsOneWidget);
+    expect(find.text('3 项待初始化'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('bootstrap_start_btn')));
     await tester.pumpAndSettle();

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/agent/agent_context_registry.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_lan_preview_handler.dart';
 import 'deep_page_renderer.dart';
@@ -17,10 +18,17 @@ class _DslSandboxPreviewPageState extends State<DslSandboxPreviewPage> {
   void initState() {
     super.initState();
     DslLanPreviewHandler.previewConsumers++;
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'dsl_preview_active',
+      route: '/dsl_preview',
+      ruleTitle: DslLanPreviewHandler.latestSession.value?.package.name,
+      onBack: () async => mounted ? await Navigator.of(context).maybePop() : false,
+    ));
   }
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('dsl_preview_active');
     DslLanPreviewHandler.previewConsumers--;
     super.dispose();
   }

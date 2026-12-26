@@ -4,14 +4,18 @@ import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/slot_mount_models.dart';
+import '../../core/rules/secret_space_service.dart';
 import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
-import '../dsl/dsl_sidebar_panel_host.dart';
+import '../kernel/home_slot_hosts.dart';
+import '../kernel/slot_management_page.dart';
 import '../toolkits/source_management_page.dart';
 import 'hiker_sidebar_checkin_bar.dart';
 import 'hiker_sidebar_profile_entry.dart';
 import 'hiker_sidebar_rail_tiles.dart';
 import 'hiker_sidebar_secondary_pane.dart';
+import 'unified_import_sheet.dart';
 part 'hiker_accordion_sidebar_rules_part.dart';
 
 /// Shared two-column mini-app switching surface:
@@ -78,6 +82,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   @override
   void initState() {
     super.initState();
+    UserSlotMountStore.instance.ensureLoaded();
     FeatureGuideAnchorRegistry.instance.requestedSidebarSection
         .addListener(_onGuideSectionRequested);
     ContributionRegistry.instance.addListener(_onContributionsChanged);
@@ -85,8 +90,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
 
   void _onContributionsChanged() {
     if (!mounted) return;
-    final panels =
-        ContributionRegistry.instance.extensions.resolveSlot('sidebar.panel');
+    final panels = resolveSidebarDynamicSlots();
     setState(() {
       if (_activeDynamicSlotKey != null &&
           !panels.any((slot) => slot.uniqueKey == _activeDynamicSlotKey)) {
@@ -142,6 +146,10 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
       widget.onOpenSettings?.call();
       return;
     }
+    if (section == SidebarNavSection.slots) {
+      SlotManagementPage.open(context);
+      return;
+    }
     if (section == SidebarNavSection.sources) {
       if (widget.onOpenSourceManagement != null) {
         widget.onOpenSourceManagement!.call();
@@ -170,8 +178,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge(
-          [CloudAuthService.instance, CapabilityBaseRegistry.instance]),
+      animation: Listenable.merge([CloudAuthService.instance, CapabilityBaseRegistry.instance, SecretSpaceService.instance]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final isDark = theme.brightness == Brightness.dark;
@@ -181,7 +188,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             (offlineOnly && _activeSection == SidebarNavSection.invite)
                 ? SidebarNavSection.history
                 : _activeSection;
-        final primaryRules = widget.rules.where(_isPrimaryRule).toList();
+        final primaryRules = SecretSpaceService.instance.filterVisibleRules(widget.rules.where(_isPrimaryRule).toList());
         final capabilityCount =
             CapabilityBaseRegistry.instance.buildSnapshots(widget.rules).length;
         final groupOptions = _buildGroupOptions(primaryRules);
@@ -196,8 +203,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
         );
 
         return LayoutBuilder(builder: (context, constraints) {
-          final dynamicPanels = ContributionRegistry.instance.extensions
-              .resolveSlot('sidebar.panel');
+          final dynamicPanels = resolveSidebarDynamicSlots();
           ContributedSlotDescriptor? activeDynamicPanel;
           for (final slot in dynamicPanels) {
             if (slot.uniqueKey == _activeDynamicSlotKey) {
@@ -253,8 +259,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
           final Widget activeSecondPane = FeatureGuideAnchor(
             anchorId: FeatureGuideAnchors.sidebarSecondaryPane,
             child: activeDynamicPanel != null
-                ? DslSidebarPanelHost(
-                    slot: activeDynamicPanel, onCloseSidebar: widget.onClose)
+                ? buildSidebarDynamicSlotHost(descriptor: activeDynamicPanel, rules: widget.rules, onSelectRule: widget.onSelectRule)
                 : secondPane,
           );
 
@@ -406,6 +411,17 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             ),
           ),
         ),
+        if (availHeight >= 220)
+          UnifiedImportSidebarButton(
+            compact: compact,
+            iconOnly: iconOnly,
+            compactHeight: compactClose,
+            onTap: () => UnifiedImportSheet.show(
+              context,
+              onReloadRules: () async => widget.onRefreshRules(),
+              onOpenRule: widget.onSelectRule,
+            ),
+          ),
         if (widget.onClose != null && availHeight >= 150) ...[
           Container(
             height: 1,
@@ -463,6 +479,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   String _navAnchorId(SidebarNavSection section) => switch (section) {
         SidebarNavSection.apps => FeatureGuideAnchors.sidebarNavApps,
         SidebarNavSection.sources => FeatureGuideAnchors.sidebarNavSources,
+        SidebarNavSection.slots => 'sidebar.nav.slots',
         SidebarNavSection.history => FeatureGuideAnchors.sidebarNavHistory,
         SidebarNavSection.downloads => FeatureGuideAnchors.sidebarNavDownloads,
         SidebarNavSection.repo => FeatureGuideAnchors.sidebarNavRepo,

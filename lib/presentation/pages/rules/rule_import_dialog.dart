@@ -8,6 +8,7 @@ import '../../../core/market/clipboard_media_link_detector.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_import_service.dart';
+import '../../../core/toolkits/dsl_resource_source_store.dart';
 import '../../../domain/models/rule.dart';
 import 'clipboard_media_action_dialog.dart';
 import 'rule_import_group_selector.dart';
@@ -158,6 +159,7 @@ class RuleImportDialog {
     if (confirm == true) {
       final targetId = rule.id.trim().isNotEmpty ? rule.id : rule.title;
       final deleted = await AppDatabase.instance.deleteRule(targetId);
+      if (deleted > 0) unawaited(DslResourceSourceStore.removeByOwnerApp('hiker:$targetId'));
       onRemovedRuleId?.call(rule.id);
       await onReloadRules();
       RuleImportService.changeNotifier.notifyRuleChanged();

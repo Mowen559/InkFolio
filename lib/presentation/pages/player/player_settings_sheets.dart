@@ -13,6 +13,7 @@ import 'player_pointer_danmaku_settings.dart';
 import '../../components/tv_focus_reveal.dart';
 import '../../kernel/kernel_slot_action_runner.dart';
 import '../../kernel/kernel_slot_bar.dart';
+import 'player_video_fit_helper.dart';
 
 /// 播放器设置抽屉与高级浮层组件 (PlayerSettingsSheets)
 ///
@@ -319,22 +320,20 @@ class PlayerSettingsSheets {
                         // 3. 画面比例
                         const Text('画面比例', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 8),
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
-                            for (final item in const [(BoxFit.contain, '默认比例'), (BoxFit.cover, '铺满裁剪'), (BoxFit.fill, '强制拉伸')]) ...[
-                              if (item.$1 != BoxFit.contain) const SizedBox(width: 8),
-                              Expanded(
-                                child: ChoiceChip(
-                                  label: Center(child: Text(item.$2, style: const TextStyle(fontSize: 12))),
-                                  selected: curFit == item.$1,
-                                  onSelected: (_) {
-                                    curFit = item.$1;
-                                    onSelectFitMode(item.$1);
-                                    setSheetState(() {});
-                                  },
-                                ),
+                            for (final opt in PlayerVideoFitHelper.options)
+                              ChoiceChip(
+                                label: Text(opt.label, style: const TextStyle(fontSize: 12)),
+                                selected: curFit == opt.fit,
+                                onSelected: (_) {
+                                  curFit = opt.fit;
+                                  onSelectFitMode(opt.fit);
+                                  setSheetState(() {});
+                                },
                               ),
-                            ],
                           ],
                         ),
                         const SizedBox(height: 14), const Divider(height: 1),

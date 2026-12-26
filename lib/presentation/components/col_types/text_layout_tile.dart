@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../../domain/models/col_type.dart';
+import '../../theme/deep_ui_tokens.dart';
 import '../hiker_rich_text.dart';
 import '../tv_focusable_card.dart';
 import 'action_button_group.dart';
@@ -165,11 +166,11 @@ class TextLayoutTile {
     String? activePlaybackUrl,
   ]) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final isPlayingMatch = ActionButtonGroup.isPlaybackMatch(item, activePlaybackUrl);
+    final tokens = DeepUiTokens.of(context);
     final isSelected = isPlayingMatch || HikerRichText.isHighlighted(item.title);
     if (item.colType == ArticleColType.text1) {
-      return _buildSingleColText(theme, isDark, isSelected, item, onTap, onLongPress);
+      return _buildSingleColText(theme, tokens, isSelected, item, onTap, onLongPress);
     }
 
     final cleanPlain = HikerRichText.getPlainText(item.title).trim();
@@ -182,26 +183,22 @@ class TextLayoutTile {
     return TvFocusable(
       onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(tokens.radiusMd),
       scaleMultiplier: 1.05,
       child: Container(
         height: 44,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         decoration: BoxDecoration(
-          color: isItemActive
-              ? theme.colorScheme.primary.withOpacity(0.14)
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(isDark ? 0.28 : 0.50),
-          borderRadius: BorderRadius.circular(10),
+          color: isItemActive ? tokens.accentSoft : tokens.surfaceSubtle,
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
           border: Border.all(
-            color: isItemActive
-                ? theme.colorScheme.primary
-                : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+            color: isItemActive ? tokens.accent : tokens.borderSubtle,
             width: isItemActive ? 1.5 : 0.8,
           ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(isItemActive ? 0.08 : (isDark ? 0.12 : 0.03)),
+              color: tokens.shadowColor,
               blurRadius: 6,
               offset: const Offset(0, 2),
             ),
@@ -250,7 +247,7 @@ class TextLayoutTile {
 
   static Widget _buildSingleColText(
     ThemeData theme,
-    bool isDark,
+    DeepUiTokens tokens,
     bool isSelected,
     RuleItem item,
     VoidCallback onTap,
@@ -301,16 +298,16 @@ class TextLayoutTile {
     return TvFocusable(
       onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(tokens.radiusMd),
       scaleMultiplier: 1.01,
       child: Container(
         width: double.infinity,
         padding: EdgeInsets.symmetric(horizontal: isSectionHeader ? 4 : 10, vertical: isSectionHeader ? 6 : 8),
         decoration: (!isSectionHeader && (isActionable || hasDesc))
             ? BoxDecoration(
-                color: theme.cardColor.withOpacity(isDark ? 0.7 : 0.9),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.04), width: 0.8),
+                color: tokens.surface,
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
+                border: Border.all(color: tokens.borderSubtle, width: 0.8),
               )
             : null,
         alignment: Alignment.centerLeft,

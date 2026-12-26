@@ -20,8 +20,8 @@ extension DeepPageBuildPart on _DeepPageRendererState {
             child: DslDetailContextScope.fromState(
               state: widget.state,
               route: widget.route,
-              child: Builder(
-                builder: (innerCtx) {
+              child: LayoutBuilder(
+                builder: (innerCtx, constraints) {
                   if (mobileTree.type == 'SidebarShell') {
                     Widget shellView = _buildBoxWidget(innerCtx, mobileTree,
                         stageFocusNode: _heroStageFocus);
@@ -44,9 +44,11 @@ extension DeepPageBuildPart on _DeepPageRendererState {
                     }
                     return shellView;
                   }
-                  final screenW = MediaQuery.sizeOf(innerCtx).width;
+                  final screenW = constraints.maxWidth.isFinite
+                      ? constraints.maxWidth
+                      : MediaQuery.sizeOf(innerCtx).width;
                   final isTv = DeviceProfile.isTv(innerCtx);
-                  final isWide = screenW >= 780;
+                  final isWide = screenW >= DeepBreakpoints.mediumMax;
                   final rawNodes = mobileTree.type == 'Page'
                       ? mobileTree.children
                       : [mobileTree];
@@ -106,28 +108,65 @@ extension DeepPageBuildPart on _DeepPageRendererState {
                       DslV3StyleTokens.containsViewportWebEmbed(mobileTree);
                   Widget scrollBody;
                   if (isViewportPage) {
-                    final pagePad = isTv ? 24.0 : 12.0;
-                    scrollBody = SafeArea(
-                      top: false,
-                      bottom: true,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(pagePad, 10, pagePad, 10),
-                        child: DslV3StyleTokens.buildColumn(
-                          children: contentNodes,
-                          props: const {'gap': 8},
-                          boundedViewport: true,
-                          renderChild: (c) => _buildBoxWidget(
-                            innerCtx,
-                            c,
+                    final upgraded = QuarkBrowserShell.tryBuildLegacyUpgrade(
+                      pkg: widget.pkg,
+                      root: mobileTree,
+                      state: widget.state,
+                      route: widget.route,
+                      registry: widget.webRegistry,
+                      onEmitEvent: (acts, {event}) =>
+                          widget.onTriggerActions(acts, event: event),
+                    );
+                    final isQuarkDirect = contentNodes.any((n) =>
+                        n.type == 'WebEmbed' &&
+                        '${n.props['chrome'] ?? ''}'.trim().toLowerCase() ==
+                            'quark');
+                    if (upgraded != null) {
+                      scrollBody = SafeArea(top: false, bottom: true, child: upgraded);
+                    } else if (isQuarkDirect) {
+                      final directNode = contentNodes.first;
+                      final routeUrl =
+                          '${widget.route['initialUrl'] ?? widget.route['url'] ?? ''}'
+                              .trim();
+                      final patchedNode = routeUrl.isEmpty
+                          ? directNode
+                          : DeepNodeDefinition(
+                              id: directNode.id,
+                              type: directNode.type,
+                              props: {...directNode.props, 'url': routeUrl},
+                              events: directNode.events,
+                            );
+                      scrollBody = SafeArea(
+                        top: false,
+                        bottom: true,
+                        child: _buildBoxWidget(innerCtx, patchedNode,
                             stageFocusNode: _heroStageFocus,
-                            boundedViewport:
-                                DslV3StyleTokens.containsViewportWebEmbed(c) ||
-                                    (c.style['flex'] is num &&
-                                        (c.style['flex'] as num) > 0),
+                            boundedViewport: true),
+                      );
+                    } else {
+                      final pagePad = isTv ? 24.0 : 12.0;
+                      scrollBody = SafeArea(
+                        top: false,
+                        bottom: true,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(pagePad, 10, pagePad, 10),
+                          child: DslV3StyleTokens.buildColumn(
+                            children: contentNodes,
+                            props: const {'gap': 8},
+                            boundedViewport: true,
+                            renderChild: (c) => _buildBoxWidget(
+                              innerCtx,
+                              c,
+                              stageFocusNode: _heroStageFocus,
+                              boundedViewport:
+                                  DslV3StyleTokens.containsViewportWebEmbed(c) ||
+                                      (c.style['flex'] is num &&
+                                          (c.style['flex'] as num) > 0),
+                            ),
                           ),
                         ),
-                      ),
-                    );
+                      );
+                    }
                   } else {
                     scrollBody = CustomScrollView(
                       controller: widget.scrollController,

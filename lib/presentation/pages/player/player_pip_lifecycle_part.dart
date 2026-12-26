@@ -80,6 +80,14 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
     _syncAutoPipPolicy();
   }
 
+  void _handlePlayerMemoryPressure() {
+    PlaybackMemoryPressureGuard.trimAllPlaybackCaches(
+      clearWarmPlayer: true,
+      clearPreloader: true,
+      clearImageCache: true,
+    );
+  }
+
   void _handleAppLifecycleStateChanged(AppLifecycleState state) {
     if (!mounted || widget.embeddedMode || _handedOffToPip) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
