@@ -13,6 +13,7 @@ import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
 import '../hiker_x5_event_bus.dart';
 import '../rule_execution_diagnostics.dart';
+import '../../util/app_log_sink.dart';
 import 'js_code_sanitizer.dart';
 
 /// 沙箱系统能力、UI 派发与环境变量通道桥接器
@@ -76,6 +77,9 @@ class EngineSystemBridge {
         message: msg,
         level: isErr ? 'error' : 'info',
       );
+      if (msg.contains('[Crypto]') || msg.contains('[PngHls]') || msg.contains('hiker://assets/')) {
+        AppLogSink.fire('__native_log', msg);
+      }
       if (onDiagnosticLog != null) {
         onDiagnosticLog(msg, isErr);
       } else {

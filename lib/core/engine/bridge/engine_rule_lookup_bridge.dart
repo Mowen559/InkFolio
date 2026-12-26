@@ -211,6 +211,13 @@ class EngineRuleLookupBridge {
       final pagePath = map['path']?.toString().trim() ?? '';
       if (pagePath.isEmpty) return '';
 
+      // hiker://assets/* 内置资产直达，避免 $.require 落入 _createDummyModule() 假模块。
+      if (pagePath.startsWith('hiker://assets/')) {
+        final assetName = pagePath.substring(15).split('?')[0].split('#')[0];
+        final assetCode = HikerVirtualProtocolResolver.resolveBuiltinAssetSync(assetName);
+        return (assetCode != null && assetCode.isNotEmpty) ? assetCode : '';
+      }
+
       if (ruleTitle.isEmpty || ruleTitle == currentRule.title) {
         final localCode = findPageCodeFromJson(currentRule.pages, pagePath);
         if (localCode.isNotEmpty) return localCode;
