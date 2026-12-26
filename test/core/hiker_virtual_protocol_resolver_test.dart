@@ -35,8 +35,10 @@ void main() {
 
       final cryptoJava = await HikerVirtualProtocolResolver.resolve('hiker://assets/crypto-java.js');
       expect(cryptoJava.handled, isTrue);
-      expect(cryptoJava.body.contains('CryptoUtil'), isTrue);
-      expect(cryptoJava.body.contains(r'$.exports=cu'), isTrue);
+      expect(cryptoJava.body.contains('Data.parseUTF8'), isTrue);
+      expect(cryptoJava.body.contains('javax.crypto.Cipher'), isTrue);
+      expect(cryptoJava.body.contains(r'$.exports = {'), isTrue);
+      expect(cryptoJava.body.contains('__attachCryptoJavaRhinoProxy'), isTrue);
 
       final translate = await HikerVirtualProtocolResolver.resolve('hiker://assets/translate/demo.json');
       expect(translate.handled, isTrue);

@@ -212,13 +212,13 @@ void main() {
     expect(pushedNewRoute, isFalse);
   });
 
-  testWidgets('Renders nativeCarousel and floatingCategories fallback (MINO 原生组件降级)', (tester) async {
+  testWidgets('Renders nativeCarousel and floatingCategories fallback (通用原生组件降级)', (tester) async {
     final carouselItem = RuleItem(
       title: ' ',
       url: 'hiker://empty',
       colType: ArticleColType.textCenter1,
       extra: {
-        'id': 'native.workshop.v1.mino.banner.home.carousel',
+        'id': 'native.workshop.v1.demo.banner.home.carousel',
         'lineVisible': false,
         'nativeCarousel': {
           'tokenKey': 'native.workshop.v1.native.carousel.token.v1',
@@ -235,7 +235,7 @@ void main() {
               'pic': '',
               'score': 0,
               'blurb': '简介一',
-              'url': 'hiker://page/erji?rule=MINO&vid=1',
+              'url': 'hiker://page/erji?rule=DemoRule&vid=1',
             },
             {
               'id': 'b2',
@@ -243,7 +243,7 @@ void main() {
               'pic': '',
               'score': 8.5,
               'blurb': '',
-              'url': 'hiker://page/erji?rule=MINO&vid=2',
+              'url': 'hiker://page/erji?rule=DemoRule&vid=2',
             },
           ],
         },
@@ -254,7 +254,7 @@ void main() {
       url: 'hiker://empty',
       colType: ArticleColType.blankBlock,
       extra: {
-        'id': 'native.workshop.v1.floatingCategories.mino.minoCategory',
+        'id': 'native.workshop.v1.floatingCategories.demo.category',
         'height': 96,
         'lineVisible': false,
         'nativeView': {
@@ -326,7 +326,7 @@ void main() {
 
     await tester.tap(find.text('轮播一'));
     await tester.pump();
-    expect(tapped?.url, 'hiker://page/erji?rule=MINO&vid=1');
+    expect(tapped?.url, 'hiker://page/erji?rule=DemoRule&vid=1');
     expect(tapped?.title, '轮播一');
 
     tapped = null;

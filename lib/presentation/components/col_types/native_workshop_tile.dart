@@ -9,7 +9,7 @@ part 'native_workshop_categories_part.dart';
 /// - `floatingCategories`（悬浮分类筛选栏，HikerView 原生 overlay 的跨端降级渲染）
 /// - `nativeCarousel`（图片轮播 banner/cards/overlay，HikerView 原生 RecyclerView 的跨端降级渲染）
 ///
-/// MINO 等规则用 `getCurrentActivity()` + 反射挂载 HikerView 原生组件；InkFolio 无对应宿主类，
+/// 部分规则用 `getCurrentActivity()` + 反射挂载 HikerView 原生组件；InkFolio 无对应宿主类，
 /// 规则侧 mount 失败后会退化为占位/错误文案，这里直接按 extra 里的数据规格用 Flutter 渲染。
 class NativeWorkshopTile {
   NativeWorkshopTile._();

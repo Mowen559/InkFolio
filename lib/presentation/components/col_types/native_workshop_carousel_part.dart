@@ -10,10 +10,13 @@ class _NativeCarouselRow extends StatefulWidget {
   State<_NativeCarouselRow> createState() => _NativeCarouselRowState();
 }
 
-class _NativeCarouselRowState extends State<_NativeCarouselRow> {
+class _NativeCarouselRowState extends State<_NativeCarouselRow>
+    with WidgetsBindingObserver {
   PageController? _controller;
   Timer? _timer;
   int _index = 0;
+  bool _appResumed = true;
+  bool _tickerEnabled = true;
 
   String get _style {
     final s = widget.spec['style']?.toString() ?? 'cards';
@@ -52,8 +55,28 @@ class _NativeCarouselRowState extends State<_NativeCarouselRow> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ensureController();
     _ensureAutoplay();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context);
+    if (_tickerEnabled != enabled) {
+      _tickerEnabled = enabled;
+      _ensureAutoplay();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed != resumed) {
+      _appResumed = resumed;
+      _ensureAutoplay();
+    }
   }
 
   @override
@@ -76,7 +99,11 @@ class _NativeCarouselRowState extends State<_NativeCarouselRow> {
 
   void _ensureAutoplay() {
     final list = _items;
-    final should = _style != 'cards' && list.length > 1 && widget.spec['autoplay'] != false;
+    final should = _style != 'cards' &&
+        list.length > 1 &&
+        widget.spec['autoplay'] != false &&
+        _appResumed &&
+        _tickerEnabled;
     if (!should) {
       _timer?.cancel();
       _timer = null;
@@ -85,7 +112,7 @@ class _NativeCarouselRowState extends State<_NativeCarouselRow> {
     if (_timer != null && _timer!.isActive) return;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (!mounted) return;
+      if (!mounted || !_appResumed || !_tickerEnabled) return;
       final items = _items;
       final controller = _controller;
       if (items.length < 2 || controller == null || !controller.hasClients) return;
@@ -102,6 +129,7 @@ class _NativeCarouselRowState extends State<_NativeCarouselRow> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _controller?.dispose();
     super.dispose();
