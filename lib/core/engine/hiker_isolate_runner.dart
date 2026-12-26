@@ -221,7 +221,7 @@ class HikerIsolateRunner {
     if (poolable) {
       final pooled = HikerIsolateWarmPool.instance.acquire(signature);
       if (pooled != null) {
-        if (_javaEnhanced) await _registerHost(pooled.replies.path, ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory);
+        await _registerHost(pooled.replies.path, effectiveFilesDir);
         _slot = pooled;
         _isWarmAcquired = true;
         pooled.onMessage = _onMessage;

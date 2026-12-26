@@ -71,7 +71,7 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
 
       final colsMap =
           props['columns'] is Map ? props['columns'] as Map : const {};
-      final cols = DeviceProfile.resolveGridColumns(
+      final rawCols = DeviceProfile.resolveGridColumns(
         context,
         colsMap,
         availableWidth: stageWidth,
@@ -79,6 +79,9 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
         minCols: 2,
         maxCols: 7,
       );
+      final isMobilePosterGrid = stageWidth >= 300 &&
+          (stageWidth < DeepBreakpoints.compactMax || DeviceProfile.isPhone(context));
+      final cols = (isMobilePosterGrid && rawCols == 2) ? 3 : rawCols;
 
       if (isCinemaPortal && isWide && heroNodes.isNotEmpty) {
         final keyword = '${widget.state['keyword'] ?? ''}'.trim();

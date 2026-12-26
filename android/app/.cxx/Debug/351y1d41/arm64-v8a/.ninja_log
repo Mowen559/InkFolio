@@ -1,5 +1,0 @@
-# ninja log v5
-0	3501	8186850112326408	CMakeFiles/catvod_node_bridge.dir/node_bridge.cpp.o	44db558598ac5191
-3525	4074	8186850118136292	D:/deepcloud/deepcloud/deepcloud-client/build/app/intermediates/cxx/Debug/351y1d41/obj/arm64-v8a/libcatvod_node_bridge.so	d4fb164006c0b99d
-46	2434	8186941254334758	CMakeFiles/catvod_node_bridge.dir/node_bridge.cpp.o	44db558598ac5191
-2436	2856	8186941258677684	D:/deepcloud/deepcloud/deepcloud-client/build/app/intermediates/cxx/Debug/351y1d41/obj/arm64-v8a/libcatvod_node_bridge.so	d4fb164006c0b99d

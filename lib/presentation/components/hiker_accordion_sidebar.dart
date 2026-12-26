@@ -276,9 +276,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                       child: ClipRect(
                         child: LayoutBuilder(
                           builder: (context, colConstraints) {
-                            // 扩宽动画中途 (< 104px) 保持图标轨布局，防止 t=0 及中间帧出现文字/徽章瞬时溢出
-                            final liveIconOnly =
-                                iconOnlyRail || colConstraints.maxWidth < 104.0;
+                            // 扩宽/收窄动画中途 (< 104px) 保持图标轨布局，防止 t=0 提前跳变与中间帧文字/徽章溢出
+                            final liveIconOnly = colConstraints.maxWidth < 104.0;
                             final liveCompact = colConstraints.maxWidth < 148.0;
                             return _buildFirstColumn(
                               context,

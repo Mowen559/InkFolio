@@ -81,6 +81,24 @@
 
 ---
 
+## 插槽与 WebBundle 扩展能力
+
+应用内置**统一插槽系统**，支持在不改动客户端源码的情况下扩展界面与交互：
+
+- **可挂载插槽位置**：支持 `toolbar.global`（全局工具栏）、`sidebar.panel`（侧边栏面板）、`player.controlBar` / `player.moreMenu` / `player.sidePanel` / `player.overlay`、`player.background`（音频播放背景皮肤，单选互斥且默认不抢占点击与焦点）、`reader.toolbar`（阅读器工具栏）、`file.contextMenu`、`detail.actions` 以及用户自定义 `custom.*` 插槽。
+- **两种接入载体**：
+  1. **声明式 DeepPage DSL 插槽**：在规则包 `contributes.slots` 中声明（随规则仓库或本地导入自动注册）。
+  2. **编译前端包 WebBundle（`.zip`）**：可在「侧边栏 → 插槽管理 → 导入编译前端包 (.zip)」导入任意 React / Vue / Svelte / Tailwind / 原生 HTML 构建的静态产物（根目录需包含 UTF-8 无 BOM 的 `mohai-slot.json` 与 `index.html`），并通过零依赖桥接 SDK（`mohai-web-bridge`）直驱宿主能力。
+- **受控权限与主题同步**：
+  - 按需声明最小权限（`player.read`、`player.control`、`player.capture`、`player.configure`、`storage.isolated`、`net.request`、`host.openUrl`、`host.toast`、`role.invoke`、`host.navigate`），首次调用敏感权限由用户显式授权；
+  - 自动同步宿主 `--mohai-primary` / `--mohai-bg` / `--mohai-surface` / `--mohai-fg` / `--mohai-border` CSS 变量与明暗主题，支持通过 `media.onSnapshot(cb)` 零轮询接收播放状态与实时歌词快照。
+- **二进制与 `.wasm` 安全边界**：
+  - 出于跨端安全红线，**WebBundle `.zip` 严禁包含 `.so`、`.dll`、`.dylib`、`.exe`、`.bat`、`.cmd`、`.sh` 等原生可执行或动态库文件**（导入校验直接拦截）；
+  - **支持 `.wasm`（WebAssembly）**：本地静态服务已放行 `'wasm-unsafe-eval'` 与 `application/wasm` MIME，C / C++ / Rust / Go 等编译型算法可编译为 `.wasm` 随前端包跨全端运行。
+  - 若需运行桌面端 TVBox/海阔的 Android `.so` 签名库或重型环境（Python / Node / Java），需通过宿主受控运行底座（如 PC 端 `unidbg` 运行包或环境依赖底座）间接调用，而不能直接打进插槽包。
+
+---
+
 ## 参与共创
 
 **墨海云笈（InkFolio）** 是一个持续演进的开源生态，我们衷心欢迎每一位热爱技术与创作的朋友加入，共同把它打磨得更好。无论你擅长什么，都能在这里找到参与方式：

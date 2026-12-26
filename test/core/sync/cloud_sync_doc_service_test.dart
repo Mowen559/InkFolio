@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_models.dart';
 import 'package:deepcloud_mobile/core/sync/cloud_sync_doc_service.dart';
 import 'package:deepcloud_mobile/core/sync/sync_shortcut_classifier.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
@@ -382,5 +383,61 @@ void main() {
       localTitlesOverride: const {'AlreadyHere'},
     );
     expect(second, isEmpty);
+  });
+
+  test('String-encoded version and gzipBytes from backend do not trigger num? cast error', () async {
+    final kv = <String, String>{};
+    await E2eeSyncKeyService.instance.enableWithNewPassphrase(
+      '12',
+      passphrase: 'TestStringNum!12',
+      iterations: 1000,
+      kvWriteOverride: (k, v) async => kv[k] = v,
+    );
+    const entries = [
+      SyncShortcutEntry(
+        key: 's1',
+        title: 'Rule S1',
+        contentHash: 'hs1',
+        syncedHash: 'hs1',
+        originKind: 'dccloud',
+        originCode: 'dccloud://S1',
+        state: RuleSyncState.syncedRef,
+        updatedAt: 200,
+      ),
+    ];
+    final outcome = await CloudSyncDocService.instance.syncShortcutsAndHistory(
+      userIdOverride: '12',
+      loggedInOverride: true,
+      kvReadOverride: (k) async => kv[k],
+      kvWriteOverride: (k, v) async => kv[k] = v,
+      localEntriesOverride: entries,
+      localHistory: const [
+        {'ruleTitle': 'R', 'detailUrl': 'https://a', 'title': 'A', 'updatedAt': 10},
+      ],
+      requestOverride: (method, path, {data, headers}) async {
+        if (method == 'GET') {
+          return _resp(
+            200,
+            {
+              'code': '200',
+              'data': {'exists': true, 'version': '3', 'contentHash': 'h3', 'gzipBytes': '64'},
+            },
+            path,
+          );
+        }
+        return _resp(
+          200,
+          {
+            'code': '200',
+            'data': {'version': '4', 'contentHash': 'h4', 'gzipBytes': '72'},
+          },
+          path,
+        );
+      },
+    );
+    expect(outcome.ok, isTrue);
+    final meta = CloudSyncDocCodec.parseMeta(kv['cloud_sync_doc_meta_12_rule_shortcuts_v1']);
+    expect(meta.version, 4);
+    expect(meta.gzipBytes, 72);
   });
 }

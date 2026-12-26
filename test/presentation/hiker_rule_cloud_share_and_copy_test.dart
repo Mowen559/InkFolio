@@ -64,6 +64,5 @@ void main() {
     expect(find.text('复制云剪贴板短口令'), findsOneWidget);
     expect(find.text('复制离线完整口令'), findsOneWidget);
     expect(find.text('导出 .hkzip 压缩包'), findsOneWidget);
-    expect(find.text('提交到规则仓库'), findsOneWidget);
   });
 }

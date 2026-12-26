@@ -15,7 +15,10 @@ class EpisodePlaylistGuard {
     final title = item.title.trim();
     final url = (item.url ?? '').trim();
     if (url.isEmpty || url == 'hiker://empty') return true;
-    if (_netdiskUrlNonVideoRegex.hasMatch(url)) return true;
+    final lowerUrl = url.toLowerCase();
+    final isComicPicsScheme =
+        lowerUrl.startsWith('pics://') || lowerUrl.startsWith('hiker://pics');
+    if (!isComicPicsScheme && _netdiskUrlNonVideoRegex.hasMatch(url)) return true;
     if (NetdiskNoiseDict.controlActionRegex.hasMatch(title)) return true;
     if (NetdiskNoiseDict.nonVideoExtRegex.hasMatch(title)) return true;
     if (NetdiskNoiseDict.promoKeywordRegex.hasMatch(title)) return true;

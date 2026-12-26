@@ -177,6 +177,8 @@ void main() {
       expect(dlCenterY, closeTo(playCenterY, 2.0));
       expect(favCenterY, closeTo(playCenterY, 2.0));
       expect(calCenterY, closeTo(playCenterY, 2.0));
+      // Flush ColorScheme.fromImageProvider internal timeout timer created by NetworkImage in fake_async
+      await tester.pump(const Duration(seconds: 6));
     });
 
     test('stripSharedEpisodePrefix cleans netdisk extensions and repeated series prefix while keeping size tags', () {

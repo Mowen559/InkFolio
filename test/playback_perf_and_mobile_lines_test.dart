@@ -17,8 +17,8 @@ import 'package:deepcloud_mobile/presentation/pages/player/player_track_picker_s
 void main() {
   group('Playback performance tuning & clock isolation', () {
     test('buildDeepCloudStreamingProperties returns bounded mobile vs desktop tuning', () {
-      final mobileProps = buildDeepCloudStreamingProperties(isMobile: true);
-      final desktopProps = buildDeepCloudStreamingProperties(isMobile: false);
+      final mobileProps = buildDeepCloudStreamingProperties(isMobile: true, isWindows: false);
+      final desktopProps = buildDeepCloudStreamingProperties(isMobile: false, isWindows: false);
 
       expect(mobileProps['hwdec'], 'auto-safe');
       expect(mobileProps['cache'], 'yes');
@@ -26,7 +26,7 @@ void main() {
       expect(mobileProps['cache-pause'], 'yes');
       expect(mobileProps['demuxer-max-bytes'], '64MiB');
       expect(desktopProps['demuxer-max-bytes'], '160MiB');
-      expect(mobileProps['demuxer-lavf-probesize'], '262144');
+      expect(mobileProps['demuxer-lavf-probesize'], '1048576');
       expect(mobileProps['vd-lavc-fast'], 'yes');
       expect(mobileProps['demuxer-lavf-o'], contains('http_persistent=1'));
       expect(mobileProps['stream-lavf-o'], contains('reconnect=1'));
@@ -88,7 +88,7 @@ void main() {
       expect(bufNotifications, 0);
       expect(clock.autoNextRemainingSeconds.value, -1);
 
-      // Entering the final 15s window notifies autoNextRemainingSeconds without position storms
+      // Before the final 3s window countdown stays hidden (-1)
       clock.updatePosition(
         const Duration(minutes: 19, seconds: 50),
         totalDuration: total,
@@ -96,7 +96,18 @@ void main() {
         controlsVisible: false,
         canAutoNext: true,
       );
-      expect(clock.autoNextRemainingSeconds.value, 10);
+      expect(clock.autoNextRemainingSeconds.value, -1);
+      expect(posNotifications, 0);
+
+      // Entering the final 3s window notifies autoNextRemainingSeconds without position storms
+      clock.updatePosition(
+        const Duration(minutes: 19, seconds: 57),
+        totalDuration: total,
+        danmakuActive: false,
+        controlsVisible: false,
+        canAutoNext: true,
+      );
+      expect(clock.autoNextRemainingSeconds.value, 3);
       expect(posNotifications, 0);
 
       // Revealing controls immediately syncs snapshot

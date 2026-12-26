@@ -100,7 +100,13 @@ void main() {
   });
 
   test('声明 sidebar.panel 或 capabilityBase 的规则在能力底座中自动归类并在小程序列表隐藏', () async {
+    final mem = <String, String>{};
     CapabilityBaseRegistry.instance.resetForTesting();
+    CapabilityBaseRegistry.instance.bindPersistenceForTesting(
+      read: (k) async => mem[k],
+      write: (k, v) async => mem[k] = v,
+    );
+    addTearDown(CapabilityBaseRegistry.instance.resetForTesting);
     const rawRuleJson = '''{
       "kind": "DeepApp",
       "schemaVersion": "1.0",

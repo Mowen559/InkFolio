@@ -1,7 +1,0 @@
-[
-{
-  "directory": "D:/deepcloud/deepcloud/deepcloud-client/android/app/.cxx/RelWithDebInfo/95m24wc6/arm64-v8a",
-  "command": "D:\\android-sdk\\ndk\\27.0.12077973\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang++.exe --target=aarch64-none-linux-android23 --sysroot=D:/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/sysroot -Dcatvod_node_bridge_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O2 -g -DNDEBUG -fPIC -std=gnu++17 -o CMakeFiles\\catvod_node_bridge.dir\\node_bridge.cpp.o -c D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\src\\main\\cpp\\node_bridge.cpp",
-  "file": "D:\\deepcloud\\deepcloud\\deepcloud-client\\android\\app\\src\\main\\cpp\\node_bridge.cpp"
-}
-]

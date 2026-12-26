@@ -179,7 +179,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('工具管理'), findsWidgets);
-    expect(find.text('Java 兼容设置'), findsOneWidget);
+    expect(find.text('JS 执行引擎与兼容'), findsOneWidget);
     expect(find.text('规则失效检测'), findsOneWidget);
     expect(find.text('新建规则'), findsOneWidget);
     expect(find.text('组件仓库与自定义页面'), findsOneWidget);

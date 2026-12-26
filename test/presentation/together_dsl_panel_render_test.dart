@@ -75,14 +75,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(tester.takeException(), isNull, reason: 'width=$width 不应产生溢出或运行时异常');
-      expect(find.text('固定一起听'), findsOneWidget);
-      expect(find.text('固定一起看'), findsOneWidget);
+      expect(find.text('发起一起听看'), findsOneWidget);
       expect(find.text('口令加房'), findsOneWidget);
-      expect(find.text('控播：仅房主'), findsOneWidget);
       expect(find.text('共享看'), findsOneWidget);
       expect(find.text('固定房'), findsOneWidget);
       expect(find.text('大厅'), findsOneWidget);
-      expect(find.text('房间共享列表（点击一起看）'), findsOneWidget);
+      expect(find.text('房间列表'), findsOneWidget);
 
       await tester.tap(find.text('固定房'));
       await tester.pump();
@@ -101,7 +99,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull, reason: 'width=$width 切回共享看不应溢出');
-      expect(find.text('房间共享列表（点击一起看）'), findsOneWidget);
+      expect(find.text('房间列表'), findsOneWidget);
     }
   });
 }

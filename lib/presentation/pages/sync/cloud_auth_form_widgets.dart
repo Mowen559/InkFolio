@@ -97,73 +97,11 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 1. 顶部账号身份与在线状态
-        Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withOpacity(0.10),
-                shape: BoxShape.circle,
-              ),
-              child: CloudUserProfile.isSafeAvatarUrl(widget.auth.avatar)
-                  ? ClipOval(
-                      child: Image.network(
-                        widget.auth.avatar!.trim(),
-                        width: 44,
-                        height: 44,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) =>
-                            Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
-                      ),
-                    )
-                  : Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          widget.auth.username ?? '已登录用户',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      CloudAuthFollowerBadge(
-                        userId: widget.auth.userId,
-                        username: widget.auth.username ?? '已登录用户',
-                        avatar: widget.auth.avatar,
-                        followerCount: _followerCount,
-                        onChanged: _loadAccountQuotas,
-                        onCountSynced: (count) {
-                          if (mounted) setState(() => _followerCount = count);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    (widget.auth.email?.isNotEmpty ?? false)
-                        ? '已绑邮箱：${widget.auth.email}'
-                        : '官方服务中枢 · 未绑定安全邮箱',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: theme.hintColor),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            const CloudAuthMyInviteButton(),
-            const SizedBox(width: 8),
-            Container(
+        // 1. 顶部账号身份与在线状态（窄屏自动换行避免 340px 手机溢出）
+        LayoutBuilder(
+          builder: (context, headerConstraints) {
+            final isNarrowHeader = headerConstraints.maxWidth < 330;
+            final statusPill = Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.green.withOpacity(0.10),
@@ -180,8 +118,95 @@ class _CloudAuthLoggedInViewState extends State<CloudAuthLoggedInView> {
                   ),
                 ],
               ),
-            ),
-          ],
+            );
+            final identityRow = Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withOpacity(0.10),
+                    shape: BoxShape.circle,
+                  ),
+                  child: CloudUserProfile.isSafeAvatarUrl(widget.auth.avatar)
+                      ? ClipOval(
+                          child: Image.network(
+                            widget.auth.avatar!.trim(),
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) =>
+                                Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
+                          ),
+                        )
+                      : Icon(Icons.person_rounded, color: theme.colorScheme.primary, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              widget.auth.username ?? '已登录用户',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          CloudAuthFollowerBadge(
+                            userId: widget.auth.userId,
+                            username: widget.auth.username ?? '已登录用户',
+                            avatar: widget.auth.avatar,
+                            followerCount: _followerCount,
+                            onChanged: _loadAccountQuotas,
+                            onCountSynced: (count) {
+                              if (mounted) setState(() => _followerCount = count);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        (widget.auth.email?.isNotEmpty ?? false)
+                            ? '已绑邮箱：${widget.auth.email}'
+                            : '官方服务中枢 · 未绑定安全邮箱',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!isNarrowHeader) ...[
+                  const SizedBox(width: 6),
+                  const CloudAuthMyInviteButton(),
+                  const SizedBox(width: 8),
+                  statusPill,
+                ],
+              ],
+            );
+            if (!isNarrowHeader) return identityRow;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                identityRow,
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const CloudAuthMyInviteButton(),
+                    statusPill,
+                  ],
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
 

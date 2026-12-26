@@ -260,6 +260,7 @@ class DeepUiTokens extends ThemeExtension<DeepUiTokens> {
     final elevationScale = _parseElevationScale(raw['elevation']);
 
     return next.copyWith(
+      bg: bg,
       radiusCard: radius ?? next.radiusCard,
       radiusMd: radius != null ? (radius * 0.85).clamp(4.0, 22.0) : next.radiusMd,
       spaceXs: next.spaceXs * densityScale,

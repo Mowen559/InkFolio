@@ -203,7 +203,13 @@ class NetdiskNoiseDict {
   );
 
   static final RegExp promoKeywordRegex = RegExp(
-    r'(?:关注公众号|更多(?:免费|高清|4k|蓝光)?资源|防失联|防和谐|解压密码|提取码|扫码加群|进群领|qq群|微信号?|tg@|telegram|永久地址|发布页|备用地址|免责声明|版权说明|群二维码|网盘群|资源分享群|每日更新|片源说明|必看说明|广告勿点|资源合集说明)',
+    r'(?:关注公众号|更多(?:免费|高清|4k|蓝光)?资源|防失联|防和谐|解压密码|扫码加群|进群领|qq群|微信号?|tg@|telegram|永久地址|发布页|备用地址|免责声明|版权说明|群二维码|网盘群|资源分享群|必看说明|广告勿点|资源合集说明)',
+    caseSensitive: false,
+  );
+
+  /// 常见于正片标题/备注的软性修饰词（仅用于剧名去噪，不得单独触发广告拦截）
+  static final RegExp softPromoRemarkRegex = RegExp(
+    r'(?:每日更新|提取码\s*[A-Za-z0-9]{0,8}|片源说明[:：]?)',
     caseSensitive: false,
   );
 

@@ -120,6 +120,13 @@ class CloudSyncDocCodec {
     return raw.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList();
   }
 
+  static int asInt(Object? v, [int fallback = 0]) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    if (v is String) return int.tryParse(v.trim()) ?? fallback;
+    return fallback;
+  }
+
   static ({int version, String hash, int gzipBytes, String localDigest}) parseMeta(String? raw) {
     if (raw == null || raw.trim().isEmpty) {
       return (version: 0, hash: '', gzipBytes: 0, localDigest: '');
@@ -128,9 +135,9 @@ class CloudSyncDocCodec {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
         return (
-          version: (decoded['version'] as num?)?.toInt() ?? 0,
+          version: asInt(decoded['version']),
           hash: '${decoded['hash'] ?? ''}',
-          gzipBytes: (decoded['gzipBytes'] as num?)?.toInt() ?? 0,
+          gzipBytes: asInt(decoded['gzipBytes']),
           localDigest: '${decoded['localDigest'] ?? ''}',
         );
       }

@@ -258,8 +258,14 @@ void main() {
         home: Builder(
           builder: (ctx) => Scaffold(
             body: TextButton(
-              onPressed: () =>
-                  HomeFeatureGuideHelper.runColdStartSequence(ctx, actions),
+              onPressed: () => HomeFeatureGuideHelper.runColdStartSequence(
+                ctx,
+                actions,
+                waitChangelogOverride: () async {},
+                marketOnboardingOverride: (_) async {},
+                repoUrlResolverOverride: () async => '',
+                startupSupportOpenerOverride: (_) async => false,
+              ),
               child: const Text('ColdStart'),
             ),
           ),
@@ -358,7 +364,7 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 80));
     }
-    expect(find.text('方式二：导入口令与本地包'), findsOneWidget);
+    expect(find.text('方式二：导入口令'), findsOneWidget);
 
     // Step 3: automatically pops open RuleImportDialog and brings spotlight above it
     await tester.tap(find.byKey(const ValueKey('guide_next_btn')));

@@ -1,1 +1,0 @@
-D:\deepcloud\deepcloud\deepcloud-client\android\app\src\main\cpp\CMakeLists.txt

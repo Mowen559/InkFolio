@@ -354,7 +354,7 @@ class DeviceProfile {
         if (isTvDevice) return 4;
         if (size == WindowSizeClass.expanded) return 4;
         if (size == WindowSizeClass.medium) return 3;
-        return 2;
+        return 3; // 手机端统一 3 列海报列表
 
       case ArticleColType.movie1VerticalPic:
       case ArticleColType.movie1VerticalPicBlur:

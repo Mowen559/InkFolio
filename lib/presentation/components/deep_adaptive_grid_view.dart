@@ -82,6 +82,9 @@ class DeepAdaptiveGridView extends StatelessWidget {
         final double spacing = isTv ? 16.0 : 12.0;
 
         int crossAxisCount = (width / minCardWidth).floor();
+        if (!isTv && width >= 300 && width < 600) {
+          crossAxisCount = 3;
+        }
         if (crossAxisCount < 2) crossAxisCount = 2;
         if (crossAxisCount > 8) crossAxisCount = 8;
 

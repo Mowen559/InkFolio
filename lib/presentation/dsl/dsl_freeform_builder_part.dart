@@ -128,8 +128,13 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         return LayoutBuilder(
           builder: (ctx, constraints) {
             final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(ctx).width;
-            final cols = DeviceProfile.resolveGridColumns(ctx, colsMap, availableWidth: width);
-            final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ?? (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : isCleanPosterGrid ? 0.58 : 0.64);
+            final rawCols = DeviceProfile.resolveGridColumns(ctx, colsMap, availableWidth: width);
+            final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ?? (isSourceGrid ? (rawCols == 1 ? 2.6 : 1.72) : isCleanPosterGrid ? 0.58 : 0.64);
+            final isMobilePosterGrid = !isSourceGrid &&
+                aspect < 1.2 &&
+                width >= 300 &&
+                (width < DeepBreakpoints.compactMax || DeviceProfile.isPhone(ctx));
+            final cols = (isMobilePosterGrid && rawCols == 2) ? 3 : rawCols;
             if (node.variant == 'staggered') {
               return MasonryGridView.count(
                 shrinkWrap: true,

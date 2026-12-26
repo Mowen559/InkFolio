@@ -306,8 +306,12 @@ void main() {
       );
       addTearDown(() => ContributionRegistry.instance.unregisterPackage('together-room'));
 
-      await tester.binding.setSurfaceSize(const Size(1280, 800));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
       final ctrl = AnimationController(vsync: const TestVSync(), duration: const Duration(milliseconds: 200))
         ..value = 1.0;
@@ -347,11 +351,11 @@ void main() {
         await tester.ensureVisible(target);
         await tester.tap(target);
         await tester.pump();
-        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01), reason: 't=0 target=$target');
         await tester.pump(const Duration(milliseconds: 90));
-        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01), reason: 't=90 target=$target');
         await tester.pump(const Duration(milliseconds: 200));
-        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01));
+        expect(tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width, closeTo(baseTileWidth, 0.01), reason: 't=290 target=$target');
         expect(tester.takeException(), isNull);
       }
     });

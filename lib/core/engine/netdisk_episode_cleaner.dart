@@ -18,7 +18,7 @@ class NetdiskEpisodeCleaner {
     r'(?:^|(?<=[\s.\-_\[(\【（/]))(?:'
     r'(?:x|h)\.?(?:264|265)|hevc|avc|av1|vp9|mpeg[24]?|xvid|divx|'
     r'(?:hi)?(?:8|10|12)\s*bits?|'
-    r'(?:4|8)k|2160[pi]?|1440[pi]?|1080[pi]?|720[pi]?|480[pi]?|360[pi]?|uhd|fhd|hd|bd|sd|hq|'
+    r'(?:(?:4|8)k|2160[pi]?|1440[pi]?|1080[pi]?|720[pi]?|480[pi]?|360[pi]?)(?:高码率?|高帧率?|臻彩|原画|蓝光|原盘|杜比视界?)?|uhd|fhd|hd|bd|sd|hq|'
     r'\d{2,3}\s*fps|\d{2,3}帧|高码率?|高帧率?|杜比视界|杜比音效|dolby[\s._-]*(?:vision|atmos)|dovi|dv|hdr10\+?|hdr|sdr|vivid|臻彩|'
     r'ddp?\+?[\s._-]*(?:5\.1|7\.1|2\.0)|eac3|ac3|aac(?:[\s._-]*2\.0)?|\dch|dts(?:-?hd)?(?:\s*ma)?|truehd|atmos|flac|opus|mp3|'
     r'web-?dl|webrip|web|bdrip|remux|blu-?ray|dvdrip|hdtv|hdrip|remastered|imax|nf|dsnp|amzn|atvp|bglobal|'
@@ -79,15 +79,31 @@ class NetdiskEpisodeCleaner {
     return null;
   }
 
+  static final RegExp _shortTitleSafeWordRegex =
+      RegExp(r'^(?:web|hd|bd|sd|hq|dv|nf)$', caseSensitive: false);
+
   static String _stripTechAndBrackets(String input) {
-    var out = NetdiskNoiseDict.stripExtraNoise(input.replaceAll(_crcHashRegex, ' '));
+    var out = NetdiskNoiseDict.stripExtraNoise(
+      input
+          .replaceAll(_crcHashRegex, ' ')
+          .replaceAll(NetdiskNoiseDict.softPromoRemarkRegex, ' '),
+    );
+    final firstLeadMatch = RegExp(r'^([A-Za-z]{2,4})(?=[\s.\-_]|$)').firstMatch(out.trim());
+    final leadWord = firstLeadMatch?.group(1);
     for (var i = 0; i < 3; i++) {
       final next = out.replaceAll(_techNoiseRegex, ' ');
       if (next == out) break;
       out = next;
     }
     out = out.replaceAll(RegExp(r'[\[\(\【（][\s.\-_/|]*[\]\)\】）]'), ' ');
-    return out.replaceAll(RegExp(r'\s+'), ' ').trim();
+    out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // 保护短词剧名（如 Web.2025.01.mp4）：若剥离技术词后不再包含任何字母或汉字，则保留首部短词
+    if (leadWord != null &&
+        _shortTitleSafeWordRegex.hasMatch(leadWord) &&
+        !RegExp(r'[A-Za-z\u4e00-\u9fa5]').hasMatch(out)) {
+      out = '$leadWord $out'.trim();
+    }
+    return out;
   }
 
   static ({String title, int? year}) _extractAndRemoveYear(String text) {
@@ -162,7 +178,8 @@ class NetdiskEpisodeCleaner {
       _seasonEpCombinedRegex.hasMatch(text) ||
       _chnSeasonEpCombinedRegex.hasMatch(text) ||
       _epChnNumRegex.hasMatch(text) ||
-      _epPrefixRegex.hasMatch(text);
+      _epPrefixRegex.hasMatch(text) ||
+      _bracketNumRegex.hasMatch(text);
 
   /// 解析单条剧集名称或含路径的文件名，提取结构化剧名、季集号、变体标签与语义分类
   static CleanedEpisodeMeta parse(String rawInput, {String? parentPath}) {
@@ -253,12 +270,14 @@ class NetdiskEpisodeCleaner {
       explicitSe = season != null && episode != null;
       confidence = 0.98;
       cutSpan(seRange);
+      work = work.replaceAll(_seasonChnRegex, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     } else if (seComb != null) {
       season = int.tryParse(seComb.group(1)!);
       episode = int.tryParse(seComb.group(2)!);
       explicitSe = season != null && episode != null;
       confidence = 0.96;
       cutSpan(seComb);
+      work = work.replaceAll(_seasonChnRegex, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     } else if (chnComb != null) {
       season = _parseCnOrInt(chnComb.group(1)!);
       episode = _parseCnOrInt(chnComb.group(2)!);
@@ -346,6 +365,13 @@ class NetdiskEpisodeCleaner {
     }
 
     season ??= folderSeason;
+    // 日期型综艺（如 奔跑吧第12季 20240426.mp4）：若去除 8 位日期后仍有剧名主体，剥离日期以便聚合
+    if (_date8Regex.hasMatch(work)) {
+      final withoutDate = work.replaceAll(_date8Regex, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (withoutDate.replaceAll(RegExp(r'[^a-zA-Z0-9\u4e00-\u9fa5]'), '').isNotEmpty) {
+        work = withoutDate;
+      }
+    }
     var series = _normalizeSeriesTitle(work);
     if (series.isEmpty || SeriesAnalyzer.isInvalidSeriesName(series)) {
       series = folderSeriesHint ?? series;

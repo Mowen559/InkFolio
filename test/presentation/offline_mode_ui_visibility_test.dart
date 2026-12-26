@@ -228,7 +228,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(adapter.driveRequests, 0);
-    expect(find.text('尚未登录云端通行证'), findsOneWidget);
+    expect(find.text('未登录账号'), findsOneWidget);
+    expect(find.text('登录云端通行证后可上传、管理并跨端同步您的个人规则云空间。'), findsOneWidget);
     expect(find.text('前往登录'), findsOneWidget);
   });
 }

@@ -294,5 +294,40 @@ void main() {
         warm.dispose();
       }
     });
+
+    test('非 Rhino 温热 Worker 复用后必须重新注册 syncRpc 会话，sync fetch 不得报 session cancelled', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) {
+        req.response.statusCode = 200;
+        req.response.write('warm-fetch-ok');
+        req.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}/ping';
+      final rule = HikerRule(
+        id: 'warm_sync_rpc_reregister_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        findRule: "js:setResult([{ title: String(fetch('$url') || ''), url: 'hiker://empty' }]);",
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      final first = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await first.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      final r1 = await first.executeHome();
+      expect(r1.single.title, equals('warm-fetch-ok'));
+      first.recycleOrDispose();
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(1));
+
+      final warm = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      try {
+        await warm.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(0));
+        final r2 = await warm.executeHome();
+        expect(r2.single.title, equals('warm-fetch-ok'));
+      } finally {
+        warm.dispose();
+      }
+    });
   });
 }

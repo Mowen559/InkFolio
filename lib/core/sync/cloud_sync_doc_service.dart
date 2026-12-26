@@ -354,9 +354,9 @@ class CloudSyncDocService {
           final vo = CloudSyncDocCodec.unwrapData(fullGet.data);
           if (vo is Map) {
             remoteExists = vo['exists'] == true;
-            version = (vo['version'] as num?)?.toInt() ?? version;
+            version = CloudSyncDocCodec.asInt(vo['version'], version);
             lastHash = '${vo['contentHash'] ?? lastHash}';
-            gzipBytes = (vo['gzipBytes'] as num?)?.toInt() ?? gzipBytes;
+            gzipBytes = CloudSyncDocCodec.asInt(vo['gzipBytes'], gzipBytes);
             remoteJson = CloudSyncDocCodec.decodeJsonMap(vo['payload']);
           }
         }
@@ -365,9 +365,9 @@ class CloudSyncDocService {
       final vo = CloudSyncDocCodec.unwrapData(getRes?.data);
       if (vo is Map) {
         remoteExists = vo['exists'] == true;
-        version = (vo['version'] as num?)?.toInt() ?? 0;
+        version = CloudSyncDocCodec.asInt(vo['version'], 0);
         lastHash = '${vo['contentHash'] ?? ''}';
-        gzipBytes = (vo['gzipBytes'] as num?)?.toInt() ?? gzipBytes;
+        gzipBytes = CloudSyncDocCodec.asInt(vo['gzipBytes'], gzipBytes);
         remoteJson = CloudSyncDocCodec.decodeJsonMap(vo['payload']);
         if (remoteJson != null) await writeKv(_cacheKey(uid, docKey), jsonEncode(remoteJson));
       }
@@ -395,9 +395,9 @@ class CloudSyncDocService {
       final putStatus = res?.statusCode ?? 0;
       if (putStatus >= 200 && putStatus < 300) {
         final vo = CloudSyncDocCodec.unwrapData(res?.data);
-        final nextVersion = vo is Map ? ((vo['version'] as num?)?.toInt() ?? version) : version;
+        final nextVersion = vo is Map ? CloudSyncDocCodec.asInt(vo['version'], version) : version;
         final nextHash = vo is Map ? '${vo['contentHash'] ?? lastHash}' : lastHash;
-        final nextGzip = vo is Map ? ((vo['gzipBytes'] as num?)?.toInt() ?? gzipBytes) : gzipBytes;
+        final nextGzip = vo is Map ? CloudSyncDocCodec.asInt(vo['gzipBytes'], gzipBytes) : gzipBytes;
         final evicted = vo is Map ? CloudSyncDocCodec.extractStringList(Map<String, dynamic>.from(vo), 'evictedKeys') : const <String>[];
         await writeKv(_cacheKey(uid, docKey), jsonEncode(built.payload));
         await writeKv(_metaKey(uid, docKey), jsonEncode({
@@ -414,7 +414,7 @@ class CloudSyncDocService {
         if (freshGet != null && (freshGet.statusCode ?? 0) >= 200 && (freshGet.statusCode ?? 0) < 300) {
           final vo = CloudSyncDocCodec.unwrapData(freshGet.data);
           if (vo is Map) {
-            version = (vo['version'] as num?)?.toInt() ?? version;
+            version = CloudSyncDocCodec.asInt(vo['version'], version);
             remoteJson = CloudSyncDocCodec.decodeJsonMap(vo['payload']);
             continue;
           }

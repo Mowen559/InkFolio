@@ -62,7 +62,20 @@ class DslDetailHeroHeader extends StatelessWidget {
 
     return ClipRRect(
       borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(18),
-      child: Stack(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.bg,
+          borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(18),
+          border: fullBleed
+              ? null
+              : Border.all(
+                  color: isDark
+                      ? Colors.white.withOpacity(0.08)
+                      : Colors.black.withOpacity(0.06),
+                  width: 0.8,
+                ),
+        ),
+        child: Stack(
         children: [
           if (bgImage.isNotEmpty)
             Positioned.fill(
@@ -86,11 +99,11 @@ class DslDetailHeroHeader extends StatelessWidget {
                   children: [
                     ImageFiltered(
                       imageFilter: ImageFilter.blur(
-                        sigmaX: backdrop.isNotEmpty ? 2 : 22,
-                        sigmaY: backdrop.isNotEmpty ? 2 : 22,
+                        sigmaX: backdrop.isNotEmpty ? (fullBleed ? 2 : 12) : 22,
+                        sigmaY: backdrop.isNotEmpty ? (fullBleed ? 2 : 12) : 22,
                       ),
                       child: Transform.scale(
-                        scale: backdrop.isNotEmpty ? 1.02 : 1.15,
+                        scale: backdrop.isNotEmpty ? (fullBleed ? 1.02 : 1.08) : 1.15,
                         child: HikerImage(
                           imageUrl: bgImage,
                           fit: BoxFit.cover,
@@ -100,6 +113,24 @@ class DslDetailHeroHeader extends StatelessWidget {
                     ),
                     const Positioned.fill(child: DetailBackdropScrim()),
                   ],
+                ),
+              ),
+            ),
+          if (bgImage.isNotEmpty && !fullBleed)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.42, 0.82, 1.0],
+                    colors: [
+                      tokens.bg.withOpacity(isDark ? 0.40 : 0.56),
+                      tokens.bg.withOpacity(isDark ? 0.68 : 0.78),
+                      tokens.bg.withOpacity(isDark ? 0.90 : 0.93),
+                      tokens.bg,
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -161,7 +192,7 @@ class DslDetailHeroHeader extends StatelessWidget {
                                   tokens,
                                   size: isWide ? 26 : 19,
                                   color: tokens.textPrimary,
-                                ),
+                                ).copyWith(height: 1.24),
                               ),
                           if (genreTags.isNotEmpty || year.isNotEmpty || region.isNotEmpty) ...[
                             const SizedBox(height: 8),
@@ -223,7 +254,7 @@ class DslDetailHeroHeader extends StatelessWidget {
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: theme.colorScheme.onSurface.withOpacity(0.72),
+                                color: theme.colorScheme.onSurface.withOpacity(isDark ? 0.78 : 0.82),
                                 fontSize: 13,
                                 height: 1.55,
                               ),
@@ -249,54 +280,60 @@ class DslDetailHeroHeader extends StatelessWidget {
           ),
         ],
       ),
+      ),
     );
       },
     );
   }
 
   Widget _buildActionRow(Color accent, bool isWide) {
+    final secondaryActions = actionButtons
+        .map((btn) => Align(alignment: Alignment.centerLeft, widthFactor: 1.0, child: btn))
+        .toList();
     return Wrap(
+      alignment: WrapAlignment.start,
       spacing: isWide ? 10 : 8,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (onQuickPlayFirst != null)
-          Builder(builder: (_) {
-            final fg = DeepTypography.onColor(accent);
-            return TvFocusable(
-              scaleMultiplier: 1.04,
-              borderRadius: BorderRadius.circular(999),
-              onTap: onQuickPlayFirst,
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 16, vertical: 9),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: [
-                    BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.play_arrow_rounded, color: fg, size: 19),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        (quickPlayLabel?.trim().isNotEmpty ?? false) ? quickPlayLabel!.trim() : '立即播放正片',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        softWrap: false,
-                        style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ...actionButtons,
+        if (onQuickPlayFirst != null) _buildQuickPlayPill(accent, isWide),
+        ...secondaryActions,
       ],
+    );
+  }
+
+  Widget _buildQuickPlayPill(Color accent, bool isWide) {
+    final fg = DeepTypography.onColor(accent);
+    return TvFocusable(
+      scaleMultiplier: 1.04,
+      borderRadius: BorderRadius.circular(999),
+      onTap: onQuickPlayFirst,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 16, vertical: 9),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: [
+            BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.play_arrow_rounded, color: fg, size: 19),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                (quickPlayLabel?.trim().isNotEmpty ?? false) ? quickPlayLabel!.trim() : '立即播放正片',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+                style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

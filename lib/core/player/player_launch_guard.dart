@@ -85,13 +85,13 @@ class PlayerLaunchGuard {
     if (Zone.current[_actionZoneKey] == true) {
       return await action();
     }
-    if (isActionBusy) {
-      debugPrint('[PlayerLaunchGuard] 拦截并发重复点击 (busy)');
-      return null;
-    }
     final now = DateTime.now();
     _inFlightKeys.removeWhere((_, startedAt) => now.difference(startedAt) > _actionLeaseTimeout);
     final effectiveKey = (dedupeKey != null && dedupeKey.isNotEmpty) ? dedupeKey : null;
+    if (effectiveKey == null && isActionBusy) {
+      debugPrint('[PlayerLaunchGuard] 拦截并发重复点击 (busy)');
+      return null;
+    }
     if (effectiveKey != null && _inFlightKeys.containsKey(effectiveKey)) {
       debugPrint('[PlayerLaunchGuard] 拦截同条目并发重复点击 ($effectiveKey)');
       return null;
