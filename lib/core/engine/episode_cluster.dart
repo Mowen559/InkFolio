@@ -1,8 +1,10 @@
 ﻿import 'dart:convert';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
+import 'episode_playlist_guard.dart';
 import 'netdisk_episode_cleaner.dart';
 import 'series_analyzer.dart';
+import '../history/history_episode_sanitizer.dart';
 import '../player/line_aggregator_helpers.dart';
 import '../player/multi_line_aggregator.dart';
 import '../player/multi_line_tab_extractor.dart';
@@ -94,6 +96,9 @@ class EpisodeCluster {
     final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
     if (title.isEmpty ||
         isNonEpisodeControlItem(item) ||
+        EpisodePlaylistGuard.isBlockedNonMediaItem(item) ||
+        HistoryEpisodeSanitizer.isSynopsisTitle(item.title) ||
+        HistoryEpisodeSanitizer.isRangeOrSeasonDividerTitle(item.title, url: url) ||
         LineAggregatorHelpers.isSeasonSectionSummaryItem(item) ||
         LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
@@ -193,7 +198,7 @@ class EpisodeCluster {
   );
 
   static final RegExp _controlButtonKeywordRegex = RegExp(
-    r'(?:正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空|搜索|筛选|折叠|展开|收起|简介|详情|更多|全部|收藏|追剧|分享|下载|缓存|报错|反馈|求片|评论|弹幕|投屏|倍速|跳过片头|设置|返回|首页|历史|足迹|登录|签到|说明|声明|公告|上一页|下一页)',
+    r'(?:正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空|搜索|筛选|折叠|展开|收起|简介|详情|更多|全部|收藏|追剧|分享|下载|缓存|报错|反馈|求片|评论|弹幕|投屏|倍速|跳过片头|设置|返回|首页|历史|足迹|登录|签到|说明|声明|公告|上一页|下一页|转存|保存全部|上一级|根目录|复制链接|复制口令|解压|提取码|关注公众号|加群)',
     caseSensitive: false,
   );
 
@@ -273,47 +278,41 @@ class EpisodeCluster {
     bool isEpisodeSibling(RuleItem it) {
       final url = (it.url ?? '').trim();
       if (url.isEmpty || url == 'hiker://empty') return false;
-      final isCardBoundary = it.colType == ArticleColType.text1 ||
-          it.colType == ArticleColType.pic1Card;
-      if ((isCardBoundary && (it.colType != anchorItem.colType || !isPlayableEpisode(it))) ||
-          it.colType == ArticleColType.line ||
-          it.colType == ArticleColType.lineBlank ||
-          it.colType == ArticleColType.blankBlock ||
-          it.colType == ArticleColType.input) {
-        return false;
-      }
+      if (HistoryEpisodeSanitizer.isPollutedSnapshotEntry(it.title, url: url)) return false;
       if (isNonEpisodeControlItem(it) || isLineHeaderItem(it)) return false;
-      return isPlayableEpisode(it) || it.colType == anchorItem.colType;
+      return isPlayableEpisode(it);
     }
-
     final cluster = <RuleItem>[frameItems[anchorIdx]];
-    int anchorPosInCluster = 0;
-
     for (int i = anchorIdx - 1; i >= 0; i--) {
-      if (isEpisodeSibling(frameItems[i])) {
-        cluster.insert(0, frameItems[i]);
-        anchorPosInCluster++;
+      final it = frameItems[i];
+      if (isEpisodeSibling(it)) {
+        cluster.insert(0, it);
+      } else if (HistoryEpisodeSanitizer.isToleratedPlaylistGap(it) && !isLineHeaderItem(it)) {
+        continue;
       } else {
         break;
       }
     }
-
     for (int i = anchorIdx + 1; i < frameItems.length; i++) {
-      if (isEpisodeSibling(frameItems[i])) {
-        cluster.add(frameItems[i]);
+      final it = frameItems[i];
+      if (isEpisodeSibling(it)) {
+        cluster.add(it);
+      } else if (HistoryEpisodeSanitizer.isToleratedPlaylistGap(it) && !isLineHeaderItem(it)) {
+        continue;
       } else {
         break;
       }
     }
 
-    final episodes = cluster
+    final cleaned = EpisodePlaylistGuard.filterCleanPlaylist(cluster, frameItems[anchorIdx]);
+    final episodes = cleaned.items
         .map((it) => <String, String>{
               'title': it.title,
               'url': (it.url ?? '').trim(),
             })
         .toList();
 
-    return (episodes: episodes, initialIndex: anchorPosInCluster);
+    return (episodes: episodes, initialIndex: cleaned.anchorIndex);
   }
 
   /// 提取多线路融合播放地址 (对标动漫共和国多线并发融合秒播)
@@ -422,6 +421,7 @@ class EpisodeCluster {
     if (title.isEmpty) return false;
     final clean = SeriesAnalyzer.stripHtmlAndDecorations(title);
     if (LineAggregatorHelpers.isSubtitledOrNumberedEpisodeTitle(clean)) return false;
+    if (HistoryEpisodeSanitizer.isRouteHeaderTitle(clean)) return true;
 
     // 含有典型线路/播放源标识
     final lineKeywords = RegExp(

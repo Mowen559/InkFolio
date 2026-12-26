@@ -42,29 +42,33 @@ class AppStartupStatusView extends StatelessWidget {
     return Scaffold(
       body: SafeArea(
         child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.water_drop_rounded, size: 44, color: colors.primary),
-              const SizedBox(height: 16),
-              Text('墨海云笈', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 10),
-              Text(
-                hasFailed ? '本地服务未能启动，数据未被更改。' : '正在准备本地数据…',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              if (hasFailed) ...[
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('重新尝试'),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.water_drop_rounded, size: 44, color: colors.primary),
+                const SizedBox(height: 16),
+                Text('墨海云笈', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 10),
+                Text(
+                  hasFailed ? '本地服务未能启动，数据未被更改。' : '正在准备本地数据…',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
                 ),
-              ] else ...[
-                const SizedBox(height: 18),
-                const CircularProgressIndicator(strokeWidth: 2.5),
+                if (hasFailed) ...[
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('重新尝试'),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 18),
+                  const CircularProgressIndicator(strokeWidth: 2.5),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

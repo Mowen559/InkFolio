@@ -122,7 +122,7 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
             unawaited(_applyPlaybackRate(rate));
             _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
           },
-          onSelectFitMode: (fit) => _mutateState(() => _fitMode = fit),
+          onSelectFitMode: _applyFitMode,
           onOpenDanmakuSettings: _showDanmakuSettingsSheet,
           onEnterInAppPip: _enterInAppMiniWindow,
           onEnterSystemPip: _tryEnterSystemPipSafely,

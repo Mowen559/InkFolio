@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
+import 'device_simulator_pill.dart';
 
 /// 模拟器形态模式
 enum SimulatorDeviceMode {
@@ -33,6 +34,8 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
   final GlobalKey _childKey = GlobalKey();
   SimulatorDeviceMode _currentMode = SimulatorDeviceMode.auto;
   bool _isToolbarExpanded = false;
+  bool _isToolbarHidden = false;
+  double _toolbarBottomOffset = 16.0;
 
   bool get _isDesktopPlatform {
     if (kIsWeb) return true;
@@ -111,16 +114,22 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
               child: _buildOuterWindowControls(),
             ),
 
-          // 3. 桌面开发专用形态切换悬浮控制条 (支持折叠收纳，且在播放器全屏时自动隐藏)
+          // 3. 桌面开发专用形态切换悬浮控制条 (支持折叠收纳、拖拽避让与临时隐藏，播放器全屏时自动隐藏)
           if (_isDesktopPlatform)
             ValueListenableBuilder<bool>(
               valueListenable: DeviceProfile.playerFullscreenNotifier,
               builder: (_, isPlayerFullscreen, __) {
                 if (isPlayerFullscreen) return const SizedBox.shrink();
                 return Positioned(
-                  right: 16,
-                  bottom: 16,
-                  child: _buildFloatingSimulatorController(context),
+                  right: _isToolbarHidden ? 4 : 16,
+                  bottom: _toolbarBottomOffset.clamp(16.0, math.max(16.0, windowSize.height - 96.0)),
+                  child: GestureDetector(
+                    onVerticalDragUpdate: (d) => setState(() {
+                      _toolbarBottomOffset = (_toolbarBottomOffset - d.delta.dy)
+                          .clamp(16.0, math.max(16.0, windowSize.height - 96.0));
+                    }),
+                    child: _buildFloatingSimulatorController(context),
+                  ),
                 );
               },
             ),
@@ -355,133 +364,37 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
   );
 }
 
-  /// 桌面调试悬浮形态控制胶囊 (支持展开与极简折叠)
+  /// 桌面调试悬浮形态控制胶囊 (委托给 DeviceSimulatorFloatingPill)
   Widget _buildFloatingSimulatorController(BuildContext context) {
-    if (!_isToolbarExpanded) {
-      return Material(
-        color: const Color(0xFF1E293B).withOpacity(0.82),
-        borderRadius: BorderRadius.circular(24),
-        elevation: 6,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: () => setState(() => _isToolbarExpanded = true),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withOpacity(0.14), width: 1),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(_currentMode.icon, size: 16, color: Colors.white),
-                const SizedBox(width: 5),
-                Text(
-                  _currentMode.label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+    return DeviceSimulatorFloatingPill(
+      items: [
+        for (final mode in SimulatorDeviceMode.values)
+          (
+            icon: mode.icon,
+            label: mode.label,
+            selected: _currentMode == mode,
+            onTap: () {
+              setState(() {
+                _currentMode = mode;
+                _isToolbarExpanded = false;
+                DeviceProfile.setOverrideMode(switch (mode) {
+                  SimulatorDeviceMode.phone => FormFactorOverride.phone,
+                  SimulatorDeviceMode.pad => FormFactorOverride.tablet,
+                  SimulatorDeviceMode.tv => FormFactorOverride.tv,
+                  SimulatorDeviceMode.auto => FormFactorOverride.auto,
+                });
+              });
+            },
           ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B).withOpacity(0.92), // Slate 800 半透明磨砂
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: Colors.white.withOpacity(0.14), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ...SimulatorDeviceMode.values.map((mode) {
-            final isSelected = _currentMode == mode;
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () {
-                    setState(() {
-                      _currentMode = mode;
-                      _isToolbarExpanded = false;
-                      switch (mode) {
-                        case SimulatorDeviceMode.phone:
-                          DeviceProfile.setOverrideMode(FormFactorOverride.phone);
-                          break;
-                        case SimulatorDeviceMode.pad:
-                          DeviceProfile.setOverrideMode(FormFactorOverride.tablet);
-                          break;
-                        case SimulatorDeviceMode.tv:
-                          DeviceProfile.setOverrideMode(FormFactorOverride.tv);
-                          break;
-                        case SimulatorDeviceMode.auto:
-                          DeviceProfile.setOverrideMode(FormFactorOverride.auto);
-                          break;
-                      }
-                    });
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? const Color(0xFF4F46E5) // Indigo 600
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          mode.icon,
-                          size: 15,
-                          color: isSelected ? Colors.white : Colors.white70,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          mode.label,
-                          style: TextStyle(
-                            color: isSelected ? Colors.white : Colors.white70,
-                            fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
-          const SizedBox(width: 2),
-          Semantics(
-            label: '收起切换条',
-            button: true,
-            child: IconButton(
-              icon: const Icon(Icons.close_rounded, size: 16, color: Colors.white60),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              padding: EdgeInsets.zero,
-              onPressed: () => setState(() => _isToolbarExpanded = false),
-            ),
-          ),
-        ],
-      ),
+      ],
+      activeIcon: _currentMode.icon,
+      activeLabel: _currentMode.label,
+      expanded: _isToolbarExpanded,
+      hidden: _isToolbarHidden,
+      onExpand: () => setState(() => _isToolbarExpanded = true),
+      onCollapse: () => setState(() => _isToolbarExpanded = false),
+      onHide: () => setState(() => _isToolbarHidden = true),
+      onShow: () => setState(() => _isToolbarHidden = false),
     );
   }
 }

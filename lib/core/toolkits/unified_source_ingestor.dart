@@ -49,6 +49,67 @@ class UnifiedSourceIngestor {
     return entry;
   }
 
+  /// 精准判定 JS 源码是否为 drpy2 / FongMi / CommonJS 视频爬虫源（防止误吞海阔普通脚本）
+  static bool looksLikeDrpyOrFongMiJs(String rawCode) {
+    final code = rawCode.trim();
+    if (code.isEmpty) return false;
+    final hasDrpyRule = RegExp(r'(^|\n)\s*(var|let|const)\s+rule\s*=\s*\{').hasMatch(code);
+    if (hasDrpyRule) {
+      final drpyHints = ['host', 'homeUrl', 'class_parse', 'class_name', '推荐', '一级', '二级', '搜索', 'play_parse', 'lazy'];
+      var hits = 0;
+      for (final k in drpyHints) {
+        if (code.contains(k)) hits++;
+      }
+      if (hits >= 2) return true;
+    }
+    final hasExport = RegExp(r'\bexport\s+default\b|\bmodule\.exports\s*=|\bexports\.home\b').hasMatch(code);
+    if (hasExport) {
+      final methods = [
+        RegExp(r'\bhome\s*[:(]|\bhome\s*=\s*(?:async\s*)?(?:function|\()'),
+        RegExp(r'\bcategory\s*[:(]|\bcategory\s*=\s*(?:async\s*)?(?:function|\()'),
+        RegExp(r'\bdetail\s*[:(]|\bdetail\s*=\s*(?:async\s*)?(?:function|\()'),
+        RegExp(r'\bsearch\s*[:(]|\bsearch\s*=\s*(?:async\s*)?(?:function|\()'),
+        RegExp(r'\bplay\s*[:(]|\bplay\s*=\s*(?:async\s*)?(?:function|\()'),
+      ];
+      var mHits = 0;
+      for (final re in methods) {
+        if (re.hasMatch(code)) mHits++;
+      }
+      if (mHits >= 2) return true;
+    }
+    return false;
+  }
+
+  /// 识别并导入 drpy2 / FongMi 视频 JS 源至 `tvbox_js`（保存源码与路径，供自有底座直跑）
+  static Future<ToolkitResourceEntry?> tryImportVideoJsSource(
+    String filePathOrUrl,
+    String rawCode, {
+    bool persist = true,
+  }) async {
+    final code = rawCode.trim();
+    if (!looksLikeDrpyOrFongMiJs(code)) return null;
+    final cleanTarget = filePathOrUrl.split('?').first;
+    final baseName = cleanTarget.trim().isNotEmpty ? p.basenameWithoutExtension(cleanTarget) : 'JS源';
+    final titleMatch = RegExp(r'''title\s*:\s*['"]([^'"]{1,40})['"]''').firstMatch(code);
+    final title = titleMatch?.group(1)?.trim().isNotEmpty == true ? titleMatch!.group(1)!.trim() : baseName;
+    final entry = ToolkitResourceEntry(
+      id: _stableId('tvbox_js', '$filePathOrUrl|$title'),
+      kind: 'tvbox_js',
+      domain: UnifiedSourceDomain.video,
+      originType: UnifiedSourceDomain.originUserImported,
+      title: title,
+      baseUrl: filePathOrUrl,
+      group: 'JS源',
+      scriptCode: code,
+      roles: const ['catalog-provider', 'searchable-source'],
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (persist) {
+      await DslResourceSourceStore.upsert(entry);
+    }
+    return entry;
+  }
+
   /// 尝试识别声明式音频源 JSON（单条或 `{domain: "audio", sources: [...]}`）并入库
   static Future<List<ToolkitResourceEntry>> tryImportAudioJson(
     dynamic decoded, {

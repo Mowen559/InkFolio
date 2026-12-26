@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/history/history_display_formatter.dart';
+import '../../../core/history/history_episode_snapshot.dart';
 import 'player_download_manager.dart';
 
 /// 播放器断点续播与历史记录中枢
@@ -42,6 +43,9 @@ class PlayerResumeController {
     required String currentVideoUrl,
     required List<dynamic>? episodes,
     required int currentEpIndex,
+    String? picUrl,
+    String? sourceUrl,
+    String? extraJson,
   }) {
     if (isResumePending) return;
     if (pendingResumePosition != null &&
@@ -67,7 +71,10 @@ class PlayerResumeController {
         episodeTitle: parsed.episodeTitle,
         detailUrl: detailUrl,
         videoUrl: currentVideoUrl,
+        picUrl: picUrl ?? HistoryEpisodeSnapshot.extractCoverFromExtraJson(extraJson),
         mediaType: 'video',
+        sourceUrl: sourceUrl,
+        extraJson: extraJson,
         progress: position.inSeconds,
         duration: duration.inSeconds,
       );

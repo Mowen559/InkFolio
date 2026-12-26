@@ -4,6 +4,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../domain/models/rule.dart';
 import 'hiker_rule_avatar.dart';
+import 'sidebar_rule_actions_menu.dart';
 import 'tv_focusable_card.dart';
 
 /// Shared cylindrical picker used by touch, desktop, and TV layouts.
@@ -14,6 +15,10 @@ class HikerCurvedRulePicker extends StatefulWidget {
   final HikerRule? inspectedRule;
   final ValueChanged<HikerRule>? onInspect;
   final ValueChanged<HikerRule> onActivate;
+  final ValueChanged<HikerRule>? onMoreAction;
+  final bool isBatchMode;
+  final Set<String> selectedRuleIds;
+  final ValueChanged<HikerRule>? onToggleSelect;
   final bool autofocus;
   final bool showHeader;
   final FocusNode? focusNode;
@@ -26,6 +31,10 @@ class HikerCurvedRulePicker extends StatefulWidget {
     this.inspectedRule,
     this.onInspect,
     required this.onActivate,
+    this.onMoreAction,
+    this.isBatchMode = false,
+    this.selectedRuleIds = const {},
+    this.onToggleSelect,
     this.autofocus = false,
     this.showHeader = true,
     this.focusNode,
@@ -125,15 +134,9 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
   }
 
   void _handleCardTap(HikerRule rule) {
-    if (widget.onInspect == null) {
-      widget.onActivate(rule);
-      return;
-    }
-    if (widget.inspectedRule?.id == rule.id) {
-      widget.onActivate(rule);
-    } else {
-      widget.onInspect!(rule);
-    }
+    if (widget.isBatchMode) { widget.onToggleSelect?.call(rule); return; }
+    if (widget.onInspect == null) { widget.onActivate(rule); return; }
+    if (widget.inspectedRule?.id == rule.id) { widget.onActivate(rule); } else { widget.onInspect!(rule); }
   }
 
   bool _startsGroup(int index) =>
@@ -145,6 +148,7 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
     final rule = widget.rules[index];
     final isCenter = index == _center;
     final isRunning = rule.id == widget.currentRule?.id;
+    final isSel = widget.isBatchMode && widget.selectedRuleIds.contains(rule.id);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isTv = DeviceProfile.isTv(context);
@@ -207,12 +211,8 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
           ),
           child: Row(
             children: [
-              HikerRuleAvatar(
-                  rule: rule,
-                  size: isTv
-                      ? (isCenter ? 54 : 48)
-                      : (compact ? (isCenter ? 36 : 32) : (isCenter ? 42 : 36)),
-                  borderRadius: 12),
+              if (widget.isBatchMode) ...[Checkbox(value: isSel, visualDensity: VisualDensity.compact, onChanged: (_) => widget.onToggleSelect?.call(rule)), const SizedBox(width: 4)],
+              HikerRuleAvatar(rule: rule, size: isTv ? (isCenter ? 54 : 48) : (compact ? (isCenter ? 36 : 32) : (isCenter ? 42 : 36)), borderRadius: 12),
               SizedBox(width: compact ? 8 : 12),
               Expanded(
                 child: Column(
@@ -254,9 +254,10 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
                           color: colors.primary,
                           fontWeight: FontWeight.w700)),
                 )
-              else if (isCenter)
-                Icon(Icons.play_circle_fill_rounded,
-                    color: colors.primary, size: 23),
+              else if (isCenter && widget.onMoreAction == null)
+                Icon(Icons.play_circle_fill_rounded, color: colors.primary, size: 23),
+              if (!widget.isBatchMode && widget.onMoreAction != null)
+                SidebarRuleCardMoreButton(rule: rule, isCompact: false, onOpenMenu: () => widget.onMoreAction!(rule)),
             ],
           ),
         ),
@@ -362,62 +363,68 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
     final colors = theme.colorScheme;
     final running = rule.id == widget.currentRule?.id;
     final inspected = rule.id == widget.inspectedRule?.id;
-    final highlighted = inspected || running;
-    return TvFocusable(
-      onTap: () => _handleCardTap(rule),
-      borderRadius: BorderRadius.circular(isCompact ? 12 : 15),
-      scaleMultiplier: 1.02,
-      builder: (_, focused) => Container(
-        height: isCompact ? 62 : null,
-        margin: isCompact
-            ? const EdgeInsets.symmetric(horizontal: 7, vertical: 3)
-            : null,
-        padding: EdgeInsets.symmetric(
-            horizontal: isCompact ? 8 : 9, vertical: isCompact ? 0 : 8),
-        decoration: BoxDecoration(
-          color: inspected
-              ? colors.primaryContainer.withOpacity(isCompact ? 0.82 : 0.78)
-              : (running
-                  ? colors.primaryContainer.withOpacity(0.54)
-                  : colors.surface.withOpacity(isCompact ? 0.58 : 0.48)),
-          borderRadius: BorderRadius.circular(isCompact ? 12 : 15),
-          border: Border.all(
-            color: highlighted || focused
-                ? colors.primary.withOpacity(inspected ? 0.76 : 0.44)
-                : colors.outlineVariant.withOpacity(isCompact ? 0.28 : 0.24),
-          ),
+    final isSelected = widget.isBatchMode && widget.selectedRuleIds.contains(rule.id);
+    final highlighted = isSelected || inspected || running;
+    final hasMore = !widget.isBatchMode && widget.onMoreAction != null;
+    final radius = BorderRadius.circular(isCompact ? 12 : 15);
+    return Container(
+      height: isCompact ? 62 : null,
+      margin: isCompact ? const EdgeInsets.symmetric(horizontal: 7, vertical: 3) : null,
+      decoration: BoxDecoration(
+        color: isSelected
+            ? colors.primary.withOpacity(0.11)
+            : (inspected ? colors.primaryContainer.withOpacity(isCompact ? 0.82 : 0.78) : (running ? colors.primaryContainer.withOpacity(0.54) : colors.surface.withOpacity(isCompact ? 0.58 : 0.48))),
+        borderRadius: radius,
+        border: Border.all(
+          color: highlighted ? colors.primary.withOpacity(isSelected || inspected ? 0.76 : 0.44) : colors.outlineVariant.withOpacity(isCompact ? 0.28 : 0.24),
         ),
-        child: Row(children: [
-          HikerRuleAvatar(rule: rule, size: 30, borderRadius: isCompact ? 9 : 10),
-          SizedBox(width: isCompact ? 7 : 8),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(rule.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: isCompact ? 11.5 : 12,
-                        fontWeight: FontWeight.w700)),
-                if (!isCompact) const SizedBox(height: 2),
-                Text(rule.author.isEmpty ? '小程序' : rule.author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: isCompact ? 9.5 : 10, color: theme.hintColor)),
-              ],
+      ),
+      child: Row(children: [
+        Expanded(
+          child: TvFocusable(
+            onTap: () => _handleCardTap(rule),
+            borderRadius: radius,
+            scaleMultiplier: 1.015,
+            showFocusShadow: false,
+            builder: (_, focused) => Padding(
+              padding: EdgeInsets.fromLTRB(isCompact ? 8 : 9, isCompact ? 0 : 8, hasMore ? 2 : (isCompact ? 8 : 9), isCompact ? 0 : 8),
+              child: Row(children: [
+                if (widget.isBatchMode) ...[Checkbox(key: ValueKey('sidebar_rule_check_${rule.id}'), value: isSelected, visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, onChanged: (_) => widget.onToggleSelect?.call(rule)), const SizedBox(width: 2)],
+                HikerRuleAvatar(rule: rule, size: 30, borderRadius: isCompact ? 9 : 10),
+                SizedBox(width: isCompact ? 7 : 8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Flexible(
+                          child: Text(rule.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isCompact ? 11.5 : 12, fontWeight: FontWeight.w700, color: focused ? colors.primary : null)),
+                        ),
+                        if (hasMore && running) ...[
+                          const SizedBox(width: 4),
+                          Container(width: 6, height: 6, decoration: BoxDecoration(color: colors.primary, shape: BoxShape.circle)),
+                        ],
+                      ]),
+                      if (!isCompact) const SizedBox(height: 2),
+                      Text(rule.author.isEmpty ? '小程序' : rule.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isCompact ? 9.5 : 10, color: theme.hintColor)),
+                    ],
+                  ),
+                ),
+                if (!hasMore && running)
+                  Icon(Icons.check_circle_rounded, color: colors.primary, size: isCompact ? 14 : 16)
+                else if (!hasMore && inspected)
+                  Icon(Icons.play_arrow_rounded, color: colors.primary, size: isCompact ? 16 : 18),
+              ]),
             ),
           ),
-          if (running)
-            Icon(Icons.check_circle_rounded,
-                color: colors.primary, size: isCompact ? 14 : 16)
-          else if (inspected)
-            Icon(Icons.play_arrow_rounded,
-                color: colors.primary, size: isCompact ? 16 : 18),
-        ]),
-      ),
+        ),
+        if (hasMore)
+          Padding(
+            padding: EdgeInsets.only(right: isCompact ? 2 : 3),
+            child: SidebarRuleCardMoreButton(rule: rule, isCompact: isCompact, onOpenMenu: () => widget.onMoreAction!(rule)),
+          ),
+      ]),
     );
   }
 

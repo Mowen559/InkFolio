@@ -152,6 +152,92 @@ void main() {
       );
     });
 
+    test('handles JSON-RPC notifications with 202 Accepted and responds to ping', () async {
+      await server.start(allowLan: false, preferredPort: 18350);
+
+      for (final notif in [
+        {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+        {'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': 9}},
+      ]) {
+        final resp = await postJson(server.port, '/mcp', notif);
+        expect(resp.statusCode, 202);
+        expect(resp.body, isEmpty);
+      }
+
+      final pingResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 99,
+        'method': 'ping',
+      });
+      expect(pingResp.statusCode, 200);
+      final pingBody = jsonDecode(pingResp.body) as Map<String, dynamic>;
+      expect(pingBody['result'], equals({}));
+
+      final listResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 100,
+        'method': 'tools/list',
+      });
+      final tools = (jsonDecode(listResp.body)['result']['tools'] as List).cast<Map<String, dynamic>>();
+      final saveTool = tools.firstWhere((t) => t['name'] == 'save_rule');
+      final testTool = tools.firstWhere((t) => t['name'] == 'test_rule_draft');
+      final patchTool = tools.firstWhere((t) => t['name'] == 'patch_rule_draft');
+      expect((saveTool['inputSchema']['properties']['ops']['items']['properties'] as Map).keys, containsAll(['op', 'path', 'value']));
+      expect((patchTool['inputSchema']['properties']['ops']['items']['properties'] as Map).keys, containsAll(['op', 'path', 'value']));
+      expect(
+        (testTool['inputSchema']['properties']['assertions']['properties'] as Map).keys,
+        containsAll(['minItems', 'requiredFields', 'allowedUrlSchemes', 'contains', 'distinctFromCase', 'identityField']),
+      );
+      expect(
+        (testTool['inputSchema']['properties']['cases']['items']['properties'] as Map).keys,
+        containsAll(['id', 'entry', 'keyword', 'pipeline', 'assertions']),
+      );
+
+      final initResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 101,
+        'method': 'initialize',
+        'params': {},
+      });
+      final initResult = jsonDecode(initResp.body)['result'] as Map<String, dynamic>;
+      expect(initResult['capabilities']['prompts'], isA<Map>());
+      expect(initResult['instructions'], contains('external_ui_blocks'));
+      expect(initResult['instructions'], contains('ackPoll'));
+
+      final promptsResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 102,
+        'method': 'prompts/list',
+      });
+      final prompts = (jsonDecode(promptsResp.body)['result']['prompts'] as List).cast<Map<String, dynamic>>();
+      expect(prompts.length, 4);
+      expect(
+        prompts.map((p) => p['name']),
+        containsAll(['create_deep_app_v3', 'compose_cross_app_blocks', 'debug_hiker_rule', 'diagnose_client_errors']),
+      );
+
+      final getPromptResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 103,
+        'method': 'prompts/get',
+        'params': {
+          'name': 'compose_cross_app_blocks',
+          'arguments': {'providerId': 'toolkit-ui-blocks-hub', 'pageGoal': '看板'},
+        },
+      });
+      final promptText = jsonDecode(getPromptResp.body)['result']['messages'][0]['content']['text'] as String;
+      expect(promptText, contains('toolkit-ui-blocks-hub'));
+      expect(promptText, contains('看板'));
+
+      final badPromptResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 104,
+        'method': 'prompts/get',
+        'params': {'name': 'not_exists'},
+      });
+      expect(jsonDecode(badPromptResp.body)['error']['code'], -32602);
+    });
+
     test('exposes error log paths in get_app_context, get_error_logs tool, and MCP resource', () async {
       final tempDir = await Directory.systemTemp.createTemp('dc_flutter_mcp_errlog_');
       final errServer = LocalAgentMcpServer(

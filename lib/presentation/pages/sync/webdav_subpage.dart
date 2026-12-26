@@ -449,7 +449,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                       icon: const Icon(Icons.sync_rounded, size: 18),
-                      label: const Text('立即双向增量同步（分域树推荐）'),
+                      label: const Text('立即同步'),
                       onPressed: busy ? null : _handleIncrementalSync,
                     ),
                     const SizedBox(height: 10),

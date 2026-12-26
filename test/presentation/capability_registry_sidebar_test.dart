@@ -189,17 +189,25 @@ void main() {
 
     expect(find.text('能力底座 (2)'), findsOneWidget);
     expect(find.text('本地工具插件'), findsOneWidget);
+    expect(find.text('未声明对外角色（可作独立入口使用，点「编辑」标记）'), findsOneWidget);
     expect(refreshCount, greaterThanOrEqualTo(1));
 
-    // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，且支持手工补充自定义能力
+    // 编辑能力弹窗仅展示已识别/声明的能力，不内置多余预设列表，但支持展开标准角色并手工补充自定义能力
     await tester.tap(find.text('编辑').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('磁力解析与选集服务'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('cap_toggle_standard_roles_btn')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('内置浏览器服务'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('内置浏览器服务'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'custom-ocr');
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存能力配置'));
     await tester.pumpAndSettle();
+    expect(find.text('内置浏览器服务'), findsOneWidget);
     expect(find.text('custom-ocr'), findsOneWidget);
 
     // 移回小程序后立刻退出能力底座并恢复前台「小程序」列表
@@ -271,5 +279,29 @@ void main() {
     expect(diskSnap.hasUiPages, isTrue);
     expect(dmSnap.roles, contains('danmaku-provider'));
     expect(metaSnap.hasUiPages, isTrue);
+  });
+
+  test('清空全部角色后保留空覆写且从微内核移除旧 dynamic-role 描述符', () async {
+    final memStore = <String, String>{};
+    CapabilityBaseRegistry.instance.bindPersistenceForTesting(
+      read: (k) async => memStore[k],
+      write: (k, v) async => memStore[k] = v,
+    );
+    final rule = HikerRule(
+      id: 'tool:cap_clear_test',
+      title: '清空测试底座',
+      group: '工具',
+      type: 'deep_app',
+      url: 'deepapp://cap_clear_test',
+    );
+    await CapabilityBaseRegistry.instance.registerRule(rule, extraRoles: const ['system-utility']);
+    final snap1 = CapabilityBaseRegistry.instance.buildSnapshots([rule]).single;
+    await CapabilityBaseRegistry.instance.updateCustomRoles(snap1, const ['browser-provider']);
+    expect(ContributionRegistry.instance.providers.listByRole('browser-provider'), hasLength(1));
+
+    await CapabilityBaseRegistry.instance.updateCustomRoles(snap1, const []);
+    final snap2 = CapabilityBaseRegistry.instance.buildSnapshots([rule]).single;
+    expect(snap2.roles, isEmpty);
+    expect(ContributionRegistry.instance.providers.listByRole('browser-provider'), isEmpty);
   });
 }

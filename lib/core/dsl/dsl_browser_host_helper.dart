@@ -112,11 +112,17 @@ class DslBrowserHostHelper {
       case 'upsertBookmark':
         await s.upsertBookmark(BrowserBookmark.fromMap(act));
         return true;
+      case 'toggleBookmark':
+        await s.toggleBookmark(BrowserBookmark.fromMap(act));
+        return true;
       case 'deleteBookmark':
         await s.deleteBookmark('${act['id'] ?? ''}');
         return true;
       case 'upsertGroup':
         await s.upsertGroup(BrowserGroup.fromMap(act));
+        return true;
+      case 'deleteGroup':
+        await s.deleteGroup('${act['id'] ?? ''}');
         return true;
       case 'appendHistory':
         await s.appendHistory(
@@ -126,6 +132,9 @@ class DslBrowserHostHelper {
           isIncognito: act['isIncognito'] == true,
         );
         return false;
+      case 'deleteHistoryItem':
+        await s.deleteHistoryItem('${act['id'] ?? ''}');
+        return true;
       case 'clearHistory':
         await s.clearHistory();
         return true;

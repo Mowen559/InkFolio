@@ -87,6 +87,8 @@ class DslManagedSourceRow extends StatelessWidget {
   final ValueChanged<bool> onToggleEnabled;
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
+  final VoidCallback? onRevokeGrant;
+  final VoidCallback? onTestResolve;
 
   const DslManagedSourceRow({
     super.key,
@@ -101,6 +103,8 @@ class DslManagedSourceRow extends StatelessWidget {
     required this.onToggleEnabled,
     this.onMoveUp,
     this.onMoveDown,
+    this.onRevokeGrant,
+    this.onTestResolve,
   });
 
   @override
@@ -108,16 +112,46 @@ class DslManagedSourceRow extends StatelessWidget {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
     final isDark = theme.brightness == Brightness.dark;
-    final originNote = entry.isAppContributed
-        ? '来自 · ${entry.ownerAppId.isNotEmpty ? entry.ownerAppId : "规则"}'
-        : UnifiedSourceDomain.labelForDomain(entry.effectiveDomain);
-    final subLine = [
-      entry.badgeLabel,
-      originNote,
+    final subParts = <String>[
+      if (entry.isAppContributed) ...[
+        '自带通道',
+        if (entry.ownerAppId.isNotEmpty) entry.ownerAppId,
+      ] else ...[
+        entry.badgeLabel,
+        UnifiedSourceDomain.labelForDomain(entry.effectiveDomain),
+      ],
       if (!entry.enabled) '已停用',
-      if (entry.group.isNotEmpty && entry.group != originNote) entry.group,
+      if (entry.group.isNotEmpty &&
+          entry.group != UnifiedSourceDomain.labelForDomain(entry.effectiveDomain) &&
+          !entry.isAppContributed)
+        entry.group,
+      if (entry.supportedPlatforms.isNotEmpty) entry.supportedPlatforms.join(','),
       if (probeNote != null) probeNote!,
-    ].join(' · ');
+    ];
+    final subLine = subParts.join(' · ');
+
+    final roleLabels = <String>{
+      for (final r in entry.effectiveRoles)
+        if (UnifiedSourceDomain.shortLabelForRole(r).isNotEmpty) UnifiedSourceDomain.shortLabelForRole(r),
+    }.take(2).toList(growable: false);
+    final kindLabel = roleLabels.isEmpty ? UnifiedSourceDomain.shortLabelForKind(entry.kind) : '';
+    final displayBadges = roleLabels.isNotEmpty ? roleLabels : (kindLabel.isNotEmpty ? [kindLabel] : const <String>[]);
+    final isOverridden =
+        entry.overriddenUrl.trim().isNotEmpty || entry.backupUrls.isNotEmpty || entry.proxyEnabled;
+    final isShared = entry.isAppContributed && entry.sharedToPool;
+    final missingPlatforms = entry.kind == 'audio_custom_script' && entry.supportedPlatforms.isEmpty;
+
+    Widget microBadge(String text, Color color) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+          decoration: BoxDecoration(
+            color: color.withOpacity(isDark ? 0.20 : 0.10),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color, height: 1.25),
+          ),
+        );
 
     return TvFocusable(
       autoFocus: index == 0,
@@ -160,6 +194,20 @@ class DslManagedSourceRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (displayBadges.isNotEmpty || isOverridden || isShared || missingPlatforms) ...[
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 2,
+                        children: [
+                          for (final lbl in displayBadges)
+                            microBadge(lbl, lbl == '直播' ? Colors.teal.shade600 : (lbl == '解析' ? Colors.deepPurple.shade400 : accent)),
+                          if (missingPlatforms) microBadge('未探测到平台', Colors.amber.shade800),
+                          if (isOverridden) microBadge('已覆写', Colors.amber.shade700),
+                          if (isShared) microBadge('已共享', Colors.teal.shade600),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 2),
                     Text(
                       subLine,
@@ -199,11 +247,31 @@ class DslManagedSourceRow extends StatelessWidget {
                         onChanged: onToggleEnabled,
                       ),
                     ),
+                    if (onTestResolve != null)
+                      IconButton(
+                        tooltip: '试解析一首测试曲目',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                        icon: Icon(Icons.play_circle_outline_rounded, size: 17, color: accent),
+                        onPressed: onTestResolve,
+                      ),
+                    if (onRevokeGrant != null)
+                      IconButton(
+                        tooltip: '取消授权（不影响公共源池）',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                        icon: Icon(Icons.link_off_rounded, size: 17, color: Colors.orange.shade700),
+                        onPressed: onRevokeGrant,
+                      ),
                     IconButton(
-                      tooltip: '编辑资源',
+                      tooltip: entry.isAppContributed ? '管理通道覆写' : '编辑资源',
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-                      icon: Icon(Icons.edit_outlined, size: 17, color: focused ? accent : theme.hintColor),
+                      icon: Icon(
+                        entry.isAppContributed ? Icons.tune_rounded : Icons.edit_outlined,
+                        size: 17,
+                        color: focused ? accent : theme.hintColor,
+                      ),
                       onPressed: onOpenEdit,
                     ),
                   ],

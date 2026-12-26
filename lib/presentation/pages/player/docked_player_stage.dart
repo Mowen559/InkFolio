@@ -43,20 +43,24 @@ class DockedPlayerStage extends StatelessWidget {
                   availWidth >= 700 && mediaSize.width >= mediaSize.height;
               final isShortHeight = availHeight < 540;
               if (!isWideStage && !isShortHeight) {
-                return AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: child,
+                return ClipRect(
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: child,
+                  ),
                 );
               }
               final minStageH = isShortHeight ? 150.0 : 240.0;
               final stageHeight = (availHeight * 0.46).clamp(minStageH, 400.0);
-              return SizedBox(
-                width: double.infinity,
-                height: stageHeight,
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: child,
+              return ClipRect(
+                child: SizedBox(
+                  width: double.infinity,
+                  height: stageHeight,
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: child,
+                    ),
                   ),
                 ),
               );
@@ -96,25 +100,27 @@ class DockedPlayerTransitionStrip extends StatelessWidget {
     final badge = (episodeBadge ?? '').trim();
     final primary = Theme.of(context).colorScheme.primary;
 
-    return SizedBox(
-      height: 40,
-      width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CinemaBlurredCoverBackdrop(coverUrl: coverUrl, imageOpacity: 0.34, sigma: 18),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.black87, Color(0xFF16181E)],
+    return ClipRect(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40, minWidth: double.infinity),
+        child: IntrinsicHeight(
+          child: Stack(
+            fit: StackFit.expand,
+            clipBehavior: Clip.hardEdge,
+            children: [
+              CinemaBlurredCoverBackdrop(coverUrl: coverUrl, imageOpacity: 0.34, sigma: 18),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.black87, Color(0xFF16181E)],
+                  ),
+                ),
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Row(
               children: [
                 if (hasValidCover) ...[
                   ClipRRect(
@@ -165,17 +171,19 @@ class DockedPlayerTransitionStrip extends StatelessWidget {
                     ),
                   ),
                 ],
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    );
+    ),
+  );
   }
 }
 
 /// 响应式内嵌播放详情页双形态容器 (DockedDetailSplitHost)
-class DockedDetailSplitHost extends StatelessWidget {
+class DockedDetailSplitHost extends StatefulWidget {
   final Widget player;
   final Widget detail;
   final bool includeTopSafeArea;
@@ -212,21 +220,32 @@ class DockedDetailSplitHost extends StatelessWidget {
   }
 
   @override
+  State<DockedDetailSplitHost> createState() => _DockedDetailSplitHostState();
+}
+
+class _DockedDetailSplitHostState extends State<DockedDetailSplitHost> {
+  // 通过跨布局形态稳定的 GlobalKey 保活内嵌播放器与详情面板状态，避免横竖屏切换时重建播放器导致中断
+  final GlobalKey _playerSlotKey = GlobalKey();
+  final GlobalKey _detailSlotKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
     final mediaSize = MediaQuery.sizeOf(context);
     final theme = Theme.of(context);
+    final keyedPlayer = KeyedSubtree(key: _playerSlotKey, child: widget.player);
+    final keyedDetail = KeyedSubtree(key: _detailSlotKey, child: widget.detail);
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final availW = constraints.maxWidth.isFinite ? constraints.maxWidth : mediaSize.width;
-        if (!isWideSplitLayout(availW, mediaSize)) {
+        if (!DockedDetailSplitHost.isWideSplitLayout(availW, mediaSize)) {
           return Column(
             children: [
-              DockedPlayerStage(includeTopSafeArea: includeTopSafeArea, child: player),
+              DockedPlayerStage(includeTopSafeArea: widget.includeTopSafeArea, child: keyedPlayer),
               DockedPlayerTransitionStrip(
-                coverUrl: coverUrl,
-                statusLabel: statusLabel,
-                episodeBadge: episodeBadge,
-                isLoading: isLoading,
+                coverUrl: widget.coverUrl,
+                statusLabel: widget.statusLabel,
+                episodeBadge: widget.episodeBadge,
+                isLoading: widget.isLoading,
               ),
               Expanded(
                 child: ColoredBox(
@@ -250,7 +269,7 @@ class DockedDetailSplitHost extends StatelessWidget {
                       child: SafeArea(
                         top: false,
                         bottom: false,
-                        child: detail,
+                        child: keyedDetail,
                       ),
                     ),
                   ),
@@ -274,10 +293,10 @@ class DockedDetailSplitHost extends StatelessWidget {
                   child: ColoredBox(
                     color: Colors.black,
                     child: SafeArea(
-                      top: includeTopSafeArea,
+                      top: widget.includeTopSafeArea,
                       right: false,
                       bottom: false,
-                      child: player,
+                      child: keyedPlayer,
                     ),
                   ),
                 ),
@@ -286,10 +305,10 @@ class DockedDetailSplitHost extends StatelessWidget {
               SizedBox(
                 width: sidebarWidth,
                 child: SafeArea(
-                  top: includeTopSafeArea,
+                  top: widget.includeTopSafeArea,
                   left: false,
                   bottom: false,
-                  child: detail,
+                  child: keyedDetail,
                 ),
               ),
             ],

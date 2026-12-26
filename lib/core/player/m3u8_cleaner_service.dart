@@ -115,7 +115,7 @@ class M3u8CleanerService {
       }
     }
     if (kept.isEmpty) return _normalizeOnly(content, baseUri);
-    return _rebuildAndRepair(parsed.headers, kept, parsed.hasEndlist);
+    return _rebuildAndRepair(parsed.headers, kept, parsed.hasEndlist, preserveOriginalDisc: kept.length == parsed.blocks.length);
   }
 
   String _normalizeOnly(String content, Uri? baseUri) {
@@ -319,7 +319,7 @@ class M3u8CleanerService {
     final hasLongMain = blocks.any((b) => b.segmentCount >= 8 || b.totalDuration >= 45);
     final shortRatio = totalDuration > 0 ? shortDiscDuration / totalDuration : 0.0;
     final highDiscDensity = blocks.length >= 10 &&
-        (shortRatio >= 0.25 || (maxDur < 120 && (shortDiscBlocks >= 6 || shortDiscBlocks / blocks.length >= 0.35)));
+        (shortRatio >= 0.45 || (maxDur < 120 && (shortDiscBlocks >= 6 || shortDiscBlocks / blocks.length >= 0.45)));
     return _PlaylistMainContext(
       maxDur: maxDur,
       totalDuration: totalDuration,
@@ -379,15 +379,18 @@ class M3u8CleanerService {
     return path.substring(0, idx).toLowerCase();
   }
 
-  String _rebuildAndRepair(List<String> headers, List<_PlaylistBlock> kept, bool hasEndlist) {
+  String _rebuildAndRepair(List<String> headers, List<_PlaylistBlock> kept, bool hasEndlist, {bool preserveOriginalDisc = false}) {
     final out = <String>[...headers];
     var prevHost = '';
     var prevExt = '';
+    var prevEnc = '';
     var hasDisc = false;
     var hasAnySeg = false;
     for (var i = 0; i < kept.length; i++) {
       final blk = kept[i];
-      if (i > 0 && (blk.discBefore || kept[i - 1].discAfter) && !hasDisc) {
+      final curEnc = blk.encMethods.isNotEmpty ? blk.encMethods.first : '';
+      final encChanged = hasAnySeg && curEnc != prevEnc;
+      if (i > 0 && (encChanged || (preserveOriginalDisc && (blk.discBefore || kept[i - 1].discAfter))) && !hasDisc) {
         out.add('#EXT-X-DISCONTINUITY');
         hasDisc = true;
       }
@@ -407,6 +410,7 @@ class M3u8CleanerService {
         out.add(line);
         prevHost = curHost;
         prevExt = curExt;
+        prevEnc = curEnc;
         hasDisc = false;
         hasAnySeg = true;
       }

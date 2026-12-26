@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_accordion_sidebar.dart';
 import '../../components/tv_focus_navigation.dart';
@@ -13,11 +14,11 @@ import '../../components/tv_focus_reveal.dart';
 /// 2. 背景毛玻璃与半透明遮罩淡入淡出；
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
 class HomeMinusOneDrawer extends StatefulWidget {
-  static double panelWidthFor(double screenWidth) => screenWidth < 760
+  static double panelWidthFor(double screenWidth) => screenWidth < DeepBreakpoints.mediumMax
       ? (screenWidth * 0.88).clamp(math.min(290.0, screenWidth * 0.92), 460.0)
       : (screenWidth / 3).clamp(380.0, 640.0);
 
-  static double widePanelWidthFor(double screenWidth) => screenWidth < 760
+  static double widePanelWidthFor(double screenWidth) => screenWidth < DeepBreakpoints.mediumMax
       ? panelWidthFor(screenWidth)
       : (screenWidth * 0.48).clamp(math.min(520.0, screenWidth * 0.72), 680.0);
 
@@ -32,6 +33,7 @@ class HomeMinusOneDrawer extends StatefulWidget {
     required bool canPopStack,
     required bool Function() tryInlinePlayerBack,
     required VoidCallback popFrame,
+    bool Function()? tryReturnToHomeSurface,
     required DateTime? lastPopTime,
   }) {
     if (didPop) return lastPopTime;
@@ -46,6 +48,9 @@ class HomeMinusOneDrawer extends StatefulWidget {
     if (canPopStack) {
       if (tryInlinePlayerBack()) return lastPopTime;
       popFrame();
+      return lastPopTime;
+    }
+    if (tryReturnToHomeSurface != null && tryReturnToHomeSurface()) {
       return lastPopTime;
     }
     final now = DateTime.now();

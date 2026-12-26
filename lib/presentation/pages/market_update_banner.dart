@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/market/market_replaced_rule_cleanup.dart';
 import '../../core/market/market_service.dart';
 
 /// 规则仓库批量更新提示横幅（展示可更新数量、实时批量更新进度与一键升级入口）
@@ -25,6 +26,18 @@ class MarketUpdateBanner extends StatelessWidget {
     required Future<void> Function() onComplete,
   }) async {
     final res = await MarketService.instance.batchUpdateRules(items, onProgress: onProgress);
+    if (context.mounted) {
+      for (final item in items) {
+        if (item.replaces.isNotEmpty) {
+          await MarketReplacedRuleCleanup.handleAfterInstall(
+            context,
+            newRuleTitle: item.title,
+            newRuleId: item.id,
+            replacedIds: item.replaces,
+          );
+        }
+      }
+    }
     await onComplete();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -161,7 +174,7 @@ class MarketEmptyStateView extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               !hasConfiguredSource
-                  ? '请先在「规则仓库」中填写并启用您的订阅地址，市场列表将仅从已配置仓库拉取。'
+                  ? '请先在「系统设置 → 规则仓库」中填写并启用订阅地址，列表将仅从已配置仓库拉取。'
                   : (!hasAnyRemoteRules
                       ? '当前激活的规则仓库未返回有效数据或连接超时，请检查仓库地址后重试。'
                       : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。'),

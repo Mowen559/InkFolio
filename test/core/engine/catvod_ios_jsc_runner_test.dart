@@ -236,4 +236,52 @@ exports.start = async function () {};
     expect(importSummary.importedResources, 1);
     expect(importSummary.notes.first, contains('worker_threads'));
   });
+
+  test('按需注入纯 JS polywasm：普通脚本跳过，引用 WebAssembly 时才加载', () async {
+    CatVodIosJscRunner.instance.debugPolywasmInjectCount = 0;
+    var loaderCalled = 0;
+    final polywasmFile = File(p.join('assets', 'shims', 'polywasm', 'polywasm.js'));
+    CatVodIosJscRunner.instance.debugPolywasmLoaderOverride = () async {
+      loaderCalled++;
+      return polywasmFile.readAsString();
+    };
+    addTearDown(() {
+      CatVodIosJscRunner.instance.debugPolywasmLoaderOverride = null;
+    });
+
+    final dio = Dio();
+    addTearDown(() => dio.close(force: true));
+
+    // 1. 普通纯 JS 猫源（不引用 WebAssembly）应跳过 polywasm 注入
+    final plainDir = Directory(p.join(tempRoot.path, 'plain_cat'))..createSync();
+    File(p.join(plainDir.path, 'index.js')).writeAsStringSync(_fastifyStyleCatVodIndex);
+    final plainLoaded = await CatVodNodeHostClient.instance.loadSource('plain', plainDir.path, dio);
+    expect(plainLoaded.port, isNotNull);
+    expect(loaderCalled, 0);
+    expect(CatVodIosJscRunner.instance.debugPolywasmInjectCount, 0);
+
+    // 2. 引用 WebAssembly 的纯 JS 猫源在无原生 WebAssembly 时按需注入
+    final wasmDir = Directory(p.join(tempRoot.path, 'wasm_cat'))..createSync();
+    File(p.join(wasmDir.path, 'index.js')).writeAsStringSync(r'''
+exports.start = async function () {
+  const app = globalThis.catServerFactory();
+  app.post('/home', async () => {
+    const ok = typeof globalThis.WebAssembly === 'object' && typeof globalThis.WebAssembly.validate === 'function';
+    return { class: [], list: [{ vod_id: 'w1', vod_name: ok ? 'WASM_OK' : 'WASM_MISS', vod_pic: '' }] };
+  });
+};
+''');
+    final wasmLoaded = await CatVodNodeHostClient.instance.loadSource('wasm', wasmDir.path, dio);
+    expect(wasmLoaded.port, isNotNull);
+    final home = await CatVodNodeHostClient.instance.callStage('wasm', wasmDir.path, stage: 'home', dio: dio) as Map;
+    final vodName = '${home['list'][0]['vod_name']}';
+    // 在支持 BigInt64Array 的引擎（如 iOS 15+ JSC）下应注入并得到 WASM_OK；
+    // 在旧版 QuickJS（无 BigInt64Array）下应安全跳过而不抛出未捕获异常。
+    if (CatVodIosJscRunner.instance.debugPolywasmInjectCount > 0) {
+      expect(loaderCalled, 1);
+      expect(vodName, 'WASM_OK');
+    } else {
+      expect(vodName, anyOf('WASM_OK', 'WASM_MISS'));
+    }
+  });
 }

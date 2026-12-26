@@ -96,6 +96,12 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(entered)
                 }
+                "updateKeepaliveMeta" -> {
+                    val title = call.argument<String>("title")
+                    val playing = call.argument<Boolean>("isPlaying")
+                    PipTaskMonitorService.updateMetadata(this, title, playing)
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -219,6 +225,7 @@ class MainActivity : FlutterActivity() {
         NativeBytecodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
 
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        OsControlsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
@@ -231,15 +238,29 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "startKeepalive" -> {
                     val port = call.argument<Int>("port") ?: 19898
+                    val owner = call.argument<String>("owner") ?: LanKeepaliveService.DEFAULT_OWNER
                     requestPostNotificationIfNeeded()
-                    LanKeepaliveService.start(this, port)
+                    LanKeepaliveService.start(this, port, owner)
                     result.success(LanKeepaliveService.isRunning)
                 }
                 "stopKeepalive" -> {
-                    LanKeepaliveService.stop(this)
+                    val owner = call.argument<String>("owner") ?: LanKeepaliveService.DEFAULT_OWNER
+                    LanKeepaliveService.stop(this, owner)
                     result.success(true)
                 }
                 "isKeepaliveRunning" -> result.success(LanKeepaliveService.isRunning)
+                "isIgnoringBatteryOptimizations" -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm?.isIgnoringBatteryOptimizations(packageName) == true else true
+                    result.success(ignoring)
+                }
+                "openBatteryOptimizationSettings" -> {
+                    val opened = try {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        startActivity(intent); true
+                    } catch (_: Throwable) { false }
+                    result.success(opened)
+                }
                 "isForeground" -> result.success(isActivityResumed)
                 "notifyPairingRequest" -> {
                     val clientName = call.argument<String>("clientName") ?: "局域网设备"
@@ -373,15 +394,11 @@ class MainActivity : FlutterActivity() {
     private fun startPipTaskMonitorService() {
         val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         if (!isActivityStarted && !isActivityResumed && !currentlyInPip) return
-        try {
-            startService(Intent(this, PipTaskMonitorService::class.java))
-        } catch (_: Throwable) {}
+        PipTaskMonitorService.start(this)
     }
 
     private fun stopPipTaskMonitorService() {
-        try {
-            stopService(Intent(this, PipTaskMonitorService::class.java))
-        } catch (_: Throwable) {}
+        PipTaskMonitorService.stop(this)
     }
 
     private fun syncPipTaskMonitorService() {
@@ -437,7 +454,7 @@ class MainActivity : FlutterActivity() {
         } else {
             syncPipTaskMonitorService()
             mainHandler.removeCallbacks(dismissCheckRunnable)
-            mainHandler.postDelayed(dismissCheckRunnable, 260L)
+            mainHandler.postDelayed(dismissCheckRunnable, 550L)
         }
     }
 

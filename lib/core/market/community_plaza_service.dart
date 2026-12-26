@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../auth/cloud_auth_service.dart';
+import '../network/friendly_network_error.dart';
 import 'cloud_share_drive_service.dart';
 import 'ink_wallet_service.dart';
 
@@ -470,11 +471,6 @@ class CommunityPlazaService {
     return Exception(_extractMsg(e));
   }
 
-  static String _extractMsg(DioException e) {
-    final d = e.response?.data;
-    if (d is Map && (d['message'] ?? d['msg']) != null) {
-      return (d['message'] ?? d['msg']).toString();
-    }
-    return e.message ?? '网络请求失败';
-  }
+  static String _extractMsg(DioException e) =>
+      FriendlyNetworkError.formatDio(e, fallback: '网络请求失败，请稍后重试');
 }

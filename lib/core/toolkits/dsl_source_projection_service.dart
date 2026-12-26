@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_host_bridge.dart';
+import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
@@ -186,6 +187,7 @@ class DslSourceProjectionService {
     late final List<ForwardWidgetEntry> widgets;
     late final TmdbConfig tmdbCfg;
     late final List<ToolkitResourceEntry> tkSources;
+    late final List<DslResourcePack> resourcePacks;
     late final Map<String, dynamic> liveState;
     late final List<HikerRule> rules;
     String? activeRuleId;
@@ -197,6 +199,7 @@ class DslSourceProjectionService {
       _safe(() => WidgetRepositoryStore.loadWidgets(), const <ForwardWidgetEntry>[]).then((v) => widgets = v),
       _safe(() => TmdbToolkitService.loadConfig(), const TmdbConfig()).then((v) => tmdbCfg = v),
       _safe(() => DslResourceSourceStore.loadAll(), const <ToolkitResourceEntry>[]).then((v) => tkSources = v),
+      _safe(() => DslResourcePackStore.loadAll(), const <DslResourcePack>[]).then((v) => resourcePacks = v),
       _safe(() => YingkeLiveStateStore.load(appId), YingkeLiveStateStore.emptyState()).then((v) => liveState = v),
       _safe(loadRuleMetadataSnapshot, const <HikerRule>[]).then((v) => rules = v),
       _safe(() => AppDatabase.instance.getActiveRuleId(), null).then((v) => activeRuleId = v),
@@ -217,6 +220,7 @@ class DslSourceProjectionService {
       tmdbConfigured: tmdbCfg.isConfigured,
       tmdbLanguage: tmdbCfg.language,
       toolkitSources: tkSources,
+      resourcePacks: resourcePacks,
       liveState: liveState,
       rules: rules,
       activeRuleId: activeRuleId,
@@ -292,6 +296,7 @@ class DslSourceProjectionService {
     bool tmdbConfigured = false,
     String tmdbLanguage = 'zh-CN',
     List<ToolkitResourceEntry> toolkitSources = const [],
+    List<DslResourcePack> resourcePacks = const [],
     Map<String, dynamic> liveState = const {},
     List<HikerRule> rules = const [],
     String? activeRuleId,
@@ -317,6 +322,10 @@ class DslSourceProjectionService {
     final liveStatuses = liveState['sources'] is Map
         ? Map<String, dynamic>.from(liveState['sources'] as Map)
         : const <String, dynamic>{};
+    final packTitleById = {
+      for (final p in resourcePacks)
+        if (p.id.trim().isNotEmpty && p.title.trim().isNotEmpty) p.id.trim(): p.title.trim(),
+    };
     for (final tk in toolkitSources) {
       if (!tk.enabled ||
           tk.isAppContributed ||
@@ -327,6 +336,8 @@ class DslSourceProjectionService {
         continue;
       }
       final card = tk.toSourceCardMap(isActive: tk.id == activeSourceId);
+      final pt = packTitleById[tk.packId.trim()];
+      if (pt != null && pt.isNotEmpty) card['packTitle'] = pt;
       final liveStatus = liveStatuses[tk.id];
       if (tk.kind == 'live_playlist' && liveStatus is Map) {
         card['channelCount'] =

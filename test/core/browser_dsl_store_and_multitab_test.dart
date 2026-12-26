@@ -294,15 +294,10 @@ sandbox.fba.parseLazyRuleAsync('origInput', 'js:getUrl()', function(res) {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('DeepCloud 起始页'), findsOneWidget);
-      expect(find.text('新建标签'), findsOneWidget);
-      expect(find.text('固到桌面'), findsNothing);
-      expect(tester.takeException(), isNull);
-
-      // 点击"切换到网页视口"验证 If elseChild 多标签 WebEmbed 在移动端正常切换无溢出
-      await tester.tap(find.text('切换到网页视口'));
-      await tester.pumpAndSettle();
-      expect(find.text('WEB:about:blank'), findsOneWidget);
+      expect(find.textContaining('星期'), findsOneWidget);
+      expect(find.text('执行'), findsNothing);
+      expect(find.byKey(const ValueKey('quark_tab_count_btn')), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 2. Desktop 1280x800
@@ -312,8 +307,9 @@ sandbox.fba.parseLazyRuleAsync('origInput', 'js:getUrl()', function(res) {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('固到桌面'), findsOneWidget);
-      expect(find.text('进入桌面'), findsOneWidget);
+      expect(find.textContaining('星期'), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.more_horiz_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

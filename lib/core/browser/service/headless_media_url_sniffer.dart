@@ -2,7 +2,9 @@ import 'dart:convert';
 import '../../network/hybrid_cookie_bridge.dart';
 import '../../router/hiker_action_parser.dart';
 import '../headless_media_sniffer.dart';
+import 'extensionless_media_prober.dart';
 import 'headless_webview_fetcher.dart';
+import 'x5_rule_uri_parser.dart';
 
 /// 无头媒体流地址嗅探器
 class HeadlessMediaUrlSniffer {
@@ -10,6 +12,10 @@ class HeadlessMediaUrlSniffer {
 
   static const String _sniffCheckJs = r'''
     (() => {
+      if (window.__dcParsedMediaUrl && typeof window.__dcParsedMediaUrl === 'string') {
+        const direct = window.__dcParsedMediaUrl.trim();
+        if (/^https?:\/\//i.test(direct)) return [direct];
+      }
       const streams = [];
       function extractNested(raw) {
         if (!raw || typeof raw !== 'string') return null;
@@ -88,7 +94,12 @@ class HeadlessMediaUrlSniffer {
     required String targetUrl,
     required Map<String, String> headers,
     required Future<void> cancelled,
+    String? innerJs,
   }) async {
+    final observedUrls = <String>{};
+    final bridgeJs = (innerJs != null && innerJs.trim().isNotEmpty)
+        ? X5RuleUriParser.buildFinishParseBridgeJs(innerJs)
+        : '';
     final result = await HeadlessWebViewFetcher.fetchCodeByWebView(
       targetUrl,
       {
@@ -99,9 +110,13 @@ class HeadlessMediaUrlSniffer {
         'earlyMediaSniff': true,
         'blockStaticAssets': true,
         'isWebRule': true,
+        if (bridgeJs.isNotEmpty) 'js': bridgeJs,
         'checkJs': _sniffCheckJs,
       },
       cancelled: cancelled,
+      onResourceUrl: (u) {
+        if (observedUrls.length < 256) observedUrls.add(u);
+      },
     );
 
     final candidates = <String>[];
@@ -116,7 +131,16 @@ class HeadlessMediaUrlSniffer {
       if (result.html.startsWith('http')) candidates.add(result.html);
     }
 
-    final bestUrl = HeadlessMediaSniffer.pickBestMediaStream(candidates);
+    var bestUrl = HeadlessMediaSniffer.pickBestMediaStream(candidates);
+    // 正则快路径未命中时，对 WebView 捕获的无后缀 URL 执行轻量 Content-Type / 魔数异步探测
+    if (bestUrl == null && observedUrls.isNotEmpty) {
+      bestUrl = await ExtensionlessMediaProber.probeCandidates(
+        candidates: observedUrls,
+        headers: headers,
+        pageUrl: targetUrl,
+        cancelled: cancelled,
+      );
+    }
     final stream = bestUrl != null ? Uri.tryParse(bestUrl) : null;
     if (stream == null ||
         stream.host.isEmpty ||

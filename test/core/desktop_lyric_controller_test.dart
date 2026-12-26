@@ -93,6 +93,9 @@ void main() {
 
       final winPayload = ctrl.buildPayload(AudioService.instance, forceTaskbarMode: true);
       expect(winPayload['taskbarMode'], isTrue);
+      expect(winPayload.containsKey('lineProgress'), isTrue);
+      expect(winPayload.containsKey('isFavorite'), isTrue);
+      expect(winPayload['accentColor'], 0xFF1677FF);
 
       await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
         DesktopLyricController.defaultChannel.name,

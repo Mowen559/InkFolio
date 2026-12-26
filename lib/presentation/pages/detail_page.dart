@@ -4,6 +4,7 @@ import '../../core/agent/agent_context_registry.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
+import '../../core/history/history_episode_snapshot.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/navigation/safe_navigator.dart';
 import '../../core/router/hiker_page_flags.dart';
@@ -233,7 +234,7 @@ class _DetailPageState extends State<DetailPage> {
         ruleTitle: widget.rule.title,
         title: widget.item.title,
         detailUrl: _cleanTargetUrl,
-        picUrl: widget.item.img,
+        picUrl: HistoryEpisodeSnapshot.resolveDetailCoverUrl(widget.item, _loader.detailItems),
       );
       if (mounted) {
         setState(() => _isFavorite = true);
@@ -326,7 +327,7 @@ class _DetailPageState extends State<DetailPage> {
                 ? Center(child: Text('详情加载失败: ${_loader.errorMessage}'))
                 : DetailBodyView(
                     rule: widget.rule,
-                    rootItem: widget.item,
+                    rootItem: HistoryEpisodeSnapshot.withResolvedCover(widget.item, _loader.detailItems),
                     cleanTargetUrl: _cleanTargetUrl,
                     pageTitle: _loader.pageTitle,
                     detailItems: _loader.detailItems,
@@ -334,6 +335,7 @@ class _DetailPageState extends State<DetailPage> {
                     clusteredEpisodes: _loader.clusteredEpisodes,
                     maxLineCount: _loader.maxLineCount,
                     isSeriesDetailMode: _loader.isSeriesDetailMode,
+                    isSnapshotFallback: _loader.usedSnapshotFallback,
                     isFavorite: _isFavorite,
                     isNovel: _loader.isNovel,
                     isComic: _loader.isComic,

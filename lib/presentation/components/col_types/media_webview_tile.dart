@@ -235,7 +235,7 @@ class MediaWebviewTile {
 
     return isDesktopOrLarge
         ? math.max(math.min(680.0, screenHeight - 60.0), screenHeight - 68.0)
-        : math.min(480.0, screenHeight - 40.0);
+        : math.max(560.0, screenHeight - 80.0);
   }
 
   static bool _isPosterBanner(RuleItem item, String rawUrl) {

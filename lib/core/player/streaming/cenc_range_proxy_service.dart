@@ -67,9 +67,16 @@ typedef _CachedSession = ({Mp4CencPlan? plan, Uint8List? fullFallbackBytes});
 class CencRangeProxyService {
   CencRangeProxyService._();
 
-  static const int _maxFallbackPayloadBytes = 64 * 1024 * 1024;
-  static const int _maxSessionEntries = 6;
-  static final ChunkLruCache _sharedBlockCache = ChunkLruCache(maxTotalBytes: 24 * 1024 * 1024);
+  static bool get _isMobile =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  static int get maxFallbackPayloadBytes =>
+      _isMobile ? 24 * 1024 * 1024 : 64 * 1024 * 1024;
+  static int get maxSessionEntries => _isMobile ? 2 : 6;
+  static int get sharedBlockCacheMaxBytes =>
+      _isMobile ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+
+  static final ChunkLruCache _sharedBlockCache =
+      ChunkLruCache(maxTotalBytes: sharedBlockCacheMaxBytes);
   static final LinkedHashMap<String, _CachedSession> _sessions = LinkedHashMap();
   static final Map<String, Future<_CachedSession?>> _inflight = {};
   static final HttpClient _prefetchClient = HttpClient()
@@ -225,13 +232,13 @@ class CencRangeProxyService {
       req = await client.getUrl(uri);
       reqHeaders.forEach((k, v) => req!.headers.set(k, v));
       final resp = await req.close().timeout(const Duration(seconds: 25));
-      if (resp.statusCode >= 400 || (resp.contentLength > 0 && resp.contentLength > _maxFallbackPayloadBytes)) {
+      if (resp.statusCode >= 400 || (resp.contentLength > 0 && resp.contentLength > maxFallbackPayloadBytes)) {
         await resp.drain<void>().catchError((_) {});
         return null;
       }
       final rawBytes = await LocalMediaProxyRedirectHelper.readBoundedStream(
         resp,
-        maxBytes: _maxFallbackPayloadBytes,
+        maxBytes: maxFallbackPayloadBytes,
         timeout: const Duration(seconds: 30),
       );
       final plain = await _decryptInIsolate(rawBytes, keyHex);
@@ -286,7 +293,7 @@ class CencRangeProxyService {
   static void _putSession(String key, _CachedSession session) {
     _sessions.remove(key);
     _sessions[key] = session;
-    while (_sessions.length > _maxSessionEntries) {
+    while (_sessions.length > maxSessionEntries) {
       final oldest = _sessions.keys.first;
       _sessions.remove(oldest);
       _sharedBlockCache.evictByPrefix('cenc:$oldest#');

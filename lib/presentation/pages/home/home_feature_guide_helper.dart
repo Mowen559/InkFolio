@@ -17,6 +17,7 @@ import '../../components/post_update_changelog_gate.dart';
 import '../../toolkits/data_bootstrap_wizard_page.dart';
 import '../market_page.dart';
 import '../sync/agent_bridge_subpage.dart';
+import '../sync/startup_support_dialog.dart';
 import '../rules/hiker_file_import_helper.dart';
 import '../rules/rule_import_dialog.dart';
 import '../rules_manager_page.dart';
@@ -71,6 +72,7 @@ class HomeFeatureGuideHelper {
     Future<void> Function(BuildContext ctx)? marketOnboardingOverride,
     Future<String> Function()? repoUrlResolverOverride,
     Future<void> Function(BuildContext ctx)? bootstrapWizardOpenerOverride,
+    Future<bool> Function(BuildContext ctx)? startupSupportOpenerOverride,
   }) async {
     if (!AppSettings.instance.hasAcceptedUserAgreement) return;
     await (waitChangelogOverride ?? PostUpdateChangelogGate.waitUntilIdle)();
@@ -87,10 +89,15 @@ class HomeFeatureGuideHelper {
       repoUrlResolverOverride: repoUrlResolverOverride,
       bootstrapWizardOpenerOverride: bootstrapWizardOpenerOverride,
     );
-    if (!context.mounted ||
-        AppSettings.instance.hasCompletedFeatureGuide ||
-        _isPrompting) return;
-    if (FeatureSpotlightOverlay.isShowing ||
+    if (!context.mounted) return;
+    if (AppSettings.instance.hasCompletedFeatureGuide) {
+      if (FeatureSpotlightOverlay.isShowing ||
+          ModalRoute.of(context)?.isCurrent == false) return;
+      await (startupSupportOpenerOverride ?? StartupSupportDialog.showIfNeeded)(context);
+      return;
+    }
+    if (_isPrompting ||
+        FeatureSpotlightOverlay.isShowing ||
         ModalRoute.of(context)?.isCurrent == false) return;
 
     _isPrompting = true;

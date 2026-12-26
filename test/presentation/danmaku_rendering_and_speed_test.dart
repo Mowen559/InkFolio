@@ -62,6 +62,87 @@ void main() {
       final fast = DanmakuView.resolveWindowSeconds(1920, speedMultiplier: 1.5);
       expect(slow, closeTo(fhdBase * 2.0, 0.01));
       expect(fast, closeTo(fhdBase / 1.5, 0.01));
+
+      // 窄屏手机采用合理速度周期，不再强制卡在过慢的 7.5s 下限
+      final phoneSec = DanmakuView.resolveWindowSeconds(390, speedMultiplier: 1.0);
+      expect(phoneSec, greaterThanOrEqualTo(4.5));
+      expect(phoneSec, lessThanOrEqualTo(6.5));
+    });
+
+    test('selectActiveIndices 支持入场水位线过滤旧滚动弹幕并保留安全区计算', () {
+      const items = <DanmakuItem>[
+        DanmakuItem(time: 5.0, mode: 1, color: Colors.white, text: '旧滚动弹幕'),
+        DanmakuItem(time: 8.5, mode: 5, color: Colors.yellow, text: '顶部静止'),
+        DanmakuItem(time: 10.2, mode: 1, color: Colors.white, text: '新滚动弹幕'),
+      ];
+      final filtered = DanmakuView.selectActiveIndices(
+        items,
+        10.5,
+        windowSec: 6.0,
+        minEntryTimeSec: 10.0,
+      );
+      expect(filtered, equals([1, 2]));
+
+      final insetLayout = DanmakuView.computeTrackLayout(
+        canvasHeight: 360,
+        fontSize: 15,
+        displayArea: 1.0,
+        topSafeInset: 56,
+        bottomSafeInset: 80,
+      );
+      expect(insetLayout.topPad, 56);
+      expect(insetLayout.maxBottom, 280);
+      expect(insetLayout.trackCount, 8);
+    });
+
+    test('normalizeMode 归一化未知模式，静止弹幕在窄屏下限制最大占用轨道', () {
+      expect(DanmakuItem.normalizeMode(1), 1);
+      expect(DanmakuItem.normalizeMode(4), 4);
+      expect(DanmakuItem.normalizeMode(5), 5);
+      expect(DanmakuItem.normalizeMode(7), 1);
+      expect(DanmakuItem.normalizeMode(0), 1);
+
+      final denseTopStatic = List<DanmakuItem>.generate(
+        5,
+        (i) => DanmakuItem(time: 1.0 + i * 0.1, mode: 5, color: Colors.white, text: '静止$i'),
+      );
+      final assigned = DanmakuTrackScheduler.computeAssignments(
+        sortedItems: denseTopStatic,
+        screenWidth: 390,
+        windowSec: 4.8,
+        trackCount: 6,
+        widthOf: (_) => 80,
+      );
+      // 窄屏（trackCount <= 8）顶部静止最多占用 2 条轨道
+      expect(assigned.where((t) => t != null).length, 2);
+    });
+
+    test('追尾判定以前一条弹幕尾部离开左边界 (x=0) 为准，禁止较长弹幕提前重叠', () {
+      const items = <DanmakuItem>[
+        DanmakuItem(time: 0.0, mode: 1, color: Colors.white, text: '短'),
+        DanmakuItem(time: 2.0, mode: 1, color: Colors.white, text: '一条非常长的滚动弹幕内容测试'),
+      ];
+      // screenWidth=400, windowSec=7.5, prevW=50 (speed=60px/s, 完全入场约 1.3s), currW=300 (speed=93.3px/s)
+      // 在 t=7.5s prev 离开左边界时，currElapsed=5.5s, currX=400-5.5*93.33=-113.3 < 28，必须分到另一轨
+      final assigned = DanmakuTrackScheduler.computeAssignments(
+        sortedItems: items,
+        screenWidth: 400,
+        windowSec: 7.5,
+        trackCount: 2,
+        widthOf: (it) => it.text.length == 1 ? 50 : 300,
+      );
+      expect(assigned, equals([0, 1]));
+
+      // 临界边界：prevW=100 (speed=66.7), currW=200 (speed=80), dt=2.4s -> currElapsed=5.1s, currX=400-5.1*80=-8
+      // 旧公式 (-100+28=-72) 会错误判定放行并重叠；新公式 (minHorizontalGap=28) 必须拒绝同轨
+      final boundaryAssigned = DanmakuTrackScheduler.computeAssignments(
+        sortedItems: items,
+        screenWidth: 400,
+        windowSec: 7.5,
+        trackCount: 2,
+        widthOf: (it) => it.text.length == 1 ? 100 : 200,
+      );
+      expect(boundaryAssigned, equals([0, 1]));
     });
 
     test('DanmakuTrackScheduler 避免同轨碰撞并正确隔离静止弹幕与超载弹幕', () {

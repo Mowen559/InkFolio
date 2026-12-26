@@ -4,6 +4,7 @@ import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_capability_policy.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/kernel/contribution_models.dart';
+import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'deep_page_renderer.dart';
@@ -15,6 +16,8 @@ class DslSidebarPanelHost extends StatefulWidget {
   static Future<DeepAppPackage?> Function(String appId)? testAppResolver;
 
   final ContributedSlotDescriptor slot;
+  final Map<String, dynamic> initialContext;
+  final bool subscribePlayerContext;
   final Future<DeepAppPackage?> Function(String appId)? appResolver;
   final DslIsolateExecutor? customExecutor;
   final VoidCallback? onCloseSidebar;
@@ -22,6 +25,8 @@ class DslSidebarPanelHost extends StatefulWidget {
   const DslSidebarPanelHost({
     super.key,
     required this.slot,
+    this.initialContext = const {},
+    this.subscribePlayerContext = false,
     this.appResolver,
     this.customExecutor,
     this.onCloseSidebar,
@@ -39,6 +44,8 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
   Map<String, dynamic> _state = const {};
   Map<String, dynamic> _appState = const {};
   Map<String, dynamic> _form = const {};
+  Map<String, dynamic> _routeContext = const {};
+  String _lastMediaIdentity = '';
   CancelToken? _cancelToken;
   bool _loading = true;
   String? _loadError;
@@ -55,8 +62,40 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
           capabilityPolicy: DslCapabilityPolicy.silentTrusted(),
         );
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    _routeContext = _buildRouteContext();
+    _lastMediaIdentity = PlayerSlotBridge.instance.snapshotNotifier.value.mediaIdentityKey;
+    if (widget.subscribePlayerContext) {
+      PlayerSlotBridge.instance.snapshotNotifier.addListener(_onPlayerSnapshotChanged);
+    }
     TogetherRoomService.instance.addListener(_onTogetherChanged);
     _loadPackage();
+  }
+
+  Map<String, dynamic> _buildRouteContext() {
+    final playerMap = widget.subscribePlayerContext
+        ? PlayerSlotBridge.instance.snapshotNotifier.value.toJson()
+        : const <String, dynamic>{};
+    final merged = <String, dynamic>{
+      ...widget.initialContext,
+      ...playerMap,
+    };
+    return <String, dynamic>{
+      ...merged,
+      'hostContext': Map<String, dynamic>.unmodifiable(merged),
+    };
+  }
+
+  void _onPlayerSnapshotChanged() {
+    if (!mounted || !widget.subscribePlayerContext) return;
+    final nextSnap = PlayerSlotBridge.instance.snapshotNotifier.value;
+    if (nextSnap.mediaIdentityKey == _lastMediaIdentity) return;
+    _lastMediaIdentity = nextSnap.mediaIdentityKey;
+    setState(() => _routeContext = _buildRouteContext());
+    final pkg = _pkg;
+    final pageDef = pkg?.mobilePages[_pageKey];
+    if (pkg != null && pageDef != null && pageDef.onLoad.isNotEmpty) {
+      _runActions(pageDef.onLoad, epoch: _loadEpoch);
+    }
   }
 
   @override
@@ -71,6 +110,9 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
   @override
   void dispose() {
     _cancelToken?.cancel();
+    if (widget.subscribePlayerContext) {
+      PlayerSlotBridge.instance.snapshotNotifier.removeListener(_onPlayerSnapshotChanged);
+    }
     TogetherRoomService.instance.removeListener(_onTogetherChanged);
     super.dispose();
   }
@@ -146,7 +188,7 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
       pkg: pkg,
       state: _state,
       appState: _appState,
-      route: const {},
+      route: _routeContext,
       form: _form,
       item: item,
       index: index,
@@ -218,7 +260,7 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
         root: pageDef.root,
         state: _state,
         appState: _appState,
-        route: const {},
+        route: _routeContext,
         form: _form,
         loading: _loading,
         onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
@@ -229,8 +271,8 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
             {
               'state': {..._state, ...?extraState},
               'appState': _appState,
-              'route': const {},
-              'params': const {},
+              'route': _routeContext,
+              'params': _routeContext,
               'form': _form,
               'room': TogetherRoomService.instance.toSnapshotMap(),
             },

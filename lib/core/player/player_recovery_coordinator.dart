@@ -243,11 +243,22 @@ class PlayerRecoveryCoordinator {
     if (!tracker.hasTriedSwDecode && isHardwareDecodeError(errorText)) {
       return RecoveryStep.softwareDecodeFallback;
     }
+    final lowerErr = errorText.toLowerCase();
+    final isTransientNetworkOrAuthError = lowerErr.contains('403') ||
+        lowerErr.contains('429') ||
+        lowerErr.contains('500') ||
+        lowerErr.contains('502') ||
+        lowerErr.contains('503') ||
+        lowerErr.contains('504') ||
+        lowerErr.contains('timeout') ||
+        lowerErr.contains('timed out') ||
+        lowerErr.contains('connection reset') ||
+        lowerErr.contains('socket');
     final isCleanedM3u8Proxy = !tracker.hasTriedNoCleanM3u8 &&
         isLoopbackProxyUrl(activeUrl) &&
         !(activeUrl ?? '').contains('no_clean=1') &&
         M3u8QualityService.instance.isM3u8(upstreamUrl ?? activeUrl ?? '') &&
-        !errorText.contains('403');
+        !isTransientNetworkOrAuthError;
     if (isCleanedM3u8Proxy) {
       return RecoveryStep.noCleanM3u8Fallback;
     }

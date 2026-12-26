@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../history/history_cross_source_service.dart';
 import '../history/history_dedupe_helper.dart';
+import '../history/history_episode_snapshot.dart';
 import 'resilient_table_loader.dart';
 
 part 'favorite_history_recording_part.dart';
@@ -264,6 +265,7 @@ class FavoriteHistoryDao {
     String? picUrl,
   }) async {
     final db = await _getDb();
+    final effectivePic = await _resolveEffectiveFavoritePic(db, id: id, detailUrl: detailUrl, picUrl: picUrl);
     await db.insert(
       'hk_favorites',
       {
@@ -271,7 +273,7 @@ class FavoriteHistoryDao {
         'rule_title': ruleTitle,
         'title': title,
         'detail_url': detailUrl,
-        'pic_url': picUrl,
+        'pic_url': effectivePic,
         'create_time': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,

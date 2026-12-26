@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
+import '../browser/service/x5_rule_uri_parser.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_episode_play_resolver.dart';
 import '../engine/hiker_isolate_runner.dart';
@@ -25,6 +26,38 @@ Future<String?> Function(String url, Future<void>? cancelled)?
 
 /// 清理媒体动作短效解析缓存（仅在手动重试或防盗链失效自愈时调用）
 void clearHikerMediaActionCache() => _mediaActionCache.clear();
+
+final _audioProxyExtQuery = RegExp(
+  r'^(?:mp3|m4a|m4b|flac|aac|wav|ogg|oga|opus|wma|ape|amr|audio)$',
+  caseSensitive: false,
+);
+final _audioProxyLevelQuery = RegExp(
+  r'^(?:standard|higher|exhigh|lossless|hires|jyeffect|sky|jymaster|dolby|128k?|320k?|flac|flac24bit|sq|hr|pq|hq)$',
+  caseSensitive: false,
+);
+
+/// 判断动态 `.php` 代理地址（如 LX 音源返回的 `wy.php?type=mp3&id=...`）是否为合法音频流
+bool isLikelyDynamicAudioProxy(
+  Uri uri, {
+  Map<String, dynamic>? pageParams,
+  String? detailUrl,
+}) {
+  if (!RegExp(r'\.php$', caseSensitive: false).hasMatch(uri.path)) return false;
+  final qp = uri.queryParameters;
+  for (final k in const ['type', 'format', 'fmt', 'ext', 'media']) {
+    final v = (qp[k] ?? '').trim();
+    if (v.isNotEmpty && _audioProxyExtQuery.hasMatch(v)) return true;
+  }
+  final mime = (qp['mime'] ?? '').trim().toLowerCase();
+  if (mime.startsWith('audio/') || mime.startsWith('audio%2f')) return true;
+  for (final k in const ['level', 'br', 'quality', 'bitrate']) {
+    final v = (qp[k] ?? '').trim();
+    if (v.isNotEmpty && _audioProxyLevelQuery.hasMatch(v)) return true;
+  }
+  if ('${pageParams?['sourceSummary'] ?? ''}'.trim().isNotEmpty) return true;
+  return '${pageParams?['mediaType'] ?? ''}'.toLowerCase() == 'audio' ||
+      Uri.tryParse(detailUrl ?? '')?.queryParameters['mediaType']?.toLowerCase() == 'audio';
+}
 
 /// 判断 @lazyRule 求值产物是否为非流媒体的错误提示或纯 UI 交互协议（如 toast://解析失败、hiker://empty）
 bool isInvalidResolvedMediaUrl(String? raw) {
@@ -242,7 +275,13 @@ Future<HikerUrlWithHeaders?> resolveHikerAudioSource(
     final uri = Uri.tryParse(source.url);
     final knownMedia =
         HikerActionParser.parseMediaNavigation(raw, preferAudio: true);
-    final hasExplicitAudioKind = knownMedia?.kind == HikerNavKind.audio;
+    final hasExplicitAudioKind = knownMedia?.kind == HikerNavKind.audio ||
+        (uri != null &&
+            isLikelyDynamicAudioProxy(
+              uri,
+              pageParams: pageParams,
+              detailUrl: detailUrl,
+            ));
     if (uri == null ||
         source.url.isEmpty ||
         (!hasExplicitAudioKind &&
@@ -383,9 +422,14 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
 
     final browser = HikerActionParser.parseNavigation(raw);
     final isBrowser = browser.kind == HikerNavKind.browser;
-    final url = _unwrapVideo(isBrowser ? browser.url : raw);
-    final target = HikerActionParser.extractUrlAndHeaders(url,
-        initialHeaders: entry.headers);
+    final parsedX5 = isBrowser
+        ? X5RuleUriParser.parse(raw, initialHeaders: entry.headers)
+        : null;
+    final url = _unwrapVideo(isBrowser ? parsedX5!.url : raw);
+    final target = isBrowser
+        ? HikerUrlWithHeaders(url: url, headers: parsedX5!.headers)
+        : HikerActionParser.extractUrlAndHeaders(url,
+            initialHeaders: entry.headers);
     final uri = Uri.tryParse(target.url);
     if (uri == null || !const {'http', 'https', 'file'}.contains(uri.scheme)) {
       return const [];
@@ -395,6 +439,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
         targetUrl: target.url,
         headers: target.headers,
         cancelled: cancelled,
+        innerJs: parsedX5?.innerJs,
       );
       return sniffed == null
           ? const []

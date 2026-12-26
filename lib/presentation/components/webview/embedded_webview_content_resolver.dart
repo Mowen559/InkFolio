@@ -1,22 +1,60 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/auth/oidc_webview_bridge.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
-import '../../../core/engine/hiker_debug_console.dart';
-import '../../../core/engine/hiker_isolate_runner.dart';
-import '../../../core/database/app_database.dart';
-import '../../../core/engine/hiker_x5_event_bus.dart';
 import '../../../core/market/import/rule_click_import_handler.dart';
-import '../../../core/router/hiker_action_parser.dart';
-import '../../../domain/models/rule.dart';
+import '../../../core/player/local_ephemeral_html_handler.dart';
+import '../../../core/player/local_hiker_x5_sync_handler.dart';
+import '../../../core/player/local_media_proxy_service.dart';
 import 'embedded_webview_actions_helper.dart';
+import 'embedded_webview_lazy_action_runner.dart';
 
 /// 内嵌 WebView 内容源解析、LazyRule 求值与播放列表路由辅助器
 class EmbeddedWebviewContentResolver {
   EmbeddedWebviewContentResolver._();
+
+  static void ensureX5SyncBridgeRegistered() {
+    LocalHikerX5SyncHandler.lazyRuleEvaluator ??= ({
+      required String lazyExpr,
+      required String currentUrl,
+      String? inputOverride,
+      String? ruleTitle,
+    }) =>
+        evaluateFbaLazyRule(
+          lazyExpr,
+          currentUrl: currentUrl,
+          inputOverride: inputOverride,
+          ruleTitle: ruleTitle,
+        );
+  }
+
+  static Future<bool> handleCreateWindow(
+    InAppWebViewController controller,
+    CreateWindowAction action, {
+    required String currentUrl,
+    String? ruleTitle,
+    BuildContext? context,
+    void Function(bool refresh)? onBackRequested,
+  }) async {
+    final uri = action.request.url;
+    if (uri == null) return false;
+    final policy = handleOverrideUrlLoading(
+      uri,
+      currentUrl: currentUrl,
+      ruleTitle: ruleTitle,
+      context: context,
+      controller: controller,
+      onBackRequested: onBackRequested,
+    );
+    if (policy == NavigationActionPolicy.ALLOW) {
+      await controller.loadUrl(urlRequest: action.request);
+    }
+    return false;
+  }
 
   static bool isDataOrHtml(String raw) {
     final lower = raw.trim().toLowerCase();
@@ -61,8 +99,13 @@ class EmbeddedWebviewContentResolver {
 
   static String? resolveLocalFileContent(String raw) {
     if (raw.startsWith('hiker://files/') || raw.startsWith('file://')) {
+      var clean = raw.trim();
+      final qIdx = clean.indexOf('?');
+      if (qIdx != -1) clean = clean.substring(0, qIdx);
+      final hIdx = clean.indexOf('#');
+      if (hIdx != -1) clean = clean.substring(0, hIdx);
       try {
-        final file = EngineFileSystemBridge.resolveReadableHikerFile(raw);
+        final file = EngineFileSystemBridge.resolveReadableHikerFile(clean);
         if (file != null && file.existsSync()) {
           return file.readAsStringSync();
         }
@@ -81,7 +124,56 @@ class EmbeddedWebviewContentResolver {
     return null;
   }
 
-  /// 解析初始页面数据或请求配置
+  /// 为内联 HTML 提供同源本地 `baseUrl`，避免 `about:blank` 触发 Chromium PNA/CORS 拦截同步桥
+  static WebUri resolveInlineBaseUrl() {
+    final port = LocalMediaProxyService.instance.port;
+    return port > 0 ? WebUri('http://127.0.0.1:$port/__hiker_sandbox') : WebUri('about:blank');
+  }
+
+  static ({
+    InAppWebViewInitialData? initialData,
+    URLRequest? initialUrlRequest,
+    bool shouldRender,
+  }) resolveInlineHtmlSource(
+    String html, {
+    String? rawUrl,
+    WebUri? baseUrlOverride,
+    bool? isWindowsOverride,
+    @visibleForTesting int? portOverride,
+  }) {
+    final port = portOverride ?? LocalMediaProxyService.instance.port;
+    final isWindows = isWindowsOverride ?? Platform.isWindows;
+    final useLoopbackHttp = isWindows &&
+        port > 0 &&
+        (baseUrlOverride == null || baseUrlOverride.scheme.toLowerCase() != 'file');
+    if (useLoopbackHttp) {
+      final token = LocalEphemeralHtmlHandler.registerHtml(
+        html,
+        ttl: const Duration(hours: 2),
+      );
+      final localUrl = LocalEphemeralHtmlHandler.buildLocalUrl(
+        port,
+        token,
+        rawUrl: rawUrl,
+      );
+      return (
+        initialData: null,
+        initialUrlRequest: URLRequest(url: WebUri(localUrl)),
+        shouldRender: true,
+      );
+    }
+    return (
+      initialData: InAppWebViewInitialData(
+        data: html,
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: baseUrlOverride ?? resolveInlineBaseUrl(),
+      ),
+      initialUrlRequest: null,
+      shouldRender: true,
+    );
+  }
+
   static ({
     InAppWebViewInitialData? initialData,
     URLRequest? initialUrlRequest,
@@ -90,34 +182,29 @@ class EmbeddedWebviewContentResolver {
     String rawUrl,
     Map<String, dynamic>? extra, {
     Map<String, String>? headers,
+    bool? isWindowsOverride,
+    @visibleForTesting int? portOverride,
   }) {
     final trimmed = rawUrl.trim();
     final extraHtml = extra?['html']?.toString();
 
     if (isDataOrHtml(trimmed)) {
-      return (
-        initialData: InAppWebViewInitialData(
-          data: extractHtmlContent(trimmed),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-          baseUrl: WebUri('about:blank'),
-        ),
-        initialUrlRequest: null,
-        shouldRender: true,
+      return resolveInlineHtmlSource(
+        extractHtmlContent(trimmed),
+        rawUrl: trimmed,
+        isWindowsOverride: isWindowsOverride,
+        portOverride: portOverride,
       );
     }
     if (trimmed.startsWith('hiker://files/') || trimmed.startsWith('file://')) {
       final localHtml = resolveLocalFileContent(trimmed);
       if (localHtml != null && localHtml.isNotEmpty) {
-        return (
-          initialData: InAppWebViewInitialData(
-            data: localHtml,
-            mimeType: 'text/html',
-            encoding: 'utf-8',
-            baseUrl: trimmed.startsWith('file://') ? WebUri(trimmed) : WebUri('about:blank'),
-          ),
-          initialUrlRequest: null,
-          shouldRender: true,
+        return resolveInlineHtmlSource(
+          localHtml,
+          rawUrl: trimmed,
+          baseUrlOverride: trimmed.startsWith('file://') ? WebUri(trimmed) : resolveInlineBaseUrl(),
+          isWindowsOverride: isWindowsOverride,
+          portOverride: portOverride,
         );
       }
       return (
@@ -127,15 +214,11 @@ class EmbeddedWebviewContentResolver {
       );
     }
     if (extraHtml != null && extraHtml.trim().isNotEmpty) {
-      return (
-        initialData: InAppWebViewInitialData(
-          data: extraHtml.trim(),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-          baseUrl: WebUri('about:blank'),
-        ),
-        initialUrlRequest: null,
-        shouldRender: true,
+      return resolveInlineHtmlSource(
+        extraHtml.trim(),
+        rawUrl: trimmed,
+        isWindowsOverride: isWindowsOverride,
+        portOverride: portOverride,
       );
     }
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
@@ -152,15 +235,11 @@ class EmbeddedWebviewContentResolver {
     if (!hasExtraJs) {
       return (initialData: null, initialUrlRequest: null, shouldRender: false);
     }
-    return (
-      initialData: InAppWebViewInitialData(
-        data: '<html><head><meta charset="utf-8"></head><body></body></html>',
-        mimeType: 'text/html',
-        encoding: 'utf-8',
-        baseUrl: WebUri('about:blank'),
-      ),
-      initialUrlRequest: null,
-      shouldRender: true,
+    return resolveInlineHtmlSource(
+      '<html><head><meta charset="utf-8"></head><body></body></html>',
+      rawUrl: trimmed,
+      isWindowsOverride: isWindowsOverride,
+      portOverride: portOverride,
     );
   }
 
@@ -171,45 +250,15 @@ class EmbeddedWebviewContentResolver {
     String? ruleTitle,
     void Function(bool refresh)? onBackRequested,
     VoidCallback? onRefreshRequested,
-  }) async {
-    final action = HikerActionParser.parseScriptAction(lazyExpr);
-    final code = action?.executionCode ?? lazyExpr;
-    if (code.trim().isEmpty) return '';
-    HikerRule? rule;
-    if (ruleTitle != null && ruleTitle.isNotEmpty) {
-      rule = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-    }
-    final activeRule = rule ??
-        HikerRule(
-          id: 'x5_bridge',
-          title: ruleTitle ?? 'x5',
-          url: currentUrl,
-        );
-    final runner = HikerIsolateRunner(rule: activeRule, timeout: const Duration(seconds: 60));
-    if (onBackRequested != null) runner.onBack = onBackRequested;
-    if (onRefreshRequested != null) runner.onRefresh = onRefreshRequested;
-    try {
-      final effectiveInput = (inputOverride != null && inputOverride.trim().isNotEmpty)
-          ? inputOverride.trim()
-          : (action?.baseUrl ?? currentUrl);
-      await runner.initSandbox(
+  }) =>
+      EmbeddedWebviewLazyActionRunner.evaluateFbaLazyRule(
+        lazyExpr,
         currentUrl: currentUrl,
-        input: effectiveInput,
+        inputOverride: inputOverride,
+        ruleTitle: ruleTitle,
+        onBackRequested: onBackRequested,
+        onRefreshRequested: onRefreshRequested,
       );
-      final items = await runner.executeCode('js:$code', fromAction: true);
-      if (items.isEmpty) return '';
-      return items.first.url?.isNotEmpty == true ? items.first.url! : items.first.title;
-    } catch (e) {
-      HikerDebugConsole.instance.record(
-        ruleTitle: activeRule.title,
-        message: 'fba.parseLazyRule error: $e',
-        level: 'error',
-      );
-      return '';
-    } finally {
-      runner.dispose();
-    }
-  }
 
   static void handleBridgePlayVideos(
     BuildContext context,
@@ -236,14 +285,25 @@ class EmbeddedWebviewContentResolver {
         desc.contains('reset');
   }
 
+  static const List<String> _hikerActionPrefixes = [
+    'hiker://',
+    'select://',
+    'input://',
+    'confirm://',
+    'toast://',
+    'pics://',
+    'web://',
+    'copy://',
+    'x5Rule://',
+    'video://',
+    'js:',
+  ];
+
   static bool shouldEvaluateHikerAction(String decodedTarget) {
-    return decodedTarget.contains('@lazyRule=') ||
-        decodedTarget.contains('.js:') ||
-        decodedTarget.startsWith('hiker://') ||
-        decodedTarget.startsWith('select://') ||
-        decodedTarget.startsWith('input://') ||
-        decodedTarget.startsWith('confirm://') ||
-        decodedTarget.startsWith('toast://');
+    if (decodedTarget.contains('@lazyRule=') || decodedTarget.contains('.js:')) {
+      return true;
+    }
+    return _hikerActionPrefixes.any(decodedTarget.startsWith);
   }
 
   /// 处理非 HTTP(S) 动作协议跳转拦截
@@ -252,6 +312,8 @@ class EmbeddedWebviewContentResolver {
     required String currentUrl,
     String? ruleTitle,
     BuildContext? context,
+    InAppWebViewController? controller,
+    void Function(bool refresh)? onBackRequested,
     void Function(String command)? onRuleImportRequested,
   }) {
     if (uri == null) return NavigationActionPolicy.ALLOW;
@@ -276,8 +338,27 @@ class EmbeddedWebviewContentResolver {
       }
       return NavigationActionPolicy.CANCEL;
     }
+    if (decodedTarget.startsWith('hiker://page/') &&
+        !decodedTarget.contains('@lazyRule=') &&
+        !decodedTarget.contains('.js:') &&
+        context != null &&
+        context.mounted) {
+      unawaited(EmbeddedWebviewActionsHelper.handleBridgeOpenSubpage(
+        context,
+        jsonEncode({'url': decodedTarget, 'rule': ruleTitle ?? ''}),
+        fallbackRuleTitle: ruleTitle,
+      ));
+      return NavigationActionPolicy.CANCEL;
+    }
     if (shouldEvaluateHikerAction(decodedTarget)) {
-      evaluateFbaLazyRule(decodedTarget, currentUrl: currentUrl, ruleTitle: ruleTitle);
+      unawaited(EmbeddedWebviewLazyActionRunner.dispatchWebActionUrl(
+        decodedTarget,
+        currentUrl: currentUrl,
+        ruleTitle: ruleTitle,
+        context: context,
+        controller: controller,
+        onBackRequested: onBackRequested,
+      ));
       return NavigationActionPolicy.CANCEL;
     }
     if (context != null &&
@@ -340,109 +421,29 @@ class EmbeddedWebviewContentResolver {
     required BuildContext Function() contextProvider,
     required bool Function() isMounted,
     required String currentUrl,
+    String Function()? currentUrlProvider,
     String? ruleTitle,
     void Function(String playlistJson)? onPlayVideos,
     void Function(bool refresh)? onBackRequested,
-  }) {
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgePlayVideos',
-      callback: (args) {
-        final raw = args.isNotEmpty ? args[0].toString() : '[]';
-        handleBridgePlayVideos(
-          contextProvider(),
-          raw,
-          ruleTitle: ruleTitle,
-          isMounted: isMounted(),
-          onPlayVideos: onPlayVideos,
-        );
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgeOpenSubpage',
-      callback: (args) {
-        final raw = args.isNotEmpty ? args[0].toString() : '{}';
-        EmbeddedWebviewActionsHelper.handleBridgeOpenSubpage(
-          contextProvider(),
-          raw,
-          fallbackRuleTitle: ruleTitle,
-          isMounted: isMounted(),
-        );
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgeShowPic',
-      callback: (args) {
-        final raw = args.isNotEmpty ? args[0].toString() : '';
-        EmbeddedWebviewActionsHelper.handleBridgeShowPic(
-          contextProvider(),
-          raw,
-          ruleTitle: ruleTitle,
-          isMounted: isMounted(),
-        );
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgeLog',
-      callback: (args) {
-        HikerDebugConsole.instance.record(
-          ruleTitle: ruleTitle ?? 'X5WebView',
-          message: args.isNotEmpty ? args[0].toString() : '',
-        );
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgeX5Action',
-      callback: (args) {
-        final action = args.isNotEmpty ? args[0].toString() : '';
-        final payload = args.length > 1 ? args[1].toString() : '';
-        if (action == 'refreshUrl') {
-          HikerX5EventBus.instance.emitRefreshUrl(payload, ruleTitle: ruleTitle);
-        } else if (action == 'refreshDesc') {
-          HikerX5EventBus.instance.emitRefreshDesc(payload, ruleTitle: ruleTitle);
-        }
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hikerBridgeParseLazyRule',
-      callback: (args) => evaluateFbaLazyRule(
-        args.isNotEmpty ? args[0].toString() : '',
+  }) =>
+      EmbeddedWebviewLazyActionRunner.registerX5ExtraHandlers(
+        controller,
+        contextProvider: contextProvider,
+        isMounted: isMounted,
         currentUrl: currentUrl,
-        inputOverride: args.length > 1 ? args[1]?.toString() : null,
+        currentUrlProvider: currentUrlProvider,
         ruleTitle: ruleTitle,
+        onPlayVideos: onPlayVideos,
         onBackRequested: onBackRequested,
-      ),
-    );
-  }
+      );
 
   /// 注册统一的 Windows/移动端 JS 流媒体嗅探上报处理器
   static void registerUnifiedMediaSniffHandler(
     InAppWebViewController controller, {
     required void Function(String url, String mediaType, Map<String, String> headers) onDetected,
-  }) {
-    controller.addJavaScriptHandler(
-      handlerName: 'dcDslMediaDetected',
-      callback: (args) {
-        if (args.isEmpty) return;
-        try {
-          final raw = args.first;
-          final map = raw is Map
-              ? Map<String, dynamic>.from(raw)
-              : Map<String, dynamic>.from(jsonDecode(raw.toString()) as Map);
-          final url = '${map['url'] ?? ''}'.trim();
-          if (url.isEmpty) return;
-          final mediaType = '${map['mediaType'] ?? 'video'}'.trim();
-          final rawHeaders = map['headers'];
-          final headers = <String, String>{};
-          if (rawHeaders is Map) {
-            for (final e in rawHeaders.entries) {
-              final k = e.key.toString().trim();
-              final v = e.value?.toString().trim() ?? '';
-              if (k.isNotEmpty && v.isNotEmpty) headers[k] = v;
-            }
-          }
-          onDetected(url, mediaType, headers);
-        } catch (_) {}
-      },
-    );
-  }
+  }) =>
+      EmbeddedWebviewLazyActionRunner.registerUnifiedMediaSniffHandler(
+        controller,
+        onDetected: onDetected,
+      );
 }

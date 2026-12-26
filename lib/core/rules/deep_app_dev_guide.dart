@@ -1,7 +1,7 @@
 import '../agent/generated_ui_kit_blocks.g.dart';
 import 'deep_app_dev_examples.dart';
 
-/// 墨海原生 DeepPage DSL v1 开发速查指南数据（100% 中立结构规范，零第三方业务脚本）
+/// 墨海原生 DeepPage DSL v1 / v2 / v3 开发速查指南数据（与 packages/deep-page-dsl/src/schema.js 对齐，严格中立）
 class DeepAppDevGuide {
   DeepAppDevGuide._();
 
@@ -18,15 +18,48 @@ class DeepAppDevGuide {
     'Spacer',
   };
 
+  static const Set<String> v3OnlyComponents = {
+    'TopTabs',
+    'BottomNav',
+    'BottomSheet',
+    'If',
+    'Match',
+    'Repeat',
+    'Progress',
+    'Slider',
+    'ChipGroup',
+    'KeyValue',
+    'Radio',
+    'Checkbox',
+    'Textarea',
+    'InputNumber',
+    'Rate',
+    'Alert',
+    'Empty',
+    'Skeleton',
+    'Avatar',
+    'Breadcrumb',
+    'Divider',
+    'Collapse',
+    'Steps',
+    'ThemeSandbox',
+    'OssShowcase',
+    'DatePicker',
+    'Tooltip',
+    'Popover',
+    'Dialog',
+  };
+
+  static const Set<String> headlessPrimitiveComponents = {
+    'VideoSurface',
+    'AudioSurface',
+    'WebSurface',
+  };
+
   static const Set<String> coreComponents = {
     'Page',
     'SidebarShell',
     'ViewSwitch',
-    'TopTabs',
-    'BottomNav',
-    'If',
-    'Match',
-    'Repeat',
     'Section',
     'SplitRow',
     'Grid',
@@ -34,9 +67,12 @@ class DeepAppDevGuide {
     'SearchBar',
     'FilterBar',
     'MediaCard',
+    'PosterMarquee',
+    'FacetFilterSheet',
     'HeroBanner',
     'DetailHeader',
     'EpisodeMatrix',
+    'SeasonEpisodePicker',
     'DataList',
     'ListGroup',
     'ListRow',
@@ -47,16 +83,13 @@ class DeepAppDevGuide {
     'Input',
     'Select',
     'Switch',
-    'Progress',
-    'Slider',
-    'ChipGroup',
-    'KeyValue',
     'RichText',
     'WebEmbed',
     'ActionButton',
     'Pagination',
     'BlockRef',
     'CapabilityProviders',
+    ...v3OnlyComponents,
   };
 
   static const Set<String> desktopSupersetComponents = {
@@ -68,8 +101,78 @@ class DeepAppDevGuide {
   static const Set<String> allBuiltinComponents = {
     ...atomicComponents,
     ...coreComponents,
+    ...headlessPrimitiveComponents,
     ...desktopSupersetComponents,
   };
+
+  static const Set<String> webCommands = {
+    'loadUrl',
+    'goBack',
+    'goForward',
+    'reload',
+    'stop',
+    'setUa',
+    'openMedia',
+    'clearSiteData',
+    'syncCookie',
+    'setTabMuted',
+    'closeTab',
+  };
+
+  static const Set<String> webEmbedEvents = {
+    'onUrlChange',
+    'onTitleChange',
+    'onProgress',
+    'onNavigationChange',
+    'onNewTab',
+    'onError',
+    'onMediaDetected',
+    'onDownloadRequest',
+  };
+
+  static const Set<String> contributionSlots = {
+    'toolbar.global',
+    'sidebar.panel',
+    'player.controlBar',
+    'player.moreMenu',
+    'player.background',
+    'reader.toolbar',
+    'file.contextMenu',
+    'detail.actions',
+  };
+
+  /// 宿主完整可挂载插槽清单（与 `SlotAndExtensionRegistry.allowedSlots` 对齐）
+  static const Set<String> hostMountableSlots = {
+    'home.surface',
+    'home.widgets',
+    'home.quickActions',
+    'sidebar.nav',
+    'sidebar.panel',
+    'toolbar.global',
+    'player.controlBar',
+    'player.moreMenu',
+    'player.sidePanel',
+    'player.overlay',
+    'player.background',
+    'player.bottomBar.slot1',
+    'player.bottomBar.slot2',
+    'player.bottomBar.slot3',
+    'player.bottomBar.slot4',
+    'reader.toolbar',
+    'file.contextMenu',
+    'detail.actions',
+    'browser.newTab',
+    'browser.toolbar',
+    'media.pipeline.segment',
+    'media.pipeline.manifest',
+  };
+
+  static const Set<String> cachePolicies = {'memory', 'swr-disk', 'network-only'};
+  static const Set<String> navigateModes = {'push', 'replace'};
+  static const Set<String> paginationModes = {'page', 'cursor'};
+  static const Set<String> viewerKinds = {'video', 'audio', 'image', 'document', 'novel', 'comic', 'text', 'custom'};
+  static const Set<String> audioMediaModes = {'audio', 'music', 'audiobook', 'pingshu', 'radio', 'podcast'};
+  static const Set<String> themeContributionLayers = {'skin-tokens', 'component-variant', 'slot-template'};
 
   static const Set<String> pipelineOperators = {
     'http',
@@ -141,9 +244,11 @@ class DeepAppDevGuide {
     'response',
     'params',
     'source',
+    'vars',
     'context',
     'viewer',
     'vault',
+    'room',
   };
 
   static const List<String> ecosystemRoles = kGeneratedEcosystemRoles;
@@ -237,10 +342,21 @@ class DeepAppDevGuide {
         ],
       'atomicComponents': atomicComponents.toList(),
       'coreComponents': coreComponents.toList(),
+      'v3OnlyComponents': v3OnlyComponents.toList(),
+      'headlessPrimitiveComponents': headlessPrimitiveComponents.toList(),
       'desktopSupersetComponents': desktopSupersetComponents.toList(),
       'pipelineOperators': pipelineOperators.toList(),
       'actionTypes': actionTypes.toList(),
       'expressionRoots': expressionRoots.toList(),
+      'webCommands': webCommands.toList(),
+      'webEmbedEvents': webEmbedEvents.toList(),
+      'contributionSlots': contributionSlots.toList(),
+      'cachePolicies': cachePolicies.toList(),
+      'navigateModes': navigateModes.toList(),
+      'paginationModes': paginationModes.toList(),
+      'viewerKinds': viewerKinds.toList(),
+      'audioMediaModes': audioMediaModes.toList(),
+      'themeContributionLayers': themeContributionLayers.toList(),
       'ecosystemRoles': ecosystemRoles,
       'hostQueryTargets': hostQueryTargets,
       'styleRecipes': styleRecipes.toList(),

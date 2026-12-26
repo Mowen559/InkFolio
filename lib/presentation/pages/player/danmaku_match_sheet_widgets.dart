@@ -34,39 +34,45 @@ class DanmakuPluginFilterBar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (plugins.isNotEmpty)
-              ChoiceChip(
-                label: const Text('全部插件', style: TextStyle(fontSize: 12)),
-                selected: selectedProviderId == 'all',
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => onSelectProvider('all'),
-              ),
-            for (final p in plugins)
-              ChoiceChip(
-                label: Text(
-                  '${p.isPreferred ? '★ ' : ''}${p.displayName}${p.isEnabled ? '' : ' (已停用)'}',
-                  style: const TextStyle(fontSize: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              if (plugins.isNotEmpty) ...[
+                ChoiceChip(
+                  label: const Text('全部插件', style: TextStyle(fontSize: 12)),
+                  selected: selectedProviderId == 'all',
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => onSelectProvider('all'),
                 ),
-                selected: selectedProviderId == p.providerId,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => onSelectProvider(p.providerId),
+                const SizedBox(width: 6),
+              ],
+              for (final p in plugins) ...[
+                ChoiceChip(
+                  label: Text(
+                    '${p.isPreferred ? '★ ' : ''}${p.displayName}${p.isEnabled ? '' : ' (已停用)'}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  selected: selectedProviderId == p.providerId,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => onSelectProvider(p.providerId),
+                ),
+                const SizedBox(width: 6),
+              ],
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: applying ? null : onAutoRematch,
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                label: const Text('自动识别', style: TextStyle(fontSize: 12)),
               ),
-            TextButton.icon(
-              onPressed: applying ? null : onAutoRematch,
-              icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
-              label: const Text('自动识别', style: TextStyle(fontSize: 12)),
-            ),
-            TextButton.icon(
-              onPressed: applying ? null : onImportXml,
-              icon: const Icon(Icons.upload_file_rounded, size: 16),
-              label: const Text('导入XML', style: TextStyle(fontSize: 12)),
-            ),
-          ],
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: applying ? null : onImportXml,
+                icon: const Icon(Icons.upload_file_rounded, size: 15),
+                label: const Text('导入XML', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
         ),
         if (selectedPlugin != null)
           Padding(
@@ -101,6 +107,7 @@ class DanmakuCandidateList extends StatelessWidget {
   final List<DanmakuPluginSearchCandidate> candidates;
   final DanmakuPluginSearchCandidate? expandedParent;
   final bool hasPlugins;
+  final bool scrollableInside;
   final VoidCallback onBackFromExpanded;
   final ValueChanged<DanmakuPluginSearchCandidate> onTapCandidate;
 
@@ -109,6 +116,7 @@ class DanmakuCandidateList extends StatelessWidget {
     required this.candidates,
     required this.expandedParent,
     required this.hasPlugins,
+    this.scrollableInside = true,
     required this.onBackFromExpanded,
     required this.onTapCandidate,
   });
@@ -130,6 +138,58 @@ class DanmakuCandidateList extends StatelessWidget {
         ),
       );
     }
+
+    final listView = ListView.separated(
+      shrinkWrap: true,
+      physics: scrollableInside ? null : const NeverScrollableScrollPhysics(),
+      itemCount: candidates.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, idx) {
+        final item = candidates[idx];
+        final isEp = !item.expandable && item.episodeTitle.isNotEmpty;
+        final primaryText = isEp ? item.episodeTitle : item.title;
+        final secondaryText = isEp
+            ? '${item.title}${item.subtitle.isNotEmpty ? ' · ${item.subtitle}' : ''}'
+            : (item.subtitle.isNotEmpty ? item.subtitle : (item.expandable ? '点击查看该源分集弹幕' : '点击装载弹幕'));
+
+        return ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          title: Text(primaryText, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: secondaryText.isNotEmpty
+              ? Text(secondaryText, maxLines: 1, overflow: TextOverflow.ellipsis)
+              : null,
+          trailing: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      item.sourceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
+                    ),
+                  ),
+                ),
+                if (item.expandable) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+                ],
+              ],
+            ),
+          ),
+          onTap: () => onTapCandidate(item),
+        );
+      },
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -162,58 +222,7 @@ class DanmakuCandidateList extends StatelessWidget {
               ),
             ),
           ),
-        Flexible(
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: candidates.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (_, idx) {
-              final item = candidates[idx];
-              final isEp = !item.expandable && item.episodeTitle.isNotEmpty;
-              final primaryText = isEp ? item.episodeTitle : item.title;
-              final secondaryText = isEp
-                  ? '${item.title}${item.subtitle.isNotEmpty ? ' · ${item.subtitle}' : ''}'
-                  : (item.subtitle.isNotEmpty ? item.subtitle : (item.expandable ? '点击查看该源分集弹幕' : '点击装载弹幕'));
-
-              return ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                title: Text(primaryText, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: secondaryText.isNotEmpty
-                    ? Text(secondaryText, maxLines: 1, overflow: TextOverflow.ellipsis)
-                    : null,
-                trailing: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            item.sourceLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
-                          ),
-                        ),
-                      ),
-                      if (item.expandable) ...[
-                        const SizedBox(width: 4),
-                        Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
-                      ],
-                    ],
-                  ),
-                ),
-                onTap: () => onTapCandidate(item),
-              );
-            },
-          ),
-        ),
+        if (scrollableInside) Flexible(child: listView) else listView,
       ],
     );
   }

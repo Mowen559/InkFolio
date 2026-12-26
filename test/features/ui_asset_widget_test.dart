@@ -8,11 +8,11 @@ import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
 import 'package:deepcloud_mobile/presentation/components/image/hiker_builtin_icons.dart';
 
 void main() {
-  test('原生表单明确不支持，不以空白页面作为渲染成功', () {
+  test('原生表单已实现，目录准确报告 native 支持', () {
     final a = UiAssetQuery.run(
         UiAssetCatalog(), {'assetId': 'block:submit-form'})['asset'];
-    expect(a['support']['flutter-windows']['implementation'], 'unsupported');
-    expect(a['support']['android']['implementation'], 'unsupported');
+    expect(a['support']['flutter-windows']['implementation'], 'native');
+    expect(a['support']['android']['implementation'], 'native');
   });
   testWidgets('U06 19个公共图标均有真实Material绑定且别名一致', (tester) async {
     final icons = UiAssetData.generated['icons'] as List;

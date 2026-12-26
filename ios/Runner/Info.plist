@@ -28,6 +28,8 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -80,6 +82,9 @@
 				<string>com.deepcloud.hiker</string>
 				<string>com.deepcloud.hkpkg</string>
 				<string>com.deepcloud.dcbackup</string>
+				<string>com.deepcloud.dcskin</string>
+				<string>com.deepcloud.dcapp</string>
+				<string>com.deepcloud.dcsnap</string>
 			</array>
 		</dict>
 		<dict>
@@ -92,6 +97,8 @@
 				<string>com.pkware.zip-archive</string>
 				<string>public.json</string>
 				<string>public.plain-text</string>
+				<string>public.python-script</string>
+				<string>public.m3u-playlist</string>
 				<string>public.movie</string>
 				<string>public.audio</string>
 				<string>org.idpf.epub-container</string>
@@ -170,6 +177,59 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>dcbackup</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deepcloud.dcskin</string>
+			<key>UTTypeDescription</key>
+			<string>DeepCloud Theme Skin</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dcskin</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deepcloud.dcapp</string>
+			<key>UTTypeDescription</key>
+			<string>DeepCloud DSL App</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dcapp</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deepcloud.dcsnap</string>
+			<key>UTTypeDescription</key>
+			<string>DeepCloud Snapshot</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dcsnap</string>
 				</array>
 			</dict>
 		</dict>

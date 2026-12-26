@@ -83,7 +83,7 @@ void main() {
 
       final exec = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
       final listRes = await exec.execute(pkg, 'listBlocks', const {});
-      expect((listRes.data as List).length, 9);
+      expect((listRes.data as List).length, 24);
 
       final staggeredRef = resolveDslBlockRefNode(
         DeepNodeDefinition.fromJson({
@@ -137,7 +137,7 @@ void main() {
       final resAll = await bus.dispatch(const AgentInvocation(tool: 'list_host_capabilities', args: {'category': 'all'}));
       expect(resAll.isOk, isTrue);
       final data = resAll.data as Map<String, dynamic>;
-      expect((data['uiBlocks'] as List).length, 9);
+      expect((data['uiBlocks'] as List).length, 24);
       expect((data['hikerHostApis'] as List), isNotEmpty);
       expect((data['dslPrimitives'] as List), isNotEmpty);
       expect(
@@ -174,7 +174,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
-      expect(find.text('海报网格组件（HeroBanner + Grid + MediaCard）'), findsOneWidget);
+      expect(find.textContaining('通用组件库'), findsWidgets);
 
       String? insertedSnippet;
       await tester.pumpWidget(
@@ -196,7 +196,7 @@ void main() {
       expect(find.text('通用组件积木'), findsOneWidget);
       await tester.tap(find.text('插入').first);
       await tester.pumpAndSettle();
-      expect(insertedSnippet, contains('MediaCard'));
+      expect(insertedSnippet, contains('HeroBanner'));
 
       await tester.pumpWidget(
         MaterialApp(

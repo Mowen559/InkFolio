@@ -69,26 +69,10 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
       case 'SplitRow':
         final gap = double.tryParse('${props['gap'] ?? 18}') ?? 18;
         final ratios = props['ratios'] is List ? (props['ratios'] as List).map((e) => int.tryParse('$e') ?? 50).toList() : const <int>[];
-        if (MediaQuery.sizeOf(context).width >= 680 && node.children.length >= 2) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < node.children.length; i++) ...[
-                if (i > 0) SizedBox(width: gap),
-                Expanded(
-                  flex: i < ratios.length && ratios[i] > 0 ? ratios[i] : 50,
-                  child: _buildBoxWidget(context, node.children[i], item: item, index: index),
-                ),
-              ],
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final child in node.children)
-              Padding(padding: EdgeInsets.only(bottom: gap), child: _buildBoxWidget(context, child, item: item, index: index)),
-          ],
+        return DslV3StyleTokens.buildContainerSplitRow(
+          gap: gap,
+          ratios: ratios,
+          children: [for (final child in node.children) _buildBoxWidget(context, child, item: item, index: index)],
         );
 
       case 'Rail':
@@ -109,15 +93,9 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         final recs = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
         final typedRecs = recs.map((e) => Map<String, dynamic>.from(e)).toList();
         final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
-        final cols = DeviceProfile.resolveGridColumns(
-          context,
-          colsMap,
-          availableWidth: MediaQuery.sizeOf(context).width,
-        );
         final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
         final isSourceGrid = node.itemTemplate?.type == 'SourceCard';
         final isCleanPosterGrid = node.itemTemplate?.type == 'MediaCard' && node.itemTemplate?.variant == 'clean-poster';
-        final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ?? (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : isCleanPosterGrid ? 0.58 : 0.64);
         if (recs.isEmpty) {
           final emptyText = '${props['emptyText'] ?? '暂无数据 · 可在右上角切换或添加数据源'}';
           final accent = theme.colorScheme.primary;
@@ -147,27 +125,34 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
             ),
           );
         }
-        if (node.variant == 'staggered') {
-          return MasonryGridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: cols,
-            mainAxisSpacing: gap,
-            crossAxisSpacing: gap,
-            itemCount: typedRecs.length,
-            itemBuilder: (ctx, idx) => node.itemTemplate != null
-                ? _buildBoxWidget(ctx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
-                : const SizedBox.shrink(),
-          );
-        }
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, mainAxisSpacing: gap, crossAxisSpacing: gap, childAspectRatio: aspect),
-          itemCount: typedRecs.length,
-          itemBuilder: (ctx, idx) => node.itemTemplate != null
-              ? _buildBoxWidget(ctx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
-              : const SizedBox.shrink(),
+        return LayoutBuilder(
+          builder: (ctx, constraints) {
+            final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(ctx).width;
+            final cols = DeviceProfile.resolveGridColumns(ctx, colsMap, availableWidth: width);
+            final aspect = double.tryParse('${props['aspectRatio'] ?? ''}') ?? (isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : isCleanPosterGrid ? 0.58 : 0.64);
+            if (node.variant == 'staggered') {
+              return MasonryGridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: cols,
+                mainAxisSpacing: gap,
+                crossAxisSpacing: gap,
+                itemCount: typedRecs.length,
+                itemBuilder: (itemCtx, idx) => node.itemTemplate != null
+                    ? _buildBoxWidget(itemCtx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
+                    : const SizedBox.shrink(),
+              );
+            }
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, mainAxisSpacing: gap, crossAxisSpacing: gap, childAspectRatio: aspect),
+              itemCount: typedRecs.length,
+              itemBuilder: (itemCtx, idx) => node.itemTemplate != null
+                  ? _buildBoxWidget(itemCtx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
+                  : const SizedBox.shrink(),
+            );
+          },
         );
 
       case 'ListGroup':
@@ -270,33 +255,12 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
 
       case 'BentoBoard':
-        final bentoCols = MediaQuery.sizeOf(context).width >= 600
-            ? (int.tryParse('${props['columns'] ?? 2}') ?? 2).clamp(1, 4)
-            : 1;
         final bentoGap = double.tryParse('${props['gap'] ?? 12}') ?? 12;
-        if (bentoCols == 1) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < node.children.length; i++) ...[
-                if (i > 0) SizedBox(height: bentoGap),
-                _buildBoxWidget(context, node.children[i], item: item, index: index),
-              ],
-            ],
-          );
-        }
-        return LayoutBuilder(
-          builder: (ctx, c) {
-            final cellW = ((c.maxWidth - bentoGap * (bentoCols - 1)) / bentoCols).clamp(120.0, double.infinity);
-            return Wrap(
-              spacing: bentoGap,
-              runSpacing: bentoGap,
-              children: [
-                for (final child in node.children)
-                  SizedBox(width: cellW, child: _buildBoxWidget(ctx, child, item: item, index: index)),
-              ],
-            );
-          },
+        final preferredCols = int.tryParse('${props['columns'] ?? 2}') ?? 2;
+        return DslV3StyleTokens.buildContainerBentoBoard(
+          gap: bentoGap,
+          preferredColumns: preferredCols,
+          children: [for (final child in node.children) _buildBoxWidget(context, child, item: item, index: index)],
         );
 
       case 'ProDataTable':

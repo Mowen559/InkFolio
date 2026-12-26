@@ -399,40 +399,52 @@ class NetdiskShareResolver {
       }
 
       final authHdrs = {...headers, 'Authorization': 'Bearer $accessToken', 'x-share-token': shareToken};
-      final dlResp = await dio.post<dynamic>(
-        'https://api.aliyundrive.com/v2/file/get_share_link_download_url',
-        data: {'share_id': shareId, 'file_id': fileId, 'expire_sec': 600},
-        cancelToken: cancelToken,
-        options: Options(headers: authHdrs, validateStatus: (_) => true),
-      );
-      final dlMap = _decodeMap(dlResp.data);
-      var rawUrl = '${dlMap['download_url'] ?? dlMap['url'] ?? ''}'.trim();
-      if (rawUrl.isEmpty) {
-        final previewResp = await dio.post<dynamic>(
+      final batch = await Future.wait<Response<dynamic>>([
+        dio.post<dynamic>(
+          'https://api.aliyundrive.com/v2/file/get_share_link_download_url',
+          data: {'share_id': shareId, 'file_id': fileId, 'expire_sec': 600},
+          cancelToken: cancelToken,
+          options: Options(headers: authHdrs, validateStatus: (_) => true),
+        ),
+        dio.post<dynamic>(
           'https://api.aliyundrive.com/v2/file/get_share_link_video_preview_play_info',
           data: {'share_id': shareId, 'file_id': fileId, 'category': 'live_transcoding'},
           cancelToken: cancelToken,
           options: Options(headers: authHdrs, validateStatus: (_) => true),
-        );
-        final pvMap = _decodeMap(previewResp.data);
-        final pvInfo = pvMap['video_preview_play_info'] is Map ? pvMap['video_preview_play_info'] as Map : const {};
-        final list = pvInfo['live_transcoding_task_list'] is List ? (pvInfo['live_transcoding_task_list'] as List).whereType<Map>().toList() : const <Map>[];
-        for (final t in list.reversed) {
-          final u = '${t['url'] ?? ''}'.trim();
-          if (u.isNotEmpty) {
-            rawUrl = u;
-            break;
-          }
-        }
+        ),
+      ]);
+      final dlMap = _decodeMap(batch[0].data);
+      final origUrl = '${dlMap['download_url'] ?? dlMap['url'] ?? ''}'.trim();
+      final pvInfo = _decodeMap(batch[1].data)['video_preview_play_info'];
+      final taskList = pvInfo is Map && pvInfo['live_transcoding_task_list'] is List
+          ? (pvInfo['live_transcoding_task_list'] as List).whereType<Map>()
+          : const <Map>[];
+      const tplMap = {'4K': (6, '4K'), 'UHD': (6, '4K'), 'QHD': (5, '2K'), 'FHD': (4, '1080P'), 'HD': (3, '720P'), 'SD': (2, '480P'), 'LD': (1, '360P')};
+      final seenUrls = <String>{};
+      final transcodes = <({String label, String url, int rank})>[];
+      for (final t in taskList) {
+        final u = '${t['url'] ?? ''}'.trim();
+        if (u.isEmpty || !seenUrls.add(u)) continue;
+        final tid = '${t['template_id'] ?? ''}'.trim().toUpperCase();
+        final m = tplMap[tid];
+        transcodes.add((label: m?.$2 ?? (tid.isNotEmpty ? tid : '转码'), url: u, rank: m?.$1 ?? 0));
       }
+      transcodes.sort((a, b) => b.rank.compareTo(a.rank));
+      final rawUrl = transcodes.isNotEmpty ? transcodes.first.url : origUrl;
       if (rawUrl.isEmpty) {
         return {'url': '', 'provider': 'alipan', 'error': '${dlMap['message'] ?? '未获取到阿里云盘直链'}'};
       }
+      final playHdrs = {'Referer': meta.referer};
+      final urls = <Map<String, dynamic>>[
+        for (final t in transcodes) {'name': t.label, 'url': '${t.url}@Referer=${meta.referer}', 'headers': playHdrs},
+        if (origUrl.isNotEmpty) {'name': '原画', 'url': '$origUrl@Referer=${meta.referer}', 'headers': playHdrs},
+      ];
       return {
         'url': '$rawUrl@Referer=${meta.referer}',
+        if (urls.isNotEmpty) 'urls': urls,
         'title': '${picked['name'] ?? ''}'.trim(),
         'provider': 'alipan',
-        'headers': {'Referer': meta.referer},
+        'headers': playHdrs,
       };
     } catch (e) {
       return {'url': '', 'provider': 'alipan', 'error': '阿里云盘直链解析异常: $e'};

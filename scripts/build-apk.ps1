@@ -124,6 +124,7 @@ Write-Host " [墨海云笈] 开始 Android APK 打包: 模式 [$Mode]" -Foregrou
 Write-Host " -> 目标云端服务: $ServerUrl" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
+$BuildStartedAt = Get-Date
 $global:LASTEXITCODE = 0
 switch ($Mode) {
     'arm64' {
@@ -158,12 +159,30 @@ if (Test-Path $PubspecPath) {
 $DistDir = Join-Path $ClientDir "dist"
 if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
 
-$BuiltApks = Get-ChildItem -Path "build\app\outputs\flutter-apk\*.apk"
-foreach ($apk in $BuiltApks) {
-    $suffix = if ($apk.Name -match 'app-(.+)-release\.apk') { "_$($Matches[1])" } else { "" }
+$ApkOutDir = Join-Path $ClientDir "build\app\outputs\flutter-apk"
+$ExpectedApkNames = switch ($Mode) {
+    'split' { @('app-armeabi-v7a-release.apk', 'app-arm64-v8a-release.apk', 'app-x86_64-release.apk') }
+    default { @('app-release.apk') }
+}
+
+$CopiedApks = @()
+foreach ($apkName in $ExpectedApkNames) {
+    $apkPath = Join-Path $ApkOutDir $apkName
+    if (-not (Test-Path $apkPath)) { continue }
+    $apk = Get-Item -Path $apkPath
+    if ($apk.LastWriteTime -lt $BuildStartedAt.AddSeconds(-5)) {
+        Write-Warning "跳过非本次构建的旧产物: $($apk.Name) ($($apk.LastWriteTime))"
+        continue
+    }
+    $suffix = if ($apk.Name -match '^app-(.+)-release\.apk$') { "_$($Matches[1])" } else { "" }
     $destPath = Join-Path $DistDir "墨海云笈_v${AppVersion}${suffix}.apk"
     Copy-Item -Path $apk.FullName -Destination $destPath -Force
+    $CopiedApks += (Get-Item -Path $destPath)
+}
+
+if ($CopiedApks.Count -eq 0) {
+    throw "未在 $ApkOutDir 找到本次构建 ($Mode) 生成的新 APK 产物，请检查构建输出。"
 }
 
 Write-Host "`n✅ 打包完成！输出文件如下：" -ForegroundColor Green
-Get-ChildItem -Path $DistDir -Filter "墨海云笈_v*.apk" | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}}, LastWriteTime | Format-Table -AutoSize
+$CopiedApks | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}}, LastWriteTime | Format-Table -AutoSize

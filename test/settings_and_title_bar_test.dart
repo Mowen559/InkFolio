@@ -85,7 +85,7 @@ void main() {
   testWidgets('验证 DeepCloudTitleBar 组件显隐契约：纯主页显示三条杠与搜索框，其余状态隐藏', (tester) async {
     // 1. 模拟纯主页状态：showMenuButton = true, showSearch = true
     await tester.pumpWidget(
-      MaterialApp(
+      const MaterialApp(
         home: Scaffold(
           appBar: DeepCloudTitleBar(
             showMenuButton: true,

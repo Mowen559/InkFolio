@@ -214,6 +214,7 @@ class HomeMediaHandler {
       arguments: {
         'videoUrl': url,
         'title': displayTitle,
+        if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
         'ruleTitle': rule.title,
         'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
         if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,

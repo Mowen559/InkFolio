@@ -110,6 +110,29 @@ void main() {
       hasConfiguredPeer: true,
     ) as Map;
     expect('${offlineDetail['description']}', contains('暂不可达'));
+
+    const missingJarErr = 'Bad state: 未找到本地 Spider Jar 文件 (D:\\QQ\\Download\\jar\\spider.jar)：请确认订阅同级目录存在该 Jar 文件';
+    expect(LanTvboxRelayHelper.isLocalAssetError(missingJarErr), isTrue);
+    final missingList = LanTvboxRelayHelper.buildDesktopGuidance(
+      stage: 'list',
+      itemId: '',
+      title: '',
+      hasConfiguredPeer: false,
+      localError: missingJarErr,
+    ) as List;
+    expect(missingList.first['id'], '__local_asset_err__');
+    expect(missingList.first['badge'], '缺少文件');
+    expect('${missingList.first['subtitle']}', isNot(contains('手机节点')));
+
+    final missingCats = LanTvboxRelayHelper.buildDesktopGuidance(
+      stage: 'categories',
+      itemId: '',
+      title: '',
+      hasConfiguredPeer: false,
+      localError: missingJarErr,
+    ) as List;
+    expect(missingCats.first['label'], '缺少本地文件');
+    expect(missingCats.first['value'], '__local_asset_err__');
   });
 
   test('LanRpcHostHelper /dsl/pair/request requires phone confirmation and issues token only when approved', () async {

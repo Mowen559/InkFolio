@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../../core/agent/agent_context_registry.dart';
 import '../../core/database/app_database.dart';
 import '../../core/rules/secret_space_service.dart';
 import '../../core/device/device_profile.dart';
@@ -127,17 +128,16 @@ class _SearchPageState extends State<SearchPage> {
     )..addListener(_onSearchFocusChanged);
 
     if (_searchController.text.isNotEmpty) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _performSearch(_searchController.text));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _performSearch(_searchController.text));
     }
+    AgentContextRegistry.instance.register(AgentPageHandle(token: 'search_active', route: '/search', ruleTitle: _activeViewingRule?.title, onBack: () async => mounted ? await Navigator.of(context).maybePop() : false));
   }
 
-  void _onSearchFocusChanged() {
-    if (mounted) setState(() {});
-  }
+  void _onSearchFocusChanged() { if (mounted) setState(() {}); }
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('search_active');
     _engineController.dispose();
     _suggestionDebounce?.cancel();
     _resultsFlushTimer?.cancel();

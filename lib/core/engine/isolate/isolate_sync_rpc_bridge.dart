@@ -23,6 +23,8 @@ class IsolateSyncRpcBridge {
   static final Map<String, Set<Socket>> _activeSockets = {};
 
   static int get port => _port;
+  /// 最近一次 `callSync` 返回 `handled: false` 的 Isolate 本地诊断原因（零跨 Isolate 竞争）
+  static String? lastFailureReason;
 
   static Future<int> ensureStarted() {
     if (_server != null && _port > 0) return Future.value(_port);
@@ -238,8 +240,10 @@ class IsolateSyncRpcBridge {
     required int maxResponseBytes,
   }) {
     if (port <= 0 || token.isEmpty) {
+      lastFailureReason = port <= 0 ? 'PORT_DISABLED' : 'EMPTY_TOKEN';
       return (handled: false, data: null);
     }
+    lastFailureReason = null;
     RawSynchronousSocket? socket;
     try {
       socket = RawSynchronousSocket.connectSync(InternetAddress.loopbackIPv4, port);
@@ -252,13 +256,20 @@ class IsolateSyncRpcBridge {
       socket.writeFromSync(reqBytes);
 
       final lenBuf = _readExactSync(socket, 4);
-      if (lenBuf == null) return (handled: false, data: null);
+      if (lenBuf == null) {
+        lastFailureReason = 'SOCKET_CLOSED';
+        return (handled: false, data: null);
+      }
       final respLen = ByteData.sublistView(lenBuf, 0, 4).getUint32(0, Endian.big);
       if (respLen <= 0 || respLen > maxResponseBytes) {
+        lastFailureReason = respLen <= 0 ? 'EMPTY_FRAME' : 'OVERSIZED_FRAME:$respLen';
         return (handled: false, data: null);
       }
       final bodyBuf = _readExactSync(socket, respLen);
-      if (bodyBuf == null) return (handled: false, data: null);
+      if (bodyBuf == null) {
+        lastFailureReason = 'TRUNCATED_FRAME';
+        return (handled: false, data: null);
+      }
 
       final binary = IsolateBinaryRpcCodec.tryDecode(bodyBuf);
       if (binary != null) {
@@ -269,10 +280,12 @@ class IsolateSyncRpcBridge {
         return (handled: true, data: decoded['data']);
       }
       if (decoded is Map && decoded['error'] == 'SESSION_CLOSED') {
+        lastFailureReason = 'SESSION_CLOSED';
         return (handled: false, data: null);
       }
       return (handled: true, data: null);
-    } catch (_) {
+    } catch (e) {
+      lastFailureReason = 'SOCKET_ERROR:${e.runtimeType}';
       return (handled: false, data: null);
     } finally {
       try {

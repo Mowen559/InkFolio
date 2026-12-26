@@ -347,12 +347,12 @@ class FeatureGuideScripts {
     FeatureGuideStep(
       id: 'sidebar_apps_manage',
       chapter: GuideChapter.sidebarGuide,
-      title: '小程序管理快捷按钮',
-      description: '点击此按钮直达「小程序管理」全屏页，进行导入、批量删除、分组整理与编辑规则。',
-      icon: Icons.dashboard_customize_outlined,
+      title: '更多管理菜单',
+      description: '点击右上角竖向三点按钮可原地管理分组；每张小程序卡片右侧的三点按钮提供编辑、分享、功能与删除。',
+      icon: Icons.more_vert_rounded,
       anchorId: FeatureGuideAnchors.sidebarAppsManage,
       sidebarSectionName: 'apps',
-      targetHint: '点此打开管理页',
+      targetHint: '原地管理分组与程序',
     ),
     FeatureGuideStep(
       id: 'sidebar_apps_list',

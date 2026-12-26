@@ -170,7 +170,7 @@ class _CloudBindEmailDialogState extends State<CloudBindEmailDialog> {
           children: [
             Text(
               _isGuided
-                  ? '管理员已开启强制邮箱认证，请先完成唯一邮箱验证绑定后继续登录。'
+                  ? '请先绑定并验证邮箱后继续登录。'
                   : (_isRebind
                       ? '当前已绑：${widget.currentEmail}（一邮一号，请输入新邮箱完成换绑）'
                       : '绑定安全邮箱后可用于邮箱登录、通知接收与找回密码。'),

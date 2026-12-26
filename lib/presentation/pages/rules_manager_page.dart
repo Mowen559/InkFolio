@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/market/rule_clipboard_detector.dart';
@@ -397,7 +398,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   child: filtered.isEmpty
                       ? RuleEmptyGroupView(selectedGroup: _selectedGroup, searchQuery: _searchQuery, onShowAll: () => setState(() => _selectedGroup = '全部'), onClearSearch: () { _searchController.clear(); setState(() => _searchQuery = ''); })
                       : LayoutBuilder(builder: (_, constraints) {
-                          final useTwoColumns = constraints.maxWidth >= 760;
+                          final useTwoColumns = constraints.maxWidth >= DeepBreakpoints.mediumMax;
                           return Center(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 1080),

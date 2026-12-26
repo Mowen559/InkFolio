@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/agent/agent_context_registry.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../core/market/rule_share_service.dart';
@@ -62,6 +63,12 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(_onTabChanged);
     _draft = RuleEditorDraftState(widget.initialRule);
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'rule_editor_active',
+      route: '/rule_editor',
+      ruleTitle: widget.initialRule?.title,
+      onBack: () async => mounted ? await Navigator.of(context).maybePop() : false,
+    ));
     _loadGroups();
   }
 
@@ -78,6 +85,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('rule_editor_active');
     _historyTimer?.cancel();
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();

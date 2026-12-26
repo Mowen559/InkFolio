@@ -283,11 +283,11 @@ void main() {
         author: '测试作者',
         url: 'hiker://empty',
         version: '1',
-        pagesJson: jsonEncode([
+        pages: jsonEncode([
           {
             'name': '函数',
             'path': 'hs',
-            'rule': '$.exports = { tag: function() { return "OUTER_HS"; } }; "OUTER_FETCH";',
+            'rule': r'$.exports = { tag: function() { return "OUTER_HS"; } }; "OUTER_FETCH";',
           }
         ]),
       );
@@ -301,7 +301,7 @@ void main() {
             pages: [{
               name: '子站函数A',
               path: 'hs',
-              rule: '$.exports = { tag: function() { return "SUB_A_HS"; } }; "SUB_A_FETCH";'
+              rule: '\$.exports = { tag: function() { return "SUB_A_HS"; } }; "SUB_A_FETCH";'
             }]
           };
           var subB = {
@@ -309,7 +309,7 @@ void main() {
             pages: [{
               name: '子站函数B',
               path: 'hs',
-              rule: '$.exports = { tag: function() { return "SUB_B_HS"; } }; "SUB_B_FETCH";'
+              rule: '\$.exports = { tag: function() { return "SUB_B_HS"; } }; "SUB_B_FETCH";'
             }]
           };
 
@@ -338,11 +338,11 @@ void main() {
         author: '测试作者',
         url: 'hiker://empty',
         version: '1',
-        pagesJson: jsonEncode([
+        pages: jsonEncode([
           {
             'name': 'x5ui',
             'path': 'x5ui',
-            'rule': '$.exports = { sdata: {}, show: function() {} };',
+            'rule': r'$.exports = { sdata: {}, show: function() {} };',
           }
         ]),
       );

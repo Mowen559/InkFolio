@@ -185,10 +185,13 @@ class CloudShareImportCoordinator {
       if (confirmRule != true || !context.mounted) return;
     }
 
+    final shareCode = pulled.shareCode.trim();
     final importRes = await RuleImportService.instance.parseAndImport(
       contentText,
       useAutoGroupRecommendation: true,
       activateImported: false,
+      originKind: shareCode.isNotEmpty ? 'dccloud' : null,
+      originCode: shareCode.isNotEmpty ? 'dccloud://$shareCode' : null,
     );
     if (!context.mounted) return;
     if (importRes.success) {

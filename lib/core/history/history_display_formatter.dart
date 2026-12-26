@@ -65,6 +65,11 @@ class HistoryDisplayFormatter {
     if (series.isEmpty) {
       series = fallbackTitle;
     }
+    if (series.toLowerCase().startsWith('x5play://') ||
+        series.toLowerCase().startsWith('video://') ||
+        series.startsWith('{urls:')) {
+      series = cleanRule.isNotEmpty ? cleanRule : '正在播放';
+    }
     for (final suffix in [cleanEp, cleanInitialEp]) {
       series = _stripEpisodeSuffix(series, suffix);
     }

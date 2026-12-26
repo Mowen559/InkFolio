@@ -3,6 +3,7 @@ import '../../core/toolkits/runtime_env_installer_service.dart';
 import '../../core/toolkits/runtime_env_models.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/deep_ui_tokens.dart';
 import 'dsl_icon_or_image.dart';
 
 typedef DslListRowActionCallback = void Function(
@@ -28,24 +29,37 @@ class DslListRow extends StatelessWidget {
     required this.onTrigger,
   });
 
-  static Color _badgeColor(String? name) {
+  static Color _badgeTint(String? name, DeepUiTokens tokens, ColorScheme scheme) {
     switch (name) {
       case 'amber':
-        return const Color(0xFFF59E0B);
+        return scheme.tertiary.withOpacity(0.16);
       case 'emerald':
-        return const Color(0xFF10B981);
-      case 'blue':
-        return const Color(0xFF3B82F6);
-      case 'rose':
-        return const Color(0xFFF43F5E);
-      case 'purple':
-        return const Color(0xFFA855F7);
-      case 'cyan':
-        return const Color(0xFF06B6D4);
       case 'teal':
-        return const Color(0xFF14B8A6);
+        return scheme.secondary.withOpacity(0.16);
+      case 'rose':
+        return scheme.error.withOpacity(0.14);
+      case 'blue':
+      case 'cyan':
+      case 'purple':
       default:
-        return const Color(0xFF6366F1);
+        return tokens.accentSoft;
+    }
+  }
+
+  static Color _badgeInk(String? name, DeepUiTokens tokens, ColorScheme scheme) {
+    switch (name) {
+      case 'amber':
+        return scheme.tertiary;
+      case 'emerald':
+      case 'teal':
+        return scheme.secondary;
+      case 'rose':
+        return scheme.error;
+      case 'blue':
+      case 'cyan':
+      case 'purple':
+      default:
+        return tokens.accent;
     }
   }
 
@@ -69,6 +83,31 @@ class DslListRow extends StatelessWidget {
         return Icons.tv_rounded;
       case 'link':
         return Icons.link_rounded;
+      case 'network':
+        return Icons.lan_rounded;
+      case 'qrcode':
+        return Icons.qr_code_2_rounded;
+      case 'key':
+        return Icons.key_rounded;
+      case 'logout':
+        return Icons.logout_rounded;
+      case 'source':
+        return Icons.source_rounded;
+      case 'code':
+        return Icons.code_rounded;
+      case 'shield':
+        return Icons.verified_user_rounded;
+      case 'settings':
+        return Icons.settings_rounded;
+      case 'terminal':
+        return Icons.terminal_rounded;
+      case 'delete':
+      case 'trash':
+        return Icons.delete_outline_rounded;
+      case 'check':
+        return Icons.check_circle_outline_rounded;
+      case 'warning':
+        return Icons.warning_amber_rounded;
       case 'swap':
         return Icons.swap_horiz_rounded;
       case 'download':
@@ -117,6 +156,7 @@ class DslListRow extends StatelessWidget {
 
   Widget _buildRowContent(BuildContext context, RuntimeDownloadProgress? prog) {
     final theme = Theme.of(context);
+    final tokens = DeepUiTokens.of(context);
     final trailing = '${props['trailing'] ?? ''}'.trim();
     final rawSub = '${props['subtitle'] ?? ''}'.trim();
     final pct = prog?.percent;
@@ -160,11 +200,23 @@ class DslListRow extends StatelessWidget {
                       width: iconSz,
                       height: iconSz,
                       decoration: BoxDecoration(
-                          color: _badgeColor(props['iconColor']?.toString()),
-                          shape: BoxShape.circle),
+                        color: _badgeTint(
+                          props['iconColor']?.toString(),
+                          tokens,
+                          theme.colorScheme,
+                        ),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
                       alignment: Alignment.center,
-                      child: Icon(_rowIcon(props['icon']?.toString()),
-                          size: narrow ? 14 : 16, color: Colors.white),
+                      child: Icon(
+                        _rowIcon(props['icon']?.toString()),
+                        size: narrow ? 15 : 17,
+                        color: _badgeInk(
+                          props['iconColor']?.toString(),
+                          tokens,
+                          theme.colorScheme,
+                        ),
+                      ),
                     ),
                   SizedBox(width: narrow ? 10 : 14),
                   Expanded(
@@ -180,7 +232,7 @@ class DslListRow extends StatelessWidget {
                                 color: theme.colorScheme.onSurface)),
                         if (subMb.isNotEmpty)
                           Text(subMb,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 11.5,

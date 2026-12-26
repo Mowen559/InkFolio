@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <cmath>
 
 #include "resource.h"
 
@@ -14,6 +15,16 @@ namespace {
 /// See: https://docs.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
@@ -165,6 +176,7 @@ bool Win32Window::Create(const std::wstring& title,
   // Extend DWM frame into client area to remove default white titlebar and provide immersive borderless window with smooth shadows
   MARGINS margins = {0, 0, 1, 0};
   DwmExtendFrameIntoClientArea(window, &margins);
+  ApplyWindowCorners(window, true);
   SetWindowPos(window, nullptr, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
@@ -245,6 +257,9 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
+      if (wparam != SIZE_MINIMIZED) {
+        ApplyWindowCorners(hwnd, is_corner_rounding_enabled_);
+      }
       return 0;
     }
 
@@ -311,6 +326,41 @@ bool Win32Window::OnCreate() {
 
 void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
+}
+
+void Win32Window::ApplyWindowCorners(HWND const window, bool rounded) {
+  if (!window) {
+    return;
+  }
+  const DWORD preference = rounded ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+  const HRESULT hr = DwmSetWindowAttribute(
+      window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+  if (SUCCEEDED(hr)) {
+    // Windows 11+ handles rounded corners natively (and squares off when maximized).
+    return;
+  }
+  // Windows 10 fallback: clip window to a DPI-scaled rounded rectangle region.
+  if (!rounded || IsZoomed(window)) {
+    SetWindowRgn(window, nullptr, TRUE);
+    return;
+  }
+  RECT rect = {0, 0, 0, 0};
+  if (!GetWindowRect(window, &rect)) {
+    return;
+  }
+  const int width = rect.right - rect.left;
+  const int height = rect.bottom - rect.top;
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  const UINT dpi = GetDpiForWindow(window);
+  const double scale = dpi > 0 ? (static_cast<double>(dpi) / 96.0) : 1.0;
+  // 12px logical corner radius => 24px ellipse diameter.
+  const int diameter = static_cast<int>(std::lround(24.0 * scale));
+  HRGN rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+  if (rgn && SetWindowRgn(window, rgn, TRUE) == 0) {
+    DeleteObject(rgn);
+  }
 }
 
 void Win32Window::UpdateTheme(HWND const window) {

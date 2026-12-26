@@ -15,6 +15,7 @@ class CapabilityBaseEntry {
   final String title;
   final List<String> roles;
   final List<String> customRoles;
+  final bool customRolesOverridden;
   final String description;
   final String source; // market | manual | import | declaration
   final int registeredAtMs;
@@ -26,6 +27,7 @@ class CapabilityBaseEntry {
     required this.title,
     this.roles = const [],
     this.customRoles = const [],
+    this.customRolesOverridden = false,
     this.description = '',
     this.source = 'manual',
     this.registeredAtMs = 0,
@@ -38,6 +40,7 @@ class CapabilityBaseEntry {
         title: j['title']?.toString() ?? '未命名底座',
         roles: _toStringList(j['roles']),
         customRoles: _toStringList(j['customRoles']),
+        customRolesOverridden: j['customRolesOverridden'] == true,
         description: j['description']?.toString() ?? '',
         source: j['source']?.toString() ?? 'manual',
         registeredAtMs: (j['registeredAtMs'] is num) ? (j['registeredAtMs'] as num).toInt() : 0,
@@ -50,6 +53,7 @@ class CapabilityBaseEntry {
         'title': title,
         if (roles.isNotEmpty) 'roles': roles,
         if (customRoles.isNotEmpty) 'customRoles': customRoles,
+        if (customRolesOverridden) 'customRolesOverridden': true,
         if (description.isNotEmpty) 'description': description,
         'source': source,
         'registeredAtMs': registeredAtMs,

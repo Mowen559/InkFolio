@@ -12,6 +12,7 @@ import 'dsl_resource_pack_store.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
 import 'neutral_worker_runtime_bridge.dart';
+import 'subscription_url_classifier.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
@@ -57,7 +58,10 @@ class TvboxPyCmsCatalogHelper {
           ? File(p.join(rootFallback, 'rules', 'PyHub', 'py', 'remote_${digest}_$safeName'))
           : (EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/PyHub/py/remote_${digest}_$safeName') ??
               File(p.join(rootFallback, 'rules', 'PyHub', 'py', 'remote_${digest}_$safeName')));
-      if (cacheFile.existsSync() && cacheFile.lengthSync() > 0) {
+      final hasCache = cacheFile.existsSync() && cacheFile.lengthSync() > 0;
+      final isFresh = hasCache &&
+          DateTime.now().difference(cacheFile.lastModifiedSync()) < const Duration(hours: 24);
+      if (isFresh) {
         return (pyPath: cacheFile.path, error: null);
       }
       try {
@@ -68,12 +72,29 @@ class TvboxPyCmsCatalogHelper {
         );
         final bytes = resp.data;
         if (bytes != null && bytes.isNotEmpty) {
+          if (bytes.length > SubscriptionUrlClassifier.maxDownloadBytes) {
+            return hasCache
+                ? (pyPath: cacheFile.path, error: null)
+                : (pyPath: null, error: '远端 Python 脚本超过 10MB 上限: $safeName');
+          }
+          final preview = utf8.decode(bytes.length > 512 ? bytes.sublist(0, 512) : bytes, allowMalformed: true);
+          if (SubscriptionUrlClassifier.looksLikeHtmlErrorPage(preview)) {
+            return hasCache
+                ? (pyPath: cacheFile.path, error: null)
+                : (pyPath: null, error: '远端 Python 脚本返回了 HTML 网页而非有效代码: $safeName');
+          }
           await cacheFile.parent.create(recursive: true);
-          await cacheFile.writeAsBytes(bytes, flush: true);
+          final tmpFile = File('${cacheFile.path}.tmp');
+          await tmpFile.writeAsBytes(bytes, flush: true);
+          if (cacheFile.existsSync()) await cacheFile.delete();
+          await tmpFile.rename(cacheFile.path);
           return (pyPath: cacheFile.path, error: null);
         }
-        return (pyPath: null, error: '远端 Python 脚本下载为空: $safeName');
+        return hasCache
+            ? (pyPath: cacheFile.path, error: null)
+            : (pyPath: null, error: '远端 Python 脚本下载为空: $safeName');
       } catch (e) {
+        if (hasCache) return (pyPath: cacheFile.path, error: null);
         return (pyPath: null, error: '远端 Python 脚本拉取失败 ($safeName): $e');
       }
     }

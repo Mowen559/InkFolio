@@ -56,6 +56,11 @@ class NativeAgentBridge {
         OsFileOpenCoordinator.instance.enqueueFilePath(filePath);
         return {'status': 'OK'};
 
+      case 'onOpenUrl':
+        final url = call.arguments?.toString() ?? '';
+        OsFileOpenCoordinator.instance.enqueueIncomingUrl(url);
+        return {'status': 'OK'};
+
       case 'onMediaCommand':
         final map = call.arguments is Map
             ? Map<String, dynamic>.from(call.arguments as Map)
@@ -223,6 +228,12 @@ class NativeAgentBridge {
       final initialFile = await channel.invokeMethod<String>('consumePendingOpenFile');
       if (initialFile != null && initialFile.isNotEmpty) {
         OsFileOpenCoordinator.instance.enqueueFilePath(initialFile);
+      }
+    } catch (_) {}
+    try {
+      final initialUrl = await channel.invokeMethod<String>('consumePendingOpenUrl');
+      if (initialUrl != null && initialUrl.isNotEmpty) {
+        OsFileOpenCoordinator.instance.enqueueIncomingUrl(initialUrl);
       }
     } catch (_) {}
     if (navigatorKey != null) {

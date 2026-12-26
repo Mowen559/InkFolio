@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../hiker_http_executor.dart';
 import '../js_engine/js_engine_runtime_factory.dart';
 import 'catvod_credential_sync_helper.dart';
+import 'catvod_ios_jsc_polyfills.dart';
 import 'catvod_ios_jsc_session.dart';
 import 'catvod_ios_jsc_shim_script.dart';
 import 'catvod_node_host_client.dart';
@@ -43,9 +44,14 @@ class CatVodIosJscRunner {
   final Map<String, bool> _requiresLanRelayByDir = {};
   final Map<String, Future<CatVodIosLoadResult>> _loadingByDir = {};
   String? _cachedCryptoJs;
+  String? _cachedPolywasmJs;
+  @visibleForTesting
+  int debugPolywasmInjectCount = 0;
 
   @visibleForTesting
   Future<Map<String, dynamic>> Function(Map<String, dynamic> req)? debugHttpFetcherOverride;
+  @visibleForTesting
+  Future<String> Function()? debugPolywasmLoaderOverride;
 
   String? workerBaseUrl(String dirPath) {
     final clean = dirPath.trim();
@@ -142,6 +148,26 @@ class CatVodIosJscRunner {
       if (cryptoJs.isNotEmpty) {
         final cryptoRes = runtime.evaluate(cryptoJs);
         if (cryptoRes.isError) debugPrint('[CatVodIosJscRunner] CryptoJS 警告: ${cryptoRes.stringResult}');
+      }
+
+      if (CatVodIosJscPolyfills.needsWebAssemblyPolyfill(scan.vfs.values)) {
+        final hasNativeWasm = runtime.evaluate("typeof globalThis.WebAssembly !== 'undefined'").stringResult == 'true';
+        if (!hasNativeWasm) {
+          final hasBigInt64 = runtime.evaluate("typeof globalThis.BigInt64Array === 'function'").stringResult == 'true';
+          if (!hasBigInt64) {
+            debugPrint('[CatVodIosJscRunner] 当前 JS 引擎缺少 BigInt64Array，跳过 polywasm 注入');
+          } else {
+            final polywasmJs = await _loadPolywasmJsSafely();
+            if (polywasmJs.isNotEmpty) {
+              final wasmRes = runtime.evaluate(polywasmJs);
+              if (wasmRes.isError) {
+                debugPrint('[CatVodIosJscRunner] polywasm 警告: ${wasmRes.stringResult}');
+              } else {
+                debugPolywasmInjectCount++;
+              }
+            }
+          }
+        }
       }
 
       final bootJs = CatVodIosJscShimScript.buildBootstrapScript(
@@ -254,6 +280,22 @@ class CatVodIosJscRunner {
       if (await f.exists()) {
         _cachedCryptoJs = await f.readAsString();
         return _cachedCryptoJs!;
+      }
+      return '';
+    }
+  }
+
+  Future<String> _loadPolywasmJsSafely() async {
+    if (debugPolywasmLoaderOverride != null) return debugPolywasmLoaderOverride!();
+    if (_cachedPolywasmJs != null) return _cachedPolywasmJs!;
+    try {
+      _cachedPolywasmJs = await rootBundle.loadString('assets/shims/polywasm/polywasm.js');
+      return _cachedPolywasmJs!;
+    } catch (_) {
+      final f = File(p.join('assets', 'shims', 'polywasm', 'polywasm.js'));
+      if (await f.exists()) {
+        _cachedPolywasmJs = await f.readAsString();
+        return _cachedPolywasmJs!;
       }
       return '';
     }

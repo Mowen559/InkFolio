@@ -6,6 +6,7 @@ import '../../../../core/dsl/dsl_lan_preview_handler.dart';
 import '../../../../domain/dsl/deep_page_models.dart';
 import '../../../../domain/models/rule.dart';
 import '../../../dsl/dsl_preview_page.dart';
+import '../../../dsl/dsl_studio_preview_page.dart';
 import '../../sync/agent_bridge_subpage.dart';
 
 class _DeepAppMeta {
@@ -82,7 +83,7 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
                 _buildHeader(theme, scheme, meta),
                 const SizedBox(height: 14),
                 Text(
-                  '墨海原生规则采用声明式组件与数据管道构建，客户端暂未内置可视化画布（避免旧版脚本表单破坏结构）。您可通过桌面端 DeepCloud 工作台（/dsl-studio）或下方端侧 MCP 让 AI 直接修改并热预览：',
+                  '墨海原生规则采用声明式组件与数据管道构建，避免导入旧版脚本表单破坏结构。您可直接点击「端内编辑与预览」在客户端实时修改诊断并热预览，或通过桌面工作台（/dsl-studio）与端侧 MCP 协同编辑：',
                   style: TextStyle(fontSize: 13, height: 1.5, color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
@@ -259,6 +260,21 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
         Wrap(
           spacing: 8,
           children: [
+            OutlinedButton(
+              onPressed: () {
+                final nav = Navigator.of(context);
+                nav.pop();
+                nav.push(
+                  MaterialPageRoute(
+                    builder: (_) => DslStudioPreviewPage(
+                      title: rule.title,
+                      initialJson: rule.sourceJson ?? '{}',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('端内编辑与预览'),
+            ),
             FilledButton.tonal(
               onPressed: () {
                 final nav = Navigator.of(context);

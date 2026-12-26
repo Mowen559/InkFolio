@@ -78,6 +78,14 @@ DeepNodeDefinition? resolveDslBlockRefNode(
     rootProps['title'] = title;
     templateMap['props'] = rootProps;
   }
+  final extraProps = refNode.props['props'];
+  if (extraProps is Map && extraProps.isNotEmpty) {
+    final rootProps = templateMap['props'] is Map
+        ? Map<String, dynamic>.from(templateMap['props'] as Map)
+        : <String, dynamic>{};
+    rootProps.addAll(Map<String, dynamic>.from(extraProps));
+    templateMap['props'] = rootProps;
+  }
   if (refNode.variant != null && templateMap['variant'] == null) {
     templateMap['variant'] = refNode.variant;
   }
@@ -122,6 +130,39 @@ DeepNodeDefinition? resolveDslBlockRefNode(
   if (refNode.onClick.isNotEmpty) templateMap['onClick'] = refNode.onClick;
   if (refNode.onChange.isNotEmpty) templateMap['onChange'] = refNode.onChange;
   if (refNode.onSubmit.isNotEmpty) templateMap['onSubmit'] = refNode.onSubmit;
+  if (refNode.onRemove.isNotEmpty) templateMap['onRemove'] = refNode.onRemove;
+  if (refNode.onRefresh.isNotEmpty) templateMap['onRefresh'] = refNode.onRefresh;
+  if (refNode.onLoadMore.isNotEmpty) templateMap['onLoadMore'] = refNode.onLoadMore;
+  if (refNode.style.isNotEmpty) {
+    final tplStyle = templateMap['style'] is Map ? Map<String, dynamic>.from(templateMap['style'] as Map) : <String, dynamic>{};
+    templateMap['style'] = {...tplStyle, ...refNode.style};
+  }
+  if (refNode.children.isNotEmpty) {
+    final injected = refNode.children.map((c) => _cloneJsonMap(c.toJson())).toList();
+    if (!_replaceSlotNodes(templateMap, injected)) {
+      final existing = templateMap['children'] is List ? List<dynamic>.from(templateMap['children'] as List) : <dynamic>[];
+      templateMap['children'] = [...existing, ...injected];
+    }
+  }
 
   return DeepNodeDefinition.fromJson(templateMap);
+}
+
+bool _replaceSlotNodes(Map<String, dynamic> node, List<Map<String, dynamic>> injected) {
+  var replaced = false;
+  final rawChildren = node['children'];
+  if (rawChildren is List) {
+    final next = <dynamic>[];
+    for (final child in rawChildren) {
+      if (child is Map<String, dynamic> && child['type'] == 'Slot') {
+        next.addAll(injected.map(_cloneJsonMap));
+        replaced = true;
+      } else {
+        if (child is Map<String, dynamic> && _replaceSlotNodes(child, injected)) replaced = true;
+        next.add(child);
+      }
+    }
+    node['children'] = next;
+  }
+  return replaced;
 }

@@ -73,6 +73,7 @@ class RuntimeEnvItem {
       'installedItems': installedItems,
       'installedText': installedItems.isEmpty ? '暂无已就绪扩展能力' : installedItems.join('、'),
       'missingItems': missingItems,
+      'hasMissing': missingItems.isNotEmpty,
       'missingText': missingItems.isEmpty ? '无缺失' : missingItems.join('、'),
       'capabilitySummary': summary,
       'note': note,
@@ -82,8 +83,8 @@ class RuntimeEnvItem {
       'isInstalled': available,
       'isBuiltin': isBuiltin,
       'canUninstall': canUninstall,
-      'showDownloadControls': !isBuiltin && canDownloadLocal && !canUninstall,
-      'showLocalImport': !isBuiltin && canDownloadLocal && !canUninstall,
+      'showDownloadControls': !isBuiltin && canDownloadLocal && (!canUninstall || missingItems.isNotEmpty),
+      'showLocalImport': !isBuiltin && canDownloadLocal && (!canUninstall || missingItems.isNotEmpty),
       'primaryActionLabel': isBuiltin ? '已内置就绪' : (canUninstall ? '删除卸载' : '下载并安装'),
       ...extras,
     };

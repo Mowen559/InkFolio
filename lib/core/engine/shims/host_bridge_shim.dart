@@ -36,9 +36,23 @@ class HikerHostBridgeShim {
 
         global.__hostBridge = {
           runtime: global.__hikerRuntimeInfo || {},
-          java: { invoke: function(payload) {
-            return sendMessage('__native_java', JSON.stringify(payload));
-          } },
+          java: {
+            invoke: function(payload) {
+              return sendMessage('__native_java', JSON.stringify(payload));
+            },
+            eval: function(script, args) {
+              var raw = sendMessage('__native_java', JSON.stringify({
+                op: 'rhino_eval',
+                script: String(script || ''),
+                args: (args && typeof args === 'object') ? args : {}
+              }));
+              var resp = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+              if (!resp || resp.ok !== true) {
+                throw new Error((resp && resp.error) ? String(resp.error) : 'Java Rhino enhancer unavailable');
+              }
+              return resp.value;
+            }
+          },
           crypto: {
             rsaEncrypt: function(data, key, options) {
               return String(sendMessage('__native_rsaEncrypt', JSON.stringify({ data: String(data ?? ''), key: String(key ?? ''), options: options })) || '');
@@ -169,6 +183,9 @@ class HikerHostBridgeShim {
               return { ok: false, error: String(e) };
             }
           }
+        };
+        global.javaEval = function(script, args) {
+          return global.__hostBridge.java.eval(script, args);
         };
       })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
     ''';

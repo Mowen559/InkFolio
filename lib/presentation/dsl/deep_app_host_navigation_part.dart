@@ -1,6 +1,21 @@
 part of 'deep_app_host_page.dart';
 
 extension _DeepAppHostNavigation on _DeepAppHostPageState {
+  void _disposeAgentHandle() {
+    if (_agentToken != null) AgentContextRegistry.instance.unregister(_agentToken!);
+    _agentToken = null;
+  }
+
+  void _syncAgentHandle() {
+    final next = 'deep_app_${widget.pkg.id}_$_pageKey';
+    if (_agentToken != null && _agentToken != next) AgentContextRegistry.instance.unregister(_agentToken!);
+    _agentToken = next;
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: next, route: '/deep_app', ruleTitle: widget.pkg.name,
+      onBack: () async { if (!mounted || !Navigator.of(context).canPop()) return false; _handleNavigateBack(1, null); return true; },
+    ));
+  }
+
   Future<bool> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
     final targetPkg = await DslAppRepository.resolveAppById(appId);
     if (!mounted) return false;

@@ -17,21 +17,57 @@ class LanRpcHostHelper {
   static LanPairingPromptCallback? pairingPromptHandler;
   static Future<({bool approved, String token, String error})>? _pendingPairFuture;
 
-  static Future<bool> startAndroidKeepalive(int port) async {
+  static Future<bool> startAndroidKeepalive(
+    int port, {
+    String owner = 'lan_rpc',
+  }) async {
     if (kIsWeb || !Platform.isAndroid) return false;
     try {
-      final res = await _lanServiceChannel.invokeMethod<bool>('startKeepalive', {'port': port});
+      final res = await _lanServiceChannel.invokeMethod<bool>(
+        'startKeepalive',
+        {'port': port, 'owner': owner},
+      );
       return res ?? true;
     } catch (_) {
       return false;
     }
   }
 
-  static Future<void> stopAndroidKeepalive() async {
+  static Future<void> stopAndroidKeepalive({String owner = 'lan_rpc'}) async {
     if (kIsWeb || !Platform.isAndroid) return;
     try {
-      await _lanServiceChannel.invokeMethod<bool>('stopKeepalive');
+      await _lanServiceChannel.invokeMethod<bool>(
+        'stopKeepalive',
+        {'owner': owner},
+      );
     } catch (_) {}
+  }
+
+  static Future<bool> isAndroidKeepaliveRunning() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return (await _lanServiceChannel.invokeMethod<bool>('isKeepaliveRunning')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      return (await _lanServiceChannel.invokeMethod<bool>('isIgnoringBatteryOptimizations')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openBatteryOptimizationSettings() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return (await _lanServiceChannel.invokeMethod<bool>('openBatteryOptimizationSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<bool> isAndroidForeground() async {

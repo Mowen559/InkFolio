@@ -69,6 +69,7 @@ class DslRoleDispatcher {
     'audio-resolver': '音质与直链解析源',
     'audiobook-source': '有声听书源',
     'system-utility': '系统环境与画面工具',
+    'browser-provider': '内置浏览器服务',
   };
 
   static String roleDisplayName(String role) => knownRoleNames[role] ?? role;
@@ -130,8 +131,10 @@ class DslRoleDispatcher {
     );
 
     if (candidates.isEmpty) {
-      _lastMissingRole = role;
-      MissingCapabilityCoordinator.instance.reportMissingRole(role, callerAppId: hostAppId);
+      if (step['silentIfMissing'] != true) {
+        _lastMissingRole = role;
+        MissingCapabilityCoordinator.instance.reportMissingRole(role, callerAppId: hostAppId);
+      }
       if (hasFallback) return step['fallback'];
       throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role"${protocol.isNotEmpty ? ' (protocol=$protocol)' : ''} 导出 "$targetPipe" 的已启用工具包');
     }
@@ -151,12 +154,15 @@ class DslRoleDispatcher {
 
     for (final cand in candidates) {
       try {
+        final invokeParams = hostAppId.trim().isNotEmpty
+            ? <String, dynamic>{...params, 'callerAppId': hostAppId.trim()}
+            : params;
         final data = cand.customInvoker != null
-            ? await cand.customInvoker!(params)
+            ? await cand.customInvoker!(invokeParams)
             : (await executor.execute(
                 cand.pkg!,
                 targetPipe,
-                {'params': params, 'state': const {}, 'route': params},
+                {'params': invokeParams, 'state': const {}, 'route': invokeParams},
                 cancelToken: cancelToken,
                 bypassCache: bypassCache,
                 callDepth: callDepth + 1,

@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../../domain/models/col_type.dart';
+import '../../theme/deep_ui_tokens.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
 import '../image/adaptive_hiker_cover.dart';
@@ -158,8 +159,7 @@ class MovieBannerTile {
     VoidCallback onTap,
     void Function(RuleItem)? onLongPress,
   ) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
     final rawImg = item.img ?? '';
     final hasValidHttpImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
     final semanticInfo = IconCardTile.resolveSemanticIcon(item);
@@ -167,17 +167,15 @@ class MovieBannerTile {
     return TvFocusable(
       onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(tokens.radiusCard),
       scaleMultiplier: 1.02,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
-          ),
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(tokens.radiusCard),
+          border: Border.all(color: tokens.borderSubtle, width: 0.8),
         ),
         child: Row(
           children: [
@@ -210,7 +208,7 @@ class MovieBannerTile {
                     const SizedBox(height: 3),
                     HikerRichText(
                       text: item.desc!,
-                      style: TextStyle(fontSize: 12, color: theme.hintColor),
+                      style: TextStyle(fontSize: 12, color: tokens.textMuted),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -218,7 +216,7 @@ class MovieBannerTile {
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+            Icon(Icons.chevron_right_rounded, size: 18, color: tokens.textMuted),
           ],
         ),
       ),
@@ -239,8 +237,7 @@ class MovieBannerTile {
     VoidCallback onTap,
     void Function(RuleItem)? onLongPress,
   ) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = DeepUiTokens.of(context);
     final promotedImg = HikerImageUrl.promoteToUltraHd(item.img ?? '');
     final fallbackRef = _resolveFallbackReferer(item.url);
 
@@ -248,22 +245,19 @@ class MovieBannerTile {
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(tokens.radiusCard),
         scaleMultiplier: 1.02,
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: theme.cardColor.withOpacity(isDark ? 0.88 : 0.96),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
-              width: 0.7,
-            ),
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(tokens.radiusCard + 2),
+            border: Border.all(color: tokens.borderSubtle, width: 0.75),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.22 : 0.045),
-                blurRadius: 10,
+                color: tokens.shadowColor,
+                blurRadius: tokens.shadowCardBlur,
                 offset: const Offset(0, 2.5),
               ),
             ],
@@ -297,7 +291,7 @@ class MovieBannerTile {
                         style: TextStyle(
                           fontSize: 12.5,
                           height: 1.4,
-                          color: theme.colorScheme.onSurfaceVariant,
+                          color: tokens.textSecondary,
                         ),
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,

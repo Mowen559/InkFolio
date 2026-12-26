@@ -109,7 +109,7 @@ void main() {
 
     expect(find.byType(HikerSidebarProfileEntry), findsOneWidget);
     expect(find.byType(HikerSidebarCheckinBar), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
   });
 
   testWidgets('离线模式下 SyncPage 隐藏开发者工作台但保留云端通行证登录通道', (tester) async {

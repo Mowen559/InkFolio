@@ -193,3 +193,29 @@ DeepNodeDefinition _resolveMobileNodeHelper(DeepAppPackage pkg, DeepNodeDefiniti
     children: cur.children.map((c) => _resolveMobileNodeHelper(pkg, c, depth + 1)).toList(),
   );
 }
+
+Map<String, ({String pipelinePrefix, String pagePrefix})> _parsePackageReplaces(dynamic raw) {
+  final out = <String, ({String pipelinePrefix, String pagePrefix})>{};
+  if (raw is List) {
+    for (final item in raw) {
+      final id = '$item'.trim();
+      if (id.isNotEmpty) out[id] = (pipelinePrefix: '', pagePrefix: '');
+    }
+    return out;
+  }
+  if (raw is Map) {
+    raw.forEach((k, v) {
+      final id = '$k'.trim();
+      if (id.isEmpty) return;
+      if (v is Map) {
+        out[id] = (
+          pipelinePrefix: '${v['pipelinePrefix'] ?? ''}'.trim(),
+          pagePrefix: '${v['pagePrefix'] ?? ''}'.trim(),
+        );
+      } else {
+        out[id] = (pipelinePrefix: '', pagePrefix: '');
+      }
+    });
+  }
+  return out;
+}

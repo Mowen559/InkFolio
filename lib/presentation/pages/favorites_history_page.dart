@@ -8,6 +8,7 @@ import '../../core/history/recent_rules_store.dart';
 import '../../domain/models/rule.dart';
 import 'favorites/favorites_grid_tab_view.dart';
 import 'favorites/history_list_tab_view.dart';
+import 'favorites/media_cover_thumbnail.dart';
 import 'favorites/recent_rules_tab_view.dart';
 
 enum _SectionLoadState { loading, loaded, error }
@@ -129,7 +130,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       final favorites = await AppDatabase.instance.getAllFavorites();
       if (!mounted) return;
       setState(() {
-        _favorites = favorites;
+        _favorites = MediaCoverThumbnail.backfillFavoriteCovers(favorites, _history);
         _favoriteState = _SectionLoadState.loaded;
       });
     } catch (error) {
@@ -146,6 +147,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       if (!mounted) return;
       setState(() {
         _history = page.items; _latestBySeries = latest;
+        _favorites = MediaCoverThumbnail.backfillFavoriteCovers(_favorites, page.items);
         _historyCursor = page.nextCursor; _historyHasMore = page.hasMore;
         _isLoadingMoreHistory = false; _historyState = _SectionLoadState.loaded;
       });
@@ -167,6 +169,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       if (!mounted || _history.length > 50) return;
       setState(() {
         _history = page.items; _latestBySeries = latest;
+        _favorites = MediaCoverThumbnail.backfillFavoriteCovers(_favorites, page.items);
         _historyCursor = page.nextCursor; _historyHasMore = page.hasMore;
       });
     } catch (error) {
@@ -250,10 +253,19 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     if (mounted) _loadHistorySection();
   }
 
-  Future<void> _removeFavorite(String id) async {
-    await AppDatabase.instance.removeFavorite(id);
-    _loadFavoriteSection();
+  Future<void> _removeHistoryItem(Map<String, dynamic> item) async {
+    final rowId = (item['id'] as num?)?.toInt();
+    final isSingleRule = _selectedHistoryRule != '全部';
+    final seriesKey = isSingleRule ? null : item['__seriesKey']?.toString();
+    final detailUrl = item['detail_url']?.toString();
+    final title = (item['series_title']?.toString() ?? item['title']?.toString() ?? '').trim();
+    await AppDatabase.instance.removeHistoryEntry(rowId: rowId, detailUrl: detailUrl, title: title, seriesKey: seriesKey);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(title.isNotEmpty ? '已删除「$title」足迹' : '已删除该条播放足迹')));
+    _loadHistorySection();
   }
+
+  Future<void> _removeFavorite(String id) async { await AppDatabase.instance.removeFavorite(id); _loadFavoriteSection(); }
 
   Future<void> _clearAllHistory() async {
     final currentRule = _selectedHistoryRule;
@@ -329,26 +341,11 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   }
 
   List<Widget> _buildActions() => [
-        IconButton(
-          icon: const Icon(Icons.refresh, size: 19),
-          tooltip: '刷新',
-          onPressed: _loadData,
-          visualDensity: VisualDensity.compact,
-        ),
+        IconButton(icon: const Icon(Icons.refresh, size: 19), tooltip: '刷新', onPressed: _loadData, visualDensity: VisualDensity.compact),
         if (_tabController.index == 0 && _recentRules.isNotEmpty)
-          IconButton(
-            icon: const Icon(Icons.delete_sweep, size: 19),
-            tooltip: '清空最近小程序',
-            onPressed: _clearAllRecentRules,
-            visualDensity: VisualDensity.compact,
-          ),
+          IconButton(icon: const Icon(Icons.delete_sweep, size: 19), tooltip: '清空最近小程序', onPressed: _clearAllRecentRules, visualDensity: VisualDensity.compact),
         if (_tabController.index == 1 && _history.isNotEmpty)
-          IconButton(
-            icon: const Icon(Icons.delete_sweep, size: 19),
-            tooltip: '清空足迹',
-            onPressed: _clearAllHistory,
-            visualDensity: VisualDensity.compact,
-          ),
+          IconButton(icon: const Icon(Icons.delete_sweep, size: 19), tooltip: '清空足迹', onPressed: _clearAllHistory, visualDensity: VisualDensity.compact),
       ];
 
   Widget _sectionContent({
@@ -434,9 +431,9 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
             hasMore: _historyHasMore,
             isLoadingMore: _isLoadingMoreHistory,
             onLoadMore: _loadMoreHistory,
-            onSelectHistoryRule: (r) =>
-                setState(() => _selectedHistoryRule = r),
+            onSelectHistoryRule: (r) => setState(() => _selectedHistoryRule = r),
             onOpenHistoryItem: _openHistoryItem,
+            onRemoveHistoryItem: _removeHistoryItem,
           ),
         ),
         _sectionContent(
@@ -485,11 +482,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('最近浏览'),
-        bottom: tabBar,
-        actions: _buildActions(),
-      ),
+      appBar: AppBar(title: const Text('最近浏览'), bottom: tabBar, actions: _buildActions()),
       body: body,
     );
   }

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../network/friendly_network_error.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 
@@ -177,11 +178,6 @@ class InkWalletService extends ChangeNotifier {
     return body;
   }
 
-  static String _extractMsg(DioException e) {
-    final d = e.response?.data;
-    if (d is Map && (d['message'] ?? d['msg']) != null) {
-      return (d['message'] ?? d['msg']).toString();
-    }
-    return e.message ?? '网络请求失败';
-  }
+  static String _extractMsg(DioException e) =>
+      FriendlyNetworkError.formatDio(e, fallback: '网络请求失败，请稍后重试');
 }

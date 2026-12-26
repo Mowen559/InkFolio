@@ -14,6 +14,7 @@ class BootstrapDomainStepCard extends StatelessWidget {
     required this.items,
     required this.selectedIds,
     this.alreadySatisfiedIds = const <String>{},
+    this.headerBanner,
     required this.checkpointFor,
     required this.isRunning,
     required this.onToggleItem,
@@ -26,6 +27,7 @@ class BootstrapDomainStepCard extends StatelessWidget {
   final List<BootstrapCatalogItem> items;
   final Set<String> selectedIds;
   final Set<String> alreadySatisfiedIds;
+  final Widget? headerBanner;
   final BootstrapItemCheckpoint? Function(String itemId) checkpointFor;
   final bool isRunning;
   final void Function(String itemId, bool selected) onToggleItem;
@@ -115,6 +117,7 @@ class BootstrapDomainStepCard extends StatelessWidget {
                 ),
               ),
             const Divider(height: 18),
+            if (headerBanner != null) headerBanner!,
             if (items.isEmpty)
               Container(
                 padding: const EdgeInsets.all(12),

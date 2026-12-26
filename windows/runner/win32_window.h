@@ -71,6 +71,11 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  // Applies rounded corners: native DWM on Win11+, DPI-scaled HRGN fallback on Win10.
+  static void ApplyWindowCorners(HWND const window, bool rounded);
+
+  bool is_corner_rounding_enabled_ = true;
+
  private:
   friend class WindowClassRegistrar;
 

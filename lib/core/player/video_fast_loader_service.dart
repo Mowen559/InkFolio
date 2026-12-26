@@ -6,10 +6,12 @@ import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
+import 'local_media_proxy_service.dart';
 import 'm3u8_quality_service.dart';
 import 'multi_line_racing_engine.dart';
 import 'player_stall_watchdog.dart';
 import 'racing_quality_policy.dart';
+import 'streaming/hls_ad_probe_helper.dart';
 export 'multi_line_racing_engine.dart' show MultiLineRaceWinner;
 
 
@@ -25,6 +27,8 @@ class VideoFastLoaderService {
   VideoFastLoaderService._init();
 
   Dio get _dio => AppHttpClient.instance.directDio;
+  final Set<String> _prefetchedSeams = {};
+  final Set<String> _inFlightSeams = {};
 
   static bool hasSensitiveAuthToken(String url) =>
       MultiLineRacingEngine.hasSensitiveAuthToken(url);
@@ -250,21 +254,50 @@ class VideoFastLoaderService {
       final m3u8Text = manifestResp.data ?? '';
 
       if (isAborted || m3u8Text.isEmpty || !m3u8Text.contains('#EXTM3U')) return;
-      if (m3u8Text.contains('#EXT-X-STREAM-INF')) return;
-      if (m3u8Text.contains('#EXT-X-MEDIA-SEQUENCE') && !m3u8Text.contains('#EXT-X-ENDLIST')) return;
+      var effectiveUrl = targetUrl;
+      var effectiveText = m3u8Text;
+      if (m3u8Text.contains('#EXT-X-STREAM-INF')) {
+        final variantUrl = pickBestVariantFromMaster(m3u8Text, Uri.parse(targetUrl));
+        if (variantUrl == null || variantUrl == targetUrl) return;
+        HlsAdProbeHelper.recordMasterVariant(targetUrl, variantUrl);
+        final vResp = await _dio.get<String>(
+          variantUrl,
+          cancelToken: cancelToken,
+          options: Options(
+            headers: extracted.headers.isNotEmpty ? extracted.headers : null,
+            responseType: ResponseType.plain,
+            sendTimeout: const Duration(milliseconds: 2000),
+            receiveTimeout: const Duration(milliseconds: 2000),
+            validateStatus: (status) => status != null && status >= 200 && status < 400,
+          ),
+        );
+        final vText = vResp.data ?? '';
+        if (isAborted || vText.isEmpty || !vText.contains('#EXTM3U') || vText.contains('#EXT-X-STREAM-INF')) return;
+        effectiveUrl = variantUrl;
+        effectiveText = vText;
+      }
+      if (effectiveText.contains('#EXT-X-MEDIA-SEQUENCE') && !effectiveText.contains('#EXT-X-ENDLIST')) return;
 
-      final upstreamM3u8 = LocalMediaProxyRelayCache.normalizeKey(targetUrl);
-      if (upstreamM3u8 == targetUrl) {
+      final upstreamM3u8 = LocalMediaProxyRelayCache.normalizeKey(effectiveUrl);
+      if (upstreamM3u8 == effectiveUrl) {
         LocalMediaProxyRelayCache.put(
-          url: targetUrl,
-          bytes: Uint8List.fromList(utf8.encode(m3u8Text)),
+          url: effectiveUrl,
+          bytes: Uint8List.fromList(utf8.encode(effectiveText)),
           contentType: 'application/vnd.apple.mpegurl; charset=utf-8',
         );
       }
 
-      final lines = m3u8Text.split(RegExp(r'\r?\n'));
+      // 提前预判中插广告并预热无缝清洗缓存（与代理层共用单飞与 0ms LRU）
+      final cleanedFuture = HlsAdProbeHelper.cleanWithImplicitAdProbe(
+        effectiveUrl,
+        effectiveText,
+        fetchHead: (u) => LocalMediaProxyService.instance.fetchSegmentHead(u, headers: extracted.headers),
+      );
+      unawaited(cleanedFuture.catchError((_) => effectiveText));
+
+      final lines = effectiveText.split(RegExp(r'\r?\n'));
       final List<String> segmentUrls = [];
-      final baseUri = Uri.parse(targetUrl);
+      final baseUri = Uri.parse(effectiveUrl);
 
       for (final line in lines) {
         final trimmed = line.trim();
@@ -324,6 +357,107 @@ class VideoFastLoaderService {
       );
     } catch (e) {
       debugPrint('[VideoFastLoaderService] prewarmM3u8Segments 静默忽略: $e');
+    }
+  }
+
+  /// 从 Master Playlist 选出最高带宽变体子清单（与播放器 `hls-bitrate=max` 对齐）
+  static String? pickBestVariantFromMaster(String masterText, Uri baseUri) {
+    final lines = masterText.split(RegExp(r'\r?\n'));
+    var bestBw = -1;
+    String? bestUrl;
+    int? pendingBw;
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        final m = RegExp(r'BANDWIDTH=(\d+)').firstMatch(line);
+        pendingBw = int.tryParse(m?.group(1) ?? '') ?? 0;
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      if (pendingBw != null) {
+        try {
+          final resolved = baseUri.resolve(line).toString();
+          if (pendingBw > bestBw) {
+            bestBw = pendingBw;
+            bestUrl = resolved;
+          }
+        } catch (_) {}
+        pendingBw = null;
+      }
+    }
+    return bestUrl;
+  }
+
+  /// 临近已识别的中插广告接缝（提前 45s）静默预取接缝后首个正片分片至内存接力池，消除跳过瞬间缓冲
+  void prefetchUpcomingAdSeam(
+    String rawM3u8Url, {
+    required Duration position,
+    Map<String, String>? headers,
+  }) {
+    final upstreamUrl = LocalMediaProxyRelayCache.normalizeKey(rawM3u8Url);
+    if (upstreamUrl.isEmpty) return;
+    final seams = HlsAdProbeHelper.getSeamPlan(upstreamUrl);
+    if (seams.isEmpty) return;
+    final posSec = position.inMilliseconds / 1000.0;
+    for (final seam in seams) {
+      if (posSec < seam.atSec - 45.0 || posSec > seam.atSec + 2.0) continue;
+      final key = '$upstreamUrl|${seam.atSec.toStringAsFixed(1)}';
+      if (_prefetchedSeams.contains(key) || _inFlightSeams.contains(key)) continue;
+      if (_prefetchedSeams.length > 64) _prefetchedSeams.clear();
+      _inFlightSeams.add(key);
+      unawaited(_fetchSeamSegments(key, seam.segmentUrls, headers));
+    }
+  }
+
+  Future<void> _fetchSeamSegments(
+    String key,
+    List<String> segmentUrls,
+    Map<String, String>? headers,
+  ) async {
+    try {
+      var warmedAny = false;
+      for (final segUrl in segmentUrls) {
+        if (hasSensitiveAuthToken(segUrl)) continue;
+        final resp = await _dio.get<List<int>>(
+          segUrl,
+          options: Options(
+            headers: {
+              ...?headers != null && headers.isNotEmpty ? headers : null,
+              'Range': 'bytes=0-${LocalMediaProxyRelayCache.maxEntryBytes - 1}',
+            },
+            responseType: ResponseType.bytes,
+            sendTimeout: const Duration(milliseconds: 3000),
+            receiveTimeout: const Duration(milliseconds: 4000),
+            validateStatus: (s) => s != null && s >= 200 && s < 400,
+          ),
+        );
+        final body = resp.data;
+        final status = resp.statusCode ?? 0;
+        if (body != null && body.isNotEmpty && body.length <= LocalMediaProxyRelayCache.maxEntryBytes) {
+          var isComplete = status == 200;
+          if (status == 206) {
+            final cr = LocalMediaProxyFastRangeHelper.parseContentRangeHeader(resp.headers.value('content-range'));
+            isComplete = cr != null && cr.start == 0 && cr.total != null && cr.end == cr.total! - 1;
+          }
+          if (isComplete) {
+            LocalMediaProxyRelayCache.put(
+              url: segUrl,
+              bytes: Uint8List.fromList(body),
+              contentType: resp.headers.value('content-type') ?? 'video/mp2t',
+              ttl: const Duration(seconds: 60),
+            );
+            warmedAny = true;
+          }
+        }
+      }
+      if (warmedAny) {
+        _prefetchedSeams.add(key);
+        debugPrint('[VideoFastLoaderService] 已预热广告接缝正片分片: $key (${segmentUrls.length}片)');
+      }
+    } catch (_) {
+    } finally {
+      _inFlightSeams.remove(key);
     }
   }
 }

@@ -87,6 +87,41 @@ fhd.m3u8
         ),
         '优质极速线',
       );
+      // 词边界与超宽屏防误判
+      expect(
+        M3u8QualityService.resolveDisplayBadgeLabel(
+          trackLabel: '默认线路',
+          trackUrl: 'https://cdn.example.com/vod/file_1080234.mp4',
+        ),
+        '自动画质',
+      );
+      expect(
+        M3u8QualityService.resolveDisplayBadgeLabel(
+          trackLabel: '默认线路',
+          trackUrl: 'https://cdn.example.com/vod/token_a4k9b.mp4',
+        ),
+        '自动画质',
+      );
+      expect(
+        M3u8QualityService.resolveDisplayBadgeLabel(
+          trackLabel: '默认线路',
+          videoWidth: 3440,
+          videoHeight: 1440,
+        ),
+        '2K',
+      );
+      // 过滤冗余 Master 入口并识别是否包含多个不同画质档位
+      const dupMaster = M3u8Track(label: '4K', url: 'https://cdn.example/master.m3u8', bandwidth: 0);
+      const sub4k = M3u8Track(label: '4K', url: 'https://cdn.example/4k.m3u8', bandwidth: 14000000);
+      const sub1080 = M3u8Track(label: '1080P', url: 'https://cdn.example/1080.m3u8', bandwidth: 4500000);
+      final menuTracks = PlayerTrackQualityEnricher.filterVisibleMenuTracks(
+        const [dupMaster, sub4k, sub1080],
+        masterUrls: const {'https://cdn.example/master.m3u8'},
+      );
+      expect(menuTracks.length, 2);
+      expect(menuTracks.any((t) => t.url == dupMaster.url), isFalse);
+      expect(PlayerTrackQualityEnricher.hasMultipleQualityTiers(menuTracks), isTrue);
+      expect(PlayerTrackQualityEnricher.hasMultipleQualityTiers(const [sub4k]), isFalse);
     });
   });
 

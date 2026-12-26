@@ -6,6 +6,7 @@ import '../../../core/device/device_profile.dart';
 import 'cloud_auth_form_widgets.dart';
 import 'cloud_bind_email_dialog.dart';
 import 'cloud_forgot_password_dialog.dart';
+import 'cloud_github_login_button.dart';
 import 'cloud_qr_login_panel.dart';
 
 /// 云端通行证与身份认证设置子页面 (支持设置页跳转与启动门禁模式)
@@ -69,16 +70,11 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     _cloudPassCtrl.dispose();
     _cloudConfirmPassCtrl.dispose();
     _cloudCaptchaCtrl.dispose();
-    _cloudEmailCtrl.dispose();
-    _cloudEmailCodeCtrl.dispose();
-    _cloudInviteCodeCtrl.dispose();
+    _cloudEmailCtrl.dispose(); _cloudEmailCodeCtrl.dispose(); _cloudInviteCodeCtrl.dispose();
     super.dispose();
   }
 
-  void _onAuthUpdate() {
-    if (mounted) setState(() {});
-  }
-
+  void _onAuthUpdate() { if (mounted) setState(() {}); }
   void _handleLoggedOut() {
     _refreshCaptcha();
     CloudInviteQuotaService.instance.fetchRegisterConfig().then((cfg) {
@@ -285,27 +281,31 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(Icons.cloud_outlined, color: theme.colorScheme.primary, size: 24),
             const SizedBox(width: 10),
-            Expanded(
+            Flexible(
               child: Text(
                 _isRegisterMode ? '注册 DeepCloud 云端通行证' : '登录 DeepCloud 云端通行证',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
               ),
             ),
           ],
         ),
         if (!_isRegisterMode) ...[
           const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'qr', label: Text('扫码'), icon: Icon(Icons.qr_code_2, size: 16)),
-              ButtonSegment(value: 'password', label: Text('密码'), icon: Icon(Icons.key_outlined, size: 16)),
-              ButtonSegment(value: 'email', label: Text('邮箱'), icon: Icon(Icons.mail_outline, size: 16)),
-            ],
-            selected: {_loginMethod},
-            onSelectionChanged: (val) => setState(() => _loginMethod = val.first),
+          Center(
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'qr', label: Text('扫码'), icon: Icon(Icons.qr_code_2, size: 16)),
+                ButtonSegment(value: 'password', label: Text('密码'), icon: Icon(Icons.key_outlined, size: 16)),
+                ButtonSegment(value: 'email', label: Text('邮箱'), icon: Icon(Icons.mail_outline, size: 16)),
+              ],
+              selected: {_loginMethod},
+              onSelectionChanged: (val) => setState(() => _loginMethod = val.first),
+            ),
           ),
         ],
         const SizedBox(height: 14),
@@ -448,6 +448,14 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
                   : () => _submitCloudAuth(auth),
             ),
           ),
+          if (!_isRegisterMode) ...[
+            const SizedBox(height: 10),
+            CloudGitHubLoginButton(
+              disabled: _isCloudSubmitting,
+              onSuccess: (msg) => _showTip(msg),
+              onError: (msg) => _showTip(msg, isError: true),
+            ),
+          ],
         ],
         const SizedBox(height: 8),
         Row(

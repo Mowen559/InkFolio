@@ -21,6 +21,8 @@ class PlayerTrackPickerSheet {
     if (renderBox == null || overlay == null) return;
 
     final topLeft = renderBox.localToGlobal(Offset.zero, ancestor: overlay);
+    final availableBelow = (overlay.size.height - topLeft.dy - renderBox.size.height - 20)
+        .clamp(112.0, 260.0);
     final anchorRect = Rect.fromLTWH(
       topLeft.dx,
       topLeft.dy + renderBox.size.height + 6,
@@ -40,9 +42,9 @@ class PlayerTrackPickerSheet {
         side: BorderSide(color: Colors.white.withOpacity(0.18)),
       ),
       constraints: BoxConstraints(
-        minWidth: 112,
-        maxWidth: 210,
-        maxHeight: (MediaQuery.sizeOf(context).height * 0.55).clamp(150.0, 320.0),
+        minWidth: 104,
+        maxWidth: 184,
+        maxHeight: (MediaQuery.sizeOf(context).height * 0.36).clamp(112.0, availableBelow),
       ),
       items: List<PopupMenuEntry<M3u8Track>>.generate(tracks.length, (i) {
         final track = tracks[i];

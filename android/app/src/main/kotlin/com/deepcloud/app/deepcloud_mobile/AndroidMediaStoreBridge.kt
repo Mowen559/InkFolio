@@ -2,7 +2,9 @@ package com.deepcloud.app.deepcloud_mobile
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -31,6 +33,13 @@ object AndroidMediaStoreBridge {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "queryAudioFiles" -> handleQueryAudio(activity, result)
+                    "saveImage" -> handleSaveImage(
+                        activity = activity,
+                        bytes = call.argument<ByteArray>("bytes"),
+                        filename = call.argument<String>("filename") ?: "image.jpg",
+                        mimeType = call.argument<String>("mimeType") ?: "image/jpeg",
+                        result = result,
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -222,6 +231,57 @@ object AndroidMediaStoreBridge {
             }
         }
         return list
+    }
+
+    private fun handleSaveImage(
+        activity: Activity,
+        bytes: ByteArray?,
+        filename: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        if (bytes == null || bytes.isEmpty()) {
+            safeSuccess(result, mapOf("ok" to false, "error" to "图片数据为空"))
+            return
+        }
+        val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "image.jpg" }
+        Thread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                        put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/墨海云笈")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val resolver = activity.contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("无法创建相册条目")
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("无法打开相册输出流")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    activity.runOnUiThread {
+                        safeSuccess(result, mapOf("ok" to true, "path" to "Pictures/墨海云笈/$safeName"))
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "墨海云笈")
+                    if (!dir.exists()) dir.mkdirs()
+                    val out = File(dir, safeName)
+                    out.writeBytes(bytes)
+                    MediaScannerConnection.scanFile(activity, arrayOf(out.absolutePath), arrayOf(mimeType), null)
+                    activity.runOnUiThread {
+                        safeSuccess(result, mapOf("ok" to true, "path" to out.absolutePath))
+                    }
+                }
+            } catch (e: Throwable) {
+                activity.runOnUiThread {
+                    safeSuccess(result, mapOf("ok" to false, "error" to (e.message ?: "保存相册失败")))
+                }
+            }
+        }.start()
     }
 
     private fun safeSuccess(result: MethodChannel.Result, value: Any) {

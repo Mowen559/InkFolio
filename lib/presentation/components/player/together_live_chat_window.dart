@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/device/deep_breakpoints.dart';
 import '../../../core/together/together_models.dart';
 import '../../../core/together/together_room_service.dart';
 import 'together_live_chat_input_bar.dart';
@@ -37,7 +38,9 @@ class _TogetherLiveChatWindowState extends State<TogetherLiveChatWindow> {
       _didInitPlacement = true;
       // 仅超矮横屏音频窗默认收起；视频输入框独立放在播放器底栏。
       final size = MediaQuery.sizeOf(context);
-      if (!widget.overDarkVideo && size.width < 720 && size.height < 460) {
+      if (!widget.overDarkVideo &&
+          DeepBreakpoints.isCompactWidth(size.width) &&
+          size.height < 460) {
         _collapsed = true;
       }
     }

@@ -268,6 +268,23 @@ class _CapabilityKitTabState extends State<_CapabilityKitTab> {
             'bind': '\${state.items}',
           }),
         },
+        {
+          'tag': '跨包组件',
+          'title': '跨规则动态引用 provider:* 小组件与插槽',
+          'summary': '直接引用已安装提供方导出的纯声明式小组件，支持 props.props 覆写、children/Slot 注入与 style 合并。',
+          'snippet': const JsonEncoder.withIndent('  ').convert({
+            'id': 'ext_sec',
+            'type': 'BlockRef',
+            'props': {
+              'block': 'provider:toolkit-ui-blocks-hub:block:nav-section-header',
+              'props': {'title': '精选栏目'},
+            },
+            'style': {'marginTop': 12},
+            'children': [
+              {'id': 'ext_meta', 'type': 'BlockRef', 'props': {'block': 'provider:toolkit-ui-blocks-hub:block:media-meta-strip'}},
+            ],
+          }),
+        },
       ],
     ];
 

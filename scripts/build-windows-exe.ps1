@@ -71,14 +71,54 @@ if (-not $SkipBuildWindows -or -not (Test-Path $ReleaseExe)) {
     Write-Host "`n[1/2] 已跳过编译，使用现有 Release 产物..." -ForegroundColor Green
 }
 
-# 4. 执行 Inno Setup 编译打包
-Write-Host "`n[2/2] 正在调用 Inno Setup 编译生成 Setup.exe..." -ForegroundColor Yellow
-$IssFile = Join-Path $ClientDir "windows\installer.iss"
-& $IsccExe $IssFile
+# 4. 生成洁净 staging 目录并执行 Inno Setup 编译打包（严禁打包 Release\data 下的个人运行态数据）
+$PubspecPath = Join-Path $ClientDir "pubspec.yaml"
+$AppVersion = "1.0.7"
+if (Test-Path $PubspecPath) {
+    $verMatch = Select-String -Path $PubspecPath -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+    if ($verMatch) { $AppVersion = $verMatch.Matches[0].Groups[1].Value }
+}
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Inno Setup 打包失败，退出码: $LASTEXITCODE"
-    exit $LASTEXITCODE
+$ReleaseDir = Split-Path -Parent $ReleaseExe
+$ReleaseDataDir = Join-Path $ReleaseDir "data"
+$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("deepcloud-win-stage-" + [Guid]::NewGuid().ToString("N"))
+
+try {
+    Write-Host "`n[2/2] 正在准备洁净打包目录并调用 Inno Setup 生成 v$AppVersion Setup.exe..." -ForegroundColor Yellow
+    New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
+
+    # 仅拷贝根目录可执行文件/DLL/配置文件以及 DLLs、Lib 目录
+    Get-ChildItem -Path $ReleaseDir -File | ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination $StageDir -Force
+    }
+    foreach ($runtimeDir in @("DLLs", "Lib")) {
+        $srcSub = Join-Path $ReleaseDir $runtimeDir
+        if (Test-Path $srcSub) {
+            Copy-Item -Path $srcSub -Destination (Join-Path $StageDir $runtimeDir) -Recurse -Force
+        }
+    }
+
+    # data\ 下仅保留 Flutter 构建产物，绝不包含 databases/cookies/vault/logs 等本机运行态数据
+    $StageDataDir = Join-Path $StageDir "data"
+    New-Item -ItemType Directory -Path $StageDataDir -Force | Out-Null
+    foreach ($dataAsset in @("flutter_assets", "app.so", "icudtl.dat")) {
+        $srcAsset = Join-Path $ReleaseDataDir $dataAsset
+        if (Test-Path $srcAsset) {
+            Copy-Item -Path $srcAsset -Destination (Join-Path $StageDataDir $dataAsset) -Recurse -Force
+        }
+    }
+
+    $IssFile = Join-Path $ClientDir "windows\installer.iss"
+    & $IsccExe "/DMyAppVersion=$AppVersion" "/DMyAppSourcePath=$StageDir" $IssFile
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Inno Setup 打包失败，退出码: $LASTEXITCODE"
+        exit $LASTEXITCODE
+    }
+} finally {
+    if (Test-Path $StageDir) {
+        Remove-Item -Path $StageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # 5. 检索安装包产物

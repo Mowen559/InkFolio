@@ -189,6 +189,67 @@ void main() {
       }
     });
 
+    test('magnet 目录仅有 trackers.txt/settings.json 时不误判为已安装，卸载保留 Tracker',
+        () async {
+      final sandbox = await Directory.systemTemp.createTemp('dc_mag_meta_');
+      addTearDown(() async {
+        if (await sandbox.exists()) await sandbox.delete(recursive: true);
+      });
+
+      final magDir = Directory(p.join(sandbox.path, 'runtimes', 'magnet'))
+        ..createSync(recursive: true);
+      final trackers = File(p.join(magDir.path, 'trackers.txt'))
+        ..writeAsStringSync('udp://tracker.opentrackr.org:1337/announce\n');
+      final settings = File(p.join(magDir.path, 'settings.json'))
+        ..writeAsStringSync('{}');
+
+      expect(
+        RuntimeEnvUninstaller.hasSandboxArtifact('magnet',
+            sandboxRootOverride: sandbox),
+        isFalse,
+      );
+      expect(
+        RuntimeEnvUninstaller.hasSandboxArtifact('magnet',
+            binaryPath: trackers.path, sandboxRootOverride: sandbox),
+        isFalse,
+      );
+
+      final fakeBin = File(p.join(magDir.path, 'torrest.exe'))
+        ..writeAsStringSync('exe');
+      expect(
+        RuntimeEnvUninstaller.hasSandboxArtifact('magnet',
+            binaryPath: fakeBin.path, sandboxRootOverride: sandbox),
+        isTrue,
+      );
+
+      var savedCfg = CodeEnvironmentConfig(magnetPath: fakeBin.path);
+      final res = await RuntimeEnvUninstaller.uninstall(
+        runtimeId: 'magnet',
+        sandboxRootOverride: sandbox,
+        stopMagnetDaemon: () async {},
+        loadConfig: () async => savedCfg,
+        saveConfig: (next) async => savedCfg = next,
+        reprobe: (id, cfg) async => RuntimeEnvItem(
+          id: id,
+          name: '磁力解析引擎',
+          category: '外部按需依赖',
+          available: false,
+          requiredFor: 'magnet://',
+          canUninstall: RuntimeEnvUninstaller.hasSandboxArtifact('magnet',
+              binaryPath: cfg.magnetPath, sandboxRootOverride: sandbox),
+        ),
+      );
+
+      expect(res['ok'], isTrue);
+      expect(res['removedCount'], 1);
+      expect(fakeBin.existsSync(), isFalse);
+      expect(trackers.existsSync(), isTrue);
+      expect(settings.existsSync(), isTrue);
+      expect(savedCfg.magnetPath, isEmpty);
+      expect((res['item'] as Map)['canUninstall'], isFalse);
+      expect((res['item'] as Map)['showDownloadControls'], isTrue);
+    });
+
     test('Android 迅雷内置就绪暴露 thunderBuiltin=true 且隐藏假下载占位 URL', () async {
       final mag = await RuntimeEnvDetectorService.probeMagnet(
         platformOverride: 'android',

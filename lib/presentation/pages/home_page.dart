@@ -22,6 +22,7 @@ import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_merge_strategy.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
+import '../../core/player/playback_memory_pressure_guard.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/router/action/comic_context_helper.dart';
 import '../../core/router/action/page_title_resolver.dart';
@@ -36,6 +37,8 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
+import '../../core/kernel/slot_mount_models.dart';
+import '../kernel/home_slot_hosts.dart';
 import '../components/tv_focus_memory.dart';
 import '../components/tv_focus_navigation.dart';
 import '../components/col_type_sliver_builder.dart';
@@ -54,6 +57,7 @@ import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
 import 'home/home_detail_aggregation_helper.dart';
 import 'home/home_detail_resume_helper.dart';
+import 'home/home_empty_onboarding_canvas.dart';
 import 'home/home_feature_guide_helper.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
@@ -67,7 +71,6 @@ import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
 import 'sync/cloud_auth_subpage.dart';
-import 'workbench/code_workbench_page.dart';
 part 'home/home_actions_part.dart';
 part 'home/home_execution_part.dart';
 part 'home/home_navigation_part.dart';
@@ -118,12 +121,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   final _detailResumeTracker = HomeDetailResumeTracker();
   Timer? _asyncFrameTabTimer;
   bool _isResolvingAutoPlay = false;
-  bool get _hasActiveInlinePlayer =>
-      !DeviceProfile.isTv(context) &&
-      _currentNavIndex == 0 &&
-      _pageStack.length > 1 &&
-      _activeInlinePlayback != null &&
-      _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
+  bool get _hasActiveInlinePlayer => !DeviceProfile.isTv(context) && _currentNavIndex == 0 && _pageStack.length > 1 && _activeInlinePlayback != null && _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
   void _mutateState(VoidCallback fn) {
     if (mounted) setState(fn);
   }
@@ -217,8 +215,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void didHaveMemoryPressure() {
     super.didHaveMemoryPressure();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    PaintingBinding.instance.imageCache.clear();
+    PlaybackMemoryPressureGuard.trimAllPlaybackCaches(clearWarmPlayer: true, clearPreloader: true, clearImageCache: true);
     HikerImageFallbackFetcher.instance.clearMemory();
   }
   void _onScroll() {
@@ -380,7 +377,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           child: TvFocusMemoryScope(controller: _focusMemory, scrollController: _scrollController,
             contextId: (currentFrame?.sessionId ?? _currentRule?.id ?? 'empty'),
             items: currentFrame?.items ?? const [], ready: !_isLoading && !(currentFrame?.isLoading ?? false),
-            child: _buildResponsiveViewport(allowTopBleed: allowTopBleed)),
+            child: HomeSurfaceSlotHost(
+              rules: _rules,
+              currentRuleId: _currentRule?.id,
+              onSwitchRule: _switchRule,
+              fallback: _buildResponsiveViewport(allowTopBleed: allowTopBleed),
+            )),
         ),
     };
 
@@ -412,17 +414,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               panelWidth: panelWidth,
               rules: _rules,
               currentRule: _currentRule,
-              onSelectRule: (rule) {
-                _closeMinusOnePanel();
-                _switchRule(rule);
-              },
+              onSelectRule: (rule) { _closeMinusOnePanel(); _switchRule(rule); },
         onRefreshRules: _refreshRulesList,
-        onOpenImport: () {
-          _closeMinusOnePanel();
-          Navigator.of(context).push(MaterialPageRoute(
-            builder: (routeCtx) => RulesManagerPage(onRuleSelected: (rule) { SafeNavigator.safePop(routeCtx); _switchRule(rule); }),
-          ));
-        },
+        onOpenImport: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (routeCtx) => RulesManagerPage(onRuleSelected: (rule) { SafeNavigator.safePop(routeCtx); _switchRule(rule); }))); },
         onOpenCloudPassport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CloudAuthSubpage())),
         onOpenSourceManagement: () { _closeMinusOnePanel(); Navigator.of(context).push(MaterialPageRoute(builder: (_) => SourceManagementPage(rules: _rules))); },
         onOpenSettings: () { _closeMinusOnePanel(); setState(() => _currentNavIndex = 3); },
@@ -491,6 +485,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       tryInlinePlayerBack: () =>
           _hasActiveInlinePlayer && _inlineBridge.handleBack(),
       popFrame: _popFrame,
+      tryReturnToHomeSurface: () {
+        final homeRule = resolveActiveHomeSurfaceRule(_rules);
+        if (homeRule == null || _currentRule?.id == homeRule.id) return false;
+        _switchRule(homeRule);
+        return true;
+      },
       lastPopTime: _lastPopTime,
     );
   }

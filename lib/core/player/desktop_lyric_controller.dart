@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../database/app_database.dart';
+import '../../presentation/components/audio/audio_stage_track_actions.dart';
 import 'audio_service.dart';
 
 /// 桌面独立悬浮歌词持久化偏好配置
@@ -72,6 +73,8 @@ class DesktopLyricController extends ChangeNotifier {
   bool _loaded = false;
   bool _attached = false;
   bool _pendingResetBounds = false;
+  bool _isFavorite = false;
+  String _lastFavTrackKey = '';
   String _lastSyncFingerprint = '';
   AudioService? _audio;
 
@@ -187,7 +190,53 @@ class DesktopLyricController extends ChangeNotifier {
     await syncNow(force: true);
   }
 
-  void _onAudioChanged() => unawaited(syncNow());
+  void _onAudioChanged() {
+    final track = _audio?.currentTrack;
+    final key = track == null ? '' : '${track.id}|${track.url}';
+    if (key != _lastFavTrackKey) {
+      _lastFavTrackKey = key;
+      if (track == null) {
+        _isFavorite = false;
+      } else {
+        unawaited(AudioStageFavoriteHelper.isFavorited(track).then((fav) {
+          if (_lastFavTrackKey == key && _isFavorite != fav) {
+            _isFavorite = fav;
+            unawaited(syncNow());
+          }
+        }));
+      }
+    }
+    unawaited(syncNow());
+  }
+
+  double _computeLineProgress(AudioService? audio) {
+    if (audio == null || audio.parsedLyrics.isEmpty) return 0.0;
+    final idx = audio.currentLyricIndex;
+    if (idx < 0 || idx >= audio.parsedLyrics.length) return 0.0;
+    final line = audio.parsedLyrics[idx];
+    final posMs = audio.position.inMilliseconds;
+    if (line.words.isNotEmpty) {
+      var doneChars = 0.0;
+      var totalChars = 0.0;
+      for (final w in line.words) {
+        final len = w.text.isEmpty ? 1.0 : w.text.length.toDouble();
+        totalChars += len;
+        if (posMs >= w.startMs + w.durationMs) {
+          doneChars += len;
+        } else if (posMs > w.startMs && w.durationMs > 0) {
+          doneChars += len * ((posMs - w.startMs) / w.durationMs).clamp(0.0, 1.0);
+        }
+      }
+      if (totalChars > 0) return (doneChars / totalChars).clamp(0.0, 1.0);
+    }
+    final startMs = line.timeMs;
+    final endMs = idx + 1 < audio.parsedLyrics.length
+        ? audio.parsedLyrics[idx + 1].timeMs
+        : audio.duration.inMilliseconds;
+    final span = endMs - startMs;
+    if (span <= 0) return 0.0;
+    return ((posMs - startMs) / span).clamp(0.0, 1.0);
+  }
 
   Map<String, dynamic> buildPayload(AudioService? audio, {bool? forceTaskbarMode}) {
     final track = audio?.currentTrack;
@@ -203,12 +252,18 @@ class DesktopLyricController extends ChangeNotifier {
         : (audio!.nextLyricLine.trim().isNotEmpty
             ? audio.nextLyricLine.trim()
             : (audio.currentLyricLine.trim().isNotEmpty ? track.title : (audio.isPlaying ? 'DeepCloud 音频舞台' : '已暂停')));
+    // 量化至 0.02 步长，兼顾丝滑卡拉 OK 推进与低 IPC 开销
+    final rawProg = _computeLineProgress(audio);
+    final quantizedProg = (rawProg * 50).round() / 50.0;
     return {
       'visible': _prefs.enabled && hasTrack,
       'primary': primary,
       'secondary': secondary,
       'trackTitle': track?.title ?? '',
       'isPlaying': audio?.isPlaying ?? false,
+      'isFavorite': _isFavorite,
+      'lineProgress': quantizedProg,
+      'accentColor': 0xFF1677FF,
       'taskbarMode': taskbarMode,
       'locked': _prefs.locked,
       'opacity': _prefs.opacity,
@@ -263,6 +318,12 @@ class DesktopLyricController extends ChangeNotifier {
           await _audio?.next();
         } else if (action == 'prev') {
           await _audio?.previous();
+        } else if (action == 'toggleFavorite') {
+          final track = _audio?.currentTrack;
+          if (track != null) {
+            _isFavorite = await AudioStageFavoriteHelper.toggleFavorite(track);
+            await syncNow(force: true);
+          }
         }
         return true;
       default:

@@ -6,12 +6,15 @@ import '../network/hybrid_cookie_bridge.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'disc/disc_proxy_handler.dart';
+import 'pipeline/media_pipeline_service.dart';
 import 'streaming/cenc_range_proxy_service.dart';
+import 'streaming/rule_dynamic_proxy_handler.dart';
 import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_web_proxy_service.dart';
 import 'hls_remux_helper.dart';
 import 'local_download_live_handler.dart';
 import 'local_ephemeral_html_handler.dart';
+import 'local_hiker_x5_sync_handler.dart';
 import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_redirect_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
@@ -227,9 +230,33 @@ class LocalMediaProxyService {
     return uri.toString();
   }
 
+  /// 探测远端 TS 分片前部字节（复用代理连接池与重定向守卫，供广告预判与实时探测共用）
+  Future<Uint8List?> fetchSegmentHead(
+    String segUrl, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(milliseconds: 1400),
+  }) async {
+    final segUri = Uri.tryParse(segUrl);
+    if (segUri == null || !segUri.hasScheme) return null;
+    final reqHeaders = headers ?? const <String, String>{};
+    final out = await LocalMediaProxyRouter.instance.openAdaptive<Uint8List?>(
+      uri: segUri,
+      open: ({required direct}) => LocalMediaProxyRedirectHelper.fetchSegmentHead(
+        client: _getUpstreamClient(direct: direct),
+        uri: segUri,
+        headers: reqHeaders,
+        timeout: timeout,
+      ),
+      statusCodeOf: (b) => b != null ? HttpStatus.ok : HttpStatus.badGateway,
+      discardResponse: (_) {},
+    );
+    return out.response;
+  }
+
   /// 内部请求调度器
   Future<void> _handleRequest(HttpRequest request) async {
     try {
+      if (await LocalHikerX5SyncHandler.tryHandle(request)) return;
       if (await LocalEphemeralHtmlHandler.tryHandle(request)) return;
       if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
       if (await LocalSpiderProxyHandler.tryHandle(request)) return;
@@ -254,10 +281,8 @@ class LocalMediaProxyService {
         return;
       }
 
-      if (path == '/cenc') {
-        await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true));
-        return;
-      }
+      if (path == '/cenc') { await CencRangeProxyService.handleRequest(request, _getUpstreamClient(direct: true)); return; }
+      if (path.startsWith('/proxy-js/')) { await RuleDynamicProxyHandler.handleRequest(request); return; }
 
       if (path != '/proxy') {
         request.response.statusCode = HttpStatus.notFound;
@@ -329,13 +354,15 @@ class LocalMediaProxyService {
       if (curUa == 'LogStatistic' && (lowerHost.contains('.drive.quark.cn') || lowerHost.contains('.drive.uc.cn'))) {
         requestHeaders.removeWhere((k, _) => k.toLowerCase() == 'referer');
       }
-      final fastThreads = int.tryParse(request.uri.queryParameters['fast_threads'] ?? '') ?? 0;
+      final activePlan = await MediaPipelineService.resolvePlan(explicitParam: request.uri.queryParameters['pipe'], targetUrl: targetUrl, headers: requestHeaders, ruleTitle: request.uri.queryParameters['rule']);
+      final fastThreads = activePlan != null ? 0 : (int.tryParse(request.uri.queryParameters['fast_threads'] ?? '') ?? 0);
       Future<({HttpClientResponse response, Uri finalUri})> openUpstream({
         required bool direct,
         String? overrideRange,
       }) async {
         final client = _getUpstreamClient(direct: direct);
-        final clientRange = looksLikeM3u8Target ? null : (overrideRange ?? request.headers.value(HttpHeaders.rangeHeader));
+        final rawRange = looksLikeM3u8Target ? null : (overrideRange ?? request.headers.value(HttpHeaders.rangeHeader));
+        final clientRange = activePlan != null ? MediaPipelineService.computeUpstreamRange(activePlan, rawRange) : rawRange;
         final redirected = await LocalMediaProxyRedirectHelper.openWithManualRedirects(
           client: client,
           initialUri: targetUri,
@@ -378,6 +405,9 @@ class LocalMediaProxyService {
         return;
       }
 
+      Future<Uint8List?> probeSegmentHead(String segUrl) =>
+          fetchSegmentHead(segUrl, headers: requestHeaders);
+
       if (request.method == 'GET' && fastThreads == 0) {
         final explicitPng2Ts = (matchedProxyRule?.png2Ts == true) || request.uri.queryParameters['png2ts'] == '1';
         final relayHit = explicitPng2Ts ? null : LocalMediaProxyRelayCache.take(targetUrl);
@@ -390,6 +420,7 @@ class LocalMediaProxyService {
               baseUrl: targetUrl,
               fallbackPort: _port,
               rawHeaders: rawHeaders,
+              probeSegmentHead: probeSegmentHead,
             );
           } else {
             await LocalMediaProxyRelayCache.serveHttpHit(request, relayHit);
@@ -398,8 +429,20 @@ class LocalMediaProxyService {
         }
       }
 
-      final openResult = await openWithFallback();
-      final remoteRes = openResult.response;
+      var openResult = await openWithFallback();
+      var remoteRes = openResult.response;
+      // 命中 CDN Referer ACL 拦截（如 toutiaovod 报 403 denied by Referer ACL）时，剥离 Referer/Origin 轻重试一次
+      if (remoteRes.statusCode == HttpStatus.forbidden) {
+        final cdnErr = (remoteRes.headers.value('x-tengine-error') ?? '').toLowerCase();
+        final hasRefOrOrigin = requestHeaders.keys.any((k) => const {'referer', 'origin'}.contains(k.toLowerCase()));
+        if (hasRefOrOrigin && cdnErr.contains('referer')) {
+          unawaited(remoteRes.drain<void>().catchError((_) {}));
+          requestHeaders.removeWhere((k, _) => const {'referer', 'origin'}.contains(k.toLowerCase()));
+          debugPrint('[LocalMediaProxy] 命中 Referer ACL 403，剥离 Referer/Origin 重试 | url=$targetUrl');
+          openResult = await openWithFallback();
+          remoteRes = openResult.response;
+        }
+      }
       final effectiveBaseUrl = remoteRes.redirects.isNotEmpty
           ? resolveEffectiveBaseUrl(targetUrl, remoteRes.redirects)
           : openResult.finalUri.toString();
@@ -435,41 +478,12 @@ class LocalMediaProxyService {
         await request.response.close();
         return;
       }
-
       if (isM3u8 && (remoteRes.statusCode == HttpStatus.ok || remoteRes.statusCode == HttpStatus.partialContent)) {
-        final rawBytes = await LocalMediaProxyRedirectHelper.readBoundedStream(
-          remoteRes,
-          maxBytes: 8 * 1024 * 1024,
-          timeout: const Duration(seconds: 12),
-        );
+        final rawBytes = await LocalMediaProxyRedirectHelper.readBoundedStream(remoteRes, maxBytes: 8 * 1024 * 1024, timeout: const Duration(seconds: 12));
         final rawBody = utf8.decode(rawBytes, allowMalformed: true);
-        await LocalMediaProxyRedirectHelper.writeRewrittenM3u8Response(
-          request: request,
-          rawBody: rawBody,
-          baseUrl: effectiveBaseUrl,
-          fallbackPort: _port,
-          rawHeaders: rawHeaders,
-          probeSegmentHead: (segUrl) async {
-            final segUri = Uri.tryParse(segUrl);
-            if (segUri == null || !segUri.hasScheme) return null;
-            final client = _getUpstreamClient(direct: true);
-            final req = await client.getUrl(segUri).timeout(const Duration(milliseconds: 600));
-            requestHeaders.forEach((k, v) {
-              if (k.toLowerCase() != 'range' && k.toLowerCase() != 'host') req.headers.set(k, v);
-            });
-            req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
-            final resp = await req.close().timeout(const Duration(milliseconds: 600));
-            if (resp.statusCode != HttpStatus.ok && resp.statusCode != HttpStatus.partialContent) {
-              await resp.drain<void>().catchError((_) {});
-              return null;
-            }
-            return LocalMediaProxyRedirectHelper.readBoundedStream(
-              resp,
-              maxBytes: 8192,
-              timeout: const Duration(milliseconds: 600),
-            );
-          },
-        );
+        await LocalMediaProxyRedirectHelper.writeRewrittenM3u8Response(request: request, rawBody: rawBody, baseUrl: effectiveBaseUrl, fallbackPort: _port, rawHeaders: rawHeaders, probeSegmentHead: probeSegmentHead);
+      } else if (activePlan != null && !isM3u8 && (remoteRes.statusCode == HttpStatus.ok || remoteRes.statusCode == HttpStatus.partialContent)) {
+        await MediaPipelineService.pipeHttpResponse(upstream: remoteRes, clientReq: request, plan: activePlan, clientRange: request.headers.value(HttpHeaders.rangeHeader));
       } else {
         await LocalMediaProxyRedirectHelper.pipeWithBackpressure(remoteRes, request);
       }

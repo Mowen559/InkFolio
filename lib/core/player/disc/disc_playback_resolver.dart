@@ -7,9 +7,11 @@ import 'disc_proxy_handler.dart';
 class DiscPlaybackResolver {
   DiscPlaybackResolver._();
 
-  static bool isDiscTarget(String rawUrl) {
+  static bool isDiscTarget(String rawUrl, {String? fileNameHint}) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return false;
+    final hint = (fileNameHint ?? '').trim().split('#').first.split('?').first.toLowerCase();
+    if (hint.endsWith('.iso')) return true;
     final cleanPath = trimmed.split('#').first.split('?').first.toLowerCase();
     if (cleanPath.endsWith('.iso')) return true;
     final uri = Uri.tryParse(trimmed);

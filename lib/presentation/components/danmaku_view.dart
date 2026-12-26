@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,9 @@ class DanmakuView extends StatefulWidget {
   final double displayArea;
   final double? speedMultiplier;
   final DanmakuColorMode? colorMode;
+  final double playbackRate;
+  final double topSafeInset;
+  final double bottomSafeInset;
 
   const DanmakuView({
     super.key,
@@ -31,6 +35,9 @@ class DanmakuView extends StatefulWidget {
     this.displayArea = 1.0,
     this.speedMultiplier,
     this.colorMode,
+    this.playbackRate = 1.0,
+    this.topSafeInset = 0.0,
+    this.bottomSafeInset = 0.0,
   });
 
   static const List<double> displayAreaPresets = <double>[0.25, 0.5, 0.75, 1.0];
@@ -40,13 +47,17 @@ class DanmakuView extends StatefulWidget {
     required double canvasHeight,
     required double fontSize,
     required double displayArea,
+    double topSafeInset = 0.0,
+    double bottomSafeInset = 0.0,
   }) {
     if (canvasHeight <= 0 || !canvasHeight.isFinite) {
       return (trackCount: 0, topPad: 0.0, maxBottom: 0.0);
     }
     final normalizedArea = (displayArea.isFinite ? displayArea : 1.0).clamp(0.25, 1.0);
-    final topPad = canvasHeight < 220 ? 8.0 : 18.0;
-    final available = (canvasHeight - topPad).clamp(0.0, canvasHeight);
+    final baseTopPad = canvasHeight < 220 ? 8.0 : 18.0;
+    final topPad = math.max(baseTopPad, topSafeInset.isFinite ? topSafeInset.clamp(0.0, canvasHeight * 0.45) : 0.0);
+    final safeBottom = bottomSafeInset.isFinite ? bottomSafeInset.clamp(0.0, canvasHeight * 0.45) : 0.0;
+    final available = (canvasHeight - topPad - safeBottom).clamp(0.0, canvasHeight);
     final usableHeight = available * normalizedArea;
     final trackHeight = (fontSize + 10.0).clamp(12.0, 80.0);
     final rawTracks = usableHeight <= 0 ? 0 : (usableHeight / trackHeight).floor();
@@ -57,26 +68,32 @@ class DanmakuView extends StatefulWidget {
     );
   }
 
-  /// 按画布宽度与速度倍率计算舒适的弹幕飞过屏幕周期（宽屏更从容，避免高速晃眼）
+  /// 按画布宽度与速度倍率计算舒适的弹幕飞过屏幕周期（窄屏适配合理速度，宽屏更从容）
   static double resolveWindowSeconds(
     double screenWidth, {
     double speedMultiplier = 1.0,
   }) {
-    final baseSec = screenWidth <= 0
-        ? 8.5
-        : (screenWidth / 150.0).clamp(7.5, 14.0).toDouble();
+    final double baseSec;
+    if (screenWidth <= 0) {
+      baseSec = 8.5;
+    } else if (screenWidth < 600) {
+      baseSec = (screenWidth / 85.0).clamp(4.5, 6.5).toDouble();
+    } else {
+      baseSec = (screenWidth / 150.0).clamp(7.5, 14.0).toDouble();
+    }
     final speed = (speedMultiplier.isFinite ? speedMultiplier : 1.0)
         .clamp(DanmakuPreferences.minSpeed, DanmakuPreferences.maxSpeed)
         .toDouble();
     return baseSec / speed;
   }
 
-  /// 在已按时间升序排列的弹幕列表中通过二分查找提取当前活跃时间窗，并保留原索引用于稳定轨道查询
+  /// 在已按时间升序排列的弹幕列表中通过二分查找提取当前活跃时间窗，并按入场水位线过滤旧滚动弹幕
   static List<int> selectActiveIndices(
     List<DanmakuItem> sortedItems,
     double curSec, {
     double windowSec = 8.5,
     int maxVisible = 48,
+    double? minEntryTimeSec,
   }) {
     if (sortedItems.isEmpty || maxVisible <= 0) return const [];
     final lookbackSec = math.max(windowSec, DanmakuTrackScheduler.staticDurationSec);
@@ -96,7 +113,11 @@ class DanmakuView extends StatefulWidget {
     for (int i = low; i < sortedItems.length; i++) {
       final item = sortedItems[i];
       if (item.time > curSec) break;
-      final itemLife = (item.mode == 4 || item.mode == 5)
+      final mode = DanmakuItem.normalizeMode(item.mode);
+      if (minEntryTimeSec != null && mode != 4 && mode != 5 && item.time < minEntryTimeSec) {
+        continue;
+      }
+      final itemLife = (mode == 4 || mode == 5)
           ? DanmakuTrackScheduler.staticDurationSec
           : windowSec;
       if (curSec <= item.time + itemLife) {
@@ -127,7 +148,7 @@ class DanmakuView extends StatefulWidget {
 }
 
 class _DanmakuViewState extends State<DanmakuView>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   List<DanmakuItem> _sortedCache = const [];
   List<DanmakuItem>? _lastSourceRef;
   int _lastSourceLen = -1;
@@ -140,22 +161,38 @@ class _DanmakuViewState extends State<DanmakuView>
 
   double _anchorSec = 0.0;
   int _anchorClockMs = 0;
+  int _lastTickPaintMs = 0;
   bool _isAdvancing = false;
   double _smoothSec = 0.0;
+  double? _entryWatermarkSec;
+  int? _lastWidthBucket;
+  bool _appResumed = true;
+  int get _minTickIntervalMs => (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ? 22 : 14;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ticker = createTicker(_onTick);
     DanmakuPreferences.instance.addListener(_onPrefsChanged);
     _rebuildSortedCacheIfNeeded();
     _syncPositionSource(null);
+    if (_anchorSec > 0.05) {
+      _entryWatermarkSec = _anchorSec;
+    }
+    _syncTickerState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
     _syncTickerState();
   }
 
   @override
   void didUpdateWidget(covariant DanmakuView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final wasEmpty = _sortedCache.isEmpty;
     if (oldWidget.fontSize != widget.fontSize || oldWidget.colorMode != widget.colorMode) {
       _painterCache.clear();
       _scheduler.invalidate();
@@ -164,15 +201,23 @@ class _DanmakuViewState extends State<DanmakuView>
     _syncPositionSource(oldWidget);
     if (widget.positionListenable == null &&
         oldWidget.currentPosition != widget.currentPosition) {
-      _anchorSec = widget.currentPosition.inMilliseconds / 1000.0;
+      final nextSec = widget.currentPosition.inMilliseconds / 1000.0;
+      if ((nextSec - _anchorSec).abs() > 1.2) {
+        _entryWatermarkSec = nextSec;
+      }
+      _anchorSec = nextSec;
       _smoothSec = _anchorSec;
       _paintNotifier.tick();
+    }
+    if ((!oldWidget.enabled && widget.enabled) || (wasEmpty && _sortedCache.isNotEmpty)) {
+      _entryWatermarkSec = _smoothSec;
     }
     _syncTickerState();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     DanmakuPreferences.instance.removeListener(_onPrefsChanged);
     widget.positionListenable?.removeListener(_onPositionChanged);
     _ticker.dispose();
@@ -210,32 +255,52 @@ class _DanmakuViewState extends State<DanmakuView>
     final nextSec = pos.inMilliseconds / 1000.0;
     final nowMs = _clock.elapsedMilliseconds;
     final delta = nextSec - _anchorSec;
-    _isAdvancing = delta > 0.005 && delta < 0.8;
+    if (delta.abs() > 1.2) {
+      _entryWatermarkSec = nextSec;
+    }
+    final rate = widget.playbackRate.isFinite ? widget.playbackRate.clamp(0.25, 4.0) : 1.0;
+    _isAdvancing = delta > 0.005 && delta < (0.8 * rate + 0.4);
     _anchorSec = nextSec;
     _anchorClockMs = nowMs;
     if ((_smoothSec - nextSec).abs() > 0.35 || !_isAdvancing) {
       _smoothSec = nextSec;
     }
+    _syncTickerState();
     _paintNotifier.tick();
   }
 
   void _onTick(Duration _) {
-    if (!widget.enabled || _sortedCache.isEmpty || !_isAdvancing) return;
-    final elapsedMs = _clock.elapsedMilliseconds - _anchorClockMs;
-    if (elapsedMs > 380) {
-      _isAdvancing = false;
+    if (!widget.enabled || _sortedCache.isEmpty || !_appResumed) {
+      _ticker.stop();
       return;
     }
-    final nextSmooth = _anchorSec + elapsedMs / 1000.0;
-    if ((nextSmooth - _smoothSec).abs() > 0.0005) {
+    if (!_isAdvancing) {
+      _ticker.stop();
+      return;
+    }
+    final nowMs = _clock.elapsedMilliseconds;
+    final elapsedMs = nowMs - _anchorClockMs;
+    if (elapsedMs > 380) {
+      _isAdvancing = false;
+      _ticker.stop();
+      return;
+    }
+    if (nowMs - _lastTickPaintMs < _minTickIntervalMs) return;
+    final rate = widget.playbackRate.isFinite ? widget.playbackRate.clamp(0.25, 4.0) : 1.0;
+    final nextSmooth = _anchorSec + (elapsedMs / 1000.0) * rate;
+    if ((nextSmooth - _smoothSec).abs() > 0.008) {
+      _lastTickPaintMs = nowMs;
       _smoothSec = nextSmooth;
       _paintNotifier.tick();
     }
   }
 
   void _syncTickerState() {
-    final shouldRun =
-        widget.enabled && _sortedCache.isNotEmpty && widget.positionListenable != null;
+    final shouldRun = _appResumed &&
+        _isAdvancing &&
+        widget.enabled &&
+        _sortedCache.isNotEmpty &&
+        widget.positionListenable != null;
     if (shouldRun && !_ticker.isActive) {
       _ticker.start();
     } else if (!shouldRun && _ticker.isActive) {
@@ -278,22 +343,30 @@ class _DanmakuViewState extends State<DanmakuView>
 
     return RepaintBoundary(
       child: IgnorePointer(
-        child: Opacity(
-          opacity: widget.opacity.clamp(0.0, 1.0),
-          child: CustomPaint(
-            size: Size.infinite,
-            painter: _DanmakuCanvasPainter(
-              repaint: _paintNotifier,
-              getCurSec: () => _smoothSec,
-              sortedItems: _sortedCache,
-              fontSize: widget.fontSize,
-              maxVisibleItems: widget.maxVisibleItems,
-              displayArea: widget.displayArea,
-              speedMultiplier: effectiveSpeed,
-              colorMode: effectiveColorMode,
-              painterCache: _painterCache,
-              scheduler: _scheduler,
-            ),
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: _DanmakuCanvasPainter(
+            repaint: _paintNotifier,
+            getCurSec: () => _smoothSec,
+            getEntryWatermark: (width) {
+              final bucket = (width / 48.0).round();
+              if (_lastWidthBucket != null && _lastWidthBucket != bucket) {
+                _entryWatermarkSec = _smoothSec;
+              }
+              _lastWidthBucket = bucket;
+              return _entryWatermarkSec;
+            },
+            sortedItems: _sortedCache,
+            opacity: widget.opacity.clamp(0.0, 1.0),
+            fontSize: widget.fontSize,
+            maxVisibleItems: widget.maxVisibleItems,
+            displayArea: widget.displayArea,
+            topSafeInset: widget.topSafeInset,
+            bottomSafeInset: widget.bottomSafeInset,
+            speedMultiplier: effectiveSpeed,
+            colorMode: effectiveColorMode,
+            painterCache: _painterCache,
+            scheduler: _scheduler,
           ),
         ),
       ),
@@ -307,10 +380,14 @@ class _PaintClockNotifier extends ChangeNotifier {
 
 class _DanmakuCanvasPainter extends CustomPainter {
   final double Function() getCurSec;
+  final double? Function(double width) getEntryWatermark;
   final List<DanmakuItem> sortedItems;
+  final double opacity;
   final double fontSize;
   final int maxVisibleItems;
   final double displayArea;
+  final double topSafeInset;
+  final double bottomSafeInset;
   final double speedMultiplier;
   final DanmakuColorMode colorMode;
   final DanmakuPainterCache painterCache;
@@ -319,10 +396,14 @@ class _DanmakuCanvasPainter extends CustomPainter {
   _DanmakuCanvasPainter({
     required Listenable repaint,
     required this.getCurSec,
+    required this.getEntryWatermark,
     required this.sortedItems,
+    required this.opacity,
     required this.fontSize,
     required this.maxVisibleItems,
     required this.displayArea,
+    required this.topSafeInset,
+    required this.bottomSafeInset,
     required this.speedMultiplier,
     required this.colorMode,
     required this.painterCache,
@@ -336,10 +417,13 @@ class _DanmakuCanvasPainter extends CustomPainter {
       canvasHeight: size.height,
       fontSize: fontSize,
       displayArea: displayArea,
+      topSafeInset: topSafeInset,
+      bottomSafeInset: bottomSafeInset,
     );
     if (layout.trackCount <= 0) return;
 
     final curSec = getCurSec();
+    final minEntryTimeSec = getEntryWatermark(size.width);
     final windowSec = DanmakuView.resolveWindowSeconds(
       size.width,
       speedMultiplier: speedMultiplier,
@@ -349,6 +433,7 @@ class _DanmakuCanvasPainter extends CustomPainter {
       curSec,
       windowSec: windowSec,
       maxVisible: maxVisibleItems,
+      minEntryTimeSec: minEntryTimeSec,
     );
     if (activeIndices.isEmpty) return;
 
@@ -371,13 +456,15 @@ class _DanmakuCanvasPainter extends CustomPainter {
         item: item,
         fontSize: fontSize,
         colorMode: colorMode,
+        opacity: opacity,
       );
       final y = layout.topPad + trackIndex * trackHeight;
       if (y + pair.height > layout.maxBottom || y + pair.height > size.height) {
         continue;
       }
 
-      if (item.mode == 4 || item.mode == 5) {
+      final mode = DanmakuItem.normalizeMode(item.mode);
+      if (mode == 4 || mode == 5) {
         final x = ((size.width - pair.width) / 2.0).clamp(0.0, size.width);
         pair.paint(canvas, Offset(x, y));
       } else {
@@ -393,9 +480,12 @@ class _DanmakuCanvasPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DanmakuCanvasPainter oldDelegate) =>
       oldDelegate.sortedItems != sortedItems ||
+      oldDelegate.opacity != opacity ||
       oldDelegate.fontSize != fontSize ||
       oldDelegate.maxVisibleItems != maxVisibleItems ||
       oldDelegate.displayArea != displayArea ||
+      oldDelegate.topSafeInset != topSafeInset ||
+      oldDelegate.bottomSafeInset != bottomSafeInset ||
       oldDelegate.speedMultiplier != speedMultiplier ||
       oldDelegate.colorMode != colorMode;
 }

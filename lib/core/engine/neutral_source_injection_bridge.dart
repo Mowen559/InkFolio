@@ -94,7 +94,9 @@ class NeutralSourceInjectionBridge {
         return {'ok': false, 'error': 'SOURCE_UNAVAILABLE'};
       }
       if (entry.kind == 'audio_custom_script') {
-        final out = await AudioScriptSourceRunner.resolveAudio(entry, params, http);
+        final rawAction = '${params['action'] ?? 'musicUrl'}'.trim();
+        final action = (rawAction == 'lyric' || rawAction == 'pic') ? rawAction : 'musicUrl';
+        final out = await AudioScriptSourceRunner.resolveAction(entry, action, params, http);
         return out != null ? {'ok': true, 'data': out} : {'ok': false, 'error': 'RESOLVE_EMPTY'};
       }
       return _invokeRoleSafe(role.isNotEmpty ? role : _firstRoleOf(entry), params);

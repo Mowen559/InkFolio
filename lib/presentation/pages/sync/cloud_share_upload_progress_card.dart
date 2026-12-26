@@ -169,7 +169,7 @@ class CloudShareDriveQuotaCard extends StatelessWidget {
               CloudShareUploadProgressCard(progress: uploadProgress!, onCancel: onCancelUpload),
             const SizedBox(height: 8),
             Text(
-              '提示：分享口令默认永久有效；若在此删除文件、重置分享码或达到过期时间，原分享口令将立即失效。',
+              '删除文件、重置或到期后，分享口令将失效。',
               style: TextStyle(fontSize: 12, color: theme.hintColor),
             ),
           ],

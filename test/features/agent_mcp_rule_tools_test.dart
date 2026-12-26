@@ -335,6 +335,10 @@ void main() {
       expect(valid.status, AgentResultStatus.ok);
       expect(valid.data['persisted'], isFalse);
       expect(valid.data['revision'], 1);
+      expect(valid.data['ackPoll'], equals({
+        'tool': 'get_rule_debug_logs',
+        'args': {'runId': valid.data['runId']},
+      }));
       expect(hotBus.latest?.rule.title, '热推测试规则');
       expect(hotBus.latest?.rule.colType, 'movie_2');
       expect(store.length, initialStoreCount);

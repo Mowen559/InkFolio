@@ -1,3 +1,5 @@
+import '../../../network/hiker_crypto_java_rhino_proxy.dart';
+
 /// JS 层加密原语、Java 数组/BigInteger/Base64/SecureRandom 垫片脚本
 class HikerCryptoJsPrimitivesShim {
   HikerCryptoJsPrimitivesShim._();
@@ -8,6 +10,17 @@ class HikerCryptoJsPrimitivesShim {
       var window = (typeof window !== 'undefined') ? window : global;
       var $ = (global && global.$) ? global.$ : {};
 
+      if (typeof global.__native_ffi_digestHex === 'function') {
+        global.md5 = function(val) {
+          return String(global.__native_ffi_digestHex('MD5', String(val != null ? val : '')) || '');
+        };
+        global.sha1 = function(val) {
+          return String(global.__native_ffi_digestHex('SHA-1', String(val != null ? val : '')) || '');
+        };
+        global.sha256 = function(val) {
+          return String(global.__native_ffi_digestHex('SHA-256', String(val != null ? val : '')) || '');
+        };
+      }
       global.md5 = global.md5 || function(val) {
         try {
           if (typeof CryptoJS !== 'undefined' && CryptoJS.MD5) {
@@ -36,18 +49,30 @@ class HikerCryptoJsPrimitivesShim {
       };
 
       global.base64Encode = global.base64Encode || function(val) {
+        if (typeof global.__native_ffi_base64Encode === 'function') {
+          try { return String(global.__native_ffi_base64Encode(String(val != null ? val : '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_base64Encode', String(val != null ? val : '')) || '');
       };
 
       global.base64Decode = global.base64Decode || function(val) {
+        if (typeof global.__native_ffi_base64Decode === 'function') {
+          try { return String(global.__native_ffi_base64Decode(String(val != null ? val : '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_base64Decode', String(val != null ? val : '')) || '');
       };
 
       global.aesEncode = global.aesEncode || function(key, value) {
+        if (typeof global.__native_ffi_aesEncode === 'function') {
+          try { return String(global.__native_ffi_aesEncode(String(key || ''), String(value ?? '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_aesEncode', JSON.stringify({ key: String(key || ''), value: String(value ?? '') })) || '');
       };
 
       global.aesDecode = global.aesDecode || function(key, value) {
+        if (typeof global.__native_ffi_aesDecode === 'function') {
+          try { return String(global.__native_ffi_aesDecode(String(key || ''), String(value ?? '')) || ''); } catch (_) {}
+        }
         return String(sendMessage('__native_aesDecode', JSON.stringify({ key: String(key || ''), value: String(value ?? '') })) || '');
       };
 
@@ -58,6 +83,9 @@ class HikerCryptoJsPrimitivesShim {
       global.rsaDecrypt = global.rsaDecrypt || function(data, key, options) {
         return String(sendMessage('__native_rsaDecrypt', JSON.stringify({ data: String(data ?? ''), key: String(key ?? ''), options: options })) || '');
       };
+''' +
+        HikerCryptoJavaRhinoProxy.attachSnippet +
+        r'''
 
       window.md5 = global.md5;
       window.sha1 = global.sha1;

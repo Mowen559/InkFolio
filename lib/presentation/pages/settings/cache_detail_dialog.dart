@@ -170,7 +170,7 @@ class _CacheDetailAlertDialogState extends State<_CacheDetailAlertDialog> {
               ],
               const SizedBox(height: 8),
               const Text(
-                '注：“清理全部临时缓存”绝不会删掉您主动离线下载的视频、音乐、听书、小说或图片。',
+                '清理缓存不会删除离线下载内容。',
                 style: TextStyle(fontSize: 11.5, color: Colors.green),
               ),
             ],

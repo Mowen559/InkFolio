@@ -201,6 +201,7 @@ class CloudAuthTokenHelper {
     required String path,
     dynamic data,
     dynamic Function()? dataBuilder,
+    Map<String, String>? extraHeaders,
     ProgressCallback? onSendProgress,
     CancelToken? cancelToken,
     required bool Function() hasToken,
@@ -208,8 +209,9 @@ class CloudAuthTokenHelper {
     required Future<bool> Function() refreshAccessToken,
   }) async {
     if (!hasToken()) return null;
-    var headers = await buildHeaders(method, path);
-    if (headers.isEmpty) return null;
+    var authHeaders = await buildHeaders(method, path);
+    if (authHeaders.isEmpty) return null;
+    var headers = <String, String>{...?extraHeaders, ...authHeaders};
 
     var response = await dio.request(
       '$serverBaseUrl$path',
@@ -223,8 +225,9 @@ class CloudAuthTokenHelper {
       ),
     );
     if (isAuthFailureResponse(response.statusCode, response.data) && await refreshAccessToken()) {
-      headers = await buildHeaders(method, path);
-      if (headers.isEmpty) return response;
+      authHeaders = await buildHeaders(method, path);
+      if (authHeaders.isEmpty) return response;
+      headers = <String, String>{...?extraHeaders, ...authHeaders};
       response = await dio.request(
         '$serverBaseUrl$path',
         data: dataBuilder != null ? dataBuilder() : data,

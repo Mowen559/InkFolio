@@ -56,10 +56,10 @@ class CloudAccountSyncService {
     final uid = (userIdOverride ?? auth.userId ?? '').trim();
     if (!loggedIn || uid.isEmpty) {
       return SyncResult(
-          success: false, skipped: true, message: '未登录云端账号，跳过云端轻量漫游');
+          success: false, skipped: true, message: '未登录，已跳过云端同步');
     }
     if (_isSyncing) {
-      return SyncResult(success: true, skipped: true, message: '云端同步正在执行中');
+      return SyncResult(success: true, skipped: true, message: '同步中...');
     }
     _isSyncing = true;
     final req = requestOverride ??
@@ -294,8 +294,8 @@ class CloudAccountSyncService {
         skipped: pulledItems == 0 && pushedItems == 0,
         favoriteCount: favs.length,
         message: pulledItems == 0 && pushedItems == 0
-            ? '云端账号轻量状态已最新（核心能力 ${caps.length} / 收藏 ${favs.length}）'
-            : '云端同步完成：合入 $pulledItems 项，上传 $pushedItems 项（核心能力 ${caps.length} / 收藏 ${favs.length}）',
+            ? '云端已是最新'
+            : '已同步：接收 $pulledItems · 上传 $pushedItems',
       );
       _lastResult = res;
       return res;

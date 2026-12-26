@@ -75,6 +75,18 @@ void main() {
       expect(find.text('凡人修仙传'), findsOneWidget);
       expect(find.text('第08集'), findsOneWidget);
       expect(find.text('源B · +1源'), findsOneWidget);
+
+      // 点击单个删除按钮可清除当前折叠剧集足迹并刷新列表
+      final deleteBtn = find.byTooltip('删除此条足迹');
+      expect(deleteBtn, findsOneWidget);
+      await tester.tap(deleteBtn);
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (find.text('播放足迹 (0)').evaluate().isNotEmpty) break;
+      }
+      expect(find.text('播放足迹 (0)'), findsOneWidget);
+      expect(find.text('凡人修仙传'), findsNothing);
     });
   });
 }

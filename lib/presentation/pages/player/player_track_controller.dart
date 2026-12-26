@@ -213,9 +213,11 @@ class PlayerTrackController {
         if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
           headers['User-Agent'] = AppHttpClient.platformDefaultUa;
         }
+        final sameUrl = HikerActionParser.extractUrlAndHeaders(source.url).url.trim() ==
+            HikerActionParser.extractUrlAndHeaders(track.url).url.trim();
         return M3u8Track(
-          label: source.label, url: source.url, bandwidth: track.bandwidth,
-          resolution: track.resolution, isDefault: track.isDefault,
+          label: source.label, url: source.url, bandwidth: sameUrl ? track.bandwidth : 0,
+          resolution: sameUrl ? track.resolution : null, isDefault: track.isDefault,
           headers: headers, audioUrl: source.audioUrl ?? track.audioUrl,
         );
       }).toList();

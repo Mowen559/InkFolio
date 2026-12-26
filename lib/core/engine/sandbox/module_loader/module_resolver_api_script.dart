@@ -150,7 +150,7 @@ class ModuleResolverApiScript {
         var pathStr = _stripRuleSchemePrefix(path);
         path = pathStr;
         log('[require call] ' + pathStr);
-        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
+        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil && global.CryptoUtil.Data) {
           return global.CryptoUtil;
         }
         var cleanPath = pathStr;

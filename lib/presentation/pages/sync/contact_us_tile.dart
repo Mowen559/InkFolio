@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/config/community_support_links.dart';
 import '../../../core/device/device_profile.dart';
 import '../../components/tv_focusable_card.dart';
+import 'contact_link_brand_icon.dart';
 import 'contact_us_dialog.dart';
 
 /// 设置页「关于与支持」分区的「联系我们」入口卡片（点击弹窗展示腾讯频道与 GitHub 仓库跳转）
@@ -152,19 +153,16 @@ class ContactUsTile extends StatelessWidget {
   }
 }
 
-/// 紧凑版社区与仓库快捷跳转条（适用于问题反馈面板、赞赏页面等嵌入式场景）
+/// 紧凑版社区与仓库快捷跳转条（支持横向标签流与纵向单列排布）
 class CommunityLinksBanner extends StatelessWidget {
   final Future<bool> Function(Uri uri)? launcherOverride;
+  final bool vertical;
 
-  const CommunityLinksBanner({super.key, this.launcherOverride});
-
-  static (IconData, Color) _chipStyle(CommunityLinkItem item) => switch (item.iconType.isNotEmpty ? item.iconType : item.id) {
-        'qq_channel' => (Icons.forum_outlined, Colors.lightBlue),
-        'desktop_releases' => (Icons.desktop_windows_outlined, Colors.indigo),
-        'bilibili' => (Icons.ondemand_video_rounded, Colors.pinkAccent),
-        'seacloud_repo' || 'github' => (Icons.code_rounded, Colors.teal),
-        _ => (Icons.public_rounded, Colors.teal),
-      };
+  const CommunityLinksBanner({
+    super.key,
+    this.launcherOverride,
+    this.vertical = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -172,14 +170,14 @@ class CommunityLinksBanner extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     return Container(
-      padding: const EdgeInsets.all(11),
+      padding: EdgeInsets.all(vertical ? 10 : 11),
       decoration: BoxDecoration(
         color: Colors.lightBlue.withAlpha(isDark ? 24 : 12),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.lightBlue.withAlpha(isDark ? 70 : 48)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
@@ -189,10 +187,10 @@ class CommunityLinksBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   '联系我们 · 官方社区与发版仓库',
-                  maxLines: 1,
+                  maxLines: vertical ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: vertical ? 11.5 : 12,
                     fontWeight: FontWeight.w700,
                     color: theme.colorScheme.onSurface,
                   ),
@@ -203,13 +201,24 @@ class CommunityLinksBanner extends StatelessWidget {
           const SizedBox(height: 8),
           ValueListenableBuilder<List<CommunityLinkItem>>(
             valueListenable: CommunitySupportLinks.contactLinksNotifier,
-            builder: (context, links, _) => Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final item in links) _buildLinkChip(context, item, isDark),
-              ],
-            ),
+            builder: (context, links, _) => vertical
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < links.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        _buildLinkChip(context, links[i], isDark, fullWidth: true),
+                      ],
+                    ],
+                  )
+                : Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final item in links) _buildLinkChip(context, item, isDark),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -219,46 +228,56 @@ class CommunityLinksBanner extends StatelessWidget {
   Widget _buildLinkChip(
     BuildContext context,
     CommunityLinkItem item,
-    bool isDark,
-  ) {
-    final (icon, accent) = _chipStyle(item);
+    bool isDark, {
+    bool fullWidth = false,
+  }) {
+    final accent = ContactLinkBrandIcon.effectiveColorFor(item, isDark);
+    final label = CommunitySupportLinks.compactLabelFor(item);
     return Material(
       color: Colors.transparent,
       child: InkWell(
         key: ValueKey('community_banner_${item.id}'),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         onTap: () => CommunitySupportLinks.openExternalLink(
           context,
           url: item.url,
-          label: item.title,
+          label: label,
           launcherOverride: launcherOverride,
         ),
+        onLongPress: () => CommunitySupportLinks.copyLink(
+          context,
+          url: item.url,
+          label: label,
+        ),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          width: fullWidth ? double.infinity : null,
+          padding: EdgeInsets.symmetric(horizontal: fullWidth ? 8 : 10, vertical: 6),
           decoration: BoxDecoration(
-            color: accent.withAlpha(isDark ? 36 : 20),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: accent.withAlpha(isDark ? 85 : 60)),
+            color: accent.withAlpha(isDark ? 36 : 18),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: accent.withAlpha(isDark ? 85 : 55)),
           ),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
             children: [
-              Icon(icon, size: 14, color: accent),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  item.title,
+              ContactLinkBrandIcon(item: item, size: 15, colorOverride: accent),
+              const SizedBox(width: 6),
+              if (fullWidth)
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
+                  ),
+                )
+              else
+                Text(
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: accent,
-                  ),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
                 ),
-              ),
-              const SizedBox(width: 4),
-              Icon(Icons.open_in_new_rounded, size: 12, color: accent),
             ],
           ),
         ),

@@ -69,6 +69,7 @@ class DslWebEmbedBridgeWiring {
       contextProvider: contextProvider as dynamic,
       isMounted: isMounted,
       currentUrl: currentUrlProvider(),
+      currentUrlProvider: currentUrlProvider,
     );
     EmbeddedWebviewContentResolver.registerUnifiedMediaSniffHandler(
       controller,
@@ -76,11 +77,26 @@ class DslWebEmbedBridgeWiring {
     );
   }
 
+  static bool isBlankPage(String url) {
+    final trimmed = url.trim().toLowerCase();
+    return trimmed.isEmpty || trimmed == 'about:blank';
+  }
+
+  static Map<String, String> mediaHeadersForPage(String pageUrl) {
+    final trimmed = pageUrl.trim();
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      return {'Referer': trimmed};
+    }
+    return const {};
+  }
+
   static Future<void> injectRuntimeScripts({
     required InAppWebViewController controller,
     required String currentUrl,
     required bool muted,
   }) async {
+    if (isBlankPage(currentUrl)) return;
     try {
       await controller.evaluateJavascript(
         source: HikerX5BridgeScript.buildBridgeEnvironmentScript(currentUrl),
@@ -99,11 +115,12 @@ class DslWebEmbedBridgeWiring {
 
   static void checkAndReportUrlIfMedia(
     String url,
-    void Function(String url, String mediaType, Map<String, String> headers) onDetected,
-  ) {
+    void Function(String url, String mediaType, Map<String, String> headers) onDetected, {
+    String pageUrl = '',
+  }) {
     final best = HeadlessMediaSniffer.pickBestMediaStream([url]);
     if (best != null) {
-      onDetected(best, _inferMediaType(best), const {});
+      onDetected(best, _inferMediaType(best), mediaHeadersForPage(pageUrl));
     }
   }
 

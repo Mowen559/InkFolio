@@ -32,7 +32,7 @@ class BrowserBookmark {
 
   factory BrowserBookmark.fromMap(Map<String, dynamic> map) => BrowserBookmark(
         id: '${map['id'] ?? ''}',
-        groupId: '${map['groupId'] ?? 'default'}',
+        groupId: '${map['groupId'] ?? map['group'] ?? 'default'}',
         title: '${map['title'] ?? ''}',
         url: '${map['url'] ?? ''}',
         icon: '${map['icon'] ?? ''}',
@@ -228,6 +228,42 @@ class BrowserDslStore {
     await _writeList(_kBookmarks, list);
   }
 
+  /// 按 URL 切换书签收藏态：已存在则删除并返回 false，不存在则新增并返回 true。
+  Future<bool> toggleBookmark(BrowserBookmark candidate) async {
+    final cleanUrl = candidate.url.trim();
+    if (cleanUrl.isEmpty || cleanUrl == 'about:blank') return false;
+    final list = await _readList(_kBookmarks);
+    final idx = list.indexWhere((e) => '${e['url'] ?? ''}'.trim() == cleanUrl);
+    if (idx >= 0) {
+      list.removeAt(idx);
+      await _writeList(_kBookmarks, list);
+      return false;
+    }
+    final nextId = candidate.id.trim().isNotEmpty
+        ? candidate.id.trim()
+        : 'bm_${DateTime.now().millisecondsSinceEpoch}_${cleanUrl.hashCode}';
+    list.insert(
+      0,
+      BrowserBookmark(
+        id: nextId,
+        groupId: candidate.groupId.trim().isEmpty ? 'default' : candidate.groupId,
+        title: candidate.title.trim().isEmpty ? cleanUrl : candidate.title.trim(),
+        url: cleanUrl,
+        icon: candidate.icon,
+        searchTemplate: candidate.searchTemplate,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+      ).toMap(),
+    );
+    await _writeList(_kBookmarks, list);
+    return true;
+  }
+
+  Future<void> deleteGroup(String id) async {
+    final list = await _readList(_kGroups);
+    list.removeWhere((e) => '${e['id'] ?? ''}' == id);
+    await _writeList(_kGroups, list);
+  }
+
   Future<List<BrowserGroup>> getGroups() async =>
       (await _readList(_kGroups)).map(BrowserGroup.fromMap).toList();
 
@@ -271,6 +307,12 @@ class BrowserDslStore {
       ).toMap(),
     );
     if (list.length > 300) list.removeRange(300, list.length);
+    await _writeList(_kHistory, list);
+  }
+
+  Future<void> deleteHistoryItem(String id) async {
+    final list = await _readList(_kHistory);
+    list.removeWhere((e) => '${e['id'] ?? ''}' == id);
     await _writeList(_kHistory, list);
   }
 

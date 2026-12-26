@@ -204,7 +204,7 @@ class RuleShareService {
   Future<String> uploadTextPaste(
     String content, {
     String? preferred,
-    @visibleForTesting Dio? customDio,
+    Dio? customDio,
   }) async {
     final text = content.trim();
     if (text.isEmpty) return '';

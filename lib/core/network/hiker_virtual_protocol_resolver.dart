@@ -6,6 +6,7 @@ import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import 'hiker_crypto_java_quickjs_shim.dart';
 
 typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 
@@ -20,8 +21,7 @@ typedef HikerDataListProvider = Future<List<Map<String, dynamic>>> Function();
 class HikerVirtualProtocolResolver {
   HikerVirtualProtocolResolver._();
 
-  static const String cryptoJavaAdapterScript =
-      '(function(){var cu=(typeof globalThis!=="undefined"&&globalThis.CryptoUtil)||(typeof CryptoUtil!=="undefined"?CryptoUtil:null);if(cu){if(typeof \$!=="undefined"&&\$)\$.exports=cu;if(typeof module!=="undefined"&&module)module.exports=cu;return cu;}return {};})();';
+  static const String cryptoJavaAdapterScript = HikerCryptoJavaQuickJsShim.script;
 
   static final Map<String, String> _builtinAssets = {
     'beautify.js': 'window.js_beautify = function(s){return String(s);};',
@@ -30,6 +30,7 @@ class HikerVirtualProtocolResolver {
   };
 
   static String? _cachedBeautifyJs;
+  static String? _cachedCryptoJavaRhinoJs;
 
   static String _withBeautifyExports(String raw) =>
       '$raw\nif (typeof \$ !== "undefined" && \$ && (window.js_beautify || global.js_beautify)) { \$.exports = window.js_beautify || global.js_beautify; }';
@@ -65,10 +66,40 @@ class HikerVirtualProtocolResolver {
     return _builtinAssets[clean] ?? _builtinAssets['$clean.js'];
   }
 
-  static Future<String> _resolveAssetAsync(String assetName) async {
+  static Future<String> _resolveAssetAsync(
+    String assetName, {
+    bool forRhino = false,
+  }) async {
     final clean = assetName.trim();
     if (clean.isEmpty || clean == 'home.js' || clean == 'localmanager.txt') {
       return '';
+    }
+    if (clean == 'crypto-java.js' || clean == 'crypto-java') {
+      if (forRhino) {
+        if (_cachedCryptoJavaRhinoJs != null && _cachedCryptoJavaRhinoJs!.isNotEmpty) {
+          return _cachedCryptoJavaRhinoJs!;
+        }
+        for (final candidate in const [
+          'assets/shims/crypto-java.js',
+          'deepcloud-client/assets/shims/crypto-java.js',
+        ]) {
+          try {
+            final f = File(candidate);
+            if (f.existsSync()) {
+              _cachedCryptoJavaRhinoJs = f.readAsStringSync();
+              return _cachedCryptoJavaRhinoJs!;
+            }
+          } catch (_) {}
+        }
+        try {
+          final bundled = await rootBundle.loadString('assets/shims/crypto-java.js');
+          if (bundled.isNotEmpty) {
+            _cachedCryptoJavaRhinoJs = bundled;
+            return bundled;
+          }
+        } catch (_) {}
+      }
+      return cryptoJavaAdapterScript;
     }
     if (clean == 'beautify.js' || clean == 'beautify') {
       final cachedOrDisk = resolveBeautifySyncIfCachedOrDisk();
@@ -248,9 +279,10 @@ class HikerVirtualProtocolResolver {
     bool withHeaders = false,
     bool withStatusCode = false,
     bool onlyHeaders = false,
+    bool forRhino = false,
   }) async {
     if (!isVirtualProtocol(rawUrl)) return null;
-    final res = await resolve(rawUrl, ruleTitle: ruleTitle);
+    final res = await resolve(rawUrl, ruleTitle: ruleTitle, forRhino: forRhino);
     if (!res.handled) return null;
     if (withHeaders || withStatusCode || onlyHeaders) {
       return jsonEncode({
@@ -268,6 +300,7 @@ class HikerVirtualProtocolResolver {
   static Future<({bool handled, String body, int statusCode})> resolve(
     String url, {
     String? ruleTitle,
+    bool forRhino = false,
   }) async {
     final trimmed = url.trim();
     if (!isVirtualProtocol(trimmed)) {
@@ -336,7 +369,7 @@ class HikerVirtualProtocolResolver {
     // 4. hiker://assets/* (严禁预置 home.js / localmanager.txt 等三方业务脚本)
     if (trimmed.startsWith('hiker://assets/')) {
       final assetName = trimmed.substring(15).split('?')[0].split('#')[0];
-      final content = await _resolveAssetAsync(assetName);
+      final content = await _resolveAssetAsync(assetName, forRhino: forRhino);
       return (handled: true, body: content, statusCode: 200);
     }
 

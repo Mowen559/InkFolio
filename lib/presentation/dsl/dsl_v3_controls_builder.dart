@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../kernel/dsl_extension_slot_widget.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_v3_widgets.dart';
 import 'dsl_web_embed_widget.dart';
+import 'kit/dsl_kit_dispatcher.dart';
 
 /// Isolated builder for DSL v3 navigation shells, control flow (`If`/`Match`/`Repeat`),
 /// and general UI primitives (`Progress`/`Slider`/`ChipGroup`/`KeyValue`) keeping
@@ -25,10 +27,16 @@ class DslV3ControlsBuilder {
     required DslActionCallback onTrigger,
     DslWebEmbedRegistry? webRegistry,
     bool boundedViewport = false,
+    String hostAppId = '',
     Map<String, dynamic>? item,
     int? index,
   }) {
     switch (node.type) {
+      case 'ExtensionSlot':
+        return DslExtensionSlotWidget(
+          hostAppId: hostAppId,
+          props: props,
+        );
       case 'TopTabs':
       case 'BottomNav':
         final isBottom = node.type == 'BottomNav';
@@ -257,6 +265,7 @@ class DslV3ControlsBuilder {
             items: items, stacked: props['layout'] == 'stacked');
 
       case 'WebEmbed':
+      case 'WebSurface':
         return DslWebEmbedWidget(
           node: node,
           props: props,
@@ -265,8 +274,90 @@ class DslV3ControlsBuilder {
               onTrigger(acts, item: item, index: index, event: event),
         );
 
+      case 'VideoSurface':
+      case 'AudioSurface':
+        final isVideo = node.type == 'VideoSurface';
+        final mediaUrl = '${props['url'] ?? props['src'] ?? ''}'.trim();
+        final mediaTitle = '${props['title'] ?? (isVideo ? '视频播放' : '音频播放')}'.trim();
+        final mediaSub = '${props['subtitle'] ?? props['artist'] ?? ''}'.trim();
+        return Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            return Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.dividerColor.withOpacity(0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    isVideo ? Icons.videocam_rounded : Icons.headphones_rounded,
+                    color: theme.colorScheme.primary,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          mediaTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        if (mediaSub.isNotEmpty)
+                          Text(
+                            mediaSub,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (mediaUrl.isNotEmpty || node.onClick.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        if (node.onClick.isNotEmpty) {
+                          onTrigger(node.onClick, item: item, index: index);
+                        } else {
+                          onTrigger(
+                            [
+                              {
+                                'type': 'playMedia',
+                                'mediaType': isVideo ? 'video' : 'audio',
+                                'url': mediaUrl,
+                                'title': mediaTitle,
+                              },
+                            ],
+                            item: item,
+                            index: index,
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: const Text('播放'),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+
       default:
-        return null;
+        return DslUniversalKitDispatcher.buildIfMatched(
+          node: node,
+          props: props,
+          bound: bound,
+          buildChild: buildChild,
+          onTrigger: onTrigger,
+          item: item,
+          index: index,
+        );
     }
   }
 

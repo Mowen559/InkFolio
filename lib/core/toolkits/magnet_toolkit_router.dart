@@ -98,12 +98,13 @@ class MagnetToolkitRouter {
         'fileIndex': f.fileIndex,
         'torrentPath': res.torrentPath,
         'name': f.fileName,
-        'title': '${f.isVideo ? "🎬" : "📄"} ${f.fileName}',
+        'title': '${f.isDiscImage ? "📀" : (f.isVideo ? "🎬" : "📄")} ${f.fileName}',
         'subtitle': '${f.formattedSize}$pathHint',
-        'badge': f.isVideo ? '视频' : '文件',
+        'badge': f.isDiscImage ? '原盘镜像' : (f.isVideo ? '视频' : '文件'),
         'size': f.fileSize,
         'formattedSize': f.formattedSize,
         'isVideo': f.isVideo,
+        'isDiscImage': f.isDiscImage,
         'url': rawUrl,
       };
     }).toList();
@@ -123,6 +124,7 @@ class MagnetToolkitRouter {
       'url': res.streamUrl.trim(),
       'taskId': res.taskId,
       'engineId': res.engineId,
+      if (res.fileName != null && res.fileName!.isNotEmpty) 'fileName': res.fileName,
     };
   }
 
@@ -142,6 +144,8 @@ class MagnetToolkitRouter {
     return {
       'url': stream.streamUrl.trim(),
       'title': picked.fileName,
+      'fileName': picked.fileName,
+      'isDiscImage': picked.isDiscImage,
       'taskId': stream.taskId,
       'engineId': stream.engineId,
     };

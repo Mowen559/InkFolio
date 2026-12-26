@@ -148,7 +148,11 @@ class _PlayerSeekThumbnailFrameState extends State<PlayerSeekThumbnailFrame> {
 
   void _resolveImage() {
     _stream?.removeListener(_listener);
-    _image = null;
+    if (widget.path.isEmpty) {
+      _image = null;
+      _stream = null;
+      return;
+    }
     _stream = FileImage(File(widget.path))
         .resolve(createLocalImageConfiguration(context))
       ..addListener(_listener);

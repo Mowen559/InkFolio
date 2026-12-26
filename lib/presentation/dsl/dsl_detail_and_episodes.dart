@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/history/history_episode_matcher.dart';
 import '../../core/toolkits/netdisk_account_store.dart';
@@ -184,7 +185,12 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
       builder: (context, constraints) {
         final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
         final isCompactPhone = width < 480;
-        final crossCount = width >= 1100 ? 6 : (width >= 760 ? 4 : 3);
+        final crossCount = DeepBreakpoints.resolveGridColumns(
+          availableWidth: width,
+          columns: const {'mobile': 3, 'desktop': 4, 'tv': 6},
+          isTv: DeviceProfile.isTv(context),
+          isPhone: DeviceProfile.isPhone(context),
+        );
         final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
         final hasNativeStill = rawEps.any(
           (e) => e['stillFromTmdb'] != true && '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty,

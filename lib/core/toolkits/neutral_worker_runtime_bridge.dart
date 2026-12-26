@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -7,9 +8,12 @@ import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/catvod/catvod_restricted_fallback_helper.dart';
 import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
+import 'ios_jar_runtime_bridge.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_drpy_local_helper.dart';
 import 'pc_jar_runtime_bridge.dart';
+import 'toolkit_models.dart';
 
 /// 中立沙箱语言运行时原语（nodeWorker / pythonSpider / androidJarBridge）
 /// 仅负责按路径加载与透明执行，不硬编码具体商业媒体业务解析。
@@ -154,29 +158,46 @@ class NeutralWorkerRuntimeBridge {
     return HikerPythonRunner.dispatch(buildPayload(retryExt));
   }
 
+  static final Set<String> _warmedJarKeys = {};
+  static bool _jarWarmupRunning = false;
+
+  /// 有界后台静默预热：仅预热首个未预热的 `tvbox_jar` 站点，并发上限 = 1。
+  static Future<void> warmupTvboxJarSources(Iterable<ToolkitResourceEntry> entries, {Dio? dio}) async {
+    if (_jarWarmupRunning) return;
+    final target = entries.cast<ToolkitResourceEntry?>().firstWhere(
+          (e) => e != null && e.kind == 'tvbox_jar' && e.spiderUrl.trim().isNotEmpty && !_warmedJarKeys.contains('${e.spiderUrl.trim()}|${e.baseUrl.trim()}'),
+          orElse: () => null,
+        );
+    if (target == null) return;
+    final key = '${target.spiderUrl.trim()}|${target.baseUrl.trim()}';
+    _jarWarmupRunning = true;
+    try {
+      final api = target.baseUrl.trim();
+      final clean = api.startsWith('csp_') ? api.substring(4) : api;
+      final cands = ['com.github.catvod.spider.$clean', 'com.github.catvod.spider.$api', api];
+      if (!kIsWeb && Platform.isAndroid) {
+        await _jarChannel.invokeMethod<dynamic>('warmup', {'jarPath': target.spiderUrl.trim(), 'depJars': const <String>[], 'classCandidates': cands});
+      } else if (PcJarRuntimeBridge.isDesktopSupported) {
+        await PcJarRuntimeBridge.warmup(dio ?? Dio(), jarPathOrUrl: target.spiderUrl.trim(), className: api, classCandidates: cands, ext: target.ext);
+      }
+      _warmedJarKeys.add(key);
+    } catch (_) {} finally {
+      _jarWarmupRunning = false;
+    }
+  }
+
   static Future<dynamic> executeAndroidJarBridge(
     Map<String, dynamic> step, {
     Dio? dio,
+    CancelToken? cancelToken,
   }) async {
     final action = '${step['action'] ?? 'checkSupport'}'.trim();
-    final rawCandidates = step['classCandidates'] is List
-        ? (step['classCandidates'] as List)
-            .map((e) => '$e'.trim())
-            .where((s) => s.isNotEmpty)
-            .toList()
-        : const <String>[];
-    final rawDepJars = step['depJars'] is List
-        ? (step['depJars'] as List)
-            .map((e) => '$e'.trim())
-            .where((s) => s.isNotEmpty)
-            .toList()
-        : const <String>[];
-    final rawBootstrap = step['bootstrapClasses'] is List
-        ? (step['bootstrapClasses'] as List)
-            .map((e) => '$e'.trim())
-            .where((s) => s.isNotEmpty)
-            .toList()
-        : const <String>[];
+    if (cancelToken?.isCancelled == true) {
+      return const {'ok': false, 'cancelled': true, 'error': '请求已取消'};
+    }
+    final rawCandidates = step['classCandidates'] is List ? (step['classCandidates'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList() : const <String>[];
+    final rawDepJars = step['depJars'] is List ? (step['depJars'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList() : const <String>[];
+    final rawBootstrap = step['bootstrapClasses'] is List ? (step['bootstrapClasses'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList() : const <String>[];
     final bootstrapMethod = '${step['bootstrapMethod'] ?? ''}'.trim();
     if (!kIsWeb && (Platform.isAndroid || debugAndroidJarInvokeOverride != null)) {
       try {
@@ -190,7 +211,10 @@ class NeutralWorkerRuntimeBridge {
         if (action == 'invoke') {
           return _invokeJarWithCredentialFallback(
               step,
-              (mergedExt, driveCredentials, resetInstance) {
+              (mergedExt, driveCredentials, resetInstance) async {
+                if (cancelToken?.isCancelled == true) {
+                  return const {'ok': false, 'cancelled': true, 'error': '请求已取消'};
+                }
                 final channelArgs = <String, dynamic>{
                   'jarPath': '${step['jarPath'] ?? step['path'] ?? ''}',
                   'depJars': rawDepJars,
@@ -204,10 +228,16 @@ class NeutralWorkerRuntimeBridge {
                   'args': step['args'] is List ? step['args'] : const [],
                   'driveCredentials': driveCredentials,
                   'resetInstance': resetInstance,
+                  if (step['forceRetry'] == true) 'forceRetry': true,
                 };
                 final override = debugAndroidJarInvokeOverride;
-                if (override != null) return override(channelArgs);
-                return _jarChannel.invokeMethod<dynamic>('invoke', channelArgs);
+                final out = override != null
+                    ? await override(channelArgs)
+                    : await _jarChannel.invokeMethod<dynamic>('invoke', channelArgs);
+                if (cancelToken?.isCancelled == true) {
+                  return const {'ok': false, 'cancelled': true, 'error': '请求已取消'};
+                }
+                return out;
               });
         }
         final res =
@@ -240,9 +270,24 @@ class NeutralWorkerRuntimeBridge {
                   args: step['args'] is List ? step['args'] as List : const [],
                   driveCredentials: driveCredentials,
                   resetInstance: resetInstance,
+                  forceRetry: step['forceRetry'] == true,
+                  cancelToken: cancelToken,
                 ));
       }
       return PcJarRuntimeBridge.checkSupport();
+    }
+    if (IosJarRuntimeBridge.isSupported) {
+      if (action == 'invoke') {
+        return _invokeJarWithCredentialFallback(
+            step,
+            (ext, creds, reset) => IosJarRuntimeBridge.invoke(
+                  dio ?? Dio(), jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
+                  depJars: rawDepJars, className: '${step['className'] ?? ''}', classCandidates: rawCandidates,
+                  method: '${step['method'] ?? ''}', ext: ext, args: step['args'] is List ? step['args'] as List : const [],
+                  driveCredentials: creds, resetInstance: reset, forceRetry: step['forceRetry'] == true, cancelToken: cancelToken,
+                ));
+      }
+      return IosJarRuntimeBridge.checkSupport();
     }
     return {
       'supported': false,
@@ -299,6 +344,14 @@ class NeutralWorkerRuntimeBridge {
     );
   }
 
+  static bool _shouldInjectDriveCredentials(Map<String, dynamic> step) {
+    final method = '${step['method'] ?? ''}'.trim().toLowerCase();
+    if (method == 'playercontent' || method == 'play' || method == 'detailcontent') return true;
+    final hint = _providerHintForStep(step).toLowerCase();
+    if (hint.isEmpty) return false;
+    return RegExp(r'quark|夸克|uc|baidu|百度|ali|阿里|115|thunder|xunlei|迅雷|189|tianyi|天翼|123pan|pan123|guangya|光鸭|bili|网盘|pan').hasMatch(hint);
+  }
+
   static Future<dynamic> _invokeJarWithCredentialFallback(
     Map<String, dynamic> step,
     Future<dynamic> Function(
@@ -307,8 +360,10 @@ class NeutralWorkerRuntimeBridge {
       bool resetInstance,
     ) invoke,
   ) async {
-    final firstExt = await buildTvboxJarExtend(step);
-    final firstCredentials = await collectTvboxJarCredentials(step);
+    final rawExt = '${step['ext'] ?? step['extend'] ?? ''}'.trim();
+    final injectCreds = _shouldInjectDriveCredentials(step);
+    final firstExt = injectCreds ? await buildTvboxJarExtend(step) : rawExt;
+    final firstCredentials = injectCreds ? await collectTvboxJarCredentials(step) : const <String, String>{};
     final args = step['args'] is List ? step['args'] as List : const [];
     final target = '${step['url'] ?? (args.length > 1 ? args[1] : '')}'.trim();
     final targetProvider =
@@ -440,4 +495,5 @@ class NeutralWorkerRuntimeBridge {
   }
 
   static String diagnosticText(dynamic result) => _jarDiagnosticText(result);
+  static Future<dynamic> executeDrpyLocal(Map<String, dynamic> step) => NeutralDrpyLocalHelper.execute(step);
 }

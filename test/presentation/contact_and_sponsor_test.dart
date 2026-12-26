@@ -64,7 +64,7 @@ void main() {
         .setMockMethodCallHandler(SystemChannels.platform, null);
   });
 
-  testWidgets('ContactUsTile 点击弹出联系我们弹窗并支持腾讯频道及两个 GitHub 仓库跳转与复制兜底', (tester) async {
+  testWidgets('ContactUsTile 点击弹出极简图标联系方式弹窗（QQ、仓库1、仓库2、TG）且不展示长链接', (tester) async {
     final launchedUris = <String>[];
     var shouldSucceed = true;
 
@@ -87,36 +87,43 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('联系我们'), findsOneWidget);
+    expect(find.text('QQ · 仓库1 · 仓库2 · TG'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_contact_us_tile')));
     await tester.pumpAndSettle();
 
     expect(find.byType(ContactUsDialog), findsOneWidget);
-    expect(find.text(CommunitySupportLinks.qqChannelInviteText), findsOneWidget);
-    expect(find.text('Mowen559/deepcloud-releases'), findsOneWidget);
-    expect(find.text('Mowen559/seacloud'), findsOneWidget);
+    expect(find.text('QQ'), findsOneWidget);
+    expect(find.text('仓库1'), findsOneWidget);
+    expect(find.text('仓库2'), findsOneWidget);
+    expect(find.text('TG'), findsOneWidget);
+    // 严格不展示长串网址
+    expect(find.textContaining('https://'), findsNothing);
+    expect(find.textContaining('Mowen559/'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('contact_link_qq_channel')));
     await tester.tap(find.byKey(const ValueKey('contact_link_desktop_releases')));
     await tester.tap(find.byKey(const ValueKey('contact_link_seacloud_repo')));
+    await tester.tap(find.byKey(const ValueKey('contact_link_telegram')));
     await tester.pumpAndSettle();
 
     expect(launchedUris, [
       CommunitySupportLinks.qqChannelUrl,
       CommunitySupportLinks.desktopReleasesUrl,
       CommunitySupportLinks.seacloudRepoUrl,
+      CommunitySupportLinks.telegramUrl,
     ]);
     expect(clipboardText, isNull);
 
     // 模拟外部拉起失败 -> 自动复制目标链接
     shouldSucceed = false;
-    await tester.tap(find.byKey(const ValueKey('contact_link_desktop_releases')));
+    await tester.tap(find.byKey(const ValueKey('contact_link_telegram')));
     await tester.pumpAndSettle();
-    expect(clipboardText, CommunitySupportLinks.desktopReleasesUrl);
+    expect(clipboardText, CommunitySupportLinks.telegramUrl);
     expect(find.textContaining('已复制链接'), findsOneWidget);
 
-    // 手动复制 seacloud 链接
+    // 长按复制仓库2链接
     clipboardText = null;
-    await tester.tap(find.byKey(const ValueKey('contact_copy_seacloud_repo')));
+    await tester.longPress(find.byKey(const ValueKey('contact_link_seacloud_repo')));
     await tester.pumpAndSettle();
     expect(clipboardText, CommunitySupportLinks.seacloudRepoUrl);
   });
@@ -174,15 +181,22 @@ void main() {
       expect(find.byKey(const ValueKey('community_banner_qq_channel')), findsOneWidget);
       expect(find.byKey(const ValueKey('community_banner_desktop_releases')), findsOneWidget);
       expect(find.byKey(const ValueKey('community_banner_seacloud_repo')), findsOneWidget);
+      expect(find.byKey(const ValueKey('community_banner_telegram')), findsOneWidget);
+      expect(find.text('仓库1'), findsOneWidget);
+      expect(find.text('仓库2'), findsOneWidget);
+      expect(find.text('TG'), findsOneWidget);
+      expect(find.textContaining('https://'), findsNothing);
       expect(tester.takeException(), isNull);
     }
 
     await tester.tap(find.byKey(const ValueKey('community_banner_desktop_releases')));
     await tester.tap(find.byKey(const ValueKey('community_banner_seacloud_repo')));
+    await tester.tap(find.byKey(const ValueKey('community_banner_telegram')));
     await tester.pumpAndSettle();
     expect(launchedUris, [
       CommunitySupportLinks.desktopReleasesUrl,
       CommunitySupportLinks.seacloudRepoUrl,
+      CommunitySupportLinks.telegramUrl,
     ]);
     await tester.binding.setSurfaceSize(null);
   });

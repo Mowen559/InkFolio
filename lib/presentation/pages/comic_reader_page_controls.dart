@@ -51,6 +51,12 @@ extension _ComicReaderPageControls on _ComicReaderPageState {
             ),
             const SizedBox(width: 4),
             _buildComicReaderTitle(),
+            const KernelSlotBar(
+              slotName: 'player.controlBar',
+              evalContext: {'mediaType': 'comic'},
+              foregroundColor: Colors.white,
+              compactIconOnly: true,
+            ),
             _buildComicReaderModeButton(),
             ComicReaderFullscreenButton(
               controller: _fullscreenController,

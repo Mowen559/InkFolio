@@ -24,6 +24,7 @@ class AppSettings extends ChangeNotifier {
   static const String keyAutoPlayOnDetailEnter = '__setting_auto_play_on_detail_enter__';
   static const String keyEnableAgentMcpServer = '__setting_enable_agent_mcp_server__';
   static const String keyEnableLanAgentBridge = '__setting_enable_lan_agent_bridge__';
+  static const String keyEnableAgentMcpBackgroundKeepAlive = '__setting_enable_agent_mcp_bg_keepalive__';
   static const String keyAgentPairingToken = '__setting_agent_pairing_token__';
   static const String keyEnableHiker52020Server = '__setting_enable_hiker_52020_server__';
   static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
@@ -45,10 +46,8 @@ class AppSettings extends ChangeNotifier {
   bool _enableMultiLineAggregation = false; // 遵照用户意向，多线路聚合默认关闭，可在设置或详情按需开启
   Map<String, bool> _ruleAggregationOverrides = <String, bool>{};
   bool _autoPlayOnDetailEnter = true; // 进入视频详情页自动在顶部/左栏剧场舞台起播首集，消除二次跳转割裂感
-  bool _enableAgentMcpServer = true; // 本地 MCP 网关总开关（支持完全关闭并释放端口）
-  bool _enableLanAgentBridge = false; // 默认严禁开放局域网端口，仅监听 127.0.0.1
+  bool _enableAgentMcpServer = true, _enableLanAgentBridge = false, _enableAgentMcpBackgroundKeepAlive = false, _hasExplicitMcpKeepAlivePref = false, _enableHiker52020Server = false;
   String _agentPairingToken = '';
-  bool _enableHiker52020Server = false; // 默认关闭 52020 传统兼容端口，需显式开启
   bool _centerPlayerBottomControls = false;
   bool _danmakuEnabled = true;
   double _danmakuDisplayArea = 1.0;
@@ -82,6 +81,7 @@ class AppSettings extends ChangeNotifier {
   bool get autoPlayOnDetailEnter => _autoPlayOnDetailEnter;
   bool get enableAgentMcpServer => _enableAgentMcpServer;
   bool get enableLanAgentBridge => _enableLanAgentBridge;
+  bool get enableAgentMcpBackgroundKeepAlive => _enableAgentMcpBackgroundKeepAlive;
   String get agentPairingToken => _agentPairingToken;
   bool get enableHiker52020Server => _enableHiker52020Server;
   bool get centerPlayerBottomControls => _centerPlayerBottomControls;
@@ -132,6 +132,9 @@ class AppSettings extends ChangeNotifier {
 
       final valLan = await AppDatabase.instance.getVar(keyEnableLanAgentBridge);
       _enableLanAgentBridge = valLan != null && (valLan == '1' || valLan == 'true');
+      final valBgKeep = await AppDatabase.instance.getVar(keyEnableAgentMcpBackgroundKeepAlive);
+      _hasExplicitMcpKeepAlivePref = valBgKeep != null;
+      _enableAgentMcpBackgroundKeepAlive = valBgKeep == null ? _enableLanAgentBridge : (valBgKeep == '1' || valBgKeep == 'true');
 
       final val52020 = await AppDatabase.instance.getVar(keyEnableHiker52020Server);
       _enableHiker52020Server = val52020 != null && (val52020 == '1' || val52020 == 'true');
@@ -173,9 +176,7 @@ class AppSettings extends ChangeNotifier {
       _enableMultiLineAggregation = false;
       _ruleAggregationOverrides = <String, bool>{};
       _autoPlayOnDetailEnter = true;
-      _enableAgentMcpServer = true;
-      _enableLanAgentBridge = false;
-      _enableHiker52020Server = false;
+      _enableAgentMcpServer = true; _enableLanAgentBridge = false; _enableAgentMcpBackgroundKeepAlive = false; _hasExplicitMcpKeepAlivePref = false; _enableHiker52020Server = false;
       _centerPlayerBottomControls = false;
       _danmakuEnabled = true;
       _danmakuDisplayArea = 1.0;
@@ -206,16 +207,20 @@ class AppSettings extends ChangeNotifier {
   Future<void> setEnableLanAgentBridge(bool enabled) async {
     if (_enableLanAgentBridge == enabled) return;
     _enableLanAgentBridge = enabled;
+    if (enabled && !_hasExplicitMcpKeepAlivePref) _enableAgentMcpBackgroundKeepAlive = true;
     if (enabled && _agentPairingToken.isEmpty) {
       _agentPairingToken = generateSecurePairingToken();
-      try {
-        await AppDatabase.instance.putVar(keyAgentPairingToken, _agentPairingToken);
-      } catch (_) {}
+      try { await AppDatabase.instance.putVar(keyAgentPairingToken, _agentPairingToken); } catch (_) {}
     }
     notifyListeners();
-    try {
-      await AppDatabase.instance.putVar(keyEnableLanAgentBridge, enabled ? '1' : '0');
-    } catch (_) {}
+    try { await AppDatabase.instance.putVar(keyEnableLanAgentBridge, enabled ? '1' : '0'); } catch (_) {}
+  }
+  Future<void> setEnableAgentMcpBackgroundKeepAlive(bool enabled) async {
+    _hasExplicitMcpKeepAlivePref = true;
+    if (_enableAgentMcpBackgroundKeepAlive == enabled) return;
+    _enableAgentMcpBackgroundKeepAlive = enabled;
+    notifyListeners();
+    try { await _writeVar(keyEnableAgentMcpBackgroundKeepAlive, enabled ? '1' : '0'); } catch (_) {}
   }
 
   /// 设置是否开启海阔 52020 传统兼容端口（默认 false；开启后支持旧工具与无令牌局域网调试）
@@ -465,19 +470,15 @@ class AppSettings extends ChangeNotifier {
   /// 标记当前版本新手功能引导已完成或已跳过
   Future<void> markFeatureGuideCompleted() async {
     if (_featureGuideCompletedVersion == currentFeatureGuideVersion) return;
-    _featureGuideCompletedVersion = currentFeatureGuideVersion;
-    notifyListeners();
+    _featureGuideCompletedVersion = currentFeatureGuideVersion; notifyListeners();
     try { await _writeVar(keyFeatureGuideCompletedVersion, currentFeatureGuideVersion); } catch (_) {}
   }
-
   /// 重置新手功能引导状态（用于测试或重放重置）
   Future<void> resetFeatureGuide() async {
     if (_featureGuideCompletedVersion.isEmpty) return;
-    _featureGuideCompletedVersion = '';
-    notifyListeners();
+    _featureGuideCompletedVersion = ''; notifyListeners();
     try { await _writeVar(keyFeatureGuideCompletedVersion, ''); } catch (_) {}
   }
-
   /// 仅用于测试重置或注入协议确认状态
   @visibleForTesting
   Future<void> setUserAgreementStateForTest({

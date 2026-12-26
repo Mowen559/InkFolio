@@ -8,7 +8,11 @@ import 'package:deepcloud_mobile/core/agent/local_agent_mcp_server.dart';
 import 'package:deepcloud_mobile/core/agent/pending_action_queue.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/mcp_contribution_bridge.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_hiker_provider_invoker.dart';
+import 'package:deepcloud_mobile/core/rules/hiker_rule_draft_runner.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 
 Future<Map<String, dynamic>> _postMcp(int port, Map<String, dynamic> body) async {
   final client = HttpClient();
@@ -105,6 +109,90 @@ void main() {
     } finally {
       mcpBridge.executionTimeout = const Duration(seconds: 15);
       mcpBridge.deepAppExecutorOverride = null;
+      await server.stop();
+    }
+  });
+
+  test('DslHikerProviderInvoker.syncHikerRules 绑定 mcpExecutor 并支持结构化调用与 sniff 阻断', () async {
+    final reg = ContributionRegistry.instance..resetAllForTest();
+    DslHikerProviderInvoker.debugMcpDraftRunnerOverride = ({
+      required rule,
+      required entry,
+      targetUrl,
+      keyword = '',
+      pagePath,
+      page = 1,
+      timeout = const Duration(seconds: 25),
+    }) async {
+      final items = List.generate(
+        55,
+        (i) => RuleItem(title: 'Item $i', url: 'https://example.invalid/$i'),
+      );
+      return HikerRuleDraftRunResult(
+        success: true,
+        entry: entry,
+        resolvedUrl: targetUrl ?? rule.url,
+        durationMs: 12,
+        items: items,
+        logs: ['ok:$keyword'],
+      );
+    };
+
+    final bus = AppCommandBus(
+      registry: AgentContextRegistry.forTesting(),
+      queue: PendingActionQueue.forTesting(),
+      dataSource: AgentDataSource(
+        loadRules: () async => const [],
+        loadHistory: ({int limit = 50}) async => const [],
+        loadFavorites: () async => const [],
+        executeHeadlessSearch: ({required rules, required keyword, required limit}) async => const [],
+      ),
+    );
+    final server = LocalAgentMcpServer(bus: bus);
+    await server.start(preferredPort: 18215);
+
+    try {
+      DslHikerProviderInvoker.syncHikerRules([
+        HikerRule(
+          id: 'rule_demo_mcp',
+          title: '中立测试规则',
+          url: 'https://example.invalid/home',
+          findRule: 'js:setResult([])',
+          searchUrl: 'https://example.invalid/search?q=**',
+          searchFind: 'js:setResult([])',
+        ),
+      ]);
+
+      final okResp = await _postMcp(server.port, {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {
+          'name': 'hiker_rule_rule_demo_mcp',
+          'arguments': {'evalType': 'search', 'keyword': 'test'},
+        },
+      });
+      expect(okResp['result']['isError'], isFalse);
+      final data = okResp['result']['structuredContent']['data'] as Map<String, dynamic>;
+      expect(data['ruleId'], 'rule_demo_mcp');
+      expect(data['entry'], 'search');
+      expect((data['items'] as List).length, 50);
+      expect(data['itemsTruncated'], isTrue);
+
+      final sniffResp = await _postMcp(server.port, {
+        'jsonrpc': '2.0',
+        'id': 2,
+        'method': 'tools/call',
+        'params': {
+          'name': 'hiker_rule_rule_demo_mcp',
+          'arguments': {'evalType': 'sniff'},
+        },
+      });
+      expect(sniffResp['result']['isError'], isTrue);
+      expect(sniffResp['result']['structuredContent']['message'], contains('inspect_target_page'));
+    } finally {
+      DslHikerProviderInvoker.debugMcpDraftRunnerOverride = null;
+      reg.resetAllForTest();
       await server.stop();
     }
   });

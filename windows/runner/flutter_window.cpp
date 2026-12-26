@@ -31,8 +31,11 @@ bool FlutterWindow::OnCreate() {
 
   desktop_lyric_window_ = std::make_unique<DesktopLyricWindow>();
   desktop_lyric_window_->Attach(flutter_controller_->engine()->messenger());
+  drop_clipboard_bridge_ = std::make_unique<DesktopDropClipboardBridge>();
+  drop_clipboard_bridge_->Attach(GetHandle(), flutter_controller_->engine()->messenger());
   smtc_bridge_ = std::make_unique<WindowsSmtcBridge>();
   smtc_bridge_->Attach(GetHandle(), flutter_controller_->engine()->messenger());
+  os_controls_channel_ = CreateOsControlsChannel(flutter_controller_->engine()->messenger());
 
   window_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -277,6 +280,8 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
     MONITORINFO mi = {sizeof(mi)};
     if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
       SetWindowLong(hwnd, GWL_STYLE, saved_style_ & ~WS_OVERLAPPEDWINDOW);
+      is_corner_rounding_enabled_ = false;
+      ApplyWindowCorners(hwnd, false);
       SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
                    mi.rcMonitor.right - mi.rcMonitor.left,
                    mi.rcMonitor.bottom - mi.rcMonitor.top,
@@ -285,6 +290,8 @@ void FlutterWindow::SetFullscreen(bool fullscreen) {
     }
   } else {
     SetWindowLong(hwnd, GWL_STYLE, saved_style_);
+    is_corner_rounding_enabled_ = true;
+    ApplyWindowCorners(hwnd, true);
     SetWindowPos(hwnd, nullptr, saved_rect_.left, saved_rect_.top,
                  saved_rect_.right - saved_rect_.left,
                  saved_rect_.bottom - saved_rect_.top,
@@ -382,6 +389,10 @@ void FlutterWindow::OnDestroy() {
     smtc_bridge_->Detach();
     smtc_bridge_.reset();
   }
+  if (drop_clipboard_bridge_) {
+    drop_clipboard_bridge_->Detach();
+    drop_clipboard_bridge_.reset();
+  }
   if (desktop_lyric_window_) {
     desktop_lyric_window_->Detach();
     desktop_lyric_window_.reset();
@@ -456,6 +467,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
     }
     default: {
+      if (drop_clipboard_bridge_ &&
+          drop_clipboard_bridge_->HandleWindowMessage(message, wparam, lparam)) {
+        return 0;
+      }
       if (smtc_bridge_ && smtc_bridge_->HandleWindowMessage(message, wparam, lparam)) {
         return 0;
       }

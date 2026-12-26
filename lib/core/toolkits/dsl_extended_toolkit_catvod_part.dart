@@ -1,6 +1,6 @@
 part of 'dsl_extended_toolkit_router.dart';
 
-final Map<String, Future<void>> _catvodSyncInFlight = {};
+final Map<String, Future<String?>> _catvodSyncInFlight = {};
 
 Future<dynamic> _queryCatVodToolkitImpl(
   String action,
@@ -45,31 +45,32 @@ Future<dynamic> _queryCatVodToolkitImpl(
   );
 }
 
-Future<ToolkitResourceEntry> _ensureLocalCatVodDirReady(
+Future<({ToolkitResourceEntry entry, String? syncError})> _ensureLocalCatVodDirReady(
   ToolkitResourceEntry entry,
   Dio dio,
 ) async {
   final mappedDir = CatVodNodeHostClient.resolveLocalDirPath(entry.baseUrl);
   if (mappedDir.isNotEmpty && File('${mappedDir.replaceAll(RegExp(r'[\\/]+$'), '')}/index.js').existsSync()) {
-    return mappedDir != entry.baseUrl ? entry.copyWith(baseUrl: mappedDir) : entry;
+    return (entry: mappedDir != entry.baseUrl ? entry.copyWith(baseUrl: mappedDir) : entry, syncError: null);
   }
+  String? syncError;
   final packId = entry.packId.trim();
   if (packId.isNotEmpty) {
     final pack = await DslResourcePackStore.findById(packId);
     if (pack != null && pack.allCandidateUrls.isNotEmpty) {
       final inflight = _catvodSyncInFlight[packId] ??= DslResourcePackSyncService.syncPack(pack, dio: dio)
-          .then((_) {})
-          .catchError((_) {})
+          .then((res) => res.ok ? null : res.message)
+          .catchError((Object e) => e.toString())
           .whenComplete(() => _catvodSyncInFlight.remove(packId));
-      await inflight;
+      syncError = await inflight;
       final refreshed = await DslResourceSourceStore.findById(entry.id);
       if (refreshed != null) {
         final refreshedDir = CatVodNodeHostClient.resolveLocalDirPath(refreshed.baseUrl);
-        return refreshedDir != refreshed.baseUrl ? refreshed.copyWith(baseUrl: refreshedDir) : refreshed;
+        return (entry: refreshedDir != refreshed.baseUrl ? refreshed.copyWith(baseUrl: refreshedDir) : refreshed, syncError: syncError);
       }
     }
   }
-  return mappedDir != entry.baseUrl ? entry.copyWith(baseUrl: mappedDir) : entry;
+  return (entry: mappedDir != entry.baseUrl ? entry.copyWith(baseUrl: mappedDir) : entry, syncError: syncError);
 }
 
 Future<dynamic> _handleCatVodStageImpl(
@@ -79,14 +80,22 @@ Future<dynamic> _handleCatVodStageImpl(
   required Dio dio,
   CancelToken? cancelToken,
 }) async {
-  final readyEntry = await _ensureLocalCatVodDirReady(entry, dio);
+  final ensured = await _ensureLocalCatVodDirReady(entry, dio);
+  final readyEntry = ensured.entry;
+  if (ensured.syncError != null &&
+      !File('${readyEntry.baseUrl.replaceAll(RegExp(r'[\\/]+$'), '')}/index.js').existsSync()) {
+    return {'__err': '猫源订阅同步失败：${ensured.syncError}'};
+  }
   final pkg = await DslAppRepository.resolveAppById('toolkit-catvod-host');
+  final stagePipeline = pkg == null
+      ? 'resolveCatalogStage'
+      : DslCoreRuntimeAliases.resolvePipelineName(pkg, 'toolkit-catvod-host', 'resolveCatalogStage');
   final effStep = {
     ...step,
     if ('${step['workerBaseUrl'] ?? ''}'.trim().isEmpty)
       'workerBaseUrl': CatVodNodeHostClient.instance.workerBaseUrl(readyEntry.baseUrl) ?? '',
   };
-  if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
+  if (pkg != null && pkg.pipelines.containsKey(stagePipeline)) {
     final exec = DslIsolateExecutor(
       dio: dio,
       appResolver: DslAppRepository.resolveAppById,
@@ -94,7 +103,7 @@ Future<dynamic> _handleCatVodStageImpl(
     );
     final out = (await exec.execute(
       pkg,
-      'resolveCatalogStage',
+      stagePipeline,
       {'params': {'entry': readyEntry.toJson(), 'stage': stage, 'step': effStep}, 'state': const {}, 'route': const {}},
       cancelToken: cancelToken,
       bypassCache: true,

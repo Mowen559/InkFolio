@@ -7,6 +7,8 @@ import '../../../core/agent/hiker_legacy_52020_server.dart';
 import '../../../core/agent/local_agent_mcp_server.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/guide/feature_guide_anchor_registry.dart';
+import 'agent_keepalive_card.dart';
+import 'mcp_quick_prompts_card.dart';
 
 /// 轻量 AI 智能体与局域网 MCP 接入设置子页面
 class AgentBridgeSubpage extends StatefulWidget {
@@ -125,6 +127,8 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
               mcpEnabled: mcpEnabled, allowLan: allowLan, token: token),
           if (mcpEnabled) ...[
             const SizedBox(height: 12),
+            const AgentKeepaliveCard(),
+            const SizedBox(height: 12),
             FeatureGuideAnchor(
               anchorId: FeatureGuideAnchors.agentMcpAllowLan,
               child: Card(
@@ -195,6 +199,8 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
               _buildTokenCard(theme, token),
             ],
           ],
+          const SizedBox(height: 16),
+          const McpQuickPromptsCard(),
           const SizedBox(height: 16),
           _buildToolsSummaryCard(theme),
         ],
@@ -335,7 +341,9 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
             ],
             const SizedBox(height: 6),
             Text(
-              '支持按需保活（前台或音视频播放期间活跃，退回普通后台自动释放端口）。',
+              AppSettings.instance.enableAgentMcpBackgroundKeepAlive
+                  ? '已开启后台保活：切出后台仍持续监听端口（Android 同步启用前台保活通知与防休眠锁）。'
+                  : '按需保活模式：前台或音视频播放期间活跃，退回普通后台自动释放端口以省电。',
               style: TextStyle(fontSize: 12, color: theme.hintColor),
             ),
             const SizedBox(height: 10),

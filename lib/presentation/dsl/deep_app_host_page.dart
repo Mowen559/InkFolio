@@ -1,3 +1,4 @@
+import '../../core/agent/agent_context_registry.dart';
 import '../../core/dsl/dsl_capability_policy.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -50,6 +51,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   late final ValueNotifier<Map<String, dynamic>> _appStateNotifier;
   late final bool _ownsAppState;
   late String _pageKey;
+  String? _agentToken;
   Map<String, dynamic> _state = {};
   Map<String, dynamic> _form = {};
   bool _loading = false;
@@ -80,6 +82,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
         widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
     _appStateNotifier.addListener(_onAppStateChanged);
     _pageKey = _resolvePageKey(widget.pkg, widget.initialPage);
+    _syncAgentHandle();
     widget.onPreviewStatus?.call('received', null);
     _bootPage();
   }
@@ -90,6 +93,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     if (oldWidget.pkg.id != widget.pkg.id || oldWidget.pkg.version != widget.pkg.version || oldWidget.initialPage != widget.initialPage) {
       _pipelineExecutor.evictPipelineCache(widget.pkg.id);
       _pageKey = _resolvePageKey(widget.pkg, widget.initialPage);
+      _syncAgentHandle();
       _bootPage();
     }
   }
@@ -282,6 +286,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
 
   @override
   void dispose() {
+    _disposeAgentHandle();
     _cancelToken?.cancel();
     _appStateNotifier.removeListener(_onAppStateChanged);
     if (_ownsAppState) _appStateNotifier.dispose();
