@@ -81,6 +81,9 @@ class SubscriptionComponentDependency {
       if (r.id == spec.appId || r.id.contains(spec.appId)) return r;
     }
     for (final r in caps) {
+      if (r.replaces.any((rep) => rep == spec.appId || rep.endsWith(':${spec.appId}'))) return r;
+    }
+    for (final r in caps) {
       final hay = '${r.id} ${r.title} ${r.description}'.toLowerCase();
       if (spec.appId == tvboxHub.appId && (hay.contains('tvbox') || hay.contains('直播'))) return r;
       if (spec.appId == catvodHost.appId && (hay.contains('catvod') || hay.contains('猫源'))) return r;

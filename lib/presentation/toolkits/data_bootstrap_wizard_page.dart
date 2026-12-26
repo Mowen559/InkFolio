@@ -298,6 +298,22 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
     }
   }
 
+  void _resumeWithDepCheck(List<WizardStepDescriptor> steps) {
+    final missing = _coord.state.checkpoints.values.where((cp) => (cp.status == BootstrapTaskStatus.paused || cp.status == BootstrapTaskStatus.failed) && _missingDepDomains.contains(cp.item.domain)).map((cp) => cp.item.domain).toSet();
+    if (missing.isEmpty) { unawaited(_coord.resumePending()); return; }
+    final dep = SubscriptionComponentDependency.forDomain(missing.first);
+    final capIdx = steps.indexWhere((s) => s.isCapabilityStep);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('断点任务缺少依赖组件「${dep?.displayName ?? ''}」(${dep?.appId ?? ''})，请先安装')));
+    if (capIdx >= 0) setState(() => _stepIndex = capIdx);
+  }
+
+  Future<void> _refreshMissingDeps() async {
+    final bundle = _bundle;
+    if (bundle == null) return;
+    final missingDeps = await _checkMissingDeps(bundle);
+    if (mounted) setState(() => _missingDepDomains = missingDeps);
+  }
+
   void _advanceOrFinish(bool isLast) {
     if (isLast) {
       Navigator.of(context).maybePop(true);
@@ -363,7 +379,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
             hasResumableSession: _coord.hasResumableSession,
             state: state,
             onPause: _coord.pauseAll,
-            onResume: _coord.resumePending,
+            onResume: () => _resumeWithDepCheck(steps),
           ),
           if (_loading)
             const Expanded(child: Center(child: CircularProgressIndicator()))
@@ -421,9 +437,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
                 BootstrapCapabilityStepCard(
                   controller: _capCtrl,
                   onRefresh: () => unawaited(_loadCatalog(forceRefresh: true)),
-                  onStateChanged: () {
-                    if (mounted) setState(() {});
-                  },
+                  onStateChanged: () { if (mounted) { setState(() {}); unawaited(_refreshMissingDeps()); } },
                 )
               else ...[
                 if (active.domain == BootstrapDomain.runtimeEnv &&
@@ -451,34 +465,12 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
                       : null,
                   checkpointFor: _coord.checkpointFor,
                   isRunning: isBusy,
-                  onToggleItem: (id, selected) => setState(() {
-                    if (selected) {
-                      _selectedIds.add(id);
-                    } else {
-                      _selectedIds.remove(id);
-                    }
-                  }),
+                  onToggleItem: (id, selected) => setState(() => selected ? _selectedIds.add(id) : _selectedIds.remove(id)),
                   onToggleAll: (selectAll, selectable) => setState(() {
-                    for (final it in selectable) {
-                      if (selectAll) {
-                        _selectedIds.add(it.id);
-                      } else {
-                        _selectedIds.remove(it.id);
-                      }
-                    }
+                    for (final it in selectable) { selectAll ? _selectedIds.add(it.id) : _selectedIds.remove(it.id); }
                   }),
-                  onUninstallItem: (id) async {
-                    await _coord.uninstallItem(id);
-                    if (active.domain == BootstrapDomain.runtimeEnv) {
-                      await _probeRuntimeEnv();
-                    }
-                  },
-                  onUninstallDomain: () async {
-                    await _coord.uninstallDomain(active.domain!);
-                    if (active.domain == BootstrapDomain.runtimeEnv) {
-                      await _probeRuntimeEnv();
-                    }
-                  },
+                  onUninstallItem: (id) async { await _coord.uninstallItem(id); if (active.domain == BootstrapDomain.runtimeEnv) await _probeRuntimeEnv(); },
+                  onUninstallDomain: () async { await _coord.uninstallDomain(active.domain!); if (active.domain == BootstrapDomain.runtimeEnv) await _probeRuntimeEnv(); },
                 ),
               ],
             ],

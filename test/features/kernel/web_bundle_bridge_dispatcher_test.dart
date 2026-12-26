@@ -367,5 +367,27 @@ void main() {
       expect(bridge.getCapabilities(grantedPermissions: const ['player.read']).ok, isFalse);
       bridge.resetForTest();
     });
+
+    test('storage enforces key/value limits and permissionsProvider supports live revocation', () async {
+      var perms = <String>['storage.isolated'];
+      final kv = <String, String>{};
+      final dispatcher = WebBundleBridgeDispatcher(
+        providerId: 'live.perm',
+        permissions: perms,
+        permissionsProvider: () => perms,
+        storageGet: (k) async => kv[k],
+        storageSet: (k, v) async => kv[k] = v,
+        storageRemove: (k) async => kv.remove(k),
+      );
+
+      expect((await dispatcher.dispatch('storage.set', {'key': '', 'value': 'a'}))['ok'], isFalse);
+      expect((await dispatcher.dispatch('storage.set', {'key': 'big', 'value': 'x' * 70000}))['ok'], isFalse);
+      expect((await dispatcher.dispatch('storage.set', {'key': 'ok', 'value': 'v1'}))['ok'], isTrue);
+      expect((await dispatcher.dispatch('storage.get', {'key': 'ok'}))['data'], 'v1');
+
+      perms = const [];
+      expect((await dispatcher.dispatch('storage.get', {'key': 'ok'}))['ok'], isFalse);
+      expect(await WebBundleBridgeDispatcher.validateHttpUri(Uri.parse('http://127.0.0.1:18100/mcp')), isNotNull);
+    });
   });
 }

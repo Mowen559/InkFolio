@@ -48,10 +48,25 @@ class MarketDependencyGuard {
         false;
 
     if (!proceed || depItem == null) return false;
-    await onInstallDependency(depItem);
-    return SubscriptionComponentDependency.isInstalled(
+    try {
+      await onInstallDependency(depItem);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('依赖组件「${depItem.title}」安装失败：$e')),
+        );
+      }
+      return false;
+    }
+    final ready = await SubscriptionComponentDependency.isInstalled(
       dep.appId,
       checkerOverride: checkerOverride,
     );
+    if (!ready && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('依赖组件安装后仍未检测到 ${dep.appId}，请刷新或前往「能力底座」确认')),
+      );
+    }
+    return ready;
   }
 }

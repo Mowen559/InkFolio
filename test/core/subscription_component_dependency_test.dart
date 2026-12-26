@@ -155,4 +155,89 @@ void main() {
     expect(baseInstalled, isTrue);
     expect(okResult, isTrue);
   });
+
+  test('findMarketBaseItem prioritizes explicit replaces over fuzzy description match', () {
+    const coreItem = MarketRuleItem(
+      id: 'tool:toolkit-core-runtime',
+      title: '核心运行底座',
+      author: 'test',
+      version: '1',
+      category: '能力底座',
+      rawCategory: 'capability',
+      description: '统一运行底座',
+      icon: '',
+      ruleUrl: 'https://example.invalid/core.json',
+      capabilityBase: true,
+      replaces: ['toolkit-tvbox-live-hub'],
+    );
+    const fuzzyItem = MarketRuleItem(
+      id: 'tool:toolkit-other',
+      title: '其他工具',
+      author: 'test',
+      version: '1',
+      category: '能力底座',
+      rawCategory: 'capability',
+      description: '含 tvbox 关键词',
+      icon: '',
+      ruleUrl: 'https://example.invalid/other.json',
+      capabilityBase: true,
+    );
+    expect(
+      SubscriptionComponentDependency.findMarketBaseItem(
+        SubscriptionComponentDependency.tvboxHub,
+        const [fuzzyItem, coreItem],
+      )?.id,
+      'tool:toolkit-core-runtime',
+    );
+  });
+
+  testWidgets('MarketDependencyGuard shows feedback when dependency stays missing or fails', (tester) async {
+    const tvRule = MarketRuleItem(
+      id: 'sub_tvbox_demo',
+      title: 'TVBox 订阅',
+      author: 'test',
+      version: '1',
+      category: 'TVBox',
+      rawCategory: 'tvbox',
+      description: 'demo',
+      icon: '',
+      ruleUrl: 'https://example.invalid/tv.json',
+    );
+    const baseItem = MarketRuleItem(
+      id: 'toolkit-tvbox-live-hub',
+      title: 'TVBox 与直播服务',
+      author: 'test',
+      version: '1',
+      category: '能力底座',
+      rawCategory: 'capability',
+      description: 'base',
+      icon: '',
+      ruleUrl: 'https://example.invalid/base.json',
+      capabilityBase: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => MarketDependencyGuard.ensureInstalled(
+                ctx,
+                item: tvRule,
+                allMarketRules: const [tvRule, baseItem],
+                checkerOverride: (_) async => false,
+                onInstallDependency: (_) async {},
+              ),
+              child: const Text('触发校验'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('触发校验'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('先装依赖并导入'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('仍未检测到 toolkit-tvbox-live-hub'), findsOneWidget);
+  });
 }

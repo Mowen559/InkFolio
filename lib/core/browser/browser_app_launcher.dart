@@ -66,12 +66,14 @@ class BrowserAppLauncher {
     }
 
     final direct = await byId(browserAppId);
-    if (direct != null) return direct;
+    if (direct != null) {
+      return ContributionRegistry.instance.isPackageEnabled(direct.id) ? direct : null;
+    }
 
     for (final app in await DslAppRepository.loadInstalledApps()) {
       if (app.id.startsWith('browser-workbench') ||
           app.name.contains(browserDisplayName)) {
-        return app;
+        return ContributionRegistry.instance.isPackageEnabled(app.id) ? app : null;
       }
     }
     return null;

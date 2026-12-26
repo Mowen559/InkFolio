@@ -20,6 +20,9 @@ class WebBundleBridgeDispatcher {
   };
 
   static const int maxHttpResponseBytes = 2 * 1024 * 1024;
+  static const int maxHttpRedirects = 5;
+  static const int maxStorageKeyLength = 128;
+  static const int maxStorageValueBytes = 64 * 1024;
   static const int toastCooldownMs = 800;
   static const Set<int> defaultBlockedPorts = {18100};
   static final Map<String, DateTime> _lastToastByProvider = {};
@@ -84,6 +87,7 @@ class WebBundleBridgeDispatcher {
 
   final String providerId;
   final List<String> permissions;
+  final List<String> Function()? permissionsProvider;
   final Map<String, dynamic> Function()? readOnlyContextProvider;
   final Map<String, dynamic> Function()? playerSnapshotProvider;
   final Map<String, dynamic> Function()? themeTokensProvider;
@@ -123,6 +127,7 @@ class WebBundleBridgeDispatcher {
   const WebBundleBridgeDispatcher({
     required this.providerId,
     required this.permissions,
+    this.permissionsProvider,
     this.readOnlyContextProvider,
     this.playerSnapshotProvider,
     this.themeTokensProvider,
@@ -140,7 +145,16 @@ class WebBundleBridgeDispatcher {
     this.showToast,
   });
 
+  List<String> get _activePermissions => permissionsProvider?.call() ?? permissions;
+
   String storageKey(String key) => 'slot_bundle:$providerId:$key';
+
+  String? _validateStorageKey(String key) {
+    if (key.isEmpty || key.length > maxStorageKeyLength) {
+      return '存储键名须为 1~$maxStorageKeyLength 个字符';
+    }
+    return null;
+  }
 
   /// 将 Flutter `Color` 转为标准 `#RRGGBB` 大写十六进制字符串
   static String hexColor(Color color) {
@@ -176,6 +190,7 @@ class WebBundleBridgeDispatcher {
     Map<String, dynamic> payload,
   ) async {
     final method = rawMethod.trim();
+    final perms = _activePermissions;
     switch (method) {
       case 'getContext':
         final base = readOnlyContextProvider?.call() ?? const <String, dynamic>{};
@@ -183,7 +198,7 @@ class WebBundleBridgeDispatcher {
           'ok': true,
           'data': {
             ...base,
-            if (permissions.contains('player.read') && playerSnapshotProvider != null)
+            if (perms.contains('player.read') && playerSnapshotProvider != null)
               'player': playerSnapshotProvider!(),
           },
         };
@@ -199,7 +214,7 @@ class WebBundleBridgeDispatcher {
         final res = await fn(cmd, payload);
         return {'ok': res.ok, 'message': res.message};
       case 'media.play':
-        if (!permissions.contains('player.control')) {
+        if (!perms.contains('player.control')) {
           return {'ok': false, 'message': '未授权 player.control'};
         }
         final fn = playerCommand;
@@ -207,7 +222,7 @@ class WebBundleBridgeDispatcher {
         final res = await fn('play', {...payload, 'command': 'play'});
         return {'ok': res.ok, 'message': res.message};
       case 'player.captureFrame':
-        if (!permissions.contains('player.capture')) {
+        if (!perms.contains('player.capture')) {
           return {'ok': false, 'message': '未授权 player.capture'};
         }
         final cap = frameCapturer;
@@ -228,7 +243,7 @@ class WebBundleBridgeDispatcher {
           if (res.data != null) 'data': res.data,
         };
       case 'player.getCapabilities':
-        if (!permissions.contains('player.read')) {
+        if (!perms.contains('player.read')) {
           return {'ok': false, 'message': '未授权 player.read'};
         }
         final cp = capabilitiesProvider;
@@ -240,7 +255,7 @@ class WebBundleBridgeDispatcher {
           if (res.data != null) 'data': res.data,
         };
       case 'player.configure':
-        if (!permissions.contains('player.configure')) {
+        if (!perms.contains('player.configure')) {
           return {'ok': false, 'message': '未授权 player.configure'};
         }
         final ap = configApplier;
@@ -251,34 +266,47 @@ class WebBundleBridgeDispatcher {
         final res = await ap(patch);
         return {'ok': res.ok, 'message': res.message, 'data': res.data};
       case 'storage.get':
-        if (!permissions.contains('storage.isolated')) {
+        if (!perms.contains('storage.isolated')) {
           return {'ok': false, 'message': '未授权 storage.isolated'};
         }
+        final gKey = '${payload['key'] ?? ''}'.trim();
+        final gErr = _validateStorageKey(gKey);
+        if (gErr != null) return {'ok': false, 'message': gErr};
         final reader = storageGet;
         if (reader == null) return {'ok': false, 'message': '存储桥未挂载'};
-        return {'ok': true, 'data': await reader(storageKey('${payload['key'] ?? ''}'))};
+        return {'ok': true, 'data': await reader(storageKey(gKey))};
       case 'storage.set':
-        if (!permissions.contains('storage.isolated')) {
+        if (!perms.contains('storage.isolated')) {
           return {'ok': false, 'message': '未授权 storage.isolated'};
+        }
+        final sKey = '${payload['key'] ?? ''}'.trim();
+        final sErr = _validateStorageKey(sKey);
+        if (sErr != null) return {'ok': false, 'message': sErr};
+        final sVal = '${payload['value'] ?? ''}';
+        if (utf8.encode(sVal).length > maxStorageValueBytes) {
+          return {'ok': false, 'message': '存储值超过 64KB 安全上限'};
         }
         final writer = storageSet;
         if (writer == null) return {'ok': false, 'message': '存储桥未挂载'};
-        await writer(storageKey('${payload['key'] ?? ''}'), '${payload['value'] ?? ''}');
+        await writer(storageKey(sKey), sVal);
         return {'ok': true};
       case 'storage.remove':
-        if (!permissions.contains('storage.isolated')) {
+        if (!perms.contains('storage.isolated')) {
           return {'ok': false, 'message': '未授权 storage.isolated'};
         }
+        final rKey = '${payload['key'] ?? ''}'.trim();
+        final rErr = _validateStorageKey(rKey);
+        if (rErr != null) return {'ok': false, 'message': rErr};
         final remover = storageRemove;
         if (remover == null) return {'ok': false, 'message': '存储桥未挂载'};
-        await remover(storageKey('${payload['key'] ?? ''}'));
+        await remover(storageKey(rKey));
         return {'ok': true};
       case 'host.callRole':
-        return _handleCallRole(payload);
+        return _handleCallRole(payload, perms);
       case 'host.navigate':
-        return _handleNavigate(payload);
+        return _handleNavigate(payload, perms);
       case 'host.openUrl':
-        if (!permissions.contains('host.openUrl')) {
+        if (!perms.contains('host.openUrl')) {
           return {'ok': false, 'message': '未授权 host.openUrl'};
         }
         final uri = Uri.tryParse('${payload['url'] ?? ''}');
@@ -290,7 +318,7 @@ class WebBundleBridgeDispatcher {
         final ok = await launcher(uri);
         return {'ok': ok, if (!ok) 'message': '打开外部链接失败'};
       case 'host.toast':
-        if (!permissions.contains('host.toast')) {
+        if (!perms.contains('host.toast')) {
           return {'ok': false, 'message': '未授权 host.toast'};
         }
         final now = DateTime.now();
@@ -302,7 +330,7 @@ class WebBundleBridgeDispatcher {
         showToast?.call('${payload['message'] ?? ''}');
         return {'ok': true};
       case 'http.request':
-        if (!permissions.contains('net.request')) {
+        if (!perms.contains('net.request')) {
           return {'ok': false, 'message': '未授权 net.request'};
         }
         final proxy = httpProxy ?? defaultHttpRequest;
@@ -312,8 +340,8 @@ class WebBundleBridgeDispatcher {
     }
   }
 
-  Future<Map<String, dynamic>> _handleCallRole(Map<String, dynamic> payload) async {
-    if (!permissions.contains('role.invoke')) {
+  Future<Map<String, dynamic>> _handleCallRole(Map<String, dynamic> payload, List<String> perms) async {
+    if (!perms.contains('role.invoke')) {
       return {'ok': false, 'message': '未授权 role.invoke'};
     }
     final role = '${payload['role'] ?? ''}'.trim();
@@ -344,8 +372,8 @@ class WebBundleBridgeDispatcher {
     }
   }
 
-  Future<Map<String, dynamic>> _handleNavigate(Map<String, dynamic> payload) async {
-    if (!permissions.contains('host.navigate')) {
+  Future<Map<String, dynamic>> _handleNavigate(Map<String, dynamic> payload, List<String> perms) async {
+    if (!perms.contains('host.navigate')) {
       return {'ok': false, 'message': '未授权 host.navigate'};
     }
     final tool = '${payload['tool'] ?? ''}'.trim();
@@ -370,55 +398,62 @@ class WebBundleBridgeDispatcher {
     }
   }
 
-  /// 默认受控 HTTP 代理（仅允许 http/https，白名单方法，10s 超时，2MB 上限）
+  /// 默认受控 HTTP 代理（仅允许 http/https，逐跳校验重定向 SSRF，上限 5 跳，10s 超时，2MB 上限）
   static Future<Map<String, dynamic>> defaultHttpRequest(
     Map<String, dynamic> payload,
   ) async {
-    final rawUrl = '${payload['url'] ?? ''}'.trim();
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null) {
-      return {'ok': false, 'message': '仅允许 http/https 请求'};
-    }
-    final uriErr = await validateHttpUri(uri);
-    if (uriErr != null) {
-      return {'ok': false, 'message': uriErr};
-    }
-    final method = '${payload['method'] ?? 'GET'}'.trim().toUpperCase();
-    if (!allowedHttpMethods.contains(method)) {
-      return {'ok': false, 'message': '不支持的 HTTP 方法: $method'};
-    }
+    var uri = Uri.tryParse('${payload['url'] ?? ''}'.trim());
+    if (uri == null) return {'ok': false, 'message': '仅允许 http/https 请求'};
+    var method = '${payload['method'] ?? 'GET'}'.trim().toUpperCase();
+    if (!allowedHttpMethods.contains(method)) return {'ok': false, 'message': '不支持的 HTTP 方法: $method'};
+    var body = payload['body'];
+    final rawHeaders = payload['headers'];
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 10));
-      final rawHeaders = payload['headers'];
-      if (rawHeaders is Map) {
-        rawHeaders.forEach((k, v) {
-          final key = '$k'.trim();
-          if (key.isNotEmpty) req.headers.set(key, '$v');
-        });
-      }
-      final body = payload['body'];
-      if (body != null && method != 'GET' && method != 'HEAD') {
-        req.add(utf8.encode(body is String ? body : jsonEncode(body)));
-      }
-      final resp = await req.close().timeout(const Duration(seconds: 10));
-      final collected = <int>[];
-      await for (final chunk in resp) {
-        if (collected.length + chunk.length > maxHttpResponseBytes) {
-          return {'ok': false, 'message': '响应体超过 2MB 安全上限'};
+      for (var hop = 0; hop <= maxHttpRedirects; hop++) {
+        final uriErr = await validateHttpUri(uri!);
+        if (uriErr != null) return {'ok': false, 'message': uriErr};
+        final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 10));
+        req.followRedirects = false;
+        if (rawHeaders is Map) {
+          rawHeaders.forEach((k, v) {
+            final key = '$k'.trim();
+            if (key.isNotEmpty) req.headers.set(key, '$v');
+          });
         }
-        collected.addAll(chunk);
+        if (body != null && method != 'GET' && method != 'HEAD') {
+          req.add(utf8.encode(body is String ? body : jsonEncode(body)));
+        }
+        final resp = await req.close().timeout(const Duration(seconds: 10));
+        final location = resp.headers.value(HttpHeaders.locationHeader);
+        final isRedirect = const {301, 302, 303, 307, 308}.contains(resp.statusCode);
+        if (isRedirect && location != null && location.trim().isNotEmpty) {
+          await resp.drain<void>();
+          if (hop >= maxHttpRedirects) return {'ok': false, 'message': '重定向次数超过安全上限 ($maxHttpRedirects)'};
+          uri = uri.resolve(location.trim());
+          if (resp.statusCode == 303 && method != 'GET' && method != 'HEAD') {
+            method = 'GET';
+            body = null;
+          }
+          continue;
+        }
+        final collected = <int>[];
+        await for (final chunk in resp) {
+          if (collected.length + chunk.length > maxHttpResponseBytes) {
+            return {'ok': false, 'message': '响应体超过 2MB 安全上限'};
+          }
+          collected.addAll(chunk);
+        }
+        final respHeaders = <String, String>{};
+        resp.headers.forEach((name, values) => respHeaders[name] = values.join(', '));
+        return {
+          'ok': true,
+          'statusCode': resp.statusCode,
+          'headers': respHeaders,
+          'body': utf8.decode(collected, allowMalformed: true),
+        };
       }
-      final respHeaders = <String, String>{};
-      resp.headers.forEach((name, values) {
-        respHeaders[name] = values.join(', ');
-      });
-      return {
-        'ok': true,
-        'statusCode': resp.statusCode,
-        'headers': respHeaders,
-        'body': utf8.decode(collected, allowMalformed: true),
-      };
+      return {'ok': false, 'message': '重定向次数超过安全上限 ($maxHttpRedirects)'};
     } catch (e) {
       return {'ok': false, 'message': '请求失败: $e'};
     } finally {

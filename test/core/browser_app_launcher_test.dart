@@ -90,4 +90,28 @@ void main() {
     final resolved = await BrowserAppLauncher.findInstalledBrowserApp();
     expect(resolved?.id, 'custom-browser-app');
   });
+
+  test('findInstalledBrowserApp respects disabled state on fallback legacy ID', () async {
+    final legacyPkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'app': {
+        'id': BrowserAppLauncher.browserAppId,
+        'name': BrowserAppLauncher.browserDisplayName,
+        'version': 3,
+        'entryPage': 'home',
+      },
+      'pages': {
+        'home': {
+          'title': '首页',
+          'root': {'id': 'r', 'type': 'Page', 'children': []},
+        },
+      },
+    });
+    BrowserAppLauncher.resolveAppByIdOverride = (id) async =>
+        id == BrowserAppLauncher.browserAppId ? legacyPkg : null;
+    await ContributionRegistry.instance.setPackageEnabled(BrowserAppLauncher.browserAppId, false);
+
+    expect(await BrowserAppLauncher.findInstalledBrowserApp(), isNull);
+  });
 }

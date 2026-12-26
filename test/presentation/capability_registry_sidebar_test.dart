@@ -280,4 +280,28 @@ void main() {
     expect(dmSnap.roles, contains('danmaku-provider'));
     expect(metaSnap.hasUiPages, isTrue);
   });
+
+  test('清空全部角色后保留空覆写且从微内核移除旧 dynamic-role 描述符', () async {
+    final memStore = <String, String>{};
+    CapabilityBaseRegistry.instance.bindPersistenceForTesting(
+      read: (k) async => memStore[k],
+      write: (k, v) async => memStore[k] = v,
+    );
+    final rule = HikerRule(
+      id: 'tool:cap_clear_test',
+      title: '清空测试底座',
+      group: '工具',
+      type: 'deep_app',
+      url: 'deepapp://cap_clear_test',
+    );
+    await CapabilityBaseRegistry.instance.registerRule(rule, extraRoles: const ['system-utility']);
+    final snap1 = CapabilityBaseRegistry.instance.buildSnapshots([rule]).single;
+    await CapabilityBaseRegistry.instance.updateCustomRoles(snap1, const ['browser-provider']);
+    expect(ContributionRegistry.instance.providers.listByRole('browser-provider'), hasLength(1));
+
+    await CapabilityBaseRegistry.instance.updateCustomRoles(snap1, const []);
+    final snap2 = CapabilityBaseRegistry.instance.buildSnapshots([rule]).single;
+    expect(snap2.roles, isEmpty);
+    expect(ContributionRegistry.instance.providers.listByRole('browser-provider'), isEmpty);
+  });
 }
