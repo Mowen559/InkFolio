@@ -1,5 +1,7 @@
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
+import '../engine/episode_playlist_guard.dart';
+import '../engine/netdisk_episode_cleaner.dart';
 import '../engine/series_analyzer.dart';
 import '../player/line_aggregator_helpers.dart';
 
@@ -79,6 +81,12 @@ class HistoryEpisodeSanitizer {
     if (isRangeOrSeasonDividerTitle(rawTitle, url: trimmedUrl)) return true;
     if (LineAggregatorHelpers.isCompositeControlBar(rawTitle, url: trimmedUrl)) return true;
     if (LineAggregatorHelpers.isRefreshUiLazyUrl(trimmedUrl)) return true;
+    if (NetdiskNoiseDict.nonVideoExtRegex.hasMatch(rawTitle) ||
+        NetdiskNoiseDict.promoKeywordRegex.hasMatch(rawTitle) ||
+        NetdiskNoiseDict.controlActionRegex.hasMatch(rawTitle) ||
+        NetdiskNoiseDict.sampleRegex.hasMatch(rawTitle)) {
+      return true;
+    }
     return false;
   }
 
@@ -97,6 +105,7 @@ class HistoryEpisodeSanitizer {
     if (isRangeOrSeasonDividerTitle(rawTitle, url: url)) return true;
     if (LineAggregatorHelpers.isCompositeControlBar(rawTitle, url: url)) return true;
     if (_pureOrderNavRegex.hasMatch(_plain(rawTitle))) return true;
+    if (EpisodePlaylistGuard.isBlockedNonMediaItem(item)) return true;
     return false;
   }
 
