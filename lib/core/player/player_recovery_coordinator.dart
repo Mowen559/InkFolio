@@ -415,6 +415,10 @@ class PlayerRecoveryCoordinator {
     if (!isHttpUrl(cleanUrl)) {
       return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
     }
+    // 挑战域直连白名单（C 假设）：经本地代理会被 CF 挑战拦成 403，改由播放器直连并原样带上 headers
+    if (LocalMediaProxyService.isDirectPlayWhitelistedHost(cleanUrl)) {
+      return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
+    }
 
     final matchedRule = HikerWebProxyService.instance.matchUrl(cleanUrl);
     final parsedClean = Uri.tryParse(cleanUrl);

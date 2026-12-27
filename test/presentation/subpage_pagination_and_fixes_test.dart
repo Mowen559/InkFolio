@@ -5,6 +5,7 @@ import 'package:deepcloud_mobile/core/player/models/music_track.dart';
 import 'package:deepcloud_mobile/core/router/action/action_media_nav_executor.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 import 'package:deepcloud_mobile/core/router/hiker_page_flags.dart';
+import 'package:deepcloud_mobile/core/util/hiker_url_resolver.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/pages/subpage_page.dart';
@@ -28,6 +29,35 @@ void main() {
 
       final f4 = HikerPageFlags.parse('hiker://empty#noHistory#');
       expect(f4.supportsPagination, isFalse);
+    });
+
+    test('fypage 后跟 @rule= 也判定为可分页，且占位符按真实页码替换', () {
+      final f5 = HikerPageFlags.parse(
+          'hiker://empty?page=fypage@rule=js:getParam("page")');
+      expect(f5.hasFypage, isTrue);
+      expect(f5.supportsPagination, isTrue);
+
+      expect(
+        HikerUrlResolver.replaceFypagePlaceholder(
+            'hiker://empty?page=fypage@rule=js:x', 3),
+        'hiker://empty?page=3@rule=js:x',
+      );
+      expect(
+        HikerUrlResolver.replaceFypagePlaceholder(
+            'https://a.example/list?p=fypage#', 2),
+        'https://a.example/list?p=2#',
+      );
+      expect(
+        HikerUrlResolver.replaceFypagePlaceholder(
+            'https://a.example/x?page=fypage&size=10', 4),
+        'https://a.example/x?page=4&size=10',
+      );
+      // 不含 fypage 占位符的 URL 原样返回
+      expect(
+        HikerUrlResolver.replaceFypagePlaceholder(
+            'https://a.example/x?page=5', 6),
+        'https://a.example/x?page=5',
+      );
     });
   });
 

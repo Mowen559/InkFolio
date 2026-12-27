@@ -4,6 +4,7 @@ import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../network/http_file_downloader.dart';
+import '../../network/response_charset_decoder.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import 'filesystem_dir_scanner.dart';
 import 'filesystem_path_resolver.dart';
@@ -397,6 +398,21 @@ class EngineFileSystemBridge {
           }
         }
         return base64Encode(decoded);
+      } catch (_) {
+        return '';
+      }
+    });
+
+    // java.lang.String(byte[], charset) 的原生字符集解码通道（GBK/GB2312/GB18030 等）
+    jsRuntime.onMessage('__native_decode_charset', (dynamic args) {
+      if (isDisposed()) return '';
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final rawB64 = map?['data']?.toString().trim() ?? '';
+        if (rawB64.isEmpty) return '';
+        final charset = map?['charset']?.toString().trim();
+        final bytes = base64Decode(rawB64);
+        return ResponseCharsetDecoder.decodeBytes(bytes, explicitCharset: charset);
       } catch (_) {
         return '';
       }

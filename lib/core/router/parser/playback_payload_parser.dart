@@ -80,8 +80,10 @@ class PlaybackPayloadParser {
     }
     if (!lowerRaw.contains('#ignorevideo=true#') &&
         (path.contains('/hls/') || path.contains('/m3u8/') || videoRe.hasMatch(path) || videoRe.hasMatch(lowerClean) ||
+            lowerRaw.contains('#ism3u8#') ||
             RegExp(r'^(?:rtmp|rtsp|edl)://', caseSensitive: false).hasMatch(url))) {
-      final isHls = path.contains('/hls/') || path.contains('/m3u8/') || lowerClean.contains('.m3u8');
+      final isHls = path.contains('/hls/') || path.contains('/m3u8/') || lowerClean.contains('.m3u8') ||
+          lowerRaw.contains('#ism3u8#');
       return HikerNavigation(kind: (preferAudio && !isHls) ? HikerNavKind.audio : HikerNavKind.video, url: url);
     }
     return null;
@@ -254,7 +256,7 @@ class PlaybackPayloadParser {
     final headerList = rawHeaders is List ? rawHeaders : null;
     dynamic headerAt(int index) => headerList == null
         ? rawHeaders
-        : (index < headerList.length ? headerList[index] : (headerList.isNotEmpty ? headerList.last : null));
+        : (index < headerList.length ? headerList[index] : null);
 
     final urls = <String>[];
     final labels = <String>[];
@@ -406,7 +408,7 @@ class PlaybackPayloadParser {
         .trim()
         .replaceAll(
           RegExp(
-            r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme|fastPlayMode|threads=\d+)#',
+            r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|isM3u8|immersiveTheme|fastPlayMode|threads=\d+)#',
             caseSensitive: false,
           ),
           '',

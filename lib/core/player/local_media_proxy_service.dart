@@ -41,6 +41,18 @@ class LocalMediaProxyService {
   bool get isRunning => _server != null;
   int get port => _port;
 
+  /// 挑战域直连白名单（C 假设，待设备 A/B 验证）：
+  /// 命中这些域名时不包装本地代理，URL + headers 原样交给播放器。
+  static const Set<String> directPlayHostWhitelist = <String>{
+    'c.surrit.com',
+    'hls-pilot.youzidj.com',
+  };
+
+  static bool isDirectPlayWhitelistedHost(String url) {
+    final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+    return host.isNotEmpty && directPlayHostWhitelist.contains(host);
+  }
+
   HttpClient _getUpstreamClient({required bool direct}) {
     final existing = direct ? _directClient : _proxyClient;
     if (existing != null) return existing;
@@ -431,11 +443,14 @@ class LocalMediaProxyService {
 
       var openResult = await openWithFallback();
       var remoteRes = openResult.response;
-      // 命中 CDN Referer ACL 拦截（如 toutiaovod 报 403 denied by Referer ACL）时，剥离 Referer/Origin 轻重试一次
+      // 首跳始终使用规则原始 headers。仅当 x-tengine-error 明确为 Referer ACL 拦截
+      // （如 toutiaovod 报 403 denied by Referer ACL）时，才降级剥离 Referer/Origin 重试一次，
+      // 避免普通 403 / 泛 referer 报错把防盗链源的正确 header 摘掉。
       if (remoteRes.statusCode == HttpStatus.forbidden) {
         final cdnErr = (remoteRes.headers.value('x-tengine-error') ?? '').toLowerCase();
+        final isRefererAcl = cdnErr.contains('referer acl') || cdnErr.contains('denied by referer');
         final hasRefOrOrigin = requestHeaders.keys.any((k) => const {'referer', 'origin'}.contains(k.toLowerCase()));
-        if (hasRefOrOrigin && cdnErr.contains('referer')) {
+        if (hasRefOrOrigin && isRefererAcl) {
           unawaited(remoteRes.drain<void>().catchError((_) {}));
           requestHeaders.removeWhere((k, _) => const {'referer', 'origin'}.contains(k.toLowerCase()));
           debugPrint('[LocalMediaProxy] 命中 Referer ACL 403，剥离 Referer/Origin 重试 | url=$targetUrl');

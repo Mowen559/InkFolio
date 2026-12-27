@@ -8,9 +8,25 @@ import 'package:flutter/foundation.dart';
 class CoverGroupAspectController extends ValueNotifier<double> {
   final double defaultAspectRatio;
   final Map<String, double> _samples = {};
+  bool _probeClaimed = false;
 
   CoverGroupAspectController({this.defaultAspectRatio = 0.72})
       : super(defaultAspectRatio);
+
+  /// 组内是否已收到过比例样本
+  bool get hasSamples => _samples.isNotEmpty;
+
+  /// 同组只允许首张封面发起宽高探测，其余卡片直接跟随组级当前比例
+  bool claimProbe() {
+    if (_probeClaimed) return false;
+    _probeClaimed = true;
+    return true;
+  }
+
+  /// 首张探测失败/取消时释放占位，允许后续卡片重试
+  void releaseProbe() {
+    _probeClaimed = false;
+  }
 
   /// 上报组内某张已加载图片的原始宽高比
   void reportRatio(String sampleKey, double rawRatio) {

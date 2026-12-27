@@ -28,7 +28,7 @@ class HikerPageFlags {
     r'#(?:immersiveTheme|fullTheme|gameTheme|readTheme|noRefresh|noHistory|noRecordHistory|noLoading|autoPage|page=fypage|noPre|autoCache|isVideo=true|isVideo)(?=#)',
     caseSensitive: false,
   );
-  static final RegExp _fypagePattern = RegExp(r'[?&=#]fypage(?:[&#]|$)', caseSensitive: false);
+  static final RegExp _fypagePattern = RegExp(r'[?&=#]fypage(?=[&#@]|$)', caseSensitive: false);
 
   /// 从原始 URL 或标题/配置中提取所有海阔页面修饰符
   factory HikerPageFlags.parse(String? rawUrl) {

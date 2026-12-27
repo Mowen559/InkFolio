@@ -139,5 +139,34 @@ void main() {
       expect(multiEntries[1].headers['User-Agent'], equals('UA2'));
       expect(multiEntries[1].headers['Referer'], equals('https://ref.example.com/'));
     });
+
+    test('6. headers 短于 urls 时越界线路不再复用最后一条 header；#isM3u8# 被剥离并按 HLS 处理', () {
+      final payload = jsonEncode({
+        'urls': [
+          'https://cdn.example.com/1.m3u8',
+          'https://cdn.example.com/2.m3u8',
+          'https://cdn.example.com/3.m3u8',
+        ],
+        'headers': [
+          {'Referer': 'https://a.example.com/'},
+          {'Referer': 'https://b.example.com/'},
+        ],
+      });
+      final entries = HikerActionParser.parsePlaybackPayload(payload);
+      expect(entries.length, 3);
+      expect(entries[0].headers['Referer'], 'https://a.example.com/');
+      expect(entries[1].headers['Referer'], 'https://b.example.com/');
+      expect(entries[2].headers['Referer'], isNull);
+
+      final stripped = HikerActionParser.extractUrlAndHeaders(
+          'https://cdn.example.com/x.m3u8;{Referer@https://r.example.com/}#isM3u8#');
+      expect(stripped.url, 'https://cdn.example.com/x.m3u8');
+      expect(stripped.headers['Referer'], 'https://r.example.com/');
+
+      // 无扩展名的 HLS 地址靠 #isM3u8# 标记仍按视频 + HLS 管线识别
+      final nav = HikerActionParser.parseNavigation(
+          'https://cdn.example.com/live?token=1#isM3u8#');
+      expect(nav.kind, HikerNavKind.video);
+    });
   });
 }

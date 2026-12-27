@@ -115,6 +115,15 @@ class HikerUrlResolver {
     return url;
   }
 
+  /// 把作为参数值出现的 `fypage` 占位符替换为真实页码（如 `hiker://empty?page=fypage@rule=js:...`）
+  static String replaceFypagePlaceholder(String url, int page) {
+    if (url.isEmpty || !url.contains('fypage')) return url;
+    return url.replaceAllMapped(
+      RegExp(r'([?&=#])fypage(?=[&#@]|$)', caseSensitive: false),
+      (m) => '${m.group(1)}${page.toString()}',
+    );
+  }
+
   /// 针对即将发送的底层 HTTP 请求做终极宏清洗，彻底杜绝残余占位符
   static String cleanRemainingMacros(String url) {
     if (url.isEmpty) return url;

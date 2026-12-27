@@ -54,6 +54,17 @@ void main() {
     expect(ctrl.value, closeTo(1.777, 0.01));
   });
 
+  test('CoverGroupAspectController 同组只允许首张探测，失败释放后可重试', () {
+    final ctrl = CoverGroupAspectController();
+    expect(ctrl.hasSamples, isFalse);
+    expect(ctrl.claimProbe(), isTrue);
+    expect(ctrl.claimProbe(), isFalse);
+    ctrl.releaseProbe();
+    expect(ctrl.claimProbe(), isTrue);
+    ctrl.reportRatio('https://a.test/1.jpg', 0.72);
+    expect(ctrl.hasSamples, isTrue);
+  });
+
   test('ColTypeResolver.resolveCoverGroupKeys groups contiguous poster grids across blank spacers', () {
     final items = [
       RuleItem(title: '热门剧集', url: 'hiker://empty', colType: ArticleColType.header),

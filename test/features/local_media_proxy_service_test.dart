@@ -17,6 +17,30 @@ void main() {
       await proxy.stop();
     });
 
+    test('0. 挑战域直连白名单只命中指定主机', () {
+      expect(
+        LocalMediaProxyService.isDirectPlayWhitelistedHost(
+            'https://c.surrit.com/abc/index.m3u8?token=1'),
+        isTrue,
+      );
+      expect(
+        LocalMediaProxyService.isDirectPlayWhitelistedHost(
+            'https://hls-pilot.youzidj.com/abc/master.m3u8'),
+        isTrue,
+      );
+      expect(
+        LocalMediaProxyService.isDirectPlayWhitelistedHost(
+            'https://d.surrit.com/cover.jpg'),
+        isFalse,
+      );
+      expect(
+        LocalMediaProxyService.isDirectPlayWhitelistedHost(
+            'https://cdn.example.com/x.m3u8'),
+        isFalse,
+      );
+      expect(LocalMediaProxyService.isDirectPlayWhitelistedHost('not a url'), isFalse);
+    });
+
     test('1. 海阔 URL DSL 多种 Header 格式解析', () {
       // 格式 A: 海阔标准 Key@Value&&Key2@Value2
       const urlA = 'https://stream.example.com/live.m3u8;{Referer@https://myreferer.com&&User-Agent@HikerApp/8.81}';

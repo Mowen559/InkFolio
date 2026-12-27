@@ -168,17 +168,19 @@ class HikerShimBridge {
             var parts = Number(head.parts || 0);
             var expected = Number(head.len || 0);
             var out = '';
-            for (var ci = 0; ci < parts; ci++) {
-              var piece = '';
-              try { piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci })); } catch (_) { piece = ''; }
-              if (piece !== undefined && piece !== null) out += String(piece);
+            // 长度校验失败（偶发截断 / 缺块）时按 token 整体重取一次再比长度
+            for (var attempt = 0; attempt < 2; attempt++) {
+              out = '';
+              for (var ci = 0; ci < parts; ci++) {
+                var piece = '';
+                try { piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci })); } catch (_) { piece = ''; }
+                if (piece !== undefined && piece !== null) out += String(piece);
+              }
+              if (out.length === expected) return out;
             }
-            if (out.length !== expected) {
-              var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
-              try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
-              throw new Error(diag);
-            }
-            return out;
+            var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
+            try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
+            throw new Error(diag);
           };
 
           global.request = global.fetch;
