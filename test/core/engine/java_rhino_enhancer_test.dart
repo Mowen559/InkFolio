@@ -52,7 +52,7 @@ void main() {
     final rhinoCalls = <Map<String, dynamic>>[];
     final engine = HikerJsEngine(
       rule: HikerRule(id: 'ffi-rhino', title: 'ffi-rhino', url: 'hiker://empty', findRule: 'js:'),
-      assets: (crypto: cryptoJsCode, shims: bundleCode, template: ''),
+      assets: (crypto: cryptoJsCode, shims: bundleCode, template: '', cryptoJava: ''),
       javaRpcHandler: (payload) {
         if (payload['op'] == 'capabilities') {
           return {

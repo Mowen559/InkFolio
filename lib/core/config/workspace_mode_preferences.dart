@@ -26,9 +26,9 @@ class WorkspaceModePreferences extends ChangeNotifier {
   bool get developerMode => _freeAssemblyMode;
   bool get isLoaded => _loaded;
 
-  /// 运行态有效开发者模式：必须以已登录云端通行证为硬前提
+  /// 运行态有效开发者模式：本地开关即生效（离线/未登录也可使用，避免登录态变化导致侧栏条目丢失）
   bool effectiveDeveloperModeFor({required bool isLoggedIn}) =>
-      isLoggedIn && _freeAssemblyMode;
+      _freeAssemblyMode;
 
   /// 仅由系统设置页调用以更新全局开发者模式
   Future<void> setDeveloperMode(bool enabled) => setFreeAssemblyMode(enabled);

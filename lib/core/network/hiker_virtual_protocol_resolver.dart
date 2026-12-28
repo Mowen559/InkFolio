@@ -58,6 +58,13 @@ class HikerVirtualProtocolResolver {
     return null;
   }
 
+  /// 由资源加载方（根 Isolate / 沙箱初始化）注入真实 crypto-java.js 源码，
+  /// 使隔离 Worker 内 `$.require('hiker://assets/crypto-java.js')` 的同步通道可用。
+  static void registerCryptoJavaSource(String source) {
+    if (source.trim().isEmpty) return;
+    _cachedCryptoJavaJs = source;
+  }
+
   static Future<String> _resolveCryptoJavaAsync({required bool forRhino}) async {
     final cachedOrDisk = resolveCryptoJavaSyncIfCachedOrDisk(forRhino: forRhino);
     if (cachedOrDisk != null) return cachedOrDisk;

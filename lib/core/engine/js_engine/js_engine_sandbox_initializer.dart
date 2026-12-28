@@ -59,7 +59,12 @@ class JsEngineSandboxInitializer {
     required Map<String, dynamic>? initialRuleConfig,
     required Map<String, dynamic>? engineRuleConfig,
     required Future<void> Function(String key, String? value)? persistVariable,
-    required ({String crypto, String shims, String template})? assets,
+    required ({
+      String crypto,
+      String shims,
+      String template,
+      String cryptoJava
+    })? assets,
     required void Function(Map<String, String> preloadedVars) registerChannels,
     required Future<void> Function({bool force}) executePreRule,
     bool isWarmReuse = false,

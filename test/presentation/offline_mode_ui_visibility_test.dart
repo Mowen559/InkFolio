@@ -94,7 +94,7 @@ void main() {
     expect(find.byType(HikerSidebarCheckinBar), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_apps')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsOneWidget);
 
     CloudAuthService.instance.setSessionForTesting(
       token: 'tok',
@@ -113,7 +113,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
   });
 
-  testWidgets('离线模式下 SyncPage 隐藏开发者工作台但保留云端通行证登录通道', (tester) async {
+  testWidgets('离线模式下 SyncPage 保留开发者模式开关但默认不展开 IDE，并保留云端通行证登录通道', (tester) async {
     CloudAuthService.instance.setSessionForTesting(
       loggedIn: false,
       offlineGuestMode: true,
@@ -129,7 +129,12 @@ void main() {
     expect(find.text('离线模式'), findsOneWidget);
     await tester.scrollUntilVisible(find.byType(UserAgreementTile), 250);
     await tester.pumpAndSettle();
-    expect(find.byType(DeveloperWorkbenchTile), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('settings_free_assembly_mode_switch')),
+      250,
+    );
+    expect(find.byType(DeveloperWorkbenchTile), findsOneWidget);
+    expect(find.text('开发者模式'), findsOneWidget);
     expect(find.text('代码编译工作台 (IDE)'), findsNothing);
     expect(find.text('开发者'), findsNothing);
   });

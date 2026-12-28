@@ -138,6 +138,7 @@ void main() {
           crypto: File('assets/shims/crypto-js.js').readAsStringSync(),
           shims: File('assets/shims/hiker-core-shim.bundle.js').readAsStringSync(),
           template: '',
+          cryptoJava: '',
         ),
       );
       HikerModuleLoader.inject(

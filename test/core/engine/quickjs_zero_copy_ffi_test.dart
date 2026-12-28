@@ -39,7 +39,7 @@ void main() {
     final engine = HikerJsEngine(
       rule: HikerRule(id: 'test-qjs', title: 'test-qjs', url: 'https://example.com', findRule: 'js:'),
       ruleFilesDirectory: tempDir.path,
-      assets: (crypto: '', shims: bundleCode, template: ''),
+      assets: (crypto: '', shims: bundleCode, template: '', cryptoJava: ''),
       httpFetchRawHandler: (spec) {
         // Test synchronous pass-through via HikerHttpExecutor.executeFetchRaw isn't sync in-thread;
         // fallback via simulated loopback sync fetch happens below through dart:io or httpFetchSync.

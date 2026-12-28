@@ -3,9 +3,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../../database/app_database.dart';
+import '../../network/hiker_virtual_protocol_resolver.dart';
 import '../sandbox/hiker_storage_bridge.dart';
 
-typedef HikerBundleAssets = ({String crypto, String shims, String template});
+typedef HikerBundleAssets = ({
+  String crypto,
+  String shims,
+  String template,
+  String cryptoJava,
+});
 
 /// Isolate 资源加载与串行化持久化队列管理器
 class IsolateAssetsAndStorage {
@@ -162,8 +168,17 @@ class IsolateAssetsAndStorage {
       read('assets/shims/crypto-js.js'),
       read('assets/shims/hiker-core-shim.bundle.js'),
       read('assets/rules/moban_q.json'),
+      read('assets/shims/crypto-java.js'),
     ]);
-    return (crypto: files[0], shims: files[1], template: files[2]);
+    if (files[3].trim().isNotEmpty) {
+      HikerVirtualProtocolResolver.registerCryptoJavaSource(files[3]);
+    }
+    return (
+      crypto: files[0],
+      shims: files[1],
+      template: files[2],
+      cryptoJava: files[3],
+    );
   }
 
   /// 读取并合并作用域变量快照，同步剔除历史大体积 __fetchCache_* 变量避免 init 序列化膨胀

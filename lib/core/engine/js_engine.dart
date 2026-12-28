@@ -83,7 +83,12 @@ class HikerJsEngine {
   final Map<String, dynamic>? initialRuleConfig;
   final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
-  final ({String crypto, String shims, String template})? assets;
+  final ({
+    String crypto,
+    String shims,
+    String template,
+    String cryptoJava
+  })? assets;
   final String? ruleFilesDirectory;
   final bool Function()? isCancelled;
   Future<void>? _disposal;

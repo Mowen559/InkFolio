@@ -59,6 +59,36 @@ void main() {
       expect(seenRequests, equals(['https://m.example.com/item.html']));
     });
 
+    test('MY_URL 带 ##1 占位时 getResCode 复用预取 HTML，切换后懒拉取干净 URL', () {
+      final seenRequests = <String>[];
+      jsRuntime.onMessage('__native_fetch_sync', (dynamic args) {
+        final decoded = args is String ? jsonDecode(args) : args;
+        final url = (decoded as Map)['url'].toString();
+        seenRequests.add(url);
+        return '<html>lazy:$url</html>';
+      });
+
+      jsRuntime.evaluate('''
+        global.MY_URL = 'https://huangguoac.com##1';
+        global.__preloadedUrl = 'https://huangguoac.com';
+        global.html = '<html>prefetched-cards</html>';
+      ''');
+      expect(
+        jsRuntime.evaluate('getResCode()').stringResult,
+        '<html>prefetched-cards</html>',
+      );
+      expect(seenRequests, isEmpty);
+
+      final switched = jsRuntime.evaluate('''
+        (function() {
+          MY_URL = 'https://huangguoac.com/api/list?page=2##1';
+          return getResCode();
+        })()
+      ''').stringResult;
+      expect(switched, '<html>lazy:https://huangguoac.com/api/list?page=2</html>');
+      expect(seenRequests, equals(['https://huangguoac.com/api/list?page=2']));
+    });
+
     test('fetchCookie 返回合法 JSON 数组字符串且 Array.prototype 扩展不可枚举', () {
       jsRuntime.onMessage('__native_fetch_sync', (dynamic args) => jsonEncode({
             'statusCode': 200,

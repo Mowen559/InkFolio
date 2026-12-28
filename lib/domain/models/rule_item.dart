@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'col_type.dart';
 
 /// 海阔视界动态视图卡片条目实体
@@ -102,26 +104,49 @@ class RuleItem {
     String? finalUrl;
     final rawUrl = json['url'];
     if (rawUrl is Map) {
-      final base = rawUrl['url']?.toString() ?? '';
-      final actions = rawUrl['actions'] as List?;
-      if (actions != null && actions.isNotEmpty) {
-        final sb = StringBuffer(base);
-        for (final act in actions) {
-          if (act is List && act.length >= 2) {
-            final type = act[0]?.toString();
-            final code = act[1]?.toString();
-            if (type == 'lazyRule') {
-              sb.write('@lazyRule=$code');
-            } else if (type == 'rule') {
-              sb.write('@rule=$code');
-            } else if (type != null && code != null) {
-              sb.write('@$type=$code');
+      // 海阔多线路直链条目：url: {urls: ['a.m3u8', 'b.m3u8'], names: [...]}
+      // 归一化为融合播放载荷并写入 __fusedUrl，供首页直接拉起播放器。
+      final rawUrls = rawUrl['urls'];
+      final playUrls = rawUrls is List
+          ? rawUrls
+              .map((e) => e?.toString().trim() ?? '')
+              .where((e) => e.isNotEmpty)
+              .toList()
+          : const <String>[];
+      if (playUrls.isNotEmpty) {
+        final payload = <String, dynamic>{'urls': playUrls};
+        final rawNames = rawUrl['names'];
+        if (rawNames is List && rawNames.isNotEmpty) {
+          payload['names'] = rawNames.map((e) => e?.toString() ?? '').toList();
+        }
+        if (rawUrl['headers'] != null) {
+          payload['headers'] = rawUrl['headers'];
+        }
+        final encoded = jsonEncode(payload);
+        finalUrl = encoded;
+        extraMerged['__fusedUrl'] = encoded;
+      } else {
+        final base = rawUrl['url']?.toString() ?? '';
+        final actions = rawUrl['actions'] as List?;
+        if (actions != null && actions.isNotEmpty) {
+          final sb = StringBuffer(base);
+          for (final act in actions) {
+            if (act is List && act.length >= 2) {
+              final type = act[0]?.toString();
+              final code = act[1]?.toString();
+              if (type == 'lazyRule') {
+                sb.write('@lazyRule=$code');
+              } else if (type == 'rule') {
+                sb.write('@rule=$code');
+              } else if (type != null && code != null) {
+                sb.write('@$type=$code');
+              }
             }
           }
+          finalUrl = sb.toString();
+        } else {
+          finalUrl = base.isNotEmpty ? base : null;
         }
-        finalUrl = sb.toString();
-      } else {
-        finalUrl = base.isNotEmpty ? base : null;
       }
     } else if (rawUrl is String) {
       final trimmed = rawUrl.trim();

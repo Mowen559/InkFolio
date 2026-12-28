@@ -81,7 +81,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar_group_watch')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_group_developer')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
-    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_more')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_search')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);

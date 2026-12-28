@@ -66,17 +66,17 @@ void main() {
   });
 
   group('SidebarVisibilityPolicy 纯策略单测', () {
-    test('未登录且即使内存误留 developerMode=true 仍强制降级为 localPure', () {
+    test('未登录未开开发者模式：广场常驻、开发者专区隐藏、签到条不可见', () {
       final state = resolveSidebarVisibility(
         isLoggedIn: false,
         isOfflineOnly: false,
-        developerModeEnabled: true,
+        developerModeEnabled: false,
       );
       expect(state.tier, SidebarTier.localPure);
       expect(state.effectiveDeveloperMode, isFalse);
       expect(state.showProfileCard, isTrue);
       expect(state.showCheckinBar, isFalse);
-      expect(state.showShareEntry, isFalse);
+      expect(state.showShareEntry, isTrue);
       expect(state.showDeveloperSection, isFalse);
       expect(
         resolveEffectiveSidebarSection(SidebarNavSection.capabilities, state),
@@ -84,11 +84,31 @@ void main() {
       );
       expect(
         resolveEffectiveSidebarSection(SidebarNavSection.share, state),
-        SidebarNavSection.history,
+        SidebarNavSection.share,
       );
       expect(
         resolveEffectiveSidebarSection(SidebarNavSection.sponsor, state),
         SidebarNavSection.history,
+      );
+    });
+
+    test('未登录开启开发者模式仍解锁开发者专区（退出登录不再导致侧栏条目流失）', () {
+      final state = resolveSidebarVisibility(
+        isLoggedIn: false,
+        isOfflineOnly: false,
+        developerModeEnabled: true,
+      );
+      expect(state.tier, SidebarTier.developer);
+      expect(state.effectiveDeveloperMode, isTrue);
+      expect(state.showShareEntry, isTrue);
+      expect(state.showDeveloperSection, isTrue);
+      expect(
+        resolveEffectiveSidebarSection(SidebarNavSection.capabilities, state),
+        SidebarNavSection.capabilities,
+      );
+      expect(
+        resolveEffectiveSidebarSection(SidebarNavSection.sources, state),
+        SidebarNavSection.sources,
       );
     });
 
@@ -143,7 +163,7 @@ void main() {
           ),
         );
 
-    testWidgets('未登录纯净态隐藏广场、签到条与全部开发者入口，底部收敛帮助/设置/收起',
+    testWidgets('未登录纯净态广场常驻、隐藏签到条与开发者入口，底部收敛帮助/设置/收起',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 820));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -156,7 +176,7 @@ void main() {
       expect(find.byKey(const ValueKey('sidebar_nav_history')), findsOneWidget);
       expect(find.byKey(const ValueKey('sidebar_nav_apps')), findsOneWidget);
       expect(find.byKey(const ValueKey('sidebar_nav_downloads')), findsOneWidget);
-      expect(find.byKey(const ValueKey('sidebar_nav_share')), findsNothing);
+      expect(find.byKey(const ValueKey('sidebar_nav_share')), findsOneWidget);
       expect(find.byKey(const ValueKey('sidebar_group_developer')), findsNothing);
       expect(find.byKey(const ValueKey('sidebar_nav_capabilities')), findsNothing);
       expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
@@ -231,7 +251,7 @@ void main() {
   });
 
   group('SyncPage 开发者模式强登录门禁与界面与扩展入口', () {
-    testWidgets('未登录时 SyncPage 隐藏开发者模式区块，保留界面与扩展入口', (tester) async {
+    testWidgets('未登录时 SyncPage 仍展示开发者模式开关，保留界面与扩展入口', (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 860));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -249,7 +269,11 @@ void main() {
 
       await tester.scrollUntilVisible(find.byType(UserAgreementTile), 250);
       await tester.pumpAndSettle();
-      expect(find.byType(DeveloperWorkbenchTile), findsNothing);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('settings_free_assembly_mode_switch')),
+        250,
+      );
+      expect(find.byType(DeveloperWorkbenchTile), findsOneWidget);
     });
 
     testWidgets('已登录后 SyncPage 展示开发者模式开关，开启后才展开代码编译工作台',

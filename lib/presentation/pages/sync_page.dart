@@ -210,10 +210,8 @@ class _SyncPageState extends State<SyncPage> {
         SponsorAuthorTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         UserAgreementTile(isDark: isDark),
-        if (CloudAuthService.instance.isLoggedIn) ...[
-          SizedBox(height: isTv ? 14 : 12),
-          DeveloperWorkbenchTile(isDark: isDark),
-        ],
+        SizedBox(height: isTv ? 14 : 12),
+        DeveloperWorkbenchTile(isDark: isDark),
         SizedBox(height: isTv ? 32 : 24),
       ],
     );

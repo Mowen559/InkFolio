@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_js/flutter_js.dart';
+import '../../network/hiker_virtual_protocol_resolver.dart';
 import '../hiker_js_shims.dart';
 import '../shims/host_bridge_shim.dart';
 import 'hiker_crypto_bridge.dart';
@@ -18,8 +19,31 @@ class HikerShimBridge {
   /// 向 QuickJS 运行时全量注入通用垫片库
   static Future<void> injectUniversalShims(
     JavascriptRuntime jsRuntime, {
-    ({String crypto, String shims, String template})? assets,
+    ({
+      String crypto,
+      String shims,
+      String template,
+      String cryptoJava
+    })? assets,
   }) async {
+    // 0. 先向虚拟协议解析器注册真实 crypto-java.js 源码，保证本 Isolate 内
+    //    `$.require('hiker://assets/crypto-java.js')` 同步通道能拿到完整实现而非 dummy。
+    var cryptoJavaCode = assets?.cryptoJava ?? '';
+    if (cryptoJavaCode.trim().isEmpty) {
+      try {
+        final cjf = File('assets/shims/crypto-java.js');
+        if (cjf.existsSync()) cryptoJavaCode = cjf.readAsStringSync();
+      } catch (_) {}
+    }
+    if (cryptoJavaCode.trim().isEmpty) {
+      try {
+        cryptoJavaCode = await rootBundle.loadString('assets/shims/crypto-java.js');
+      } catch (_) {}
+    }
+    if (cryptoJavaCode.trim().isNotEmpty) {
+      HikerVirtualProtocolResolver.registerCryptoJavaSource(cryptoJavaCode);
+    }
+
     // 0. QuickJS 引擎原生 BigInt 垫片守卫与全域 global 规范化
     final runtimePlatform = Platform.operatingSystem;
     final runtimeEngine = (Platform.isIOS || Platform.isMacOS) ? 'javascriptcore' : 'quickjs';

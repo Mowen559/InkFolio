@@ -32,10 +32,10 @@ class SidebarVisibilityState {
   /// 每日签到与通知栏：仅已登录用户展示
   bool get showCheckinBar => isLoggedIn;
 
-  /// 广场（规则分享）：依赖登录态，仅已登录用户展示
-  bool get showShareEntry => isLoggedIn;
+  /// 广场（规则分享）：浏览与本地能力不依赖登录态，始终展示（发布/互动时才需登录）
+  bool get showShareEntry => true;
 
-  /// 开发者专区（能力底座 / 源管理 / 插槽台 / 工作台）：仅已登录且开启开发者模式展示
+  /// 开发者专区（能力底座 / 源管理 / 插槽台 / 工作台）：跟随开发者模式开关
   bool get showDeveloperSection => effectiveDeveloperMode;
 
   /// 开发者手册卡片：仅已登录且开启开发者模式展示
@@ -53,13 +53,13 @@ const Set<SidebarNavSection> developerOnlySidebarSections = {
 bool isDeveloperOnlySidebarSection(SidebarNavSection section) =>
     developerOnlySidebarSections.contains(section);
 
-/// 依据账号态与开发者模式计算侧边栏三阶可见性
+/// 依据账号态与开发者模式计算侧边栏三阶可见性（开发者模式不再受登录态硬门禁，避免退出/会话失效后侧栏条目突然消失）
 SidebarVisibilityState resolveSidebarVisibility({
   required bool isLoggedIn,
   required bool isOfflineOnly,
   required bool developerModeEnabled,
 }) {
-  final effectiveDev = isLoggedIn && developerModeEnabled;
+  final effectiveDev = developerModeEnabled;
   final tier = effectiveDev
       ? SidebarTier.developer
       : (isLoggedIn ? SidebarTier.cloudStandard : SidebarTier.localPure);

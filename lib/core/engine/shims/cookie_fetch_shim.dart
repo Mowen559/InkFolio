@@ -53,6 +53,18 @@ class HikerCookieFetchShim {
         }
       }
 
+      // 剥离海阔 URL 修饰符（##1 / ##fypage / #flag# 等），用于比较预取 URL 与动态 MY_URL
+      function _stripHikerUrlModifiers(u, stripOptions) {
+        var s = String(u || '').trim().replace(/^hiker:\/\/empty##/i, '').trim();
+        if (stripOptions) {
+          var semi = s.indexOf(';');
+          if (semi >= 0) s = s.substring(0, semi).trim();
+        }
+        var hash = s.indexOf('#');
+        if (hash >= 0) s = s.substring(0, hash).trim();
+        return s;
+      }
+
       function _mergeCookies(oldCk, newCk) {
         var map = {};
         function parseIntoMap(s) {
@@ -334,7 +346,9 @@ class HikerCookieFetchShim {
         // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致时才复用 global.html
         var isPlainGet = !options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
         var hasPreloadedUrl = (typeof global.__preloadedUrl === 'string' && global.__preloadedUrl.length > 0);
-        var matchesPreloadedHtml = hasPreloadedUrl ? (url === global.__preloadedUrl) : (url === global.MY_URL);
+        var matchesPreloadedHtml = hasPreloadedUrl
+          ? (_stripHikerUrlModifiers(url) === _stripHikerUrlModifiers(global.__preloadedUrl))
+          : (_stripHikerUrlModifiers(url) === _stripHikerUrlModifiers(global.MY_URL));
         if (isPlainGet && matchesPreloadedHtml && global.html && String(global.html).length > 0) {
           return global.html;
         }
@@ -448,19 +462,23 @@ class HikerCookieFetchShim {
       global.getResCode = function() {
         var curRaw = (typeof global.MY_URL === 'string') ? global.MY_URL.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
         var resolved = _resolveRuleRelativeUrl(curRaw);
-        var isHttpTarget = /^https?:\/\/[^\/?#]+/i.test(resolved.split(';')[0].split('#')[0].trim());
+        var resolvedCore = _stripHikerUrlModifiers(resolved, true);
+        var isHttpTarget = /^https?:\/\/[^\/?#]+/i.test(resolvedCore);
         var preUrl = (typeof global.__preloadedUrl === 'string') ? global.__preloadedUrl.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
-        if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preUrl || resolved === preUrl)) {
+        var preCore = _stripHikerUrlModifiers(preUrl, true);
+        if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preCore || resolvedCore === preCore)) {
           return global.html;
         }
+        // 懒拉取使用剥离 ##修饰符 后的干净 URL（保留 ; 参数）；原始 MY_URL 常带 ##1 / ##fypage 占位
+        var fetchUrl = isHttpTarget ? _stripHikerUrlModifiers(resolved) : resolved;
         if (isHttpTarget && typeof global.request === 'function') {
           global.__lazyResCache = global.__lazyResCache || {};
-          if (global.__lazyResCache.hasOwnProperty(resolved)) {
-            return global.__lazyResCache[resolved];
+          if (global.__lazyResCache.hasOwnProperty(fetchUrl)) {
+            return global.__lazyResCache[fetchUrl];
           }
           try {
-            var fetched = global.request(resolved) || '';
-            global.__lazyResCache[resolved] = fetched;
+            var fetched = global.request(fetchUrl) || '';
+            global.__lazyResCache[fetchUrl] = fetched;
             return fetched;
           } catch (_) {}
         }

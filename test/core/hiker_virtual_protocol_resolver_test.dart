@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/bridge/engine_rule_lookup_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_http_executor.dart';
@@ -238,6 +239,35 @@ void main() {
         allowAsyncDataFallback: true,
       );
       expect(syncTranslate, '');
+    });
+
+    test('sync 通道：registerCryptoJavaSource 注入后 Worker Isolate 立即拿到真实实现而非 stub', () {
+      final diskSource = File('assets/shims/crypto-java.js').readAsStringSync();
+      try {
+        HikerVirtualProtocolResolver
+            .registerCryptoJavaSource('var CryptoUtil = {marker: "worker-require-ok"};');
+        final syncCrypto =
+            HikerVirtualProtocolResolver.resolveBuiltinAssetSync('crypto-java.js');
+        expect(syncCrypto, isNotNull);
+        expect(syncCrypto!.contains('worker-require-ok'), isTrue);
+        expect(syncCrypto.contains('builtin crypto-java stub'), isFalse);
+        final viaBridge = EngineRuleLookupBridge.resolveHikerProtocolSync(
+          'hiker://assets/crypto-java.js',
+          currentRule: HikerRule(
+            id: 'cur_probe',
+            title: 'ProbeRule',
+            url: 'hiker://empty',
+            findRule: 'js:',
+          ),
+          parsedPageList: const [],
+          ruleFilesDirectory: null,
+          allowAsyncDataFallback: true,
+        );
+        expect(viaBridge, isNotNull);
+        expect(viaBridge!.contains('worker-require-ok'), isTrue);
+      } finally {
+        HikerVirtualProtocolResolver.registerCryptoJavaSource(diskSource);
+      }
     });
   });
 }
