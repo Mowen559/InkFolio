@@ -686,7 +686,6 @@ class _PlayerPageGateState extends State<PlayerPage> {
     if (raw.startsWith('magnet:') ||
         raw.startsWith('ed2k:') ||
         raw.startsWith('thunder:') ||
-        raw.startsWith('file:') ||
         raw.startsWith('content:')) {
       return false;
     }

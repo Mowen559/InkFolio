@@ -44,16 +44,8 @@ class ColTypeResolver {
     final baseSpan = colType.spanCount;
     if (baseSpan >= 60) return gridCrossAxisCount;
     if (availableWidth == null || availableWidth < 600) {
-      if (availableWidth == null || availableWidth >= 300) {
-        final isUnifiedMobilePoster = colType == ArticleColType.movie2 ||
-            colType == ArticleColType.pic2 ||
-            colType == ArticleColType.pic2Card ||
-            colType == ArticleColType.cardPic2 ||
-            colType == ArticleColType.cardPic22;
-        if (isUnifiedMobilePoster) {
-          return gridCrossAxisCount ~/ 3;
-        }
-      }
+      // 尊重 60 栅格原始占跨：movie_2 / span=30 类卡片在移动端保持 2 列，
+      // 不再与 movie_3（span=20，3 列）强行统一为三列。
       if (availableWidth != null &&
           availableWidth < 480 &&
           (colType == ArticleColType.text4 || colType == ArticleColType.text5)) {

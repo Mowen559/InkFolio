@@ -248,6 +248,46 @@ class PicCardTile {
     );
   }
 
+  static const String _genericPlaceholderImage = 'thumbsnap.com/i/sySMQ7Mg';
+
+  /// 无真实头像/封面时（如 missav 女优字母头像）生成稳定的渐变首字母头像，避免空白占位
+  static Widget _buildLetterAvatar(BuildContext context, String rawTitle) {
+    final title = HikerRichText.getPlainText(rawTitle).trim();
+    final initial = title.isEmpty
+        ? '?'
+        : String.fromCharCode(title.runes.first).toUpperCase();
+    final palette = <List<Color>>[
+      [const Color(0xFF5B7CFA), const Color(0xFF7B4DFF)],
+      [const Color(0xFF3BA55D), const Color(0xFF2A9D8F)],
+      [const Color(0xFFE07A5F), const Color(0xFFD1495B)],
+      [const Color(0xFFF2A65A), const Color(0xFFE08E45)],
+      [const Color(0xFF7A5AF8), const Color(0xFFB44DFF)],
+      [const Color(0xFF2D9CDB), const Color(0xFF2F80ED)],
+    ];
+    final hash = title.codeUnits.fold<int>(0, (a, b) => (a * 31 + b) & 0x7fffffff);
+    final colors = palette[hash % palette.length];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+      ),
+      child: Center(
+        child: Text(
+          initial,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 34,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 构建三列方块图片卡片 (card_pic_3, card_pic_3_center)
   static Widget buildCardPic3(
     BuildContext context,
@@ -257,6 +297,9 @@ class PicCardTile {
   ]) {
     final tokens = DeepUiTokens.of(context);
     final isCenter = item.colType == ArticleColType.cardPic3Center;
+    final rawImg = (item.img ?? '').trim();
+    final useLetterAvatar = rawImg.isEmpty ||
+        rawImg.contains(_genericPlaceholderImage);
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
@@ -286,10 +329,12 @@ class PicCardTile {
                   children: [
                     AspectRatio(
                       aspectRatio: 1.0,
-                      child: HikerImage(
-                        imageUrl: item.img,
-                        fit: BoxFit.cover,
-                      ),
+                      child: useLetterAvatar
+                          ? _buildLetterAvatar(context, item.title)
+                          : HikerImage(
+                              imageUrl: item.img,
+                              fit: BoxFit.cover,
+                            ),
                     ),
                     Positioned.fill(
                       child: IgnorePointer(

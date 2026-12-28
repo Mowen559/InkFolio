@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -227,12 +228,15 @@ class HikerCompatPlayerPlugin(
                 requestHeaders[k] = v
             }
         }
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(15000)
             .setDefaultRequestProperties(requestHeaders)
+        // DefaultDataSource 同时支持 http(s) 与本地 file:// 播放列表（瓜刮乐本地 m3u8 等），
+        // 本地清单里的绝对 HTTPS 分片会继续走带自定义请求头的 HttpDataSource。
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpDataSourceFactory)
         val mediaItem = MediaItem.Builder()
             .setUri(url)
             .build()

@@ -25,6 +25,9 @@ class HikerHttpFileService extends FileService {
     inner.badCertificateCallback = (cert, host, port) => true;
     inner.connectionTimeout = const Duration(seconds: 8);
     inner.userAgent = AppHttpClient.defaultUa;
+    // 列表首屏常并发加载 12+ 张海报；放宽单 Host 连接数并复用长连接，避免后几张排队数秒
+    inner.maxConnectionsPerHost = 16;
+    inner.idleTimeout = const Duration(seconds: 20);
     return IOClient(inner);
   }
 

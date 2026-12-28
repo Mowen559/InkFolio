@@ -359,7 +359,7 @@ class DeviceProfile {
         if (isTvDevice) return 4;
         if (size == WindowSizeClass.expanded) return 4;
         if (size == WindowSizeClass.medium) return 3;
-        return 3; // 手机端统一 3 列海报列表
+        return 2; // 手机端 movie_2 保持 2 列海报列表（与 movie_3 的 3 列区分）
 
       case ArticleColType.movie1VerticalPic:
       case ArticleColType.movie1VerticalPicBlur:

@@ -83,6 +83,18 @@ class _SearchPageState extends State<SearchPage> {
   bool _isSearching = false;
   bool _hasSearched = false;
   String _lastInputText = '';
+  int _searchPage = 1;
+  bool _searchHasMore = true;
+  bool _isLoadingMoreSearch = false;
+  String _activeSearchKeyword = '';
+
+  HikerRule? get _searchPaginationRule {
+    if (!_hasSearched) return null;
+    if (_currentScope.type == SearchScopeType.single) {
+      return _currentScope.rule;
+    }
+    return _activeViewingRule;
+  }
 
   @override
   void initState() {
@@ -334,6 +346,10 @@ class _SearchPageState extends State<SearchPage> {
       _hasSearched = true;
       _showSuggestions = false;
       _suggestions = [];
+      _searchPage = 1;
+      _searchHasMore = true;
+      _isLoadingMoreSearch = false;
+      _activeSearchKeyword = clean;
       _engineController.clearResults();
       _ensureTopHitHydration(const []);
       _activeViewingRule = _currentScope.type == SearchScopeType.single
@@ -391,6 +407,38 @@ class _SearchPageState extends State<SearchPage> {
         _isSearching = false;
         _ensureTopHitHydration(_currentDisplayItems());
       });
+    }
+  }
+
+  Future<void> _loadMoreSearchResults() async {
+    if (_isSearching || _isLoadingMoreSearch || !_searchHasMore) return;
+    final rule = _searchPaginationRule;
+    final keyword = _activeSearchKeyword.trim();
+    if (rule == null || keyword.isEmpty) return;
+    final epoch = _engineController.currentEpoch;
+    final nextPage = _searchPage + 1;
+    setState(() => _isLoadingMoreSearch = true);
+    try {
+      final items = await _engineController.fetchRulePage(
+        rule: rule,
+        keyword: keyword,
+        page: nextPage,
+      );
+      if (!mounted || epoch != _engineController.currentEpoch) return;
+      if (items.isEmpty) {
+        setState(() => _searchHasMore = false);
+        return;
+      }
+      _engineController.appendRuleResults(rule, items);
+      if (!mounted || epoch != _engineController.currentEpoch) return;
+      setState(() {
+        _searchPage = nextPage;
+        _ensureTopHitHydration(_currentDisplayItems());
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingMoreSearch = false);
+      }
     }
   }
 
@@ -514,62 +562,75 @@ class _SearchPageState extends State<SearchPage> {
                     onLongPressRule: (r) => _switchScope(SearchScope.single(r)),
                   ),
                 Expanded(
-                  child: _isSearching && displayItems.isEmpty
-                      ? const SearchSearchingState()
-                      : displayItems.isNotEmpty
-                          ? SearchResultsBody(
-                              items: displayItems,
-                              topHitDetail: _topHitDetail,
-                              primaryPlayFocusNode: _heroPlayFocusNode,
-                              isTv: isTv,
-                              isExpanded: isExpanded,
-                              hotKeywords: SearchHotSidebar.buildMergedKeywords(
-                                  _historyKeywords,
-                                  pluginKeywords: _discoveryBundle.hotKeywords),
-                              activeKeyword: _searchController.text,
-                              onOpenTopDetail: () => _handleItemTap(
-                                  displayItems.first, displayItems),
-                              onPlayEpisode: (ep) {
-                                final detail = _topHitDetail;
-                                if (detail != null) {
-                                  SearchPlaybackLauncher.playEpisode(
-                                      context: context,
-                                      detail: detail,
-                                      episode: ep);
-                                }
-                              },
-                              onItemTap: (item) =>
-                                  _handleItemTap(item, displayItems),
-                              onSelectHotKeyword: (kw) {
-                                _searchController.text = kw;
-                                _performSearch(kw);
-                              },
-                            )
-                          : _hasSearched
-                              ? SearchEmptyState(
-                                  currentScope: _currentScope,
-                                  queryText: _searchController.text.trim(),
-                                  onSwitchToGlobal: () =>
-                                      _switchScope(SearchScope.all()))
-                              : SearchHistoryView(
-                                  historyKeywords: _historyKeywords,
-                                  discovery: _discoveryBundle,
-                                  isLoadingDiscovery: _isLoadingDiscovery,
-                                  onSelectKeyword: (kw) {
-                                    _searchController.text = kw;
-                                    _performSearch(kw);
-                                  },
-                                  onClearHistory: () async {
-                                    await AppDatabase.instance
-                                        .clearSearchHistory();
-                                    await _refreshSearchHistory();
-                                  },
-                                  onDeleteHistoryKeyword: (kw) async {
-                                    await AppDatabase.instance
-                                        .removeSearchHistory(kw);
-                                    await _refreshSearchHistory();
-                                  },
-                                ),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (notification) {
+                      if (notification.metrics.axis == Axis.vertical &&
+                          notification.metrics.maxScrollExtent > 0 &&
+                          notification.metrics.pixels >=
+                              notification.metrics.maxScrollExtent - 320) {
+                        unawaited(_loadMoreSearchResults());
+                      }
+                      return false;
+                    },
+                    child: _isSearching && displayItems.isEmpty
+                        ? const SearchSearchingState()
+                        : displayItems.isNotEmpty
+                            ? SearchResultsBody(
+                                items: displayItems,
+                                topHitDetail: _topHitDetail,
+                                primaryPlayFocusNode: _heroPlayFocusNode,
+                                isTv: isTv,
+                                isExpanded: isExpanded,
+                                hotKeywords:
+                                    SearchHotSidebar.buildMergedKeywords(
+                                        _historyKeywords,
+                                        pluginKeywords:
+                                            _discoveryBundle.hotKeywords),
+                                activeKeyword: _searchController.text,
+                                onOpenTopDetail: () => _handleItemTap(
+                                    displayItems.first, displayItems),
+                                onPlayEpisode: (ep) {
+                                  final detail = _topHitDetail;
+                                  if (detail != null) {
+                                    SearchPlaybackLauncher.playEpisode(
+                                        context: context,
+                                        detail: detail,
+                                        episode: ep);
+                                  }
+                                },
+                                onItemTap: (item) =>
+                                    _handleItemTap(item, displayItems),
+                                onSelectHotKeyword: (kw) {
+                                  _searchController.text = kw;
+                                  _performSearch(kw);
+                                },
+                              )
+                            : _hasSearched
+                                ? SearchEmptyState(
+                                    currentScope: _currentScope,
+                                    queryText: _searchController.text.trim(),
+                                    onSwitchToGlobal: () =>
+                                        _switchScope(SearchScope.all()))
+                                : SearchHistoryView(
+                                    historyKeywords: _historyKeywords,
+                                    discovery: _discoveryBundle,
+                                    isLoadingDiscovery: _isLoadingDiscovery,
+                                    onSelectKeyword: (kw) {
+                                      _searchController.text = kw;
+                                      _performSearch(kw);
+                                    },
+                                    onClearHistory: () async {
+                                      await AppDatabase.instance
+                                          .clearSearchHistory();
+                                      await _refreshSearchHistory();
+                                    },
+                                    onDeleteHistoryKeyword: (kw) async {
+                                      await AppDatabase.instance
+                                          .removeSearchHistory(kw);
+                                      await _refreshSearchHistory();
+                                    },
+                                  ),
+                  ),
                 ),
               ],
             ),

@@ -7,8 +7,8 @@ import 'package:deepcloud_mobile/presentation/components/col_type_resolver.dart'
 import 'package:deepcloud_mobile/presentation/components/deep_adaptive_grid_view.dart';
 
 void main() {
-  group('Mobile three-column grid unification', () {
-    test('ColTypeResolver unifies 2-column poster/card types to 3 columns on mobile while preserving exemptions', () {
+  group('Mobile grid column resolution', () {
+    test('ColTypeResolver keeps span-30 poster/card types at 2 columns on mobile', () {
       const threeColSpan = ColTypeResolver.gridCrossAxisCount ~/ 3;
       const twoColSpan = ColTypeResolver.gridCrossAxisCount ~/ 2;
 
@@ -19,17 +19,21 @@ void main() {
         ArticleColType.cardPic2,
         ArticleColType.cardPic22,
       ]) {
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 360), threeColSpan, reason: '${type.code} @ 360');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 420), threeColSpan, reason: '${type.code} @ 420');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 599), threeColSpan, reason: '${type.code} @ 599');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, null), threeColSpan, reason: '${type.code} @ null');
-        // 超窄分屏保留 2 列防挤压
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 360), twoColSpan, reason: '${type.code} @ 360');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 420), twoColSpan, reason: '${type.code} @ 420');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 599), twoColSpan, reason: '${type.code} @ 599');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, null), twoColSpan, reason: '${type.code} @ null');
         expect(ColTypeResolver.resolveResponsiveSpan(type, 260), twoColSpan, reason: '${type.code} @ 260');
       }
 
       // 枚举契约原值不变
       expect(ArticleColType.movie2.spanCount, 30);
       expect(ArticleColType.cardPic2.spanCount, 30);
+      expect(ArticleColType.movie3.spanCount, 20);
+
+      // movie_3 仍保持移动端 3 列
+      expect(ColTypeResolver.resolveResponsiveSpan(ArticleColType.movie3, 390), threeColSpan);
+      expect(ColTypeResolver.resolveResponsiveSpan(ArticleColType.cardPic3, 390), threeColSpan);
 
       // 非竖版/方块海报类型保持原有 2 列
       for (final preserved in [
@@ -46,7 +50,7 @@ void main() {
       }
     });
 
-    testWidgets('DeviceProfile.getResponsiveColumnCount returns 3 for movie2 on compact viewport', (tester) async {
+    testWidgets('DeviceProfile.getResponsiveColumnCount returns 2 for movie2 on compact viewport', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -68,7 +72,7 @@ void main() {
           ),
         ),
       );
-      expect(cols, 3);
+      expect(cols, 2);
     });
 
     testWidgets('DeepAdaptiveGridView uses 3 columns on 390dp mobile and 2 columns below 300dp', (tester) async {

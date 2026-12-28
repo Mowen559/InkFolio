@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../../../core/config/player_kernel_preferences.dart';
 import '../../../core/dsl/dsl_episode_play_resolver.dart';
+import '../../../core/engine/bridge/filesystem_path_resolver.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/network/hybrid_cookie_bridge.dart';
 import '../../../core/player/hiker_compat_player_controller.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
+import '../../../core/util/app_log_sink.dart';
 
 /// 最小可用「海阔兼容内核」播放页：
 /// Android Media3 ExoPlayer 直连原始 HTTP/HLS（跳过本地代理 playlist 重写），
@@ -65,6 +67,9 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
   String? _error;
   String? _lastSeenControllerError;
   bool _retriedAuth = false;
+  bool _pathHealRetried = false;
+  String? _activeMediaUrl;
+  Map<String, String>? _activeMediaHeaders;
   bool _autoNextTriggered = false;
   Duration _lastGoodPosition = Duration.zero;
   Duration? _pendingStartPosition;
@@ -119,6 +124,10 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
     if (err != null && err != _lastSeenControllerError) {
       _lastSeenControllerError = err;
       final status = _controller.httpStatus;
+      AppLogSink.fire(
+        '[HikerCompat]',
+        'error url=$_activeMediaUrl status=$status code=${_controller.errorCode} message=$err',
+      );
       // 凭证/播放地址过期：重新执行一次 lazy 播放规则并合并最新 Cookie 后重开
       if (!_retriedAuth && (status == 403 || status == 410)) {
         _retriedAuth = true;
@@ -126,6 +135,21 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
             ? _controller.position
             : _lastGoodPosition;
         unawaited(_openCurrent(startPosition: resume, authRetry: true));
+      } else if (!_pathHealRetried && status == 404) {
+        // 部分规则把 /encry/ 误改写为 /decry/（或反向），CDN 返回 404；自动互换路径重试一次
+        final healed = _alternateEncryDecryUrl(_activeMediaUrl);
+        if (healed != null) {
+          _pathHealRetried = true;
+          final resume = _controller.position > Duration.zero
+              ? _controller.position
+              : _lastGoodPosition;
+          AppLogSink.fire('[HikerCompat]', '404 path-heal url=$_activeMediaUrl -> $healed');
+          unawaited(_openCurrent(
+            startPosition: resume,
+            overrideUrl: healed,
+            overrideHeaders: _activeMediaHeaders,
+          ));
+        }
       }
     }
     if (_controller.completed &&
@@ -160,6 +184,44 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
     return headers;
   }
 
+  /// 规范化本地播放地址：支持 file:// 与 hiker://files/ 沙箱文件（如瓜刮乐本地 m3u8 清单）
+  String? _normalizeLocalPlayableUrl(String candidate) {
+    if (candidate.startsWith('hiker://files/')) {
+      final file = FilesystemPathResolver.resolveHikerFile(candidate);
+      if (file != null && file.existsSync()) return Uri.file(file.path).toString();
+      return null;
+    }
+    final uri = Uri.tryParse(candidate);
+    if (uri != null && uri.scheme.toLowerCase() == 'file') {
+      return candidate;
+    }
+    return null;
+  }
+
+  bool _isPlayableUrl(String candidate) {
+    final scheme = Uri.tryParse(candidate)?.scheme.toLowerCase();
+    return scheme == 'http' ||
+        scheme == 'https' ||
+        scheme == 'file' ||
+        candidate.startsWith('hiker://files/');
+  }
+
+  /// 404 路径自愈：/decry/ <-> /encry/ 互换（部分规则沿用旧 CDN 路径改写约定）
+  String? _alternateEncryDecryUrl(String? url) {
+    if (url == null || url.isEmpty) return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final p = uri.path;
+    String? altPath;
+    if (p.contains('/decry/')) {
+      altPath = p.replaceFirst('/decry/', '/encry/');
+    } else if (p.contains('/encry/')) {
+      altPath = p.replaceFirst('/encry/', '/decry/');
+    }
+    if (altPath == null || altPath == p) return null;
+    return uri.replace(path: altPath).toString();
+  }
+
   Future<({String url, Map<String, String> headers})?> _resolveMedia() async {
     final raw = (_rawUrl ?? '').trim();
     if (raw.isEmpty) {
@@ -188,9 +250,16 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
             entry.url,
             initialHeaders: entry.headers,
           );
-          final candidate = extracted.url.trim();
+          var candidate = extracted.url.trim();
+          if (!_isPlayableUrl(candidate)) continue;
+          final local = _normalizeLocalPlayableUrl(candidate);
+          if (local != null) candidate = local;
           final scheme = Uri.tryParse(candidate)?.scheme.toLowerCase();
-          if (scheme != 'http' && scheme != 'https') continue;
+          if (scheme != 'http' &&
+              scheme != 'https' &&
+              scheme != 'file') {
+            continue;
+          }
           final headers = <String, String>{...extracted.headers};
           _withFreshCookieHeaders(headers, candidate);
           if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
@@ -202,15 +271,18 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
         lastError = e.toString();
       }
     }
-    final uri = Uri.tryParse(raw);
-    if (uri != null &&
-        (uri.scheme == 'http' || uri.scheme == 'https') &&
-        uri.host.isNotEmpty) {
-      final headers = <String, String>{
-        'User-Agent': AppHttpClient.platformDefaultUa,
-      };
-      _withFreshCookieHeaders(headers, raw);
-      return (url: raw, headers: headers);
+    if (_isPlayableUrl(raw)) {
+      var candidate = raw;
+      final local = _normalizeLocalPlayableUrl(candidate);
+      if (local != null) candidate = local;
+      final scheme = Uri.tryParse(candidate)?.scheme.toLowerCase();
+      if (scheme == 'http' || scheme == 'https' || scheme == 'file') {
+        final headers = <String, String>{
+          'User-Agent': AppHttpClient.platformDefaultUa,
+        };
+        _withFreshCookieHeaders(headers, candidate);
+        return (url: candidate, headers: headers);
+      }
     }
     _error = lastError ?? '兼容内核暂不支持该地址类型';
     return null;
@@ -219,15 +291,27 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
   Future<void> _openCurrent({
     Duration? startPosition,
     bool authRetry = false,
+    String? overrideUrl,
+    Map<String, String>? overrideHeaders,
   }) async {
     final reqId = ++_requestSeq;
     if (mounted) {
       setState(() {
         _loading = true;
-        if (!authRetry) _error = null;
+        if (!authRetry && overrideUrl == null) _error = null;
       });
     }
-    final media = await _resolveMedia();
+    final ({String url, Map<String, String> headers})? media;
+    if (overrideUrl != null) {
+      media = (
+        url: overrideUrl,
+        headers: <String, String>{
+          ...?overrideHeaders,
+        },
+      );
+    } else {
+      media = await _resolveMedia();
+    }
     if (!mounted || reqId != _requestSeq) return;
     if (media == null) {
       setState(() {
@@ -236,6 +320,13 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
       });
       return;
     }
+    _activeMediaUrl = media.url;
+    _activeMediaHeaders = media.headers;
+    AppLogSink.fire(
+      '[HikerCompat]',
+      'open url=${media.url} headers=${media.headers.keys.toList()} '
+          'startMs=${(startPosition ?? Duration.zero).inMilliseconds}',
+    );
     try {
       await _controller.open(
         media.url,
@@ -250,6 +341,7 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
         _lastSeenControllerError = null;
       });
     } catch (e) {
+      AppLogSink.fire('[HikerCompat]', 'open-failed url=${media.url} err=$e');
       if (!mounted || reqId != _requestSeq) return;
       setState(() {
         _loading = false;
@@ -264,6 +356,7 @@ class _HikerCompatPlayerPageState extends State<HikerCompatPlayerPage> {
     setState(() {
       _currentIndex = index;
       _retriedAuth = false;
+      _pathHealRetried = false;
       _autoNextTriggered = false;
       _lastGoodPosition = Duration.zero;
       _lastSeenControllerError = null;

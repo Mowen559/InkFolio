@@ -173,6 +173,8 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 14 : 12),
         const AppearanceSettingsTile(),
         SizedBox(height: isTv ? 14 : 12),
+        AutoPlaySettingsTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
         PlayerKernelSettingsTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         WorkspaceExtensionsSettingsTile(isDark: isDark),
