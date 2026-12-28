@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:http/io_client.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/util/app_log_sink.dart';
 import 'image_url_resolver.dart';
 
 /// 具备防盗链 Referer 推理、容错重试与 HTML 盾页熔断的图像 FileService
@@ -39,6 +40,7 @@ class HikerHttpFileService extends FileService {
     final candidates =
         HikerImageUrl.buildAntiHotlinkHeaderCandidates(url, headers);
     http.StreamedResponse? lastResp;
+    final sw = Stopwatch()..start();
 
     for (final candidateHeaders in candidates) {
       try {
@@ -46,6 +48,10 @@ class HikerHttpFileService extends FileService {
         req.headers.addAll(candidateHeaders);
         final resp = await _client.send(req);
         if (_isValidHttpImageResponse(resp)) {
+          if (sw.elapsedMilliseconds >= 2500) {
+            AppLogSink.fire('[HikerImage]',
+                'slow-primary url=$url ms=${sw.elapsedMilliseconds}');
+          }
           return HttpGetResponse(resp);
         }
         lastResp = resp;

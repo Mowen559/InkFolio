@@ -28,6 +28,7 @@ class HikerHtmlParser {
     r':(containsOwn|contains|matchesOwn|matches|eq|gt|lt|not)\(([^)]*)\)|:(first|last)(?![\w-])',
     caseSensitive: false,
   );
+  static final _hasPseudo = RegExp(r':has\(([^()]*)\)', caseSensitive: false);
   static const _scriptAttributes = {
     'href',
     'src',
@@ -243,10 +244,48 @@ class HikerHtmlParser {
   static List<dom.Element> _query(dom.Element root, String selector, bool first,
       {bool includeSelf = true}) {
     if (selector.isEmpty) return [];
+    if (_hasPseudo.hasMatch(selector)) {
+      return _queryWithHas(root, selector, first, includeSelf: includeSelf);
+    }
     if (_jsoupPseudo.hasMatch(selector)) {
       return _queryWithJsoupPseudos(root, selector, first, includeSelf: includeSelf);
     }
     return _queryCss(root, selector, first, includeSelf: includeSelf);
+  }
+
+  /// CSS `:has(...)`（如 `.thumbnail:has([data-spcode])`）：
+  /// Dart html 的 csslib 选择器不支持 :has，先按基础选择器取候选，再按后代/子元素匹配过滤。
+  static List<dom.Element> _queryWithHas(
+    dom.Element root,
+    String selector,
+    bool first, {
+    bool includeSelf = true,
+  }) {
+    final hasArgs = _hasPseudo
+        .allMatches(selector)
+        .map((m) => (m.group(1) ?? '').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final baseCss = selector.replaceAll(_hasPseudo, '').trim();
+    var candidates = _query(
+      root,
+      baseCss.isEmpty ? '*' : baseCss,
+      false,
+      includeSelf: includeSelf,
+    );
+    for (var arg in hasArgs) {
+      var normalized = arg;
+      while (normalized.startsWith('>') ||
+          normalized.startsWith('+') ||
+          normalized.startsWith('~')) {
+        normalized = normalized.substring(1).trim();
+      }
+      if (normalized.isEmpty) continue;
+      candidates = candidates
+          .where((e) => _query(e, normalized, false, includeSelf: false).isNotEmpty)
+          .toList();
+    }
+    return (first && candidates.length > 1) ? [candidates.first] : candidates;
   }
 
   static List<dom.Element> _queryWithJsoupPseudos(

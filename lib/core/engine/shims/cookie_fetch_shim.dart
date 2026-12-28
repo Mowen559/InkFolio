@@ -503,7 +503,8 @@ class HikerCookieFetchShim {
           return global.html;
         }
         // 懒拉取使用剥离 ##修饰符 后的干净 URL（保留 ; 参数）；原始 MY_URL 常带 ##1 / ##fypage 占位
-        var fetchUrl = isHttpTarget ? _stripHikerUrlModifiers(resolved) : resolved;
+        // 剥离 ## 修饰符与 ;get;UTF-8;{headers} 选项；否则 search_url 等带选项的地址会被当成普通 URL 发给源站
+        var fetchUrl = isHttpTarget ? _stripHikerUrlModifiers(resolved, true) : resolved;
         if (isHttpTarget && typeof global.request === 'function') {
           global.__lazyResCache = global.__lazyResCache || {};
           if (global.__lazyResCache.hasOwnProperty(fetchUrl)) {
