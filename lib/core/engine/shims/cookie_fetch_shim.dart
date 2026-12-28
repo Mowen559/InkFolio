@@ -105,7 +105,8 @@ class HikerCookieFetchShim {
           if (typeof raw === 'string' && raw.length > 0) hostCk = raw;
         } catch (_) {}
         if (!hostCk) return localCk;
-        var merged = _mergeCookies(hostCk, localCk);
+        // 原生 CookieBridge 保存的是最新 Set-Cookie，必须覆盖 JS 本地旧值，避免旧会话反向覆盖新凭证
+        var merged = _mergeCookies(localCk, hostCk);
         if (domain && merged) global._cookieJar[domain] = merged;
         return merged;
       };
@@ -378,22 +379,54 @@ class HikerCookieFetchShim {
           redirect = options.redirect !== false;
           toHex = !!options.toHex;
         }
+        // 兼容旧规则把 JSON 字符串 body 发给要求 application/json 的接口（如含羞草），
+        // 却错误标注 Content-Type: application/x-www-form-urlencoded 的情况。
+        if (method !== 'GET' && method !== 'HEAD' && typeof body === 'string') {
+          var trimmedJsonBody = body.trim();
+          if (trimmedJsonBody.indexOf('{') === 0 || trimmedJsonBody.indexOf('[') === 0) {
+            var ctKey = null;
+            for (var hkJson in headers) {
+              if (hkJson.toLowerCase() === 'content-type') { ctKey = hkJson; break; }
+            }
+            if (ctKey && String(headers[ctKey] || '').toLowerCase().indexOf('application/x-www-form-urlencoded') >= 0) {
+              try {
+                JSON.parse(trimmedJsonBody);
+                headers[ctKey] = 'application/json;charset=utf-8';
+              } catch (_) {}
+            }
+          }
+        }
+
         var wantEnvelope = withHeaders || withStatusCode || onlyHeaders;
 
-        // 自动注入当前域名的 Session Cookie
+        // 自动注入当前域名的 Session Cookie：
+        // 规则显式传入的 Cookie 只作为本次请求的基础值，绝不能反向写回 CookieJar 覆盖
+        // playback/Set-Cookie 下发的新凭证；发送前用最新 CookieBridge 值合并，新值优先。
         var domain = _extractDomain(url);
-        var hasExplicitCookie = false;
+        var explicitCookieKey = null;
         for (var hk in headers) {
           if (hk.toLowerCase() === 'cookie') {
-            hasExplicitCookie = true;
-            if (domain && headers[hk]) {
-              global.setCookie(url, headers[hk]);
-            }
+            explicitCookieKey = hk;
             break;
           }
         }
-        if (!hasExplicitCookie && domain && global._cookieJar[domain]) {
-          headers['Cookie'] = global._cookieJar[domain];
+        if (explicitCookieKey) {
+          var liveCookie = '';
+          try { liveCookie = String(global.getCookie(url) || ''); } catch (_) {}
+          if (liveCookie) {
+            headers[explicitCookieKey] = _mergeCookies(headers[explicitCookieKey], liveCookie);
+            if (domain) global._cookieJar[domain] = _mergeCookies(global._cookieJar[domain] || '', liveCookie);
+          } else if (domain && headers[explicitCookieKey]) {
+            global._cookieJar[domain] = _mergeCookies(global._cookieJar[domain] || '', headers[explicitCookieKey]);
+          }
+        } else if (domain) {
+          var liveCookie = '';
+          try { liveCookie = String(global.getCookie(url) || ''); } catch (_) {}
+          if (liveCookie) {
+            headers['Cookie'] = liveCookie;
+          } else if (global._cookieJar[domain]) {
+            headers['Cookie'] = global._cookieJar[domain];
+          }
         }
 
         // 跨宿主同步调用

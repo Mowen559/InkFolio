@@ -3,6 +3,7 @@ import '../../core/auth/cloud_auth_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/config/appearance_config_service.dart';
 import '../../core/config/download_preferences.dart';
+import '../../core/config/player_kernel_preferences.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/sync/lan_sync_service.dart';
@@ -27,6 +28,7 @@ import 'sync/sponsor_author_tile.dart';
 import 'sync/storage_cache_section.dart';
 import 'sync/user_agreement_tile.dart';
 import 'sync/workspace_extensions_settings_tile.dart';
+import 'sync/player_kernel_settings_tile.dart';
 import 'rules/hiker_file_export_helper.dart';
 import 'rules/hiker_file_import_helper.dart';
 import '../../core/agent/local_agent_mcp_server.dart';
@@ -59,6 +61,7 @@ class _SyncPageState extends State<SyncPage> {
     SyncManager.instance.addListener(_onSyncManagerChanged);
     AppSettings.instance.addListener(_onSettingsChanged);
     DownloadPreferences.instance.addListener(_onSettingsChanged);
+    PlayerKernelPreferences.instance.ensureLoaded();
   }
 
   @override
@@ -169,6 +172,8 @@ class _SyncPageState extends State<SyncPage> {
         AggregationSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         const AppearanceSettingsTile(),
+        SizedBox(height: isTv ? 14 : 12),
+        PlayerKernelSettingsTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         WorkspaceExtensionsSettingsTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),

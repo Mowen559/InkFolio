@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../engine/hiker_network_bridge.dart';
 import '../../network/http_client.dart';
@@ -434,7 +435,23 @@ class HeadlessWebViewFetcher {
       unawaited(view.run().catchError((Object error, StackTrace stack) {
         if (!completion.isCompleted) completion.completeError(error, stack);
       }));
-      return await completion.future;
+      final webResult = await completion.future;
+      // 部分站点（如 avtoday.io）在系统 WebView 中返回空 DOM，但普通 HTTP 请求可拿到
+      // 完整 SSR 源码；仅当规则没有 checkJs（纯取源码）且结果为空时回退一次。
+      if (!isWebRule &&
+          checkJs.trim().isEmpty &&
+          !isDataUri &&
+          options['httpFallback'] != false &&
+          isEffectivelyEmptyHtml(webResult.html)) {
+        final fallback = await _httpFallbackFetch(
+          target.url,
+          headers,
+          fallbackUa: effectiveUa,
+          cancelled: cancelled,
+        );
+        if (fallback != null) return fallback;
+      }
+      return webResult;
     } finally {
       timeout.cancel();
       cancelProbeTimers();
@@ -444,6 +461,75 @@ class HeadlessWebViewFetcher {
       } catch (error) {
         debugPrint('[HikerBrowserService] 规则 WebView 释放失败: $error');
       }
+    }
+  }
+
+  /// 系统 WebView 在部分站点会返回仅含空 html/head/body 的壳 DOM（如 avtoday.io）。
+  static bool isEffectivelyEmptyHtml(String? html) {
+    final compact = (html ?? '').replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    if (compact.isEmpty) return true;
+    const shells = <String>{
+      '<html><head></head><body></body></html>',
+      '<html><body></body></html>',
+      '<html></html>',
+      '<head></head><body></body>',
+    };
+    if (shells.contains(compact)) return true;
+    return compact.length <= 64 &&
+        compact.startsWith('<html') &&
+        compact.contains('<body></body>');
+  }
+
+  static Future<({String html, String url, String cookie})?>
+      _httpFallbackFetch(
+    String url,
+    Map<String, String> headers, {
+    required String fallbackUa,
+    required Future<void> cancelled,
+  }) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    final effectiveHeaders = <String, String>{...headers};
+    if (!effectiveHeaders.keys
+        .any((k) => k.toLowerCase() == 'user-agent')) {
+      effectiveHeaders['User-Agent'] = fallbackUa;
+    }
+    if (!effectiveHeaders.keys.any((k) => k.toLowerCase() == 'cookie')) {
+      final savedCookie = HybridCookieBridge.instance
+          .getMergedCookieForHost(uri.host);
+      if (savedCookie.isNotEmpty) effectiveHeaders['Cookie'] = savedCookie;
+    }
+    try {
+      final response = await AppHttpClient.instance.directDio
+          .get<String>(
+            url,
+            options: Options(
+              headers: effectiveHeaders,
+              responseType: ResponseType.plain,
+              followRedirects: true,
+              validateStatus: (s) => s != null && s >= 200 && s < 400,
+            ),
+          )
+          .timeout(const Duration(seconds: 18));
+      final body = response.data ?? '';
+      if (body.trim().isEmpty) return null;
+      final finalUrl = response.realUri.toString();
+      final cookie = effectiveHeaders.entries
+              .firstWhere(
+                (e) => e.key.toLowerCase() == 'cookie',
+                orElse: () => const MapEntry('Cookie', ''),
+              )
+              .value;
+      debugPrint(
+          '[HikerBrowserService] WebView 空页面，已回退 HTTP fetch: $url -> len=${body.length}');
+      return (html: body, url: finalUrl, cookie: cookie);
+    } catch (error) {
+      debugPrint('[HikerBrowserService] WebView 空页面回退 HTTP 失败: $error');
+      return null;
     }
   }
 

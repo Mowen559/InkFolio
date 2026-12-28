@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 import com.deepcloud.app.deepcloud_mobile.node.AndroidNodeBridge
+import com.deepcloud.app.deepcloud_mobile.player.HikerCompatPlayerPlugin
 import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import com.deepcloud.app.deepcloud_mobile.tvbox.NativeBytecodeBridge
 import io.flutter.embedding.android.FlutterActivity
@@ -50,6 +51,7 @@ class MainActivity : FlutterActivity() {
 
     private var pipChannel: MethodChannel? = null
     private var windowChannel: MethodChannel? = null
+    private var hikerCompatPlayerPlugin: HikerCompatPlayerPlugin? = null
     private var autoPipOnLeave: Boolean = false
     private var pipAspectWidth: Int = 16
     private var pipAspectHeight: Int = 9
@@ -225,6 +227,13 @@ class MainActivity : FlutterActivity() {
 
         NativeBytecodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
 
+        hikerCompatPlayerPlugin?.release()
+        hikerCompatPlayerPlugin = HikerCompatPlayerPlugin(
+            flutterEngine.dartExecutor.binaryMessenger,
+            flutterEngine.renderer,
+            applicationContext
+        ).also { it.register() }
+
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         OsControlsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
@@ -364,6 +373,8 @@ class MainActivity : FlutterActivity() {
         if (activeInstance?.get() === this) {
             activeInstance = null
         }
+        hikerCompatPlayerPlugin?.release()
+        hikerCompatPlayerPlugin = null
         AndroidStoragePermissionBridge.release()
         AndroidJavaBridge.release()
         AndroidTtsBridge.release()

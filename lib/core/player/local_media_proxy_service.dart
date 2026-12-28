@@ -352,12 +352,20 @@ class LocalMediaProxyService {
         await request.response.close();
         return;
       }
-      if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie') &&
-          targetUri.host.isNotEmpty) {
-        final bridgedCookie = HybridCookieBridge.instance
-            .getMergedCookieForHost(targetUri.host);
+      if (targetUri.host.isNotEmpty) {
+        final bridgedCookie = HybridCookieBridge.instance.getMergedCookieForHost(
+          targetUri.host,
+          ruleTitle: request.uri.queryParameters['rule'],
+        );
         if (bridgedCookie.isNotEmpty) {
-          requestHeaders['Cookie'] = bridgedCookie;
+          final cookieKey = requestHeaders.keys.firstWhere(
+            (k) => k.toLowerCase() == 'cookie',
+            orElse: () => 'Cookie',
+          );
+          final existing = requestHeaders[cookieKey] ?? '';
+          // 规则 headers 里的 Cookie 可能是旧会话快照；CookieBridge 最新 Set-Cookie 必须优先。
+          requestHeaders[cookieKey] =
+              HybridCookieBridge.mergeCookies(existing, bridgedCookie);
         }
       }
       final looksLikeM3u8Target = targetUrl.toLowerCase().contains('.m3u8');

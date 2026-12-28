@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'player/hiker_compat_player_page.dart';
 import 'player/player_orientation_helper.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -11,6 +12,7 @@ import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/agent/agent_media_bridge.dart';
 import '../../core/agent/native_agent_bridge.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/player_kernel_preferences.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../components/desktop_window_controls.dart';
@@ -100,7 +102,7 @@ part 'player/player_together_bridge_part.dart';
 part 'player/player_tv_overlay_part.dart'; part 'player/player_external_media_part.dart';
 
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
-class PlayerPage extends StatefulWidget {
+class PlayerPageLegacy extends StatefulWidget {
   final String videoUrl;
   final String? sourceUrl;
   final String title;
@@ -121,7 +123,7 @@ class PlayerPage extends StatefulWidget {
   final VoidCallback? onEmbeddedBack;
   final VoidCallback? onEmbeddedClose;
   final ValueChanged<int>? onEpisodeChanged;
-  const PlayerPage({
+  const PlayerPageLegacy({
     super.key,
     required this.videoUrl,
     this.sourceUrl,
@@ -145,10 +147,10 @@ class PlayerPage extends StatefulWidget {
     this.onEpisodeChanged,
   });
   @override
-  State<PlayerPage> createState() => _PlayerPageState();
+  State<PlayerPageLegacy> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
+class _PlayerPageState extends State<PlayerPageLegacy> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
   bool _isPageDisposed = false,
@@ -449,7 +451,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   @override
-  void didUpdateWidget(covariant PlayerPage oldWidget) {
+  void didUpdateWidget(covariant PlayerPageLegacy oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.episodes != null &&
         widget.episodes!.isNotEmpty &&
@@ -613,6 +615,138 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         body: PlayerSplitStageHost(stageBuilder: (w, h) => _buildVideoStage(w, h, w < 600, isTv)),
       ),
     ),
+    );
+  }
+}
+
+class PlayerPage extends StatefulWidget {
+  final String videoUrl;
+  final String? sourceUrl;
+  final String title;
+  final String? seriesTitle;
+  final String? ruleTitle;
+  final String? detailUrl;
+  final String? detailInlineRule;
+  final Map<String, dynamic>? detailExtra;
+  final List<Map<String, String>>? episodes;
+  final int initialEpisodeIndex;
+  final Duration? initialPosition;
+  final VideoPipSession? restoredSession;
+  final bool embeddedMode;
+  final bool showEmbeddedBack;
+  final bool initialFullscreen;
+  final bool returnSessionOnPop;
+  final InlinePlayerBridge? inlineBridge;
+  final VoidCallback? onEmbeddedBack;
+  final VoidCallback? onEmbeddedClose;
+  final ValueChanged<int>? onEpisodeChanged;
+
+  const PlayerPage({
+    super.key,
+    required this.videoUrl,
+    this.sourceUrl,
+    required this.title,
+    this.seriesTitle,
+    this.ruleTitle,
+    this.detailUrl,
+    this.detailInlineRule,
+    this.detailExtra,
+    this.episodes,
+    this.initialEpisodeIndex = 0,
+    this.initialPosition,
+    this.restoredSession,
+    this.embeddedMode = false,
+    this.showEmbeddedBack = true,
+    this.initialFullscreen = false,
+    this.returnSessionOnPop = false,
+    this.inlineBridge,
+    this.onEmbeddedBack,
+    this.onEmbeddedClose,
+    this.onEpisodeChanged,
+  });
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageGateState();
+}
+
+class _PlayerPageGateState extends State<PlayerPage> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(PlayerKernelPreferences.instance.ensureLoaded());
+  }
+
+  bool get _useHikerCompat {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    if (!PlayerKernelPreferences.instance.hikerCompatEnabled) return false;
+    if (widget.restoredSession != null || widget.returnSessionOnPop) {
+      return false;
+    }
+    final raw = widget.videoUrl.trim().toLowerCase();
+    if (raw.startsWith('magnet:') ||
+        raw.startsWith('ed2k:') ||
+        raw.startsWith('thunder:') ||
+        raw.startsWith('file:') ||
+        raw.startsWith('content:')) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: PlayerKernelPreferences.instance,
+      builder: (context, _) {
+        if (!PlayerKernelPreferences.instance.isLoaded) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (_useHikerCompat) {
+          return HikerCompatPlayerPage(
+            videoUrl: widget.videoUrl,
+            sourceUrl: widget.sourceUrl,
+            title: widget.title,
+            seriesTitle: widget.seriesTitle,
+            ruleTitle: widget.ruleTitle,
+            detailUrl: widget.detailUrl,
+            detailInlineRule: widget.detailInlineRule,
+            detailExtra: widget.detailExtra,
+            episodes: widget.episodes,
+            initialEpisodeIndex: widget.initialEpisodeIndex,
+            initialPosition: widget.initialPosition,
+            embeddedMode: widget.embeddedMode,
+            showEmbeddedBack: widget.showEmbeddedBack,
+            onEmbeddedBack: widget.onEmbeddedBack,
+            onEmbeddedClose: widget.onEmbeddedClose,
+            onEpisodeChanged: widget.onEpisodeChanged,
+          );
+        }
+        return PlayerPageLegacy(
+          videoUrl: widget.videoUrl,
+          sourceUrl: widget.sourceUrl,
+          title: widget.title,
+          seriesTitle: widget.seriesTitle,
+          ruleTitle: widget.ruleTitle,
+          detailUrl: widget.detailUrl,
+          detailInlineRule: widget.detailInlineRule,
+          detailExtra: widget.detailExtra,
+          episodes: widget.episodes,
+          initialEpisodeIndex: widget.initialEpisodeIndex,
+          initialPosition: widget.initialPosition,
+          restoredSession: widget.restoredSession,
+          embeddedMode: widget.embeddedMode,
+          showEmbeddedBack: widget.showEmbeddedBack,
+          initialFullscreen: widget.initialFullscreen,
+          returnSessionOnPop: widget.returnSessionOnPop,
+          inlineBridge: widget.inlineBridge,
+          onEmbeddedBack: widget.onEmbeddedBack,
+          onEmbeddedClose: widget.onEmbeddedClose,
+          onEpisodeChanged: widget.onEpisodeChanged,
+        );
+      },
     );
   }
 }
