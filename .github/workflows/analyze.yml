@@ -1,0 +1,41 @@
+name: Static Analysis
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: analyze-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Flutter Analyze (Errors Gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies (with Retry)
+        shell: bash
+        run: |
+          for i in 1 2 3; do
+            flutter pub get && break
+            echo "flutter pub get 失败，第 $i 次重试..."
+            sleep 5
+          done
+
+      # 仅将 error 级别问题视为失败；存量 warning/info 逐步清零后再收紧门禁
+      - name: Analyze (block on errors only)
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos
