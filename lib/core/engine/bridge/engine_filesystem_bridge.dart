@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:io' as io;
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
@@ -398,6 +399,27 @@ class EngineFileSystemBridge {
           }
         }
         return base64Encode(decoded);
+      } catch (_) {
+        return '';
+      }
+    });
+
+    jsRuntime.onMessage('__native_zlibDeflate', (dynamic args) {
+      if (isDisposed()) return '';
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final rawB64 = map?['data']?.toString().trim() ?? '';
+        final rawBytes = rawB64.isEmpty ? const <int>[] : base64Decode(rawB64);
+        final mode = map?['mode']?.toString().toLowerCase() ?? 'gzip';
+        final List<int> encoded;
+        if (mode == 'gzip') {
+          encoded = gzip.encode(rawBytes);
+        } else if (mode == 'nowrap') {
+          encoded = io.ZLibEncoder(raw: true).convert(rawBytes);
+        } else {
+          encoded = zlib.encode(rawBytes);
+        }
+        return base64Encode(encoded);
       } catch (_) {
         return '';
       }
