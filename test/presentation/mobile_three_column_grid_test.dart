@@ -8,21 +8,31 @@ import 'package:deepcloud_mobile/presentation/components/deep_adaptive_grid_view
 
 void main() {
   group('Mobile grid column resolution', () {
-    test('ColTypeResolver keeps span-30 poster/card types at 2 columns on mobile', () {
+    test('movie_2 keeps 2 columns on mobile while other span-30 card types remain 3 columns', () {
       const threeColSpan = ColTypeResolver.gridCrossAxisCount ~/ 3;
       const twoColSpan = ColTypeResolver.gridCrossAxisCount ~/ 2;
 
+      // movie_2 恢复自然 span=30 的 2 列布局
+      for (final width in [360.0, 420.0, 599.0, null, 260.0]) {
+        expect(
+          ColTypeResolver.resolveResponsiveSpan(ArticleColType.movie2, width),
+          twoColSpan,
+          reason: 'movie_2 @ $width',
+        );
+      }
+
+      // pic_2 / card_pic_2 等仍保持移动端 3 列统一策略
       for (final type in [
-        ArticleColType.movie2,
         ArticleColType.pic2,
         ArticleColType.pic2Card,
         ArticleColType.cardPic2,
         ArticleColType.cardPic22,
       ]) {
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 360), twoColSpan, reason: '${type.code} @ 360');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 420), twoColSpan, reason: '${type.code} @ 420');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 599), twoColSpan, reason: '${type.code} @ 599');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, null), twoColSpan, reason: '${type.code} @ null');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 360), threeColSpan, reason: '${type.code} @ 360');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 420), threeColSpan, reason: '${type.code} @ 420');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, 599), threeColSpan, reason: '${type.code} @ 599');
+        expect(ColTypeResolver.resolveResponsiveSpan(type, null), threeColSpan, reason: '${type.code} @ null');
+        // 超窄分屏保留 2 列防挤压
         expect(ColTypeResolver.resolveResponsiveSpan(type, 260), twoColSpan, reason: '${type.code} @ 260');
       }
 
@@ -50,7 +60,7 @@ void main() {
       }
     });
 
-    testWidgets('DeviceProfile.getResponsiveColumnCount returns 2 for movie2 on compact viewport', (tester) async {
+    testWidgets('DeviceProfile.getResponsiveColumnCount matches mobile movie2=2 and pic2=3', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -58,21 +68,33 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      int? cols;
+      int? movie2Cols;
+      int? pic2Cols;
+      int? movie3Cols;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
             builder: (context) {
-              cols = DeviceProfile.getResponsiveColumnCount(
+              movie2Cols = DeviceProfile.getResponsiveColumnCount(
                 context: context,
                 colType: ArticleColType.movie2,
+              );
+              pic2Cols = DeviceProfile.getResponsiveColumnCount(
+                context: context,
+                colType: ArticleColType.pic2,
+              );
+              movie3Cols = DeviceProfile.getResponsiveColumnCount(
+                context: context,
+                colType: ArticleColType.movie3,
               );
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(cols, 2);
+      expect(movie2Cols, 2);
+      expect(pic2Cols, 3);
+      expect(movie3Cols, 3);
     });
 
     testWidgets('DeepAdaptiveGridView uses 3 columns on 390dp mobile and 2 columns below 300dp', (tester) async {

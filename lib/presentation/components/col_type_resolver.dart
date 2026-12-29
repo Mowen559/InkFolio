@@ -44,8 +44,14 @@ class ColTypeResolver {
     final baseSpan = colType.spanCount;
     if (baseSpan >= 60) return gridCrossAxisCount;
     if (availableWidth == null || availableWidth < 600) {
-      // 尊重 60 栅格原始占跨：movie_2 / span=30 类卡片在移动端保持 2 列，
-      // 不再与 movie_3（span=20，3 列）强行统一为三列。
+      // 仅 movie_2 尊重原始 span=30 保持 2 列；pic_2 / pic_2_card / card_pic_2 等仍保持移动端 3 列统一策略。
+      if ((availableWidth == null || availableWidth >= 300) &&
+          (colType == ArticleColType.pic2 ||
+              colType == ArticleColType.pic2Card ||
+              colType == ArticleColType.cardPic2 ||
+              colType == ArticleColType.cardPic22)) {
+        return gridCrossAxisCount ~/ 3;
+      }
       if (availableWidth != null &&
           availableWidth < 480 &&
           (colType == ArticleColType.text4 || colType == ArticleColType.text5)) {
@@ -117,7 +123,9 @@ class ColTypeResolver {
 
     for (int i = 0; i < items.length; i++) {
       final item = items[i];
-      if (isPosterGridType(item.colType)) {
+      // movie_2 恢复逐图自适应比例：不参与组级统一宽高比锁定
+      if (isPosterGridType(item.colType) &&
+          item.colType != ArticleColType.movie2) {
         currentGroupKey ??=
             '${item.colType.name}|${item.title}|${item.img ?? ''}|$i';
         keys[i] = currentGroupKey;

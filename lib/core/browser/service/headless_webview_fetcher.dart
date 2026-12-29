@@ -556,7 +556,7 @@ class HeadlessWebViewFetcher {
       if (options['blockStaticAssets'] == true)
         ContentBlocker(
           trigger: ContentBlockerTrigger(
-            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
+            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?|otf|mp4|m3u8|ts|webm|mov|mp3|aac|flac)(?:\?.*)?$',
           ),
           action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
         ),
@@ -564,7 +564,7 @@ class HeadlessWebViewFetcher {
         ContentBlocker(
           trigger: ContentBlockerTrigger(
             urlFilter:
-                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*',
+                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com|wheelroot\.com|tsyndicate\.com|mayzaent\.com|greentrafsa\.com|medialhot\.shop|recombee\.com|ec424\.com|es344\.com|juneworewyjyna\.com|myavlive\.com)\/.*',
           ),
           action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
         ),

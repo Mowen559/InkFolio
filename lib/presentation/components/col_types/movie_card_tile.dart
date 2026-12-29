@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../theme/deep_ui_tokens.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
 import '../image/adaptive_hiker_cover.dart';
 import '../tv_focusable_card.dart';
+import 'marquee_title_text.dart';
 
 /// 电影与海报卡片组件构建器 (MovieCardTile)
 ///
@@ -165,20 +167,33 @@ class _MoviePosterCardState extends State<_MoviePosterCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      HikerRichText(
-                        text: item.title,
-                        textAlign: TextAlign.left,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                          height: 1.28,
-                          letterSpacing: -0.1,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: active ? (isDark ? Colors.white : tokens.accent) : tokens.textPrimary,
+                      if (item.colType == ArticleColType.movie3Marquee)
+                        MarqueeTitleText(
+                          text: item.title,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                            height: 1.28,
+                            letterSpacing: -0.1,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: active ? (isDark ? Colors.white : tokens.accent) : tokens.textPrimary,
+                          ),
+                        )
+                      else
+                        HikerRichText(
+                          text: item.title,
+                          textAlign: TextAlign.left,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                            height: 1.28,
+                            letterSpacing: -0.1,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: active ? (isDark ? Colors.white : tokens.accent) : tokens.textPrimary,
+                          ),
                         ),
-                      ),
                       if (!hasStatus && rawDesc.isNotEmpty) ...[
                         const SizedBox(height: 2.5),
                         Text(

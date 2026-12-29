@@ -57,11 +57,16 @@ class ShieldWebViewFallback {
     final body = extracted.body;
     if (body.trim().isEmpty) return false;
 
+    // 正常 2xx/3xx 文档不应触发无头 WebView 兜底（missav 等正常页也引用 Cloudflare challenge-platform 脚本）
+    final status = extracted.statusCode;
+    if (status != null && status >= 200 && status < 400) return false;
+
     if (EngineNetworkBridge.isCaptchaOrWafResponse(body)) {
       return true;
     }
 
     if (body.length > _maxStealthErrorBodyBytes) return false;
+
     final lower = body.toLowerCase();
     final code = extracted.statusCode;
     final looksLikeHttpBlock = code == 403 ||
@@ -109,6 +114,10 @@ class ShieldWebViewFallback {
     }
     if (_skipStaticAssetRegex.hasMatch(uri.path)) return false;
 
+    final extracted = _extractInspectPayload(rawResponse);
+    final status = extracted.statusCode;
+    // 明确 2xx/3xx 响应（如正常 HTML 页面）不走 WebView 兜底，避免把正常页面里的 CF 脚本引用误判为盾页
+    if (status != null && status >= 200 && status < 400) return false;
     return isShieldOrStealthErrorPage(rawResponse);
   }
 
@@ -128,6 +137,8 @@ class ShieldWebViewFallback {
         url,
         {
           ...options,
+          'blockStaticAssets': true,
+          'blockAdTrackers': true,
           'checkTime': options['checkTime'] ?? 350,
           'checkJs': options['checkJs'] ?? domReadyCheckJs,
         },
@@ -171,6 +182,8 @@ class ShieldWebViewFallback {
       final wvHtml = webViewFetch(url, {
         if (requestHeaders != null && requestHeaders.isNotEmpty) 'headers': requestHeaders,
         if (fallbackUa != null && fallbackUa.isNotEmpty) 'ua': fallbackUa,
+        'blockStaticAssets': true,
+        'blockAdTrackers': true,
         'timeout': 20000,
         'checkTime': 350,
         'checkJs': domReadyCheckJs,
@@ -198,7 +211,9 @@ class ShieldWebViewFallback {
     return rawResponse;
   }
 
-  /// 沙箱预取通道（`resolveAndPrefetch`）反爬 404/Cloudflare 无头 WebView 自动兜底
+  /// 沙箱预取通道仅做纯 HTML 预取，不再触发无头 WebView 兜底。
+  /// 预取只是性能优化；真正的规则 fetch/getResCode 需要过盾时再走按需兜底，
+  /// 避免每次进入规则页都因基础 URL 403 额外启动 WebView 产生整页广告/图片流量。
   static Future<String> tryResolvePrefetch({
     required String url,
     Map<String, String>? requestHeaders,
@@ -206,31 +221,6 @@ class ShieldWebViewFallback {
     Duration timeout = const Duration(seconds: 22),
     Future<String> Function(String url, Map<String, dynamic> options)? webViewFallback,
   }) async {
-    if (webViewFallback == null ||
-        !shouldAttemptWebViewFallback(url: url, rawResponse: rawHtml)) {
-      return rawHtml;
-    }
-    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    if (!_enterHostGuard(host)) return rawHtml;
-
-    try {
-      final wvHtml = await webViewFallback(url, {
-        if (requestHeaders != null && requestHeaders.isNotEmpty) 'headers': requestHeaders,
-        'timeout': timeout.inMilliseconds,
-        'checkTime': 350,
-        'checkJs': domReadyCheckJs,
-      }).timeout(timeout, onTimeout: () => '');
-      if (wvHtml.trim().isNotEmpty && !isShieldOrStealthErrorPage(wvHtml)) {
-        _failedHostsAt.remove(host);
-        return wvHtml;
-      }
-      _markHostFailure(host);
-    } catch (e) {
-      _markHostFailure(host);
-      debugPrint('[ShieldWebViewFallback] 预取兜底异常 ($url): $e');
-    } finally {
-      _inFlightHosts.remove(host);
-    }
     return rawHtml;
   }
 

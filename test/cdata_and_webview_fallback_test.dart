@@ -80,6 +80,35 @@ void main() {
       );
     });
 
+    test('正常 200 页面即使引用 challenge-platform / cdn-cgi 也不触发无头 WebView 兜底', () {
+      const normalPageWithCfScripts = '''
+        <!DOCTYPE html><html><head><title>MissAV</title></head><body>
+        <div class="thumbnail">content</div>
+        <script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>
+        </body></html>
+      ''';
+      expect(EngineNetworkBridge.isCaptchaOrWafResponse(normalPageWithCfScripts), isFalse);
+      expect(
+        ShieldWebViewFallback.shouldAttemptWebViewFallback(
+          url: 'https://missav.live/cn/today-hot',
+          rawResponse: jsonEncode({
+            'statusCode': 200,
+            'code': 200,
+            'headers': <String, dynamic>{},
+            'body': normalPageWithCfScripts,
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        ShieldWebViewFallback.shouldAttemptWebViewFallback(
+          url: 'https://missav.live/cn/today-hot',
+          rawResponse: normalPageWithCfScripts,
+        ),
+        isFalse,
+      );
+    });
+
     test('同步兜底 tryResolveSync 在遇到伪装 404 时走 webViewFetch 并兼容 withStatusCode 封装', () {
       var calls = 0;
       final plainOut = ShieldWebViewFallback.tryResolveSync(
@@ -197,8 +226,33 @@ void main() {
           return realHtml;
         },
       );
-      expect(wvCalls, 1);
-      expect(snapshot.preloadedHtml, realHtml);
+      expect(wvCalls, 0);
+      expect(snapshot.preloadedHtml, stealthCf404Html);
+    });
+
+    test('hiker://empty## 动态规则根路径不再做无意义预取', () async {
+      final rule = HikerRule(
+        id: 'test-missav-rule',
+        title: 'MissAV',
+        url: 'hiker://empty##https://missav.live/##fypage',
+        findRule: r'js: $.require("hiker://page/Analysis");',
+      );
+      final subpages = JsEngineSubpageRegistry();
+      var fetchCalls = 0;
+      final snapshot = await JsEngineSandboxInitializer.resolveAndPrefetch(
+        rule: rule,
+        subpageRegistry: subpages,
+        currentUrl: 'https://missav.live/',
+        page: 1,
+        myCate: '',
+        initialHtml: null,
+        prefetchFetcher: (_, __) async {
+          fetchCalls++;
+          return '<html>403</html>';
+        },
+      );
+      expect(fetchCalls, 0);
+      expect(snapshot.preloadedHtml, isEmpty);
     });
   });
 }
