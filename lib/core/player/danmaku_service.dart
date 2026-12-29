@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../network/http_client.dart';
 import '../toolkits/danmaku_source_bridge.dart';
@@ -63,6 +65,47 @@ class DanmakuItem {
       ));
     }
     return items;
+  }
+
+  /// 大体积 XML（>32KB）自动卸载至后台 Isolate 解析，避免主线程冻结视频画面
+  static Future<List<DanmakuItem>> parseXmlDanmakuAsync(String xmlText) async {
+    if (xmlText.isEmpty || !xmlText.contains('<d')) return const [];
+    if (kIsWeb || xmlText.length <= 32768) return parseXmlDanmaku(xmlText);
+    try {
+      return await Isolate.run(() => parseXmlDanmaku(xmlText));
+    } catch (_) {
+      return parseXmlDanmaku(xmlText);
+    }
+  }
+
+  /// 合并同一短时间窗内完全相同的刷屏弹幕（保留时间升序与不同内容）
+  static List<DanmakuItem> dedupeBurstSpam(
+    List<DanmakuItem> sortedItems, {
+    double windowSec = 3.0,
+    int maxSameText = 2,
+  }) {
+    if (sortedItems.length <= maxSameText || windowSec <= 0 || maxSameText <= 0) return sortedItems;
+    final out = <DanmakuItem>[];
+    final recentByText = <String, List<double>>{};
+    double lastPruneTime = sortedItems.first.time;
+    for (final item in sortedItems) {
+      final text = item.text.trim();
+      if (text.isEmpty) continue;
+      if (item.time - lastPruneTime >= windowSec) {
+        final cutoff = item.time - windowSec;
+        recentByText.removeWhere((_, ts) {
+          ts.removeWhere((t) => t < cutoff);
+          return ts.isEmpty;
+        });
+        lastPruneTime = item.time;
+      }
+      final bucket = recentByText.putIfAbsent(text, () => <double>[]);
+      bucket.removeWhere((t) => item.time - t > windowSec);
+      if (bucket.length >= maxSameText) continue;
+      bucket.add(item.time);
+      out.add(item);
+    }
+    return out;
   }
 }
 

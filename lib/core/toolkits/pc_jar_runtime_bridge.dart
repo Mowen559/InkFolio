@@ -36,30 +36,36 @@ class PcJarRuntimeBridge {
     PcTvboxCredentialSync.invalidateCache();
   }
 
+  static List<String> _candidateRuntimeRoots(String persistentRoot) {
+    final envDir = (Platform.environment['DEEPCLOUD_TVBOX_RUNTIME_DIR'] ?? '').trim();
+    return [if (envDir.isNotEmpty) envDir, p.join(persistentRoot, 'tvbox_runtime')];
+  }
+
   static Future<String?> findManagedJavaExe() => PcJarCacheHelper.cachedJava(() async {
         final exe = Platform.isWindows ? 'java.exe' : 'java';
         final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
-        for (final cand in [p.join(root, 'tvbox_runtime', 'tvbox-jvm', 'bin', exe), p.join(root, 'tvbox_runtime', 'tvbox-jvm-${Platform.operatingSystem}-x64', 'bin', exe), p.join(root, 'runtimes', 'java', 'bin', exe)]) {
-          if (await File(cand).exists()) return cand;
+        for (final rt in _candidateRuntimeRoots(root)) {
+          for (final cand in [p.join(rt, 'tvbox-jvm', 'bin', exe), p.join(rt, 'tvbox-jvm-${Platform.operatingSystem}-x64', 'bin', exe), p.join(rt, '..', 'runtimes', 'java', 'bin', exe)]) {
+            if (await File(cand).exists()) return cand;
+          }
         }
         return PcUnidbgSpiderRunner.findExecutable(exe, envVar: 'JAVA_HOME');
       });
 
   static Future<String?> findManagedDepsJar() => PcJarCacheHelper.cachedDeps(() async {
         final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
-        for (final cand in [p.join(root, 'tvbox_runtime', 'tvbox-runtime-deps-jvm.jar'), p.join(root, 'tvbox_runtime', 'tvbox-jar-shims', 'tvbox-runtime-deps-jvm.jar'), p.join(root, 'runtimes', 'java', 'tvbox-runtime-deps-jvm.jar')]) {
-          final f = File(cand);
-          if (await f.exists() && await f.length() > 0) return f.path;
+        for (final rt in _candidateRuntimeRoots(root)) {
+          for (final c in [p.join(rt, 'tvbox-runtime-deps-jvm.jar'), p.join(rt, 'tvbox-jar-shims', 'tvbox-runtime-deps-jvm.jar'), p.join(rt, '..', 'runtimes', 'java', 'tvbox-runtime-deps-jvm.jar')]) {
+            if (await File(c).exists() && await File(c).length() > 0) return c;
+          }
         }
         return null;
       });
 
   static Future<String?> findManagedShimsJar() => PcJarCacheHelper.cachedShims(() async {
         final root = EngineFileSystemBridge.persistentRootDirectory ?? (await _cacheRoot()).parent.path;
-        for (final cand in [p.join(Directory.current.path, 'packages', 'tvbox-jar-shim', 'dist', 'tvbox-jar-shims.jar'), p.join(root, 'tvbox_runtime', 'tvbox-jar-shims', 'tvbox-jar-shims.jar'), p.join(root, 'runtimes', 'java', 'tvbox-jar-shims.jar')]) {
-          final f = File(cand);
-          if (await f.exists() && await f.length() > 0) return f.path;
-        }
+        final cands = [p.join(Directory.current.path, 'packages', 'tvbox-jar-shim', 'dist', 'tvbox-jar-shims.jar'), for (final rt in _candidateRuntimeRoots(root)) ...[p.join(rt, 'tvbox-jar-shims', 'tvbox-jar-shims.jar'), p.join(rt, '..', 'runtimes', 'java', 'tvbox-jar-shims.jar')]];
+        for (final c in cands) { if (await File(c).exists() && await File(c).length() > 0) return c; }
         return null;
       });
 

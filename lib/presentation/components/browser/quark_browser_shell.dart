@@ -1,13 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../core/browser/browser_dsl_store.dart';
 import '../../../core/dsl/dsl_web_embed_controller.dart';
 import '../../../core/kernel/contribution_models.dart';
 import '../../../domain/dsl/deep_page_models.dart';
+import '../../dsl/dsl_web_embed_bridge_wiring.dart';
 import '../../dsl/dsl_web_embed_widget.dart';
+import '../../dsl/dsl_web_media_launcher.dart';
 import '../../kernel/browser_slot_hosts.dart';
 import 'quark_browser_bars.dart';
+import 'quark_browser_media_sheet.dart';
 import 'quark_browser_models.dart';
 import 'quark_browser_overlays.dart';
 import 'quark_browser_start_page.dart';
@@ -76,6 +78,7 @@ class QuarkBrowserShell extends StatefulWidget {
 class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
   final TextEditingController _addrCtrl = TextEditingController();
   final FocusNode _addrFocus = FocusNode();
+  final ValueNotifier<({bool loading, int progress})> _progressNotifier = ValueNotifier((loading: false, progress: 100));
   final List<QuarkTabEntry> _tabs = [];
   late final List<QuarkEngineOption> _engines;
   QuarkEngineOption? _activeEngine;
@@ -86,6 +89,8 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
   String _mountedWebUrl = '';
   String _mountedWebUa = 'desktop';
   bool _hasMountedWeb = false;
+  Timer? _historyDebounce;
+  String _lastHistoryUrl = '';
   ContributedSlotDescriptor? _activeSlotPanel;
   int _seq = 1;
 
@@ -98,9 +103,10 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
     _engines = QuarkEngineOption.parseList(widget.props['engines']);
     _activeEngine = _engines.isNotEmpty ? _engines.first : null;
     final initialUrl = '${widget.props['url'] ?? ''}'.trim();
-    final defaultUa = '${widget.props['ua'] ?? ''}'.trim().isNotEmpty
-        ? '${widget.props['ua']}'.trim()
-        : (Platform.isAndroid || Platform.isIOS ? 'mobile' : 'desktop');
+    final defaultUa = DslWebEmbedBridgeWiring.resolveInitialBrowserUa(
+      propUa: widget.props['ua']?.toString(),
+      uaExplicit: widget.props['uaExplicit'] == true,
+    );
     final tab = QuarkTabEntry(
       id: 'qtab-${_seq++}',
       url: initialUrl.isEmpty ? 'about:blank' : initialUrl,
@@ -108,11 +114,11 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
     );
     _tabs.add(tab);
     _activeTabId = tab.id;
+    _mountedWebUa = defaultUa;
     _showStart = tab.isStartPage;
     if (!tab.isStartPage) {
       _hasMountedWeb = true;
       _mountedWebUrl = tab.url;
-      _mountedWebUa = tab.ua;
     }
     _syncAddressBar();
     unawaited(_refreshStore());
@@ -120,9 +126,20 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
 
   @override
   void dispose() {
+    _historyDebounce?.cancel();
+    _progressNotifier.dispose();
     _addrFocus.dispose();
     _addrCtrl.dispose();
     super.dispose();
+  }
+
+  void _scheduleAppendHistory(String url, String title) {
+    if (url.isEmpty || url == 'about:blank' || url == _lastHistoryUrl) return;
+    _historyDebounce?.cancel();
+    _historyDebounce = Timer(const Duration(milliseconds: 900), () {
+      _lastHistoryUrl = url;
+      unawaited(BrowserDslStore.instance.appendHistory(url: url, title: title));
+    });
   }
 
   Future<void> _refreshStore() async {
@@ -136,12 +153,12 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
   }
 
   void _syncAddressBar() {
+    _progressNotifier.value = (_showStart || _activeTab.isStartPage)
+        ? (loading: false, progress: 100)
+        : (loading: _activeTab.loading, progress: _activeTab.progress);
     if (_addrFocus.hasFocus) return;
     final u = (_showStart || _activeTab.isStartPage) ? '' : _activeTab.url;
-    _addrCtrl.value = TextEditingValue(
-      text: u,
-      selection: TextSelection.collapsed(offset: u.length),
-    );
+    _addrCtrl.value = TextEditingValue(text: u, selection: TextSelection.collapsed(offset: u.length));
   }
 
   List<QuarkShortcutItem> _mergedShortcuts() => [
@@ -160,15 +177,15 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
     _navigateActiveTab(norm.url!);
   }
 
+  bool get _sniffEnabled => widget.props['enableSniffing'] != false;
+
   void _navigateActiveTab(String url, {String title = ''}) {
     final tab = _activeTab;
     setState(() {
+      if (url != tab.url) tab.clearDetectedMedia();
       tab.url = url;
       if (title.isNotEmpty) tab.title = title;
-      _showStart = false;
-      _hasMountedWeb = true;
-      _mountedWebUrl = url;
-      _mountedWebUa = tab.ua;
+      _showStart = false; _hasMountedWeb = true; _mountedWebUrl = url; _mountedWebUa = tab.ua;
       _syncAddressBar();
     });
     // 绝不在此处同时发 dispatchCommand('loadUrl')，避免与 initialUrlRequest 竞态双加载触发 WebView2 崩溃。
@@ -176,12 +193,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
 
   void _newTab() {
     final tab = QuarkTabEntry(id: 'qtab-${_seq++}', ua: _activeTab.ua);
-    setState(() {
-      _tabs.add(tab);
-      _activeTabId = tab.id;
-      _showStart = true;
-      _syncAddressBar();
-    });
+    setState(() { _tabs.add(tab); _activeTabId = tab.id; _showStart = true; _syncAddressBar(); });
   }
 
   void _selectTab(String id) {
@@ -190,11 +202,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       _activeTabId = id;
       final tab = _activeTab;
       _showStart = tab.isStartPage;
-      if (!tab.isStartPage) {
-        _hasMountedWeb = true;
-        _mountedWebUrl = tab.url;
-        _mountedWebUa = tab.ua;
-      }
+      if (!tab.isStartPage) { _hasMountedWeb = true; _mountedWebUrl = tab.url; _mountedWebUa = tab.ua; }
       _syncAddressBar();
     });
   }
@@ -204,17 +212,12 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       _tabs.removeWhere((t) => t.id == id);
       if (_tabs.isEmpty) {
         final fallback = QuarkTabEntry(id: 'qtab-${_seq++}', ua: _mountedWebUa);
-        _tabs.add(fallback);
-        _activeTabId = fallback.id;
-        _showStart = true;
+        _tabs.add(fallback); _activeTabId = fallback.id; _showStart = true;
       } else if (_activeTabId == id) {
         _activeTabId = _tabs.last.id;
         final tab = _activeTab;
         _showStart = tab.isStartPage;
-        if (!tab.isStartPage) {
-          _mountedWebUrl = tab.url;
-          _mountedWebUa = tab.ua;
-        }
+        if (!tab.isStartPage) { _mountedWebUrl = tab.url; _mountedWebUa = tab.ua; }
       }
       _syncAddressBar();
     });
@@ -222,21 +225,13 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
 
   void _closeAllTabs() {
     setState(() {
-      _tabs.clear();
       final fallback = QuarkTabEntry(id: 'qtab-${_seq++}', ua: _mountedWebUa);
-      _tabs.add(fallback);
-      _activeTabId = fallback.id;
-      _showStart = true;
-      _syncAddressBar();
+      _tabs..clear()..add(fallback);
+      _activeTabId = fallback.id; _showStart = true; _syncAddressBar();
     });
   }
 
-  void _goHome() {
-    setState(() {
-      _showStart = true;
-      _syncAddressBar();
-    });
-  }
+  void _goHome() => setState(() { _showStart = true; _syncAddressBar(); });
 
   Future<void> _toggleBookmarkCurrent() async {
     final tab = _activeTab;
@@ -286,7 +281,6 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
         tab.ua = next;
         _mountedWebUa = next;
       });
-      if (_hasMountedWeb) _cmd('setUa', {'ua': next});
     } else if (v == 'clear') {
       if (_hasMountedWeb) _cmd('clearSiteData', {'url': tab.url});
     } else if (v == 'bookmarks') {
@@ -341,6 +335,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       sizing: StackFit.expand,
       children: [
         QuarkBrowserStartPage(
+          active: showingStart,
           engines: _engines,
           activeEngine: _activeEngine,
           shortcuts: _mergedShortcuts(),
@@ -361,24 +356,14 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       children: [
         if (!isMobile)
           QuarkBrowserDesktopBar(
-            tab: tab,
-            addressController: _addrCtrl,
-            addressFocus: _addrFocus,
-            showStart: showingStart,
-            isBookmarked: _currentBookmarked,
-            tabCount: _tabs.length,
-            trailingSlot: slotButtons,
-            onBack: () => _cmd('goBack'),
-            onForward: () => _cmd('goForward'),
-            onReload: () => _cmd('reload'),
-            onHome: _goHome,
-            onSubmit: _submitInput,
-            onToggleBookmark: () => unawaited(_toggleBookmarkCurrent()),
-            onOpenTabSwitcher: _openTabSwitcher,
-            onMenuAction: _handleMenuAction,
+            tab: tab, addressController: _addrCtrl, addressFocus: _addrFocus, showStart: showingStart,
+            isBookmarked: _currentBookmarked, tabCount: _tabs.length, trailingSlot: slotButtons,
+            mediaCount: tab.detectedMediaList.length, onOpenMedia: () => unawaited(_openMediaSheet()),
+            onBack: () => _cmd('goBack'), onForward: () => _cmd('goForward'), onReload: () => _cmd('reload'),
+            onHome: _goHome, onSubmit: _submitInput, onToggleBookmark: () => unawaited(_toggleBookmarkCurrent()),
+            onOpenTabSwitcher: _openTabSwitcher, onMenuAction: _handleMenuAction,
           ),
-        if (!showingStart && tab.loading && tab.progress < 100)
-          LinearProgressIndicator(value: tab.progress > 0 ? tab.progress / 100.0 : null, minHeight: 2),
+        if (!showingStart) DslWebEmbedBridgeWiring.buildInlineProgressBar(_progressNotifier),
         Expanded(
           child: BrowserResizableSlotLayout(
             browserBody: mainStack,
@@ -392,15 +377,10 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
         ),
         if (isMobile)
           QuarkBrowserMobileBar(
-            tab: tab,
-            showStart: showingStart,
-            tabCount: _tabs.length,
-            trailingSlot: slotButtons,
-            onBack: () => _cmd('goBack'),
-            onForward: () => _cmd('goForward'),
-            onHome: _goHome,
-            onOpenTabSwitcher: _openTabSwitcher,
-            onMenuAction: _handleMenuAction,
+            tab: tab, showStart: showingStart, tabCount: _tabs.length, trailingSlot: slotButtons,
+            mediaCount: tab.detectedMediaList.length, onOpenMedia: () => unawaited(_openMediaSheet()),
+            onBack: () => _cmd('goBack'), onForward: () => _cmd('goForward'), onHome: _goHome,
+            onOpenTabSwitcher: _openTabSwitcher, onMenuAction: _handleMenuAction,
           ),
       ],
     );
@@ -408,21 +388,17 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
 
   Widget _buildSingleStableWebView() {
     final eventNode = DeepNodeDefinition(
-      id: widget.node.id,
-      type: widget.node.type,
-      props: widget.node.props,
+      id: widget.node.id, type: widget.node.type, props: widget.node.props,
       events: {
-        'onUrlChange': const [{'type': '_u'}],
-        'onTitleChange': const [{'type': '_t'}],
-        'onProgress': const [{'type': '_p'}],
-        'onNewTab': const [{'type': '_n'}],
+        'onUrlChange': const [{'type': '_u'}], 'onTitleChange': const [{'type': '_t'}],
+        'onProgress': const [{'type': '_p'}], 'onNewTab': const [{'type': '_n'}],
+        if (_sniffEnabled) 'onMediaDetected': const [{'type': '_m'}],
       },
     );
     return DslWebEmbedWidget(
       key: ValueKey('quark_single_web_${widget.node.id}'),
-      node: eventNode,
-      lightweight: true,
-      isTabActive: !_showStart && !_activeTab.isStartPage,
+      node: eventNode, lightweight: true, enableMediaSniff: _sniffEnabled,
+      showProgress: false, isTabActive: !_showStart && !_activeTab.isStartPage,
       registry: widget.registry,
       props: {'url': _mountedWebUrl, 'ua': _mountedWebUa, 'allowNewTabs': true},
       onEmitEvent: (acts, {event}) {
@@ -432,42 +408,41 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
           final u = event['url']?.toString() ?? '';
           if (u.isNotEmpty) {
             final t = QuarkTabEntry(id: 'qtab-${_seq++}', url: u, ua: _mountedWebUa);
-            setState(() {
-              _tabs.add(t);
-              _activeTabId = t.id;
-              _showStart = false;
-              _mountedWebUrl = u;
-              _syncAddressBar();
-            });
+            setState(() { _tabs.add(t); _activeTabId = t.id; _showStart = false; _mountedWebUrl = u; _syncAddressBar(); });
           }
           return;
         }
         final tab = _activeTab;
-        if (kind == '_u') {
+        if (kind == '_m') {
+          final rawHdr = event['headers'];
+          final hdr = rawHdr is Map ? rawHdr.map((k, v) => MapEntry('$k', '$v')) : const <String, String>{};
+          if (tab.addDetectedMedia(url: '${event['url'] ?? ''}', mediaType: '${event['mediaType'] ?? 'video'}', headers: hdr)) setState(() {});
+          final outer = widget.node.events['onMediaDetected'];
+          if (outer != null && outer.isNotEmpty) widget.onEmitEvent(outer, event: event);
+        } else if (kind == '_u') {
           final u = event['url']?.toString() ?? '';
           if (u.isNotEmpty && u != tab.url && !tab.isStartPage) {
-            setState(() {
-              tab.url = u;
-              _mountedWebUrl = u;
-              _syncAddressBar();
-            });
-            unawaited(BrowserDslStore.instance.appendHistory(url: u, title: tab.displayTitle));
+            if (u.split('#').first != tab.url.split('#').first) tab.clearDetectedMedia();
+            setState(() { tab.url = u; _mountedWebUrl = u; _syncAddressBar(); });
+            _scheduleAppendHistory(u, tab.displayTitle);
           }
         } else if (kind == '_t') {
           final title = event['title']?.toString() ?? '';
           if (title.isNotEmpty) setState(() => tab.title = title);
         } else if (kind == '_p') {
           final p = event['progress'];
-          if (p is num) {
-            setState(() {
-              tab.progress = p.toInt();
-              tab.loading = event['loading'] == true;
-            });
-          }
+          if (p is num) { tab.progress = p.toInt(); tab.loading = event['loading'] == true; _progressNotifier.value = (loading: tab.loading, progress: tab.progress); }
         }
       },
     );
   }
+
+  Future<void> _openMediaSheet() => showQuarkDetectedMediaSheet(
+        context,
+        items: List<QuarkDetectedMedia>.unmodifiable(_activeTab.detectedMediaList),
+        onPlay: (m) => unawaited(DslWebMediaLauncher.openDetectedMedia(context, url: m.url, headers: m.headers, title: _activeTab.displayTitle)),
+        onClear: () => setState(() => _activeTab.clearDetectedMedia()),
+      );
 
   Future<void> _openBookmarksSheet() async {
     await _refreshStore();

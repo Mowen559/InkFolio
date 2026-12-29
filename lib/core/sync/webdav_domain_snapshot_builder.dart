@@ -90,7 +90,7 @@ class WebDavDomainSnapshotBuilder {
     await CapabilityBaseRegistry.instance.ensureLoaded();
     final rules = await AppDatabase.instance.getAllRuleMetadata();
     final snaps = CapabilityBaseRegistry.instance.buildSnapshots(rules);
-    return snaps
+    final items = snaps
         .map((s) => {
               'key': s.key,
               'ruleId': s.ruleId,
@@ -104,6 +104,10 @@ class WebDavDomainSnapshotBuilder {
                   CapabilityBaseRegistry.instance.entryForKeys([s.key, s.appId, s.ruleId])?.registeredAtMs ?? 0,
             })
         .toList();
+    for (final k in CapabilityBaseRegistry.instance.unhiddenKeys) {
+      items.add({'key': k, 'title': k, 'unhidden': true});
+    }
+    return items;
   }
 
   static Future<DomainSnapshotBundle> buildAll({String? deviceIdOverride}) async {

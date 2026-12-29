@@ -1,6 +1,8 @@
 import 'package:deepcloud_mobile/core/browser/browser_dsl_store.dart';
+import 'package:deepcloud_mobile/core/browser/hiker_ad_blocker.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_browser_host_helper.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_web_embed_controller.dart';
+import 'package:deepcloud_mobile/presentation/components/webview/embedded_webview_config.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_web_embed_bridge_wiring.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -71,5 +73,91 @@ void main() {
     expect(DslWebEmbedBridgeWiring.isBlankPage('https://example.org'), isFalse);
     expect(DslWebEmbedBridgeWiring.mediaHeadersForPage('https://video.example/p/1'), {'Referer': 'https://video.example/p/1'});
     expect(DslWebEmbedBridgeWiring.mediaHeadersForPage('about:blank'), isEmpty);
+  });
+
+  test('Mobile browser policy disables blocking intercept when unused, avoids expensive HC, and resolves auto UA', () {
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseHybridComposition(isAndroidOverride: true),
+      isFalse,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseHybridComposition(isAndroidOverride: false),
+      isTrue,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: true,
+        hasMediaListener: false,
+        hasAdBlockRules: false,
+        isWindowsOverride: false,
+      ),
+      isFalse,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: true,
+        hasMediaListener: true,
+        hasAdBlockRules: false,
+        isWindowsOverride: false,
+      ),
+      isTrue,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: true,
+        hasMediaListener: false,
+        hasAdBlockRules: true,
+        isWindowsOverride: false,
+      ),
+      isTrue,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: false,
+        hasMediaListener: true,
+        hasAdBlockRules: true,
+        isWindowsOverride: true,
+      ),
+      isFalse,
+    );
+
+    expect(DslWebEmbedBridgeWiring.resolveInitialBrowserUa(propUa: 'auto', isMobileOverride: true), 'mobile');
+    expect(DslWebEmbedBridgeWiring.resolveInitialBrowserUa(propUa: 'auto', isMobileOverride: false), 'desktop');
+    expect(DslWebEmbedBridgeWiring.resolveInitialBrowserUa(propUa: 'desktop', isMobileOverride: true), 'mobile');
+    expect(DslWebEmbedBridgeWiring.resolveInitialBrowserUa(propUa: 'desktop', uaExplicit: true, isMobileOverride: true), 'desktop');
+    expect(DslWebEmbedBridgeWiring.resolveInitialBrowserUa(propUa: 'CustomUA/1.0', isMobileOverride: true), 'CustomUA/1.0');
+
+    final autoCfg = EmbeddedWebviewConfig.fromRaw(
+      rawUrl: 'https://example.org',
+      extra: const {'ua': 'auto'},
+      isDesktopPlatformOverride: false,
+    );
+    expect(autoCfg.customUa, isNull);
+    expect(autoCfg.defaultDesktopUa, isFalse);
+
+    expect(HikerAdBlocker.instance.hasActiveRules, isFalse);
+
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseOnLoadResource(hasMediaListener: false, debugCaptureEnabled: false),
+      isFalse,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseOnLoadResource(hasMediaListener: true, debugCaptureEnabled: false),
+      isTrue,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseOnLoadResource(hasMediaListener: false, debugCaptureEnabled: true),
+      isTrue,
+    );
+    final lightweightSettings = DslWebEmbedBridgeWiring.buildSettings(
+      cfg: autoCfg,
+      allowNewTabs: true,
+      useShouldInterceptRequest: false,
+      useHybridComposition: false,
+      useOnLoadResource: false,
+    );
+    expect(lightweightSettings.useOnLoadResource, isFalse);
+    expect(lightweightSettings.useShouldInterceptRequest, isFalse);
+    expect(lightweightSettings.useHybridComposition, isFalse);
   });
 }

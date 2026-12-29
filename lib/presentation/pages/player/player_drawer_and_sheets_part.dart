@@ -372,13 +372,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     final nextIdx = _currentEpIndex + 1;
     final nextEp = _episodes![nextIdx];
     final nextTitle = _cleanEpTitle(nextEp, nextIdx);
-    final remainingSecs = remainingOverride ?? (_duration - _position).inSeconds;
-
-    if (remainingSecs <= 1) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_dismissAutoNext) _switchEpisode(nextIdx);
-      });
-    }
+    final remainingSecs = remainingOverride ?? ((_duration - _position).inMilliseconds / 1000).ceil().clamp(0, 3);
 
     return PlayerStateViews.buildAutoNextEpisodeOverlay(
       context: context,

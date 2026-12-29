@@ -1,11 +1,11 @@
 #!/bin/bash
 # Adapted from jo32/tvbox-silicon scripts/build-apple-libffi.sh (GPL-3.0-only).
-# Target floor aligned with deepcloud-client iOS deployment target (iOS 15.5).
+# Target floor aligned with deepcloud-client iOS deployment target (iOS 14.0).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 WORK="${APPLE_RUNTIME_WORK:-$ROOT/build/apple-runtime}"
-IOS_MIN="${IOS_MIN_VERSION:-15.5}"
+IOS_MIN="${IOS_MIN_VERSION:-14.0}"
 TARGET="${1:-ios}"
 
 case "$TARGET" in

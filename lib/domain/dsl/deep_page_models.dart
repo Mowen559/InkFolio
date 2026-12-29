@@ -307,6 +307,7 @@ class DeepAppPackage {
   final DeepStyleRecipe styleRecipe;
   final List<String> roles;
   final List<String> protocols;
+  final Map<String, dynamic> compatibility;
   final Map<String, ({String pipelinePrefix, String pagePrefix})> replaces;
   final Map<String, dynamic> exports;
   final Map<String, dynamic> contributes;
@@ -327,6 +328,7 @@ class DeepAppPackage {
     this.styleRecipe = const DeepStyleRecipe(),
     this.roles = const [],
     this.protocols = const [],
+    this.compatibility = const {},
     this.replaces = const {},
     this.exports = const {},
     this.contributes = const {},
@@ -393,6 +395,7 @@ class DeepAppPackage {
       styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
       protocols: (json['protocols'] is List) ? (json['protocols'] as List).map((e) => e.toString()).toList() : const [],
+      compatibility: _coerceJsonMap(json['compatibility']),
       replaces: _parsePackageReplaces(json['replaces']),
       exports: _coerceJsonMap(json['exports']),
       contributes: _coerceJsonMap(json['contributes']),

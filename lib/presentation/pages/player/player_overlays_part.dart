@@ -259,19 +259,20 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           ),
           const SizedBox(width: 4),
         ],
-        TvFocusable(
-          focusNode: _topPipFocusNode,
-          onCustomKeyEvent: _handleTopBarKeyEvent,
-          borderRadius: BorderRadius.circular(8),
-          onTap: _enterInAppMiniWindow,
-          child: const Padding(
-            padding: EdgeInsets.all(6),
-            child: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
+        if (TvEditionProfile.enableFloatingPip)
+          TvFocusable(
+            focusNode: _topPipFocusNode,
+            onCustomKeyEvent: _handleTopBarKeyEvent,
+            borderRadius: BorderRadius.circular(8),
+            onTap: _enterInAppMiniWindow,
+            child: const Padding(
+              padding: EdgeInsets.all(6),
+              child: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
+            ),
           ),
-        ),
         if (!isSmallScreen && !widget.embeddedMode && WindowService.isWindows)
           _buildSlackerMiniEntryAction(),
-        if (!isSmallScreen && _systemPipSupported) ...[
+        if (TvEditionProfile.enableFloatingPip && !isSmallScreen && _systemPipSupported) ...[
           const SizedBox(width: 4),
           IconButton(
             icon: const Icon(Icons.picture_in_picture_rounded, color: Colors.white, size: 20),

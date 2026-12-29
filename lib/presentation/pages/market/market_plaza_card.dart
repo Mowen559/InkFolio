@@ -4,6 +4,7 @@ import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/community_plaza_service.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
+import '../rules/rule_import_post_prompt.dart';
 import '../sync/cloud_auth_subpage.dart';
 
 /// 规则分享列表卡片与一键导入辅助（兼容 200px 窄栏，严禁出现「免费」字样）
@@ -163,18 +164,23 @@ Future<bool> quickImportPlazaCard(
       activateImported: false,
     );
     if (!context.mounted) return res.success;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          res.success
-              ? '导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'
-              : '⚠️ ${res.message}',
+    if (res.success) {
+      await RuleImportPostPrompt.showAndMaybeOpen(
+        context: context,
+        importedRules: res.rules,
+        message: '导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}',
+        warnings: res.warnings,
+        targetPageUrl: res.targetPageUrl,
+        onOpenRule: onOpenRule,
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('⚠️ ${res.message}'),
         ),
-        action: (res.success && res.rules.isNotEmpty && onOpenRule != null)
-            ? SnackBarAction(label: '立即打开', onPressed: () => onOpenRule(res.rules.first))
-            : null,
-      ),
-    );
+      );
+    }
     return res.success;
   } on InkBalanceInsufficientException catch (e) {
     if (!context.mounted) return false;
@@ -199,7 +205,11 @@ Future<bool> quickImportPlazaCard(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(backgroundColor: Colors.red.shade700, content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.red.shade700,
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
       );
     }
     return false;

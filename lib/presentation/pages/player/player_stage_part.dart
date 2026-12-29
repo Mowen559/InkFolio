@@ -165,7 +165,7 @@ extension _PlayerStagePart on _PlayerPageState {
         isPlaying: _isPlaying,
         fitMode: _fitMode,
         volume: _volume,
-        isMediaOpened: _isInitialized && !_resolvingSource && (_resolvedPlayUrl?.isNotEmpty == true || _player.state.playlist.medias.isNotEmpty),
+        isMediaOpened: _isInitialized && !_resolvingSource && (_hasRenderedFirstFrame || _position > Duration.zero || _resolvedPlayUrl?.isNotEmpty == true || _player.state.playlist.medias.isNotEmpty),
       );
 
   Future<void> _expandEmbeddedToFullscreen() async {

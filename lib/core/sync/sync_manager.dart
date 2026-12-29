@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
+import '../device/tv_edition_profile.dart';
 import '../market/rule_import_service.dart';
 import 'sync_models.dart';
 import 'cloud_account_sync_service.dart';
@@ -66,6 +67,9 @@ class SyncManager extends ChangeNotifier {
     }
     notifyListeners();
 
+    if (!TvEditionProfile.enableStartupAutoPullSync) {
+      return;
+    }
     if (CloudAuthService.instance.isLoggedIn) {
       unawaited(syncCloudAccount());
       unawaited(syncWebDavFromCloudAndPull(triggerDataSync: false).then((_) => maybeAutoPullOnStartup()));

@@ -2,14 +2,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/history/history_display_formatter.dart';
-import '../../core/history/history_episode_snapshot.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
+import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../pages/player/player_session_handoff.dart';
+import 'global_video_pip_session_helper.dart';
 import 'video_pip_controls_overlay.dart';
 
 /// 全局应用内悬浮视频小窗 (兼容手机 / 平板 / 桌面 / TV)
@@ -40,6 +40,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
   bool _showControls = true;
   bool _isPlaying = true;
   bool _resumeOnForeground = false;
+  final PipRestoreGuard _restoreGuard = PipRestoreGuard();
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   StreamSubscription<bool>? _playingSub;
@@ -83,11 +84,16 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
     if (session == null) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _resumeOnForeground = _isPlaying || session.player.state.playing;
-      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _resumeOnForeground));
+      final nav = GlobalVideoPipSessionHelper.episodeNavFlags(session);
+      final livePos = session.player.state.position;
+      _restoreGuard.arm(livePos.inSeconds >= 3 ? livePos : _position, wasPlaying: _resumeOnForeground);
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _resumeOnForeground, canPrev: nav.canPrev, canNext: nav.canNext));
       unawaited(VideoPipManager.instance.setAutoPipOnLeave(_resumeOnForeground));
-    } else if (state == AppLifecycleState.resumed && _resumeOnForeground) {
-      _resumeOnForeground = false;
-      if (!session.player.state.playing) unawaited(session.player.play());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_resumeOnForeground) {
+        _resumeOnForeground = false;
+        if (!session.player.state.playing) unawaited(session.player.play());
+      }
       unawaited(VideoPipManager.instance.syncSystemPipState());
     }
   }
@@ -132,6 +138,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
     _boundSession = session;
     if (session == null) {
       _resumeOnForeground = false;
+      _restoreGuard.disarm(clearSuppression: true);
       unawaited(VideoPipManager.instance.setAutoPipOnLeave(false));
     }
 
@@ -150,60 +157,32 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
       _showControls = true;
       _restartHideTimer();
 
+      final nav = GlobalVideoPipSessionHelper.episodeNavFlags(session);
       _playingSub = session.player.stream.playing.listen((playing) {
         if (mounted) setState(() => _isPlaying = playing);
-        unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: playing));
+        unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: playing, canPrev: nav.canPrev, canNext: nav.canNext));
         unawaited(VideoPipManager.instance.setAutoPipOnLeave(playing));
       });
-      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _isPlaying));
+      unawaited(VideoPipManager.instance.updateKeepaliveMeta(title: session.title, isPlaying: _isPlaying, canPrev: nav.canPrev, canNext: nav.canNext));
       unawaited(VideoPipManager.instance.setAutoPipOnLeave(_isPlaying));
       int lastSavedSec = session.player.state.position.inSeconds;
       _posSub = session.player.stream.position.listen((pos) {
         if (!mounted) return;
-        setState(() => _position = pos);
+        if (GlobalVideoPipSessionHelper.guardPosition(_restoreGuard, session, pos, currentUiPos: _position, duration: _duration)) return;
+        if (_showControls) {
+          setState(() => _position = pos);
+        } else {
+          _position = pos;
+        }
         if ((pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0 && session.detailUrl != null) {
           lastSavedSec = pos.inSeconds;
-          _recordSnapshotHistory(session, pos);
+          GlobalVideoPipSessionHelper.recordSnapshotHistory(session, pos, _duration);
         }
       });
       _durSub = session.player.stream.duration.listen((dur) {
         if (mounted) setState(() => _duration = dur);
       });
     }
-  }
-
-  void _recordSnapshotHistory(VideoPipSession session, Duration pos) {
-    final rawEp = session.episodes != null && session.currentEpIndex < session.episodes!.length
-        ? session.episodes![session.currentEpIndex]['title']
-        : null;
-    final epSourceUrl = session.episodes != null && session.currentEpIndex < session.episodes!.length
-        ? (session.episodes![session.currentEpIndex]['url'] ?? '')
-        : '';
-    final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
-      rawTitle: session.title,
-      episodeTitle: rawEp,
-      ruleTitle: session.ruleTitle,
-      episodeIndex: session.currentEpIndex,
-      episodeCount: session.episodes?.length ?? 0,
-    );
-    AppDatabase.instance.recordHistory(
-      ruleTitle: session.ruleTitle ?? '未知规则',
-      seriesTitle: parsed.seriesTitle,
-      episodeTitle: parsed.episodeTitle,
-      detailUrl: session.detailUrl!,
-      videoUrl: session.currentTrack?.url ?? session.videoUrl,
-      picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(session.detailExtra ?? const {}),
-      mediaType: 'video',
-      sourceUrl: epSourceUrl,
-      extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(
-        episodes: session.episodes,
-        episodeIndex: session.currentEpIndex,
-        inlineRule: session.detailInlineRule,
-        detailExtra: session.detailExtra,
-      ),
-      progress: pos.inSeconds,
-      duration: _duration.inSeconds,
-    );
   }
 
   void _restartHideTimer() {

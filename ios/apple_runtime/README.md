@@ -1,6 +1,6 @@
 # iOS Embedded Zero JVM Runtime (Phase 1)
 
-Optional in-process **OpenJDK Mobile Zero Interpreter** runtime targeting **`iOS 15.5+`** (`arm64-apple-ios15.5`).
+Optional in-process **OpenJDK Mobile Zero Interpreter** runtime targeting **`iOS 14.0+`** (`arm64-apple-ios14.0`).
 Enables running pure Java/DEX TVBox (`type=3`) spiders on non-jailbroken iOS devices **without LAN relay**.
 
 ## Scope & Limitations
@@ -10,7 +10,7 @@ Enables running pure Java/DEX TVBox (`type=3`) spiders on non-jailbroken iOS dev
 
 ## Prebuilding via CI
 Trigger `.github/workflows/build-ios-apple-jvm.yml` manually on `macos-latest` (or push tag `apple-jvm-v*`).
-It produces `TVAppleRuntime-iOS15.5.tar.gz` containing:
+It produces `TVAppleRuntime-iphoneos-iOS14.0.tar.gz` (or the configured `ios_min_version`) containing:
 - `TVAppleRuntime.xcframework` (static library exporting `TVAppleRuntimeRequest` and `TVAppleRuntimeTrimIfStarted`)
 - `Resources/lib/` (single `jimage` `modules`, `cacerts`, `java.security`, `tzdb.dat`)
 - `Resources/JavaHost/apple-bootstrap.jar` (compiled from `assets/shims/tvbox-jar-shim`)

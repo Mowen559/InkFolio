@@ -16,14 +16,10 @@ class _ParsedRuleMeta {
   final String appId;
   final String description;
   final bool declaredCapability;
+  final bool keepInLauncher;
   final DeepAppPackage? package;
 
-  const _ParsedRuleMeta({
-    required this.appId,
-    required this.description,
-    required this.declaredCapability,
-    this.package,
-  });
+  const _ParsedRuleMeta({required this.appId, required this.description, required this.declaredCapability, this.keepInLauncher = false, this.package});
 }
 
 /// 零硬编码动态能力底座注册中枢：负责持久化底座注册记录、屏蔽前台「小程序」展示及实时同步微内核能力
@@ -127,6 +123,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
 
     final typeLower = (rule.type ?? '').trim().toLowerCase();
     var declared = typeLower == 'capability' || typeLower == 'capability_base';
+    var keepInLauncher = false;
     var appId = '';
     var desc = '';
     DeepAppPackage? pkg;
@@ -142,6 +139,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
           if (DeepAppPackage.isValidJson(map)) {
             pkg = DeepAppPackage.fromJson(map);
           }
+          keepInLauncher = appMap['hiddenInLauncher'] == false || map['hiddenInLauncher'] == false;
           if (map['capabilityBase'] == true ||
               appMap['capabilityBase'] == true ||
               appMap['hiddenInLauncher'] == true ||
@@ -151,12 +149,7 @@ class CapabilityBaseRegistry extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    final result = _ParsedRuleMeta(
-      appId: appId,
-      description: desc,
-      declaredCapability: declared,
-      package: pkg,
-    );
+    final result = _ParsedRuleMeta(appId: appId, description: desc, declaredCapability: declared, keepInLauncher: keepInLauncher, package: pkg);
     if (_metaCache.length > 400) _metaCache.clear();
     _metaCache[cacheKey] = result;
     return result;
@@ -181,14 +174,18 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     }
   }
 
-  /// 是否应作为能力底座从前台「小程序 / 小程序管理」列表中隐藏
+  Set<String> get unhiddenKeys => Set.unmodifiable(_unhiddenKeys);
+  bool isDeclaredCapability(HikerRule rule) => _inspectRule(rule).declaredCapability || _keysForRule(rule).any(_declaredKeys.contains);
+
+  /// 是否应作为纯能力底座从前台「我的程序 / 小程序管理」列表中隐藏（双重身份 hiddenInLauncher: false 始终保留）
   bool isHiddenCapabilityRule(HikerRule rule) {
     final meta = _inspectRule(rule);
     final keys = _keysForRule(rule);
     if (keys.any(_unhiddenKeys.contains)) return false;
-    if (keys.any(_entries.containsKey)) return true;
-    if (meta.declaredCapability || keys.any(_declaredKeys.contains)) return true;
-    return false;
+    final entry = entryForKeys(keys);
+    if (meta.keepInLauncher && entry?.source != 'manual') return false;
+    if (entry != null) return true;
+    return meta.declaredCapability || keys.any(_declaredKeys.contains);
   }
 
   bool isRegisteredKey(String idOrAppId) {
@@ -246,16 +243,24 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 将底座移回前台「小程序」列表展示
+  /// 将底座移回前台「我的程序」列表展示（统一写入墓碑防止跨端同步复活）
   Future<void> unregisterToMiniApp(HikerRule rule) async {
     await ensureLoaded();
-    final keys = _keysForRule(rule);
-    final meta = _inspectRule(rule);
-    for (final k in keys) {
+    for (final k in _keysForRule(rule)) {
       _entries.remove(k);
-      if (meta.declaredCapability) _unhiddenKeys.add(k);
+      _unhiddenKeys.add(k);
     }
     await _persist();
+    notifyListeners();
+  }
+
+  /// 记录来自跨端同步的「移回」墓碑，防止被其他设备旧快照重新拉入能力底座
+  Future<void> markUnhiddenFromSync(String rawKey) async {
+    await ensureLoaded();
+    final key = normalizeKey(rawKey);
+    if (key.isEmpty) return;
+    _entries.remove(key);
+    if (_unhiddenKeys.add(key)) await _persist();
     notifyListeners();
   }
 
@@ -316,16 +321,15 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 来自跨端同步的能力底座条目合并写入（按 key + registeredAtMs 保留最新状态）
+  /// 来自跨端同步的能力底座条目合并写入（尊重本地移回墓碑，避免非底座应用复活）
   Future<void> upsertEntryFromSync(CapabilityBaseEntry incoming) async {
     await ensureLoaded();
     final key = normalizeKey(incoming.key);
-    if (key.isEmpty) return;
+    if (key.isEmpty || _unhiddenKeys.contains(key)) return;
+    final appKey = normalizeKey(incoming.appId);
+    if (appKey.isNotEmpty && _unhiddenKeys.contains(appKey)) return;
     final prev = _entries[key];
-    if (prev != null && prev.registeredAtMs > incoming.registeredAtMs && incoming.registeredAtMs > 0) {
-      return;
-    }
-    _unhiddenKeys.remove(key);
+    if (prev != null && prev.registeredAtMs > incoming.registeredAtMs && incoming.registeredAtMs > 0) return;
     _entries[key] = CapabilityBaseEntry(
       key: key, ruleId: incoming.ruleId, appId: incoming.appId, title: incoming.title,
       roles: incoming.roles, customRoles: incoming.customRoles,

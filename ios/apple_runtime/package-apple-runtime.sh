@@ -1,11 +1,11 @@
 #!/bin/bash
 # Phase 1 packager: pure OpenJDK Mobile Zero static XCFramework + JavaHost resources (no Unicorn/unidbg).
-# Target floor: iOS 15.5 (arm64-apple-ios15.5).
+# Target floor: iOS 14.0 (arm64-apple-ios14.0).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 WORK="${APPLE_RUNTIME_WORK:-$ROOT/build/apple-runtime}"
-IOS_MIN="${IOS_MIN_VERSION:-15.5}"
+IOS_MIN="${IOS_MIN_VERSION:-14.0}"
 TARGET="${1:-ios}"
 
 case "$TARGET" in

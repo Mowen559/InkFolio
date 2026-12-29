@@ -26,8 +26,12 @@ on:
         description: '构建 Android Universal 通用 APK'
         type: boolean
         default: false
-      build_android_tv:
-        description: '构建 Android TV 专用 APK（智能电视 / 电视盒子）'
+      build_android_tv_arm64:
+        description: '构建 Android TV arm64-v8a 专用 APK（新款智能电视 / 盒子，推荐）'
+        type: boolean
+        default: false
+      build_android_tv_armv7:
+        description: '构建 Android TV armeabi-v7a 专用 APK（老款 32 位电视盒子）'
         type: boolean
         default: false
       build_windows_exe:
@@ -54,9 +58,21 @@ on:
           - macos-15-intel
         default: macos-latest
       build_ios:
-        description: '构建 iOS 未签名 IPA'
+        description: '构建 iOS 非增强标准版未签名 IPA（轻量）'
         type: boolean
         default: false
+      build_ios_enhanced:
+        description: '构建 iOS 增强版未签名 IPA（需配置 Zero JVM 或 NodeMobile 预构建 URL）'
+        type: boolean
+        default: false
+      apple_jvm_asset_url:
+        description: '可选：TVAppleRuntime-iphoneos-iOS*.tar.gz 下载地址（留空回退 vars.APPLE_JVM_ASSET_URL）'
+        required: false
+        default: ''
+      ios_node_asset_url:
+        description: '可选：NodeMobile-iphoneos.tar.gz 下载地址（留空回退 vars.IOS_NODE_ASSET_URL）'
+        required: false
+        default: ''
       build_ohos:
         description: '构建鸿蒙 OHOS HAP/APP（需仓库 Variable ENABLE_OHOS=true 且构建机在线）'
         type: boolean
@@ -87,7 +103,8 @@ jobs:
       build_android_arm64: ${{ steps.meta.outputs.build_android_arm64 }}
       build_android_armv7: ${{ steps.meta.outputs.build_android_armv7 }}
       build_android_universal: ${{ steps.meta.outputs.build_android_universal }}
-      build_android_tv: ${{ steps.meta.outputs.build_android_tv }}
+      build_android_tv_arm64: ${{ steps.meta.outputs.build_android_tv_arm64 }}
+      build_android_tv_armv7: ${{ steps.meta.outputs.build_android_tv_armv7 }}
       build_windows: ${{ steps.meta.outputs.build_windows }}
       build_windows_exe: ${{ steps.meta.outputs.build_windows_exe }}
       build_windows_zip: ${{ steps.meta.outputs.build_windows_zip }}
@@ -96,6 +113,9 @@ jobs:
       build_macos_zip: ${{ steps.meta.outputs.build_macos_zip }}
       macos_runner: ${{ steps.meta.outputs.macos_runner }}
       build_ios: ${{ steps.meta.outputs.build_ios }}
+      build_ios_enhanced: ${{ steps.meta.outputs.build_ios_enhanced }}
+      apple_jvm_url: ${{ steps.meta.outputs.apple_jvm_url }}
+      ios_node_url: ${{ steps.meta.outputs.ios_node_url }}
       build_ohos: ${{ steps.meta.outputs.build_ohos }}
       sync_seacloud: ${{ steps.meta.outputs.sync_seacloud }}
     steps:
@@ -124,13 +144,17 @@ jobs:
             B_AND_ARM64="${{ github.event.inputs.build_android_arm64 }}"
             B_AND_ARMV7="${{ github.event.inputs.build_android_armv7 }}"
             B_AND_UNI="${{ github.event.inputs.build_android_universal }}"
-            B_AND_TV="${{ github.event.inputs.build_android_tv }}"
+            B_AND_TV_ARM64="${{ github.event.inputs.build_android_tv_arm64 }}"
+            B_AND_TV_ARMV7="${{ github.event.inputs.build_android_tv_armv7 }}"
             B_WIN_EXE="${{ github.event.inputs.build_windows_exe }}"
             B_WIN_ZIP="${{ github.event.inputs.build_windows_zip }}"
             B_MAC_DMG="${{ github.event.inputs.build_macos_dmg }}"
             B_MAC_ZIP="${{ github.event.inputs.build_macos_zip }}"
             MAC_RUNNER="${{ github.event.inputs.macos_runner }}"
             B_IOS="${{ github.event.inputs.build_ios }}"
+            B_IOS_ENH="${{ github.event.inputs.build_ios_enhanced }}"
+            JVM_URL="${{ github.event.inputs.apple_jvm_asset_url }}"
+            NODE_URL="${{ github.event.inputs.ios_node_asset_url }}"
             B_OHOS="${{ github.event.inputs.build_ohos }}"
             SYNC_SC="${{ github.event.inputs.sync_seacloud }}"
           else
@@ -140,18 +164,28 @@ jobs:
             B_AND_ARM64="true"
             B_AND_ARMV7="true"
             B_AND_UNI="true"
-            B_AND_TV="true"
+            B_AND_TV_ARM64="true"
+            B_AND_TV_ARMV7="true"
             B_WIN_EXE="true"
             B_WIN_ZIP="true"
             B_MAC_DMG="true"
             B_MAC_ZIP="true"
             MAC_RUNNER=""
             B_IOS="false"
+            B_IOS_ENH="false"
+            JVM_URL=""
+            NODE_URL=""
             B_OHOS="false"
             SYNC_SC="false"
           fi
+          JVM_URL="${JVM_URL:-${{ vars.APPLE_JVM_ASSET_URL || '' }}}"
+          NODE_URL="${NODE_URL:-${{ vars.IOS_NODE_ASSET_URL || '' }}}"
+          if [ "$B_IOS_ENH" = "true" ] && [ -z "$JVM_URL" ] && [ -z "$NODE_URL" ]; then
+            echo "::error::已勾选 build_ios_enhanced=true，但未提供 apple_jvm_asset_url / ios_node_asset_url 且仓库变量 APPLE_JVM_ASSET_URL / IOS_NODE_ASSET_URL 均为空。"
+            exit 1
+          fi
           B_AND="false"
-          if [ "$B_AND_ARM64" = "true" ] || [ "$B_AND_ARMV7" = "true" ] || [ "$B_AND_UNI" = "true" ] || [ "$B_AND_TV" = "true" ]; then
+          if [ "$B_AND_ARM64" = "true" ] || [ "$B_AND_ARMV7" = "true" ] || [ "$B_AND_UNI" = "true" ] || [ "$B_AND_TV_ARM64" = "true" ] || [ "$B_AND_TV_ARMV7" = "true" ]; then
             B_AND="true"
           fi
           B_WIN="false"
@@ -162,7 +196,7 @@ jobs:
           if [ "$B_MAC_DMG" = "true" ] || [ "$B_MAC_ZIP" = "true" ]; then
             B_MAC="true"
           fi
-          if [ "$B_AND" = "false" ] && [ "$B_WIN" = "false" ] && [ "$B_MAC" = "false" ] && [ "$B_IOS" != "true" ] && [ "$B_OHOS" != "true" ]; then
+          if [ "$B_AND" = "false" ] && [ "$B_WIN" = "false" ] && [ "$B_MAC" = "false" ] && [ "$B_IOS" != "true" ] && [ "$B_IOS_ENH" != "true" ] && [ "$B_OHOS" != "true" ]; then
             echo "::warning::未勾选任何构建目标（Android / Windows / macOS / iOS / OHOS），本次仅完成元数据解析。"
           fi
           if [ "$B_OHOS" = "true" ] && [ "${{ vars.ENABLE_OHOS }}" != "true" ]; then
@@ -182,7 +216,8 @@ jobs:
             echo "build_android_arm64=${B_AND_ARM64}"
             echo "build_android_armv7=${B_AND_ARMV7}"
             echo "build_android_universal=${B_AND_UNI}"
-            echo "build_android_tv=${B_AND_TV}"
+            echo "build_android_tv_arm64=${B_AND_TV_ARM64}"
+            echo "build_android_tv_armv7=${B_AND_TV_ARMV7}"
             echo "build_windows=${B_WIN}"
             echo "build_windows_exe=${B_WIN_EXE}"
             echo "build_windows_zip=${B_WIN_ZIP}"
@@ -191,6 +226,9 @@ jobs:
             echo "build_macos_zip=${B_MAC_ZIP}"
             echo "macos_runner=${MAC_RUNNER}"
             echo "build_ios=${B_IOS}"
+            echo "build_ios_enhanced=${B_IOS_ENH}"
+            echo "apple_jvm_url=${JVM_URL}"
+            echo "ios_node_url=${NODE_URL}"
             echo "build_ohos=${B_OHOS}"
             echo "sync_seacloud=${SYNC_SC}"
           } >> "$GITHUB_OUTPUT"
@@ -199,7 +237,7 @@ jobs:
           if [ -n "$BASE_VER" ] && [ -n "$TAG_CORE" ] && [ "$TAG_CORE" != "$BASE_VER" ]; then
             echo "::warning::构建标签版本前缀 (${TAG_CORE}) 与 pubspec.yaml 基线 (${BASE_VER}) 不一致！常规小版本/自构建请尽量保持 '+' 前版本号不变，仅递增 '+' 后的构建号。"
           fi
-          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, Android=(arm64:${B_AND_ARM64},armv7:${B_AND_ARMV7},uni:${B_AND_UNI},tv:${B_AND_TV}), Win=(exe:${B_WIN_EXE},zip:${B_WIN_ZIP}), Mac=(dmg:${B_MAC_DMG},zip:${B_MAC_ZIP},runner:${MAC_RUNNER}), iOS=${B_IOS}, OHOS=${B_OHOS}"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, Android=(arm64:${B_AND_ARM64},armv7:${B_AND_ARMV7},uni:${B_AND_UNI},tv64:${B_AND_TV_ARM64},tv32:${B_AND_TV_ARMV7}), Win=(exe:${B_WIN_EXE},zip:${B_WIN_ZIP}), Mac=(dmg:${B_MAC_DMG},zip:${B_MAC_ZIP},runner:${MAC_RUNNER}), iOS=${B_IOS}, OHOS=${B_OHOS}"
 
   # =========================================================================
   # 1. Android 端稳定编译（正式统一签名 + 独立裸 APK，严禁打包为压缩包）
@@ -300,9 +338,28 @@ jobs:
           mkdir -p dist-android-universal
           cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${{ needs.prepare.outputs.tag }}.apk"
 
-      - name: Build Android TV Universal APK (Release)
-        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
-        run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }} --android-project-arg tv=true
+      - name: Build Android TV Split-ABI APKs (Release)
+        if: ${{ needs.prepare.outputs.build_android_tv_arm64 == 'true' || needs.prepare.outputs.build_android_tv_armv7 == 'true' }}
+        shell: bash
+        run: |
+          TV_PLATFORMS=()
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            TV_PLATFORMS+=("android-arm")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            TV_PLATFORMS+=("android-arm64")
+          fi
+          TV_TARGET_ARG=$(IFS=,; echo "${TV_PLATFORMS[*]}")
+          echo "Building TV split-per-abi for: ${TV_TARGET_ARG}"
+          flutter build apk --split-per-abi --target-platform "${TV_TARGET_ARG}" --release --android-project-arg tv=true --dart-define=DEEPCLOUD_TV_BUILD=true --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            mkdir -p dist-android-tv-arm64
+            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-tv-arm64/MoHai-TV-arm64-v8a-${{ needs.prepare.outputs.tag }}.apk"
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            mkdir -p dist-android-tv-armv7
+            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-tv-armv7/MoHai-TV-armeabi-v7a-${{ needs.prepare.outputs.tag }}.apk"
+          fi
 
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
@@ -323,10 +380,19 @@ jobs:
           if [ "${{ needs.prepare.outputs.build_android_universal }}" = "true" ]; then
             APKS+=("dist-android-universal/MoHai-universal-${TAG}.apk")
           fi
-          if [ "${{ needs.prepare.outputs.build_android_tv }}" = "true" ]; then
-            mkdir -p dist-android-tv
-            cp build/app/outputs/flutter-apk/app-release.apk "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
-            APKS+=("dist-android-tv/MoHai-TV-universal-${TAG}.apk")
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            APKS+=("dist-android-tv-arm64/MoHai-TV-arm64-v8a-${TAG}.apk")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            APKS+=("dist-android-tv-armv7/MoHai-TV-armeabi-v7a-${TAG}.apk")
+          fi
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            for tvapk in dist-android-tv-*/MoHai-TV-*.apk; do
+              [ -f "$tvapk" ] || continue
+              echo "--- aapt2 badging: $tvapk ---"
+              "$AAPT2" dump badging "$tvapk" | grep -E "package:|sdkVersion:|uses-feature|application-label|leanback" || true
+            done
           fi
 
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
@@ -369,12 +435,21 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Upload Android TV Universal APK Artifact
-        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
+      - name: Upload Android TV arm64-v8a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_tv_arm64 == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: MoHaiYunJi-Android-tv
-          path: dist-android-tv/*.apk
+          name: MoHaiYunJi-Android-tv-arm64-v8a
+          path: dist-android-tv-arm64/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Android TV armeabi-v7a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_tv_armv7 == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-Android-tv-armeabi-v7a
+          path: dist-android-tv-armv7/*.apk
           compression-level: 0
           if-no-files-found: error
 
@@ -439,6 +514,119 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-iOS
+          path: dist-ios/*.ipa
+          if-no-files-found: error
+
+  build-ios-enhanced:
+    name: Build iOS Enhanced IPA (墨海云笈)
+    needs: [prepare]
+    if: ${{ needs.prepare.outputs.build_ios_enhanced == 'true' && vars.DISABLE_IOS != 'true' }}
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 55
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        env:
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/.ci-python-site-packages
+        run: |
+          for i in 1 2 3; do flutter pub get && break; sleep 5; done
+          dart run tool/prepare_mobile_python_site_packages.dart --platform iOS --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
+          echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
+          flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+          cd ios && pod install && cd ..
+
+      - name: Prepare Prebuilt Zero JVM (TVAppleRuntime)
+        if: ${{ needs.prepare.outputs.apple_jvm_url != '' }}
+        env:
+          ASSET_URL: ${{ needs.prepare.outputs.apple_jvm_url }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/AppleRuntime
+          curl -fL --retry 2 "${ASSET_URL}" -o "${RUNNER_TEMP}/apple-jvm.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/apple-jvm.tar.gz" -C ios/Frameworks/AppleRuntime
+          LIB_PATH="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework" -name 'libTVAppleRuntime.a' | head -n 1)"
+          INC_PATH="$(dirname "${LIB_PATH}")/Headers"
+          [ -n "${LIB_PATH}" ] || { echo "::error::libTVAppleRuntime.a not found"; exit 1; }
+          cat >> ios/Flutter/Release.xcconfig <<EOF
+          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -Wl,-u,_TVAppleRuntimeRequest -Wl,-u,_TVAppleRuntimeTrimIfStarted -Wl,-export_dynamic -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
+          HEADER_SEARCH_PATHS = \$(inherited) "${INC_PATH}"
+          DEAD_CODE_STRIPPING = NO
+          EOF
+          echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
+
+      - name: Prepare Prebuilt NodeMobile (Optional)
+        if: ${{ needs.prepare.outputs.ios_node_url != '' }}
+        env:
+          ASSET_URL: ${{ needs.prepare.outputs.ios_node_url }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/NodeMobile
+          NODE_ARCHIVE="${RUNNER_TEMP}/ios-node-archive"
+          curl -fL --retry 2 "${ASSET_URL}" -o "${NODE_ARCHIVE}"
+          case "${ASSET_URL%%\?*}" in
+            *.zip) unzip -q "${NODE_ARCHIVE}" -d ios/Frameworks/NodeMobile ;;
+            *) tar -xzf "${NODE_ARCHIVE}" -C ios/Frameworks/NodeMobile ;;
+          esac
+          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | grep -i 'ios-arm64' | head -n 1 || true)"
+          if [ -z "${NODE_FW}" ]; then
+            NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | head -n 1 || true)"
+          fi
+          [ -n "${NODE_FW}" ] || { echo "::error::NodeMobile.framework (device ios-arm64) not found"; exit 1; }
+          nm -gU "${NODE_FW}/NodeMobile" > "${RUNNER_TEMP}/node_syms.txt"
+          grep -q 'node_start' "${RUNNER_TEMP}/node_syms.txt" || { echo "::error::NodeMobile.framework 缺少 node_start 导出符号"; exit 1; }
+          echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
+          echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
+
+      - name: Build Enhanced iOS (No Codesign)
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios_derived \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Inject, Verify & Package Enhanced IPA
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p build/ios/iphoneos/Payload dist-ios
+          APP_DST="build/ios/iphoneos/Payload/Runner.app"
+          cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app "${APP_DST}"
+          INJECTED=0
+          if [ "${APPLE_JVM_ENABLED:-false}" = "true" ]; then
+            cp -r ios/Frameworks/AppleRuntime/Resources/* "${APP_DST}/"
+            test -f "${APP_DST}/lib/lib/modules" && test -f "${APP_DST}/JavaHost/apple-bootstrap.jar" || { echo "::error::Zero JVM 资源不完整"; exit 1; }
+            nm -gU "${APP_DST}/Runner" > "${RUNNER_TEMP}/runner_syms.txt"
+            grep -q 'TVAppleRuntimeRequest' "${RUNNER_TEMP}/runner_syms.txt" && grep -q 'TVAppleRuntimeTrimIfStarted' "${RUNNER_TEMP}/runner_syms.txt" || { echo "::error::TVAppleRuntime 导出符号未保留"; exit 1; }
+            INJECTED=$((INJECTED + 1))
+          fi
+          if [ "${IOS_NODE_ENABLED:-false}" = "true" ] && [ -n "${NODE_FW:-}" ]; then
+            mkdir -p "${APP_DST}/Frameworks"
+            cp -r "${NODE_FW}" "${APP_DST}/Frameworks/"
+            test -d "${APP_DST}/Frameworks/NodeMobile.framework" || { echo "::error::缺少 NodeMobile.framework"; exit 1; }
+            INJECTED=$((INJECTED + 1))
+          fi
+          [ "$INJECTED" -ge 1 ] || { echo "::error::未注入任何增强运行时"; exit 1; }
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-Enhanced-${TAG}.ipa" Payload)
+          ls -lh dist-ios
+
+      - name: Upload Enhanced iOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-iOS-Enhanced
           path: dist-ios/*.ipa
           if-no-files-found: error
 
@@ -716,7 +904,7 @@ jobs:
     name: Publish 墨海云笈 Release
     permissions:
       contents: write
-    needs: [prepare, build-android, build-ios, build-windows, build-macos, build-macos-fallback, build-ohos]
+    needs: [prepare, build-android, build-ios, build-ios-enhanced, build-windows, build-macos, build-macos-fallback, build-ohos]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
@@ -726,6 +914,7 @@ jobs:
        needs.build-macos.result == 'success' ||
        needs.build-macos-fallback.result == 'success' ||
        needs.build-ios.result == 'success' ||
+       needs.build-ios-enhanced.result == 'success' ||
        needs.build-ohos.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -775,11 +964,16 @@ jobs:
             echo "- **现代主流手机（推荐）**：\`MoHai-arm64-v8a-${TAG}.apk\`"
             echo "- **老旧 32 位手机 / 机顶盒**：\`MoHai-armeabi-v7a-${TAG}.apk\`"
             echo "- **不确定架构通用包**：\`MoHai-universal-${TAG}.apk\`"
-            echo "- **智能电视 / 电视盒子专用（Android 5.0+ / 当贝 / Android TV 兼容版）**：\`MoHai-TV-universal-${TAG}.apk\`"
+            echo "- **智能电视 / 盒子专用 64 位（Android 6.0+，新款推荐）**：\`MoHai-TV-arm64-v8a-${TAG}.apk\`"
+            echo "- **智能电视 / 盒子专用 32 位（Android 6.0+，老旧盒子）**：\`MoHai-TV-armeabi-v7a-${TAG}.apk\`"
             echo ""
             echo "### 💻 桌面端选包说明"
             echo "- **Windows 安装程序（推荐）**：\`MoHai-x64-${TAG}.exe\`（或绿色免安装版 \`MoHai-x64-${TAG}.zip\`）"
             echo "- **macOS 安装镜像（推荐）**：\`MoHai-macOS-${TAG}.dmg\`（或压缩包 \`MoHai-macOS-${TAG}.zip\`）"
+            echo ""
+            echo "### 🍎 iOS 选包说明（未签名自签 IPA）"
+            echo "- **非增强标准版（轻量推荐）**：\`MoHai-iOS-${TAG}.ipa\`（系统 JavaScriptCore + serious_python + 按需 polywasm）"
+            echo "- **增强版（仅自签分发）**：\`MoHai-iOS-Enhanced-${TAG}.ipa\`（内置 Zero JVM，可选 NodeMobile；不含 Unicorn/.so）"
             echo ""
 
             if [ -n "$TAG_NOTES" ]; then

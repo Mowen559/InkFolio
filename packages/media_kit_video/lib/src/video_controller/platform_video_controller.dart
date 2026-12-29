@@ -34,6 +34,10 @@ abstract class PlatformVideoController {
   /// [Rect] of the video output, received from the native implementation.
   final ValueNotifier<Rect?> rect = ValueNotifier<Rect?>(null);
 
+  /// Timestamp of the latest native Surface rebind (used for stall grace periods).
+  final ValueNotifier<DateTime?> lastSurfaceRebindAt =
+      ValueNotifier<DateTime?>(null);
+
   /// {@macro platform_video_controller}
   PlatformVideoController(
     this.player,
@@ -63,6 +67,7 @@ abstract class PlatformVideoController {
   void dispose() {
     id.dispose();
     rect.dispose();
+    lastSurfaceRebindAt.dispose();
   }
 }
 

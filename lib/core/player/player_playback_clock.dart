@@ -92,9 +92,9 @@ class PlayerPlaybackClock {
   void _updateAutoNextCountdown(Duration pos, Duration totalDuration, bool canAutoNext) {
     int nextCountdown = -1;
     if (canAutoNext && totalDuration.inSeconds > 6) {
-      final rem = (totalDuration - pos).inSeconds;
-      if (rem > 0 && rem <= 3) {
-        nextCountdown = rem;
+      final remMs = (totalDuration - pos).inMilliseconds;
+      if (remMs > 0 && remMs <= 3000) {
+        nextCountdown = (remMs / 1000).ceil();
       }
     }
     if (autoNextRemainingSeconds.value != nextCountdown) {

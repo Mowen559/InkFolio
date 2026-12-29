@@ -18,6 +18,13 @@ on:
         description: 'Optional pure-Java dex2jar zip URL to bundle into JavaHost/lib'
         required: false
         default: ''
+      macos_runner:
+        description: 'macOS 构建机类型（macos-latest arm64 紧张时默认用 macos-15-intel）'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-latest
+        default: macos-15-intel
       publish_release:
         description: 'Publish prebuilt tarball to GitHub Release'
         type: boolean
@@ -26,8 +33,8 @@ on:
 jobs:
   build-apple-jvm:
     name: Build TVAppleRuntime XCFramework (Zero, iOS 14.0)
-    runs-on: macos-latest
-    timeout-minutes: 120
+    runs-on: ${{ github.event.inputs.macos_runner || 'macos-15-intel' }}
+    timeout-minutes: 180
     permissions:
       contents: write
     steps:
@@ -95,7 +102,7 @@ jobs:
       - name: Build OpenJDK Mobile Zero & Package TVAppleRuntime
         id: build
         env:
-          IOS_MIN_VERSION: ${{ github.event.inputs.ios_min_version || '15.5' }}
+          IOS_MIN_VERSION: ${{ github.event.inputs.ios_min_version || '14.0' }}
           JOBS: 4
         shell: bash
         run: |
@@ -111,6 +118,7 @@ jobs:
             TAG="apple-jvm-ios${IOS_MIN_VERSION}-$(date -u '+%Y%m%d')"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ios_min=${IOS_MIN_VERSION}" >> "$GITHUB_OUTPUT"
           tar -czf "dist-apple-jvm/TVAppleRuntime-${PLATFORM}-iOS${IOS_MIN_VERSION}.tar.gz" \
             -C "${OUT_DIR}" TVAppleRuntime.xcframework Resources
           ls -lh dist-apple-jvm
@@ -118,7 +126,7 @@ jobs:
       - name: Upload Prebuilt Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TVAppleRuntime-iOS15.5
+          name: TVAppleRuntime-iOS${{ steps.build.outputs.ios_min || '14.0' }}
           path: dist-apple-jvm/*.tar.gz
           retention-days: 30
           if-no-files-found: error
@@ -129,9 +137,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag || github.ref_name }}
+          IOS_MIN: ${{ steps.build.outputs.ios_min || '14.0' }}
         shell: bash
         run: |
-          RESOLVED_TAG="${TAG:-apple-jvm-ios15.5}"
+          RESOLVED_TAG="${TAG:-apple-jvm-ios${IOS_MIN}}"
           if gh release view "${RESOLVED_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             gh release upload "${RESOLVED_TAG}" dist-apple-jvm/*.tar.gz --repo "${REPO}" --clobber
           else
@@ -139,6 +148,6 @@ jobs:
               --repo "${REPO}" \
               --target "${GITHUB_SHA}" \
               --title "TVAppleRuntime ${RESOLVED_TAG}" \
-              --notes "Prebuilt Phase 1 OpenJDK Mobile Zero interpreter (iOS 15.5, no Unicorn/unidbg). See ios/apple_runtime/README.md for license notices." \
+              --notes "Prebuilt Phase 1 OpenJDK Mobile Zero interpreter (iOS ${IOS_MIN}+, no Unicorn/unidbg). See ios/apple_runtime/README.md for license notices." \
               --prerelease
           fi

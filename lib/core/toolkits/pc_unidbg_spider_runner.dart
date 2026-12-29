@@ -73,12 +73,19 @@ class PcUnidbgSpiderRunner {
     required Future<String?> Function() findDex2Jar,
     required Future<String?> Function() findDepsJar,
   }) async {
+    final envRt = (Platform.environment['DEEPCLOUD_TVBOX_RUNTIME_DIR'] ?? '').trim();
     final root = persistentRoot?.trim() ?? EngineFileSystemBridge.persistentRootDirectory ?? '';
-    if (root.isEmpty) return null;
-    if (_cachedPaths != null && _cachedPathsRoot == root && File(_cachedPaths!.bridgeJar).existsSync()) {
+    if (root.isEmpty && envRt.isEmpty) return null;
+    final cacheKey = '$envRt|$root';
+    if (_cachedPaths != null && _cachedPathsRoot == cacheKey && File(_cachedPaths!.bridgeJar).existsSync()) {
       return _cachedPaths;
     }
-    final packDir = Directory(p.join(root, 'tvbox_runtime', 'tvbox-unidbg-pack'));
+    Directory? packDir;
+    for (final cand in [if (envRt.isNotEmpty) p.join(envRt, 'tvbox-unidbg-pack'), if (root.isNotEmpty) p.join(root, 'tvbox_runtime', 'tvbox-unidbg-pack')]) {
+      final d = Directory(cand);
+      if (await File(p.join(d.path, 'native-bridge.jar')).exists()) { packDir = d; break; }
+    }
+    if (packDir == null) return null;
     final stubsJar = File(p.join(packDir.path, 'android-stubs.jar'));
     final bridgeJar = File(p.join(packDir.path, 'native-bridge.jar'));
     final depsDir = Directory(p.join(packDir.path, 'deps'));
@@ -102,7 +109,7 @@ class PcUnidbgSpiderRunner {
       }
     }
     final depsJar = (await findDepsJar()) ?? '';
-    _cachedPathsRoot = root;
+    _cachedPathsRoot = cacheKey;
     _cachedPaths = UnidbgRuntimePaths(
       stubsJar: stubsJar.path,
       bridgeJar: bridgeJar.path,

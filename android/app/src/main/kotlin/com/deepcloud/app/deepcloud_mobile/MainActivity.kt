@@ -3,6 +3,7 @@ package com.deepcloud.app.deepcloud_mobile
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,8 +15,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.util.Rational
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -33,6 +34,16 @@ class MainActivity : FlutterActivity() {
     companion object {
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
+
+        fun dispatchPipActionToDart(command: String) {
+            val activity = activeInstance?.get() ?: return
+            activity.runOnUiThread { activity.pipChannel?.invokeMethod("onSystemPipAction", command) }
+        }
+
+        fun refreshActivePipParams() {
+            val activity = activeInstance?.get() ?: return
+            activity.runOnUiThread { activity.updateAutoPipParams(activity.autoPipOnLeave) }
+        }
 
         fun forceClosePipOnTaskRemoved() {
             AgentBridge.release()
@@ -52,6 +63,7 @@ class MainActivity : FlutterActivity() {
     private var pipChannel: MethodChannel? = null
     private var windowChannel: MethodChannel? = null
     private var hikerCompatPlayerPlugin: HikerCompatPlayerPlugin? = null
+    private var pipControlReceiver: BroadcastReceiver? = null
     private var autoPipOnLeave: Boolean = false
     private var pipAspectWidth: Int = 16
     private var pipAspectHeight: Int = 9
@@ -101,7 +113,12 @@ class MainActivity : FlutterActivity() {
                 "updateKeepaliveMeta" -> {
                     val title = call.argument<String>("title")
                     val playing = call.argument<Boolean>("isPlaying")
-                    PipTaskMonitorService.updateMetadata(this, title, playing)
+                    val canPrev = call.argument<Boolean>("canPrev")
+                    val canNext = call.argument<Boolean>("canNext")
+                    PipTaskMonitorService.updateMetadata(this, title, playing, canPrev, canNext)
+                    if (autoPipOnLeave || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)) {
+                        updateAutoPipParams(autoPipOnLeave)
+                    }
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -293,33 +310,27 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         activeInstance = WeakReference(this)
+        pipControlReceiver = PipRemoteActionsHelper.registerReceiver(this) { act ->
+            if (PipRemoteActionsHelper.dispatchControlAction(act, pipChannel)) {
+                PipTaskMonitorService.updateMetadata(this, PipRemoteActionsHelper.title, PipRemoteActionsHelper.isPlaying)
+                updateAutoPipParams(autoPipOnLeave)
+            }
+        }
         applyDisplayCutoutSymmetry()
         AgentBridge.handleIncomingIntent(intent, this)
     }
 
     override fun onStart() {
-        super.onStart()
-        isActivityStarted = true
-        mainHandler.removeCallbacks(dismissCheckRunnable)
+        super.onStart(); isActivityStarted = true; mainHandler.removeCallbacks(dismissCheckRunnable)
     }
 
     override fun onResume() {
-        super.onResume()
-        isActivityResumed = true
-        mainHandler.removeCallbacks(dismissCheckRunnable)
-        applyDisplayCutoutSymmetry()
-        syncActualPipStateOnResume()
+        super.onResume(); isActivityResumed = true; mainHandler.removeCallbacks(dismissCheckRunnable)
+        applyDisplayCutoutSymmetry(); syncActualPipStateOnResume()
     }
 
-    override fun onPause() {
-        isActivityResumed = false
-        super.onPause()
-    }
-
-    override fun onStop() {
-        isActivityStarted = false
-        super.onStop()
-    }
+    override fun onPause() { isActivityResumed = false; super.onPause() }
+    override fun onStop() { isActivityStarted = false; super.onStop() }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -369,6 +380,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(dismissCheckRunnable)
+        pipControlReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
+        pipControlReceiver = null
         stopPipTaskMonitorService()
         if (activeInstance?.get() === this) {
             activeInstance = null
@@ -383,20 +396,12 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun buildPipParams(width: Int, height: Int, autoEnter: Boolean): PictureInPictureParams {
-        val safeW = width.coerceAtLeast(1)
-        val safeH = height.coerceAtLeast(1)
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(safeW, safeH))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(autoEnter)
-            builder.setSeamlessResizeEnabled(true)
-        }
-        return builder.build()
-    }
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(width: Int, height: Int, autoEnter: Boolean): PictureInPictureParams =
+        PipRemoteActionsHelper.buildPipParams(this, width, height, autoEnter)
 
     private fun updateAutoPipParams(enabled: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         try {
             setPictureInPictureParams(buildPipParams(pipAspectWidth, pipAspectHeight, enabled))

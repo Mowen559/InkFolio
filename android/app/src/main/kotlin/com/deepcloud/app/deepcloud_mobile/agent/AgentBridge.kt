@@ -31,6 +31,9 @@ object AgentBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fileCopyExecutor = Executors.newSingleThreadExecutor()
 
+    fun getMediaSessionToken(): android.media.session.MediaSession.Token? =
+        mediaSessionManager?.sessionToken
+
     fun registerWith(messenger: BinaryMessenger, context: Context) {
         mediaSessionManager?.release()
         mediaSessionManager = AgentMediaSessionManager(context.applicationContext)

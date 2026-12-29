@@ -158,4 +158,68 @@ void main() {
     );
     expect(HikerAdapter.isDanmakuProviderRule(realDm), isTrue);
   });
+
+  test('DanmakuItem.dedupeBurstSpam limits identical text inside short window while preserving order', () {
+    final items = <DanmakuItem>[
+      for (var i = 0; i < 6; i++) DanmakuItem(time: 1.0 + i * 0.3, mode: 1, color: Colors.white, text: '哈哈哈'),
+      const DanmakuItem(time: 1.5, mode: 1, color: Colors.white, text: '前方高能'),
+      const DanmakuItem(time: 6.0, mode: 1, color: Colors.white, text: '哈哈哈'),
+    ];
+    final deduped = DanmakuItem.dedupeBurstSpam(items, windowSec: 3.0, maxSameText: 2);
+    expect(deduped.where((e) => e.text == '哈哈哈').length, 3);
+    expect(deduped.where((e) => e.text == '前方高能').length, 1);
+    expect(deduped.last.time, 6.0);
+  });
+
+  test('DanmakuItem.parseXmlDanmakuAsync matches sync parser for both small and large payloads', () async {
+    final smallXml = '<i><d p="1.5,1,25,16777215">你好</d><d p="3.2,5,25,16711680">顶部</d></i>';
+    final asyncSmall = await DanmakuItem.parseXmlDanmakuAsync(smallXml);
+    expect(asyncSmall.length, 2);
+    expect(asyncSmall.first.text, '你好');
+
+    final buf = StringBuffer('<i>');
+    for (var i = 0; i < 1200; i++) {
+      buf.write('<d p="${i * 0.1},1,25,16777215">弹幕内容$i</d>');
+    }
+    buf.write('</i>');
+    final largeXml = buf.toString();
+    expect(largeXml.length, greaterThan(32768));
+    final syncLarge = DanmakuItem.parseXmlDanmaku(largeXml);
+    final asyncLarge = await DanmakuItem.parseXmlDanmakuAsync(largeXml);
+    expect(asyncLarge.length, syncLarge.length);
+    expect(asyncLarge.last.text, syncLarge.last.text);
+  });
+
+  testWidgets('DanmakuPainterCache prewarms lookahead window and disposes cleanly', (tester) async {
+    final cache = DanmakuPainterCache();
+    final items = <DanmakuItem>[
+      const DanmakuItem(time: 1.0, mode: 1, color: Colors.white, text: '预热1'),
+      const DanmakuItem(time: 1.8, mode: 1, color: Colors.cyan, text: '预热2'),
+      const DanmakuItem(time: 5.0, mode: 1, color: Colors.yellow, text: '远期不预热'),
+    ];
+    cache.prewarmWindow(
+      sortedItems: items,
+      curSec: 0.8,
+      nowMs: 1000,
+      fontSize: 15,
+      colorMode: DanmakuColorMode.soft,
+      opacity: 0.85,
+      dpr: 2.0,
+    );
+    expect(cache.length, 2);
+    // 300ms 内重复调用节流生效
+    cache.prewarmWindow(
+      sortedItems: items,
+      curSec: 4.5,
+      nowMs: 1100,
+      fontSize: 15,
+      colorMode: DanmakuColorMode.soft,
+      opacity: 0.85,
+      dpr: 2.0,
+    );
+    expect(cache.length, 2);
+    await tester.pump();
+    cache.clear();
+    expect(cache.length, 0);
+  });
 }

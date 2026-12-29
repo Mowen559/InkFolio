@@ -5,11 +5,13 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
   void _attachNonEmbeddedObserversAndMini() {
     if (widget.embeddedMode) return;
     WidgetsBinding.instance.addObserver(this);
-    VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
-    VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
-    VideoPipManager.instance.isSystemPipSupported().then((supported) {
-      _mutateState(() => _systemPipSupported = supported);
-    });
+    if (TvEditionProfile.enableFloatingPip) {
+      VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
+      VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
+      VideoPipManager.instance.isSystemPipSupported().then((supported) {
+        _mutateState(() => _systemPipSupported = supported);
+      });
+    }
     if (!kIsWeb && Platform.isAndroid) {
       _PlayerPageState._windowChannel.invokeMethod<double>('getBrightness').then((val) {
         if (val != null && val >= 0.01) _mutateState(() => _brightness = val.clamp(0.01, 1.0));
@@ -20,7 +22,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
   }
 
   void _syncAutoPipPolicy() {
-    if (widget.embeddedMode || kIsWeb || !Platform.isAndroid) return;
+    if (widget.embeddedMode || kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return;
     unawaited(
       VideoPipManager.instance.syncAutoPipPolicy(
         embeddedMode: widget.embeddedMode,
@@ -30,6 +32,9 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
         resolvingSource: _resolvingSource,
         hasPlaybackError: _playbackError != null,
         isPlaying: _isPlaying,
+        title: _displayFullTitle,
+        canPrev: _currentEpIndex > 0,
+        canNext: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
       ),
     );
   }
@@ -53,7 +58,9 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
     final nowInPip = VideoPipManager.instance.isInSystemPip.value;
     if (!wasInPip && nowInPip) {
       _desiredPlayingBeforeBackground = _isPlaying || !_hasRenderedFirstFrame;
+      _stallWatchdog.notifySurfaceRebind();
     } else if (wasInPip && !nowInPip) {
+      _stallWatchdog.notifySurfaceRebind();
       if (_position.inSeconds >= 3) {
         _pipRestoreGuard.arm(_position, wasPlaying: _isPlaying);
         _schedulePipContinuityCheck(wasPlaying: _isPlaying);
@@ -110,6 +117,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
       _mutateState(() => _inSystemPip = realPip);
     }
     if (realPip) return;
+    _stallWatchdog.notifySurfaceRebind();
 
     if (_wasBackgroundedBeforeFirstFrame &&
         !_hasRenderedFirstFrame &&

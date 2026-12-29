@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import '../../player/local_media_proxy_router.dart';
 import '../../toolkits/runtime_env_macos_resolver.dart';
 import '../../workbench/code_environment_config.dart';
 
@@ -31,13 +32,42 @@ class PythonExecutableResolver {
     _customPythonPath = null;
   }
 
-  /// 生成移除历史 PYTHONHOME/PYTHONPATH 干扰且强制 UTF-8 输出的干净进程环境
+  /// 若未显式配置代理环境变量，则复用宿主捕获的系统代理注入（并保留回环地址直连）
+  @visibleForTesting
+  static void applySystemProxyToEnv(
+    Map<String, String> env, {
+    required String? proxyDirective,
+  }) {
+    final hasExplicit = const ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']
+        .any((k) => (env[k] ?? '').trim().isNotEmpty);
+    if (hasExplicit) return;
+    final raw = (proxyDirective ?? '').trim();
+    if (raw.isEmpty || raw.toUpperCase() == 'DIRECT') return;
+    final candidate = raw.toUpperCase().startsWith('PROXY ') ? raw.substring(6).trim() : raw;
+    if (candidate.isEmpty) return;
+    final proxyUrl = candidate.contains('://') ? candidate : 'http://$candidate';
+    env['HTTP_PROXY'] = proxyUrl;
+    env['HTTPS_PROXY'] = proxyUrl;
+    env['http_proxy'] = proxyUrl;
+    env['https_proxy'] = proxyUrl;
+    if ((env['NO_PROXY'] ?? env['no_proxy'] ?? '').trim().isEmpty) {
+      env['NO_PROXY'] = 'localhost,127.0.0.1,::1';
+      env['no_proxy'] = 'localhost,127.0.0.1,::1';
+    }
+  }
+
+  /// 生成移除历史 PYTHONHOME/PYTHONPATH 干扰、强制 UTF-8 输出并继承系统代理的干净进程环境
   static Map<String, String> cleanProcessEnv() {
     final env = Map<String, String>.from(Platform.environment);
     env.remove('PYTHONPATH');
     env.remove('PYTHONHOME');
     env['PYTHONUTF8'] = '1';
     env['PYTHONIOENCODING'] = 'utf-8';
+    try {
+      final directive = LocalMediaProxyRouter.instance
+          .resolveProxyDirective(Uri.parse('https://example.com/'));
+      applySystemProxyToEnv(env, proxyDirective: directive);
+    } catch (_) {}
     return env;
   }
 

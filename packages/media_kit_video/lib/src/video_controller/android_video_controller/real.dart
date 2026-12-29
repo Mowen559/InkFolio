@@ -13,6 +13,7 @@ import 'package:synchronized/synchronized.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'package:media_kit_video/src/utils/query_decoders.dart';
+import 'package:media_kit_video/src/video_controller/android_video_controller/android_wid_rebind_policy.dart';
 import 'package:media_kit_video/src/video_controller/platform_video_controller.dart';
 
 /// {@template android_video_controller}
@@ -33,6 +34,8 @@ class AndroidVideoController extends PlatformVideoController {
   /// [Lock] used to synchronize [onLoadHooks], [onUnloadHooks] & [subscription].
   final lock = Lock();
   bool _disposed = false;
+  bool _hasBoundSurfaceOnce = false;
+  int _widRebindEpoch = 0;
 
   NativePlayer get platform => player.platform as NativePlayer;
 
@@ -48,39 +51,78 @@ class AndroidVideoController extends PlatformVideoController {
     }
   }
 
-  /// Listener for updating the --wid property.
+  /// Listener for updating the --wid property without resetting playback to zero.
   Future<void> widListener() {
+    final epoch = ++_widRebindEpoch;
+    final targetWid = wid.value ?? 0;
+    final snapshotPos = player.state.position;
+    final snapshotPlaying = player.state.playing;
     return lock.synchronized(() async {
       if (_disposed || platform.disposed || platform.isDisposing) return;
+      if (epoch != _widRebindEpoch) return;
       final width = rect.value?.width.toInt() ?? 1;
       final height = rect.value?.height.toInt() ?? 1;
       final androidSurfaceSizeValue = [width, height].join('x');
-      final widValue = wid.value?.toString() ?? '0';
-      // When --wid is 0, vo=null is required to avoid SIGSEGV.
-      final voValue = widValue == '0' ? 'null' : configuration.vo!;
-      final vidValue = widValue == '0' ? 'no' : 'auto';
+      final configuredVo = configuration.vo ?? 'gpu';
+      final decision = resolveWidRebindAction(
+        wid: targetWid,
+        configuredVo: configuredVo,
+        hasBoundSurfaceOnce: _hasBoundSurfaceOnce,
+        wasPlaying: snapshotPlaying,
+        anchorPosition: snapshotPos,
+      );
+      final widValue = targetWid.toString();
       // It is important to re-initialize --vo after --android-surface-size.
       await setProperty('vo', 'null').timeout(
         const Duration(seconds: 3),
         onTimeout: () {},
       );
       if (_disposed || platform.disposed || platform.isDisposing) return;
+      if (epoch != _widRebindEpoch) return;
       await setProperties(
         {
           // ORDER IS IMPORTANT.
           'android-surface-size': androidSurfaceSizeValue,
           'wid': widValue,
-          'vo': voValue,
+          'vo': decision.voValue,
           // It is important to re-initialize --vid in-case of --vo=mediacodec_embed.
           // Not doing so causes error "Could not open codec." & video never gets rendered.
-          if (configuration.vo == 'mediacodec_embed') 'vid': vidValue,
+          if (configuredVo == 'mediacodec_embed') 'vid': decision.vidValue,
         },
       ).timeout(const Duration(seconds: 3), onTimeout: () {});
       if (_disposed || platform.disposed || platform.isDisposing) return;
-      await player.seek(Duration.zero).timeout(
-        const Duration(seconds: 3),
-        onTimeout: () {},
-      );
+      if (epoch != _widRebindEpoch) return;
+
+      if (!decision.isDetach) {
+        final isRebindAfterBind = _hasBoundSurfaceOnce;
+        _hasBoundSurfaceOnce = true;
+        if (isRebindAfterBind) {
+          lastSurfaceRebindAt.value = DateTime.now();
+        }
+        if (decision.seekAction == WidSeekAction.seekToAnchor &&
+            decision.seekTarget != null &&
+            decision.seekTarget! > Duration.zero) {
+          try {
+            await player.seek(decision.seekTarget!).timeout(
+              const Duration(seconds: 3),
+              onTimeout: () {},
+            );
+          } catch (_) {}
+        }
+        if (decision.resumeIfPaused &&
+            !_disposed &&
+            !platform.disposed &&
+            !platform.isDisposing &&
+            epoch == _widRebindEpoch &&
+            !player.state.playing) {
+          try {
+            await player.play().timeout(
+              const Duration(seconds: 2),
+              onTimeout: () {},
+            );
+          } catch (_) {}
+        }
+      }
     });
   }
 

@@ -49,6 +49,8 @@ class MarketRuleItem {
   final List<String> replaces;
   final bool removeReplaced;
   final bool capabilityBase;
+  final bool? hiddenInLauncher;
+  final Map<String, dynamic> compatibility;
   final String recommendTier;
   final int sortOrder;
   final List<MarketRuleVersion> versions;
@@ -75,6 +77,8 @@ class MarketRuleItem {
     this.replaces = const [],
     this.removeReplaced = false,
     this.capabilityBase = false,
+    this.hiddenInLauncher,
+    this.compatibility = const {},
     this.recommendTier = 'standard',
     this.sortOrder = 500,
     this.versions = const [],
@@ -84,6 +88,8 @@ class MarketRuleItem {
   bool get isOptionalRecommended => recommendTier == 'recommended';
   bool get isCapabilityBase =>
       capabilityBase || rawCategory.trim().toLowerCase() == 'capability' || category == '能力底座';
+  /// 是否在「我的程序 / 获取更多」中可见：纯能力底座隔离隐藏，双重身份（hiddenInLauncher: false）保留展示
+  bool get isVisibleInAppsMarket => !isCapabilityBase || hiddenInLauncher == false;
 
   MarketRuleItem withVersionSnapshot(MarketRuleVersion snapshot) => MarketRuleItem(
         id: id,
@@ -107,6 +113,8 @@ class MarketRuleItem {
         replaces: replaces,
         removeReplaced: removeReplaced,
         capabilityBase: capabilityBase,
+        hiddenInLauncher: hiddenInLauncher,
+        compatibility: compatibility,
         recommendTier: recommendTier,
         sortOrder: sortOrder,
         versions: versions,
@@ -204,6 +212,8 @@ class MarketRuleItem {
       replaces: _parseReplaces(json['replaces']),
       removeReplaced: json['removeReplaced'] == true,
       capabilityBase: json['capabilityBase'] == true || rawCat.trim().toLowerCase() == 'capability',
+      hiddenInLauncher: json['hiddenInLauncher'] is bool ? json['hiddenInLauncher'] as bool : null,
+      compatibility: json['compatibility'] is Map ? Map<String, dynamic>.from(json['compatibility'] as Map) : const {},
       recommendTier: (rawTier == 'core' || rawTier == 'recommended') ? rawTier : 'standard',
       sortOrder: sortRaw is num ? sortRaw.toInt() : (int.tryParse('$sortRaw') ?? 500),
       versions: _parseVersions(json['versions']),

@@ -34,6 +34,9 @@ class AgentMediaSessionManager(context: Context) {
         isActive = true
     }
 
+    val sessionToken: MediaSession.Token
+        get() = mediaSession.sessionToken
+
     fun updateMetadata(
         title: String,
         subtitle: String,

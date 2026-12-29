@@ -271,10 +271,15 @@ class WebDavDomainMerger {
       if (raw is! Map) continue;
       final map = Map<String, dynamic>.from(raw);
       final key = '${map['key'] ?? ''}'.trim();
+      if (key.isEmpty) continue;
+      if (map['unhidden'] == true) {
+        await reg.markUnhiddenFromSync(key);
+        continue;
+      }
       final ruleId = '${map['ruleId'] ?? key}'.trim();
       final appId = '${map['appId'] ?? ''}'.trim();
       final title = '${map['title'] ?? key}'.trim();
-      if (key.isEmpty || title.isEmpty) continue;
+      if (title.isEmpty) continue;
       await reg.upsertEntryFromSync(
         CapabilityBaseEntry(
           key: key,

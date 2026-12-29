@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/device/app_device_info_service.dart';
+import '../../core/device/tv_edition_profile.dart';
 import '../../core/updater/app_update_service.dart';
 import '../../core/updater/changelog_parser.dart';
 import '../pages/sync/post_update_changelog_dialog.dart';
@@ -94,7 +95,7 @@ class _PostUpdateChangelogGateState extends State<PostUpdateChangelogGate> {
   }
 
   Future<void> _maybeShowChangelog() async {
-    if (!mounted || _checked || _showing || _skipInTestEnv) {
+    if (!mounted || _checked || _showing || _skipInTestEnv || !TvEditionProfile.enableStartupChangelogGate) {
       if (!_showing && !_checked) _finishActiveGate();
       return;
     }

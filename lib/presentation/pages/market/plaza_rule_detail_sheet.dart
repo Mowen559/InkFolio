@@ -33,7 +33,13 @@ class PlazaRuleDetailSheet extends StatefulWidget {
       useSafeArea: true,
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.86,
-        child: PlazaRuleDetailSheet(card: card, onChanged: onChanged, onOpenRule: onOpenRule),
+        child: ScaffoldMessenger(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            resizeToAvoidBottomInset: false,
+            body: PlazaRuleDetailSheet(card: card, onChanged: onChanged, onOpenRule: onOpenRule),
+          ),
+        ),
       ),
     );
   }

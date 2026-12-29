@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -167,7 +166,7 @@ class _DanmakuViewState extends State<DanmakuView>
   double? _entryWatermarkSec;
   int? _lastWidthBucket;
   bool _appResumed = true;
-  int get _minTickIntervalMs => (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ? 22 : 14;
+  int get _minTickIntervalMs => 14;
 
   @override
   void initState() {
@@ -262,8 +261,10 @@ class _DanmakuViewState extends State<DanmakuView>
     _isAdvancing = delta > 0.005 && delta < (0.8 * rate + 0.4);
     _anchorSec = nextSec;
     _anchorClockMs = nowMs;
-    if ((_smoothSec - nextSec).abs() > 0.35 || !_isAdvancing) {
-      _smoothSec = nextSec;
+    if ((_smoothSec - nextSec).abs() > 0.35 || !_isAdvancing) _smoothSec = nextSec;
+    if (widget.enabled && _sortedCache.isNotEmpty) {
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+      _painterCache.prewarmWindow(sortedItems: _sortedCache, curSec: nextSec, nowMs: nowMs, fontSize: widget.fontSize, colorMode: widget.colorMode ?? DanmakuPreferences.instance.colorMode, opacity: widget.opacity, dpr: dpr);
     }
     _syncTickerState();
     _paintNotifier.tick();
@@ -327,10 +328,10 @@ class _DanmakuViewState extends State<DanmakuView>
         break;
       }
     }
-    _sortedCache = alreadySorted
+    final sorted = alreadySorted
         ? widget.danmakuList
-        : (List<DanmakuItem>.of(widget.danmakuList)
-          ..sort((a, b) => a.time.compareTo(b.time)));
+        : (List<DanmakuItem>.of(widget.danmakuList)..sort((a, b) => a.time.compareTo(b.time)));
+    _sortedCache = DanmakuItem.dedupeBurstSpam(sorted);
   }
 
   @override
@@ -367,6 +368,7 @@ class _DanmakuViewState extends State<DanmakuView>
             colorMode: effectiveColorMode,
             painterCache: _painterCache,
             scheduler: _scheduler,
+            dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
           ),
         ),
       ),
@@ -392,6 +394,7 @@ class _DanmakuCanvasPainter extends CustomPainter {
   final DanmakuColorMode colorMode;
   final DanmakuPainterCache painterCache;
   final DanmakuTrackScheduler scheduler;
+  final double dpr;
 
   _DanmakuCanvasPainter({
     required Listenable repaint,
@@ -408,6 +411,7 @@ class _DanmakuCanvasPainter extends CustomPainter {
     required this.colorMode,
     required this.painterCache,
     required this.scheduler,
+    this.dpr = 1.0,
   }) : super(repaint: repaint);
 
   @override
@@ -457,6 +461,7 @@ class _DanmakuCanvasPainter extends CustomPainter {
         fontSize: fontSize,
         colorMode: colorMode,
         opacity: opacity,
+        dpr: dpr,
       );
       final y = layout.topPad + trackIndex * trackHeight;
       if (y + pair.height > layout.maxBottom || y + pair.height > size.height) {

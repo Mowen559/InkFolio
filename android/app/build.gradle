@@ -51,6 +51,8 @@ if (requireReleaseSigning && !hasReleaseSigning) {
     )
 }
 
+def isTvBuild = 'true'.equalsIgnoreCase(project.findProperty('tv')?.toString() ?: '')
+
 android {
     namespace = "com.deepcloud.app.deepcloud_mobile"
     compileSdk = 36
@@ -67,7 +69,7 @@ android {
 
     defaultConfig {
         applicationId = "com.deepcloud.app.deepcloud_test"
-        minSdk = 21
+        minSdk = isTvBuild ? 23 : 21
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -150,12 +152,12 @@ android {
         }
     }
 
-    def isTvBuild = 'true'.equalsIgnoreCase(project.findProperty('tv')?.toString() ?: '')
     if (isTvBuild) {
         sourceSets {
             release.manifest.srcFile 'src/tv/AndroidManifest.xml'
             debug.manifest.srcFile 'src/tv/AndroidManifest.xml'
             profile.manifest.srcFile 'src/tv/AndroidManifest.xml'
+            main.res.srcDirs += 'src/tv/res'
         }
     }
 

@@ -202,10 +202,10 @@ void main() {
       expect(tvAv['autosync'], '10');
       expect(tvAv['mc'], '0.05');
       expect(tvAv['audio-delay'], '0.15');
-      expect(tvAv['framedrop'], 'decoder+vo');
+      expect(tvAv['framedrop'], 'vo');
 
       final phoneAv = PlayerTvSyncHelper.buildAvSyncProperties(isTv: false, rate: 1.0);
-      expect(phoneAv['framedrop'], 'decoder+vo');
+      expect(phoneAv['framedrop'], 'vo');
       expect(phoneAv['speed'], '1.00');
 
       expect(PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: false, preferredMode: 'd3d11va'), 'd3d11va');

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../device/tv_edition_profile.dart';
 import 'player_config.dart';
 import 'player_lifecycle_guard.dart';
 
@@ -36,8 +37,8 @@ class WarmPlayerSlot {
       debugFactoryOverride != null || (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'));
 
   void scheduleWarmUp({Duration delay = const Duration(milliseconds: 500)}) {
-    // 移动端内存紧张，退出播放器后不再后台常驻闲置 libmpv 实例（避免多实例叠加 OOM）
-    if (kIsWeb || _isMobile || _slot != null || _warming || !_canCreateNative) return;
+    // 移动端与 TV 专版内存紧张，退出播放器后不再后台常驻闲置 libmpv 实例（避免多实例叠加 OOM）
+    if (kIsWeb || _isMobile || !TvEditionProfile.enableWarmPlayerSlot || _slot != null || _warming || !_canCreateNative) return;
     _replenishTimer?.cancel();
     _replenishTimer = Timer(delay, () {
       unawaited(warmUp());
@@ -45,7 +46,7 @@ class WarmPlayerSlot {
   }
 
   Future<void> warmUp() async {
-    if (_slot != null || _warming || !_canCreateNative) return;
+    if (!TvEditionProfile.enableWarmPlayerSlot || _slot != null || _warming || !_canCreateNative) return;
     _warming = true;
     try {
       final WarmPlayerBundle bundle;

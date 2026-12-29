@@ -164,7 +164,7 @@ Future<void> applyPlaybackRateWithAvSync(
 ) async {
   if (isPlayerDisposed(player)) return;
   final safeRate = (rate.isFinite && rate > 0) ? rate : 1.0;
-  const framedropMode = 'decoder+vo';
+  const framedropMode = 'vo';
   final isFastSpeed = safeRate > 1.15;
   final effectiveFramedrop = isFastSpeed ? 'vo' : framedropMode;
   try {
@@ -377,8 +377,10 @@ Future<void> configurePlayerDirectAndUa(
             isLocalFile: isLocalFile, isLiveStream: effectiveLive, isCancelled: isCancelled,
           ),
           configurePlayerAvSync(player, rate: playbackRate, isCancelled: isCancelled),
-          if (applyPictureConfig && !_isAborted(player, isCancelled)) PlayerPictureConfigService.applyStoredToPlayer(player),
         ]);
+        if (applyPictureConfig && !_isAborted(player, isCancelled)) {
+          await PlayerPictureConfigService.applyStoredToPlayer(player);
+        }
         succeeded = !_isAborted(player, isCancelled);
       } finally {
         if (identical(_configuringStaticPlayers[player], cfgFuture)) _configuringStaticPlayers[player] = null;
@@ -462,7 +464,13 @@ Future<void> setPlayerHardwareDecodeEnabled(
         ? PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: PlayerTvSyncHelper.isCurrentDeviceTv())
         : 'no';
     _hwDecodeDisabledPlayers[player] = targetHwdec == 'no';
-    await platform.setProperty('hwdec', targetHwdec);
+    if (targetHwdec == 'no') {
+      await _reapplySoftwareDecodeOverrides(platform);
+    } else {
+      final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      await platform.setProperty('vd-lavc-threads', isMobile ? '2' : '0');
+      await platform.setProperty('hwdec', targetHwdec);
+    }
   } catch (e) {
     debugPrint('[PlayerConfig] 切换 hwdec 失败: $e');
   }

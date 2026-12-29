@@ -11,7 +11,7 @@ on:
         required: false
         default: ''
       publish_release:
-        description: '是否上传到当前仓库对应 Tag Release（不覆盖已有文件）'
+        description: '是否上传到当前仓库对应 Tag Release（不覆盖已有其他平台文件）'
         type: boolean
         default: true
       flutter_version:
@@ -25,62 +25,156 @@ on:
           - macos-latest
           - macos-15-intel
         default: macos-latest
+      build_variant:
+        description: '打包版本（both=同时构建非增强标准版与增强版，standard=仅标准版，enhanced=仅增强版）'
+        type: choice
+        options:
+          - both
+          - standard
+          - enhanced
+        default: both
       include_apple_jvm:
-        description: '是否注入预构建的 iOS 15.5 Zero JVM 运行时（默认关闭，保持常规 IPA 体积）'
+        description: '增强版是否注入 iOS Zero JVM（TVAppleRuntime，支持纯 Java/DEX TVBox Spider，无 .so）'
         type: boolean
-        default: false
+        default: true
       apple_jvm_asset_url:
-        description: '可选：TVAppleRuntime-iphoneos-iOS15.5.tar.gz 下载地址（include_apple_jvm=true 时必填）'
+        description: 'TVAppleRuntime-iphoneos-iOS*.tar.gz 下载地址（留空则读取仓库变量 APPLE_JVM_ASSET_URL）'
         required: false
         default: ''
       include_ios_node:
-        description: '是否注入预构建的 iOS NodeMobile 运行时（默认关闭，仅面向自签全功能包；Node.js / nodejs-mobile 为 MIT 许可）'
+        description: '增强版是否注入 iOS NodeMobile 运行时（MIT nodejs-mobile，可选自签扩展）'
         type: boolean
         default: false
       ios_node_asset_url:
-        description: '可选：NodeMobile-iphoneos.tar.gz 下载地址（include_ios_node=true 时必填）'
+        description: 'NodeMobile-iphoneos.tar.gz 或 nodejs-mobile-*-ios.zip 下载地址（留空则读取仓库变量 IOS_NODE_ASSET_URL）'
         required: false
         default: ''
 
 jobs:
-  build-ios:
-    name: Build iOS IPA (Unsigned)
-    runs-on: ${{ github.event.inputs.macos_runner || 'macos-latest' }}
-    timeout-minutes: 45
-    permissions:
-      contents: write
+  prepare:
+    name: Resolve iOS Build Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      flutter_version: ${{ steps.meta.outputs.flutter_version }}
+      macos_runner: ${{ steps.meta.outputs.macos_runner }}
+      build_standard: ${{ steps.meta.outputs.build_standard }}
+      build_enhanced: ${{ steps.meta.outputs.build_enhanced }}
+      use_apple_jvm: ${{ steps.meta.outputs.use_apple_jvm }}
+      apple_jvm_url: ${{ steps.meta.outputs.apple_jvm_url }}
+      use_ios_node: ${{ steps.meta.outputs.use_ios_node }}
+      ios_node_url: ${{ steps.meta.outputs.ios_node_url }}
     steps:
-      - name: Checkout Repository
+      - name: Checkout pubspec.yaml
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: pubspec.yaml
+          sparse-checkout-cone-mode: false
 
-      - name: Resolve Release Tag
+      - name: Resolve Tag, Variants & Runtime Assets
         id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish_release }}
+          INPUT_FLUTTER: ${{ github.event.inputs.flutter_version }}
+          INPUT_RUNNER: ${{ github.event.inputs.macos_runner }}
+          INPUT_VARIANT: ${{ github.event.inputs.build_variant }}
+          INPUT_INC_JVM: ${{ github.event.inputs.include_apple_jvm }}
+          INPUT_JVM_URL: ${{ github.event.inputs.apple_jvm_asset_url }}
+          INPUT_INC_NODE: ${{ github.event.inputs.include_ios_node }}
+          INPUT_NODE_URL: ${{ github.event.inputs.ios_node_asset_url }}
+          VAR_JVM_URL: ${{ vars.APPLE_JVM_ASSET_URL }}
+          VAR_NODE_URL: ${{ vars.IOS_NODE_ASSET_URL }}
         shell: bash
         run: |
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             TAG="${GITHUB_REF_NAME#ios-}"
+            PUB="true"
+            FLUTTER_VER="3.29.3"
+            RUNNER="macos-latest"
+            JVM_URL="${VAR_JVM_URL:-}"
+            NODE_URL="${VAR_NODE_URL:-}"
+            B_STD="true"
+            USE_JVM="false"
+            USE_NODE="false"
+            [ -n "$JVM_URL" ] && USE_JVM="true"
+            [ -n "$NODE_URL" ] && USE_NODE="true"
+            if [ "$USE_JVM" = "true" ] || [ "$USE_NODE" = "true" ]; then
+              B_ENH="true"
+            else
+              B_ENH="false"
+              echo "::warning::未配置 APPLE_JVM_ASSET_URL / IOS_NODE_ASSET_URL，本次标签推送仅构建非增强标准版。"
+            fi
           else
-            RAW_TAG="${{ github.event.inputs.tag_name }}"
-            if [ -n "$RAW_TAG" ]; then
-              TAG="$RAW_TAG"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
             else
               BASE_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/' || true)
               BASE_VER="${BASE_VER:-1.1.1}"
               TAG="v${BASE_VER}+$(date -u '+%Y%m%d')"
             fi
+            PUB="${INPUT_PUBLISH:-true}"
+            FLUTTER_VER="${INPUT_FLUTTER:-3.29.3}"
+            RUNNER="${INPUT_RUNNER:-macos-latest}"
+            VARIANT="${INPUT_VARIANT:-both}"
+            JVM_URL="${INPUT_JVM_URL:-${VAR_JVM_URL:-}}"
+            NODE_URL="${INPUT_NODE_URL:-${VAR_NODE_URL:-}}"
+            B_STD="false"
+            B_ENH="false"
+            if [ "$VARIANT" = "standard" ] || [ "$VARIANT" = "both" ]; then B_STD="true"; fi
+            if [ "$VARIANT" = "enhanced" ] || [ "$VARIANT" = "both" ]; then B_ENH="true"; fi
+            USE_JVM="${INPUT_INC_JVM:-true}"
+            USE_NODE="${INPUT_INC_NODE:-false}"
+            if [ "$B_ENH" = "true" ]; then
+              if [ "$USE_JVM" = "true" ] && [ -z "$JVM_URL" ]; then
+                echo "::error::增强版启用了 Zero JVM（include_apple_jvm=true），但未提供 apple_jvm_asset_url 且仓库变量 APPLE_JVM_ASSET_URL 为空。请先运行 build-ios-apple-jvm.yml 预构建 TVAppleRuntime。"
+                exit 1
+              fi
+              if [ "$USE_NODE" = "true" ] && [ -z "$NODE_URL" ]; then
+                echo "::error::增强版启用了 NodeMobile（include_ios_node=true），但未提供 ios_node_asset_url 且仓库变量 IOS_NODE_ASSET_URL 为空。"
+                exit 1
+              fi
+              if [ "$USE_JVM" != "true" ] && [ "$USE_NODE" != "true" ]; then
+                echo "::error::增强版至少需启用 Zero JVM 或 NodeMobile 之一，拒绝产出伪增强包。"
+                exit 1
+              fi
+            fi
           fi
           IS_PRE="false"
-          if [[ "$TAG" == *-* ]]; then
-            IS_PRE="true"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
-          echo "Resolved Tag=${TAG}"
+          [[ "$TAG" == *-* ]] && IS_PRE="true"
+          {
+            echo "tag=${TAG}"
+            echo "prerelease=${IS_PRE}"
+            echo "publish_release=${PUB}"
+            echo "flutter_version=${FLUTTER_VER}"
+            echo "macos_runner=${RUNNER}"
+            echo "build_standard=${B_STD}"
+            echo "build_enhanced=${B_ENH}"
+            echo "use_apple_jvm=${USE_JVM}"
+            echo "apple_jvm_url=${JVM_URL}"
+            echo "use_ios_node=${USE_NODE}"
+            echo "ios_node_url=${NODE_URL}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Plan: tag=${TAG}, standard=${B_STD}, enhanced=${B_ENH} (jvm=${USE_JVM}, node=${USE_NODE}), runner=${RUNNER}"
+
+  build-ios-standard:
+    name: Build iOS Standard IPA (Unsigned)
+    needs: [prepare]
+    if: ${{ needs.prepare.outputs.build_standard == 'true' }}
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ github.event.inputs.flutter_version || '3.29.3' }}
+          flutter-version: ${{ needs.prepare.outputs.flutter_version }}
           channel: 'stable'
           cache: true
 
@@ -94,42 +188,7 @@ jobs:
           flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
           cd ios && pod install && cd ..
 
-      - name: Optionally Prepare Prebuilt Zero JVM (iOS 15.5)
-        if: ${{ github.event.inputs.include_apple_jvm == 'true' && github.event.inputs.apple_jvm_asset_url != '' }}
-        shell: bash
-        run: |
-          mkdir -p ios/Frameworks/AppleRuntime
-          curl -fL --retry 2 "${{ github.event.inputs.apple_jvm_asset_url }}" -o "${RUNNER_TEMP}/apple-jvm.tar.gz"
-          tar -xzf "${RUNNER_TEMP}/apple-jvm.tar.gz" -C ios/Frameworks/AppleRuntime
-          LIB_PATH="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework" -name 'libTVAppleRuntime.a' | head -n 1)"
-          INC_PATH="$(dirname "${LIB_PATH}")/Headers"
-          if [ -z "${LIB_PATH}" ]; then
-            echo "libTVAppleRuntime.a not found in archive" >&2
-            exit 1
-          fi
-          cat >> ios/Flutter/Release.xcconfig <<EOF
-          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
-          HEADER_SEARCH_PATHS = \$(inherited) "${INC_PATH}"
-          EOF
-          echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
-
-      - name: Optionally Prepare Prebuilt NodeMobile (iOS Self-Signed)
-        if: ${{ github.event.inputs.include_ios_node == 'true' && github.event.inputs.ios_node_asset_url != '' }}
-        shell: bash
-        run: |
-          mkdir -p ios/Frameworks/NodeMobile
-          curl -fL --retry 2 "${{ github.event.inputs.ios_node_asset_url }}" -o "${RUNNER_TEMP}/ios-node.tar.gz"
-          tar -xzf "${RUNNER_TEMP}/ios-node.tar.gz" -C ios/Frameworks/NodeMobile
-          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 3 -name 'NodeMobile.framework' -type d | head -n 1)"
-          if [ -z "${NODE_FW}" ]; then
-            echo "NodeMobile.framework not found in archive" >&2
-            exit 1
-          fi
-          echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
-          echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
-          echo "Notice: Ensure Node.js / nodejs-mobile (MIT) and polywasm (MIT) license notices are preserved when distributing."
-
-      - name: Build iOS App (Release, No Codesign)
+      - name: Build Standard iOS App (Release, No Codesign)
         run: |
           xcodebuild -workspace ios/Runner.xcworkspace \
             -scheme Runner \
@@ -141,55 +200,203 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package Payload into IPA
+      - name: Package Standard Payload into IPA
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
+          TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p build/ios/iphoneos/Payload dist-ios
           cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Payload/
-          if [ "${APPLE_JVM_ENABLED:-false}" = "true" ]; then
-            cp -r ios/Frameworks/AppleRuntime/Resources/* build/ios/iphoneos/Payload/Runner.app/
-            echo "Injected Apple Zero JVM resources:"
-            du -sh ios/Frameworks/AppleRuntime/Resources ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework
-          fi
-          if [ "${IOS_NODE_ENABLED:-false}" = "true" ] && [ -n "${NODE_FW:-}" ]; then
-            mkdir -p build/ios/iphoneos/Payload/Runner.app/Frameworks
-            cp -r "${NODE_FW}" build/ios/iphoneos/Payload/Runner.app/Frameworks/
-            echo "Injected optional NodeMobile.framework:"
-            du -sh "${NODE_FW}"
-          fi
           (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-${TAG}.ipa" Payload)
           ls -lh dist-ios
 
-      - name: Upload iOS IPA Artifact
+      - name: Upload Standard iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoHai-iOS
+          name: MoHai-iOS-standard
           path: dist-ios/*.ipa
           retention-days: 14
           if-no-files-found: error
 
-      - name: Publish or Append IPA to Release
-        if: ${{ github.event_name == 'push' || github.event.inputs.publish_release != 'false' }}
+  build-ios-enhanced:
+    name: Build iOS Enhanced IPA (Unsigned)
+    needs: [prepare]
+    if: ${{ needs.prepare.outputs.build_enhanced == 'true' }}
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 55
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ needs.prepare.outputs.flutter_version }}
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        env:
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/.ci-python-site-packages
+        run: |
+          for i in 1 2 3; do flutter pub get && break; sleep 5; done
+          dart run tool/prepare_mobile_python_site_packages.dart --platform iOS --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
+          echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
+          flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+          cd ios && pod install && cd ..
+
+      - name: Prepare Prebuilt Zero JVM (TVAppleRuntime)
+        if: ${{ needs.prepare.outputs.use_apple_jvm == 'true' }}
+        env:
+          ASSET_URL: ${{ needs.prepare.outputs.apple_jvm_url }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/AppleRuntime
+          curl -fL --retry 2 "${ASSET_URL}" -o "${RUNNER_TEMP}/apple-jvm.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/apple-jvm.tar.gz" -C ios/Frameworks/AppleRuntime
+          LIB_PATH="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/AppleRuntime/TVAppleRuntime.xcframework" -name 'libTVAppleRuntime.a' | head -n 1)"
+          INC_PATH="$(dirname "${LIB_PATH}")/Headers"
+          if [ -z "${LIB_PATH}" ]; then
+            echo "::error::libTVAppleRuntime.a not found in TVAppleRuntime archive"
+            exit 1
+          fi
+          cat >> ios/Flutter/Release.xcconfig <<EOF
+          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -Wl,-u,_TVAppleRuntimeRequest -Wl,-u,_TVAppleRuntimeTrimIfStarted -Wl,-export_dynamic -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
+          HEADER_SEARCH_PATHS = \$(inherited) "${INC_PATH}"
+          DEAD_CODE_STRIPPING = NO
+          EOF
+          echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
+
+      - name: Prepare Prebuilt NodeMobile (Optional)
+        if: ${{ needs.prepare.outputs.use_ios_node == 'true' }}
+        env:
+          ASSET_URL: ${{ needs.prepare.outputs.ios_node_url }}
+        shell: bash
+        run: |
+          mkdir -p ios/Frameworks/NodeMobile
+          NODE_ARCHIVE="${RUNNER_TEMP}/ios-node-archive"
+          curl -fL --retry 2 "${ASSET_URL}" -o "${NODE_ARCHIVE}"
+          case "${ASSET_URL%%\?*}" in
+            *.zip) unzip -q "${NODE_ARCHIVE}" -d ios/Frameworks/NodeMobile ;;
+            *) tar -xzf "${NODE_ARCHIVE}" -C ios/Frameworks/NodeMobile ;;
+          esac
+          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | grep -i 'ios-arm64' | head -n 1 || true)"
+          if [ -z "${NODE_FW}" ]; then
+            NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | head -n 1 || true)"
+          fi
+          if [ -z "${NODE_FW}" ]; then
+            echo "::error::NodeMobile.framework (device ios-arm64) not found in archive"
+            find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 || true
+            exit 1
+          fi
+          echo "Selected NodeMobile.framework: ${NODE_FW}"
+          nm -gU "${NODE_FW}/NodeMobile" > "${RUNNER_TEMP}/node_syms.txt"
+          grep -q 'node_start' "${RUNNER_TEMP}/node_syms.txt" || { echo "::error::NodeMobile.framework 缺少 node_start 导出符号"; exit 1; }
+          echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
+          echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
+
+      - name: Build Enhanced iOS App (Release, No Codesign)
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios_derived \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Inject, Verify & Package Enhanced IPA
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p build/ios/iphoneos/Payload dist-ios
+          APP_DST="build/ios/iphoneos/Payload/Runner.app"
+          cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app "${APP_DST}"
+          INJECTED=0
+          if [ "${APPLE_JVM_ENABLED:-false}" = "true" ]; then
+            cp -r ios/Frameworks/AppleRuntime/Resources/* "${APP_DST}/"
+            test -f "${APP_DST}/lib/lib/modules" || { echo "::error::缺少 Zero JVM Resources/lib/lib/modules"; exit 1; }
+            test -f "${APP_DST}/JavaHost/apple-bootstrap.jar" || { echo "::error::缺少 JavaHost/apple-bootstrap.jar"; exit 1; }
+            nm -gU "${APP_DST}/Runner" > "${RUNNER_TEMP}/runner_syms.txt"
+            if ! grep -q 'TVAppleRuntimeRequest' "${RUNNER_TEMP}/runner_syms.txt" || ! grep -q 'TVAppleRuntimeTrimIfStarted' "${RUNNER_TEMP}/runner_syms.txt"; then
+              ls -lh "${APP_DST}/Runner" || true
+              grep 'TVAppleRuntime' "${RUNNER_TEMP}/runner_syms.txt" || true
+              echo "::error::TVAppleRuntimeRequest / TVAppleRuntimeTrimIfStarted 符号未保留"
+              exit 1
+            fi
+            echo "Verified Apple Zero JVM resources & exported symbols TVAppleRuntimeRequest/TVAppleRuntimeTrimIfStarted"
+            INJECTED=$((INJECTED + 1))
+          fi
+          if [ "${IOS_NODE_ENABLED:-false}" = "true" ] && [ -n "${NODE_FW:-}" ]; then
+            mkdir -p "${APP_DST}/Frameworks"
+            cp -r "${NODE_FW}" "${APP_DST}/Frameworks/"
+            test -d "${APP_DST}/Frameworks/NodeMobile.framework" || { echo "::error::缺少 Frameworks/NodeMobile.framework"; exit 1; }
+            echo "Verified optional NodeMobile.framework"
+            INJECTED=$((INJECTED + 1))
+          fi
+          if [ "$INJECTED" -lt 1 ]; then
+            echo "::error::未注入任何增强运行时，拒绝打包伪增强 IPA。"
+            exit 1
+          fi
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-Enhanced-${TAG}.ipa" Payload)
+          ls -lh dist-ios
+
+      - name: Upload Enhanced iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHai-iOS-enhanced
+          path: dist-ios/*.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish iOS IPAs to Release
+    needs: [prepare, build-ios-standard, build-ios-enhanced]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.publish_release == 'true' &&
+      (needs.build-ios-standard.result == 'success' || needs.build-ios-enhanced.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Built IPAs
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-ios
+          merge-multiple: true
+
+      - name: Publish or Append IPAs to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          IS_PRE: ${{ steps.meta.outputs.prerelease }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRE: ${{ needs.prepare.outputs.prerelease }}
+          USE_JVM: ${{ needs.prepare.outputs.use_apple_jvm }}
+          USE_NODE: ${{ needs.prepare.outputs.use_ios_node }}
         shell: bash
         run: |
+          ls -lh dist-ios
           if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
-            echo "Release ${TAG} 已存在，追加/覆盖 iOS IPA..."
+            echo "Release ${TAG} 已存在，追加/同名覆盖 iOS IPA..."
             gh release upload "${TAG}" dist-ios/*.ipa --repo "${REPO}" --clobber
           else
-            echo "在 ${REPO} 创建新 Release ${TAG}..."
+            NOTES=$(cat <<EOF
+          墨海云笈（InkFolio）${TAG} iOS 未签名自签 IPA：
+          - 非增强标准版：\`MoHai-iOS-${TAG}.ipa\`（轻量体积；系统 JavaScriptCore + serious_python + 按需 polywasm）
+          - 增强版：\`MoHai-iOS-Enhanced-${TAG}.ipa\`（仅自签分发；Zero JVM=${USE_JVM}，NodeMobile=${USE_NODE}；不含 Unicorn/.so）
+
+          开源许可声明：增强版若含 TVAppleRuntime / NodeMobile，请保留 OpenJDK Mobile (GPLv2+CE)、libffi (MIT)、AppleRuntime (GPL-3.0-only)、Node.js/nodejs-mobile (MIT) 与 polywasm (MIT) 许可说明。
+          EOF
+            )
             PRE_FLAG=""
-            if [ "${IS_PRE}" = "true" ]; then
-              PRE_FLAG="--prerelease"
-            fi
+            [ "${IS_PRE}" = "true" ] && PRE_FLAG="--prerelease"
             gh release create "${TAG}" dist-ios/*.ipa \
               --repo "${REPO}" \
               --target "${GITHUB_SHA}" \
               --title "墨海云笈 ${TAG}" \
-              --notes "墨海云笈（InkFolio）${TAG} iOS IPA" \
+              --notes "${NOTES}" \
               ${PRE_FLAG}
           fi

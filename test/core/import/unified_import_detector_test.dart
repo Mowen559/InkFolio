@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:deepcloud_mobile/core/import/unified_import_detector.dart';
 import 'package:deepcloud_mobile/core/import/unified_import_models.dart';
+import 'package:deepcloud_mobile/core/import/unified_import_router.dart';
+import 'package:deepcloud_mobile/core/toolkits/unified_source_domain.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -74,5 +76,87 @@ void main() {
     final srcPlan = await UnifiedImportDetector.inspectFiles([srcZipPath]);
     expect(srcPlan.kind, UnifiedImportKind.sourcePack);
     expect(srcPlan.needsOverrideHint, isTrue);
+  });
+
+  test('detects local .js files (LX v2, MusicFree, drpy2, CatVod, generic JS) read-only', () async {
+    final tmp = Directory.systemTemp.createTempSync('smart_import_js_test_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final lxFile = File('${tmp.path}/demo_lx.js')
+      ..writeAsStringSync('''
+        /**
+         * @name 示例音源
+         * @version 1.0.0
+         */
+        const { EVENT_NAMES, on } = globalThis.lx;
+        on(EVENT_NAMES.request, async ({ source }) => source === 'kw' ? '' : '');
+      ''');
+    final lxPlan = await UnifiedImportDetector.inspectFiles([lxFile.path]);
+    expect(lxPlan.kind, UnifiedImportKind.lxMusicSource);
+    expect(lxPlan.confidence, ImportConfidence.high);
+    expect(lxPlan.title, '示例音源');
+    expect(lxPlan.summary, contains('kw'));
+
+    final mfFile = File('${tmp.path}/mf_plugin.js')
+      ..writeAsStringSync('''
+        module.exports = {
+          platform: 'DemoMF',
+          version: '1.0.0',
+          search: async () => ({ data: [] }),
+          getMediaSource: async () => ({ url: '' }),
+        };
+      ''');
+    final mfPlan = await UnifiedImportDetector.inspectFiles([mfFile.path]);
+    expect(mfPlan.kind, UnifiedImportKind.lxMusicSource);
+    expect(mfPlan.confidence, ImportConfidence.high);
+    expect(mfPlan.summary, contains('MusicFree'));
+
+    final drpyFile = File('${tmp.path}/video_site.js')
+      ..writeAsStringSync('''
+        var rule = {
+          host: 'https://video.example',
+          class_parse: '.nav li',
+          推荐: '.list',
+          一级: '.item',
+        };
+      ''');
+    final drpyPlan = await UnifiedImportDetector.inspectFiles([drpyFile.path]);
+    expect(drpyPlan.kind, UnifiedImportKind.tvboxConfig);
+    expect(drpyPlan.confidence, ImportConfidence.high);
+
+    final catFile = File('${tmp.path}/index.js')
+      ..writeAsStringSync('function start() {} catServerFactory(start);');
+    final catPlan = await UnifiedImportDetector.inspectFiles([catFile.path]);
+    expect(catPlan.kind, UnifiedImportKind.catvodConfig);
+    expect(catPlan.confidence, ImportConfidence.medium);
+    expect(catPlan.needsOverrideHint, isTrue);
+
+    final genericJs = File('${tmp.path}/custom.js')..writeAsStringSync('console.log(1);');
+    final genericPlan = await UnifiedImportDetector.inspectFiles([genericJs.path]);
+    expect(genericPlan.confidence, ImportConfidence.low);
+    expect(genericPlan.needsOverrideHint, isTrue);
+    expect(genericPlan.allowedOverrides, contains(UnifiedImportKind.lxMusicSource));
+  });
+
+  test('UnifiedImportRouter.buildUrlSourceEntry creates valid audio_custom_script entry for LX URL', () {
+    final entry = UnifiedImportRouter.buildUrlSourceEntry(
+      'https://example.com/lx-source.js',
+      UnifiedImportKind.lxMusicSource,
+    );
+    expect(entry.kind, 'audio_custom_script');
+    expect(entry.domain, UnifiedSourceDomain.audio);
+    expect(entry.originType, UnifiedSourceDomain.originUserImported);
+    expect(entry.roles, ['audio-resolver']);
+    expect(entry.group, '音乐音源');
+    expect(UnifiedSourceDomain.audioKinds, contains(entry.kind));
+
+    final custom = UnifiedImportRouter.buildUrlSourceEntry(
+      'https://example.com/lx-source.js',
+      UnifiedImportKind.lxMusicSource,
+      customTitle: '我的洛雪源',
+      targetGroup: '主力音源',
+    );
+    expect(custom.title, '我的洛雪源');
+    expect(custom.group, '主力音源');
   });
 }

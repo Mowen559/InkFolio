@@ -1,6 +1,41 @@
 import 'package:flutter/material.dart';
 import '../../../core/browser/browser_dsl_store.dart';
 
+/// 夸克风浏览器嗅探到的单条音视频流记录。
+class QuarkDetectedMedia {
+  final String url;
+  final String mediaType;
+  final Map<String, String> headers;
+  final int detectedAtMs;
+
+  const QuarkDetectedMedia({
+    required this.url,
+    this.mediaType = 'video',
+    this.headers = const {},
+    this.detectedAtMs = 0,
+  });
+
+  bool get isAudio => mediaType.toLowerCase() == 'audio';
+
+  String get formatTag {
+    final lower = url.toLowerCase();
+    for (final ext in ['m3u8', 'mpd', 'flv', 'mp4', 'mkv', 'webm', 'mp3', 'flac', 'm4a', 'aac', 'ogg']) {
+      if (RegExp('\\.$ext(?:\$|[?#&])').hasMatch(lower)) return ext == 'm3u8' ? 'HLS' : ext.toUpperCase();
+    }
+    if (lower.contains('/hls/') || lower.contains('/m3u8/')) return 'HLS';
+    return isAudio ? 'AUDIO' : 'VIDEO';
+  }
+
+  String get displayLabel {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.host;
+    return seg.isNotEmpty ? seg : url;
+  }
+
+  String get host => Uri.tryParse(url)?.host ?? '';
+}
+
 /// 夸克风浏览器标签页状态模型（纯前端内存会话态）。
 class QuarkTabEntry {
   final String id;
@@ -15,6 +50,7 @@ class QuarkTabEntry {
   bool pinnedAudio;
   String detectedMedia;
   Map<String, String> detectedMediaHeaders;
+  final List<QuarkDetectedMedia> detectedMediaList;
 
   QuarkTabEntry({
     required this.id,
@@ -29,7 +65,39 @@ class QuarkTabEntry {
     this.pinnedAudio = false,
     this.detectedMedia = '',
     this.detectedMediaHeaders = const {},
-  });
+    List<QuarkDetectedMedia>? detectedMediaList,
+  }) : detectedMediaList = detectedMediaList ?? [];
+
+  static const int maxDetectedMedia = 50;
+
+  bool addDetectedMedia({
+    required String url,
+    String mediaType = 'video',
+    Map<String, String> headers = const {},
+  }) {
+    final clean = url.trim();
+    if (clean.isEmpty || clean.startsWith('blob:')) return false;
+    if (detectedMediaList.any((m) => m.url == clean)) return false;
+    final entry = QuarkDetectedMedia(
+      url: clean,
+      mediaType: mediaType.trim().isEmpty ? 'video' : mediaType.trim(),
+      headers: Map<String, String>.unmodifiable(headers),
+      detectedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    detectedMediaList.insert(0, entry);
+    if (detectedMediaList.length > maxDetectedMedia) {
+      detectedMediaList.removeRange(maxDetectedMedia, detectedMediaList.length);
+    }
+    detectedMedia = clean;
+    detectedMediaHeaders = entry.headers;
+    return true;
+  }
+
+  void clearDetectedMedia() {
+    detectedMediaList.clear();
+    detectedMedia = '';
+    detectedMediaHeaders = const {};
+  }
 
   bool get isStartPage => url.trim().isEmpty || url.trim().toLowerCase() == 'about:blank';
 

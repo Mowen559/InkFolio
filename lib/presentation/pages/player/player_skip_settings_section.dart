@@ -225,8 +225,9 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
             const SizedBox(width: 6),
             const Text('片头片尾记忆', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             const Spacer(),
-            if (_introSecs > 0 || _outroSecs > 0)
+            if (_introSecs > 0 && _outroSecs > 0)
               TextButton(
+                key: const ValueKey('skip-clear-all'),
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -238,7 +239,7 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
                   });
                   _emitUpdate();
                 },
-                child: const Text('清除', style: TextStyle(fontSize: 12)),
+                child: const Text('清除全部', style: TextStyle(fontSize: 12)),
               ),
             Switch(
               value: _autoSkip,
@@ -273,6 +274,14 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
                   _emitUpdate();
                 }
               : null,
+          clearKey: const ValueKey('skip-clear-intro'),
+          clearLabel: '清除片头',
+          onClear: _introSecs > 0
+              ? () {
+                  setState(() => _introSecs = 0);
+                  _emitUpdate();
+                }
+              : null,
         ),
         const SizedBox(height: 6),
         _buildAdjustRow(
@@ -296,6 +305,14 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
                     _outroSecs = remSecs;
                     _autoSkip = true;
                   });
+                  _emitUpdate();
+                }
+              : null,
+          clearKey: const ValueKey('skip-clear-outro'),
+          clearLabel: '清除片尾',
+          onClear: _outroSecs > 0
+              ? () {
+                  setState(() => _outroSecs = 0);
                   _emitUpdate();
                 }
               : null,
@@ -334,8 +351,11 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
     required VoidCallback onPlus,
     required String quickLabel,
     required VoidCallback? onQuick,
+    Key? clearKey,
+    String? clearLabel,
+    VoidCallback? onClear,
   }) {
-    return Row(
+    final row = Row(
       children: [
         SizedBox(width: 58, child: Text(label, style: const TextStyle(fontSize: 12.5))),
         SizedBox(
@@ -370,6 +390,25 @@ class _PlayerSkipSettingsSectionState extends State<PlayerSkipSettingsSection> {
             onPressed: onQuick,
             child: Text(quickLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
+        ),
+      ],
+    );
+    if (onClear == null || clearLabel == null) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        row,
+        TextButton(
+          key: clearKey,
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            minimumSize: Size.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: theme.colorScheme.error,
+          ),
+          onPressed: onClear,
+          child: Text(clearLabel, style: const TextStyle(fontSize: 11.5)),
         ),
       ],
     );

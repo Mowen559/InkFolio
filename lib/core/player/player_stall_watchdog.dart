@@ -29,6 +29,7 @@ class PlayerStallWatchdog {
   final Duration liveHardStallThreshold;
   final Duration liveThrashWindow;
   final int liveThrashCountThreshold;
+  final Duration surfaceRebindGrace;
 
   static const int _maxConfirmedLiveUrls = 64;
   static final LinkedHashSet<String> _confirmedLiveUrls = LinkedHashSet<String>();
@@ -38,6 +39,8 @@ class PlayerStallWatchdog {
   bool _isLiveStream = false;
   DateTime? _bufferingStartedAt;
   DateTime? _startupStallStartedAt;
+  DateTime? _surfaceRebindGraceUntil;
+  DateTime? _lastSyncedRebindAt;
   Duration _positionAtThrashStart = Duration.zero;
   Duration _positionAtBufferStart = Duration.zero;
   Duration _positionAtStartupStart = Duration.zero;
@@ -62,6 +65,7 @@ class PlayerStallWatchdog {
     this.liveHardStallThreshold = const Duration(seconds: 12),
     this.liveThrashWindow = const Duration(seconds: 35),
     this.liveThrashCountThreshold = 5,
+    this.surfaceRebindGrace = const Duration(seconds: 4),
   });
 
   static String _normalizeLiveKey(String rawUrl) {
@@ -168,6 +172,8 @@ class PlayerStallWatchdog {
     _isLiveStream = false;
     _bufferingStartedAt = null;
     _startupStallStartedAt = null;
+    _surfaceRebindGraceUntil = null;
+    _lastSyncedRebindAt = null;
     _positionAtBufferStart = Duration.zero;
     _positionAtStartupStart = Duration.zero;
     _recentStallOnsets.clear();
@@ -183,6 +189,32 @@ class PlayerStallWatchdog {
     _startupStallStartedAt = null;
     _recentStallOnsets.clear();
     _wasBuffering = false;
+  }
+
+  void notifySurfaceRebind([DateTime? now]) {
+    final ts = now ?? DateTime.now();
+    _surfaceRebindGraceUntil = ts.add(surfaceRebindGrace);
+    clearBufferingEvidence();
+  }
+
+  void syncExternalRebindTimestamp(DateTime? rebindAt, {DateTime? now}) {
+    if (rebindAt == null || rebindAt == _lastSyncedRebindAt) return;
+    _lastSyncedRebindAt = rebindAt;
+    final ts = now ?? DateTime.now();
+    final until = rebindAt.add(surfaceRebindGrace);
+    if (until.isAfter(ts)) {
+      _surfaceRebindGraceUntil = until;
+      clearBufferingEvidence();
+    }
+  }
+
+  bool isInSurfaceRebindGrace([DateTime? now]) {
+    final until = _surfaceRebindGraceUntil;
+    if (until == null) return false;
+    final ts = now ?? DateTime.now();
+    if (ts.isBefore(until)) return true;
+    _surfaceRebindGraceUntil = null;
+    return false;
   }
 
   void markRecoveryExhausted() => _recoveryExhausted = true;
@@ -219,6 +251,11 @@ class PlayerStallWatchdog {
     }
 
     if (_lastRecoveryAt != null && ts.difference(_lastRecoveryAt!) < switchCooldown) {
+      return StallRecoveryAction.none;
+    }
+
+    if (isInSurfaceRebindGrace(ts)) {
+      clearBufferingEvidence();
       return StallRecoveryAction.none;
     }
 

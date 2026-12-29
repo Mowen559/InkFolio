@@ -243,7 +243,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
   void _evaluateStallWatchdog() {
     final req = _episodeRequest;
-    if (req == null || !_isCurrentEpisode(req) || _playbackError != null) return;
+    if (req == null || !_isCurrentEpisode(req) || _playbackError != null) return; _stallWatchdog.syncExternalRebindTimestamp(_controller.lastSurfaceRebindAt.value);
     if (_resolvingSource || _recoveringPlayback || _isUserSeeking || _isScrubbingSlider ||
         (!_isEffectiveLivePlayback && _bufferPosition >= _position + const Duration(seconds: 3))) {
       _stallWatchdog.clearBufferingEvidence();

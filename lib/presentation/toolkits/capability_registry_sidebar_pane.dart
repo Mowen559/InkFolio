@@ -8,6 +8,7 @@ import '../dsl/deep_app_host_page.dart';
 import '../pages/market/market_capability_tags.dart';
 import '../kernel/slot_assembly_manager_sheet.dart';
 import 'capability_base_onboarding_dialog.dart';
+import 'capability_base_source_badge.dart';
 import 'capability_registry_dialogs.dart';
 import 'data_bootstrap_wizard_page.dart';
 import 'platform_capability_matrix_sheet.dart';
@@ -55,6 +56,8 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
         .toList();
     final chosen = await showPickLocalRulesForCapabilityDialog(context, candidates);
     if (chosen == null || chosen.isEmpty || !mounted) return;
+    final nonDeclared = chosen.where((r) => !registry.isDeclaredCapability(r)).toList();
+    if (!await confirmManualCapabilityRegistration(context, nonDeclared) || !mounted) return;
     setState(() => _busy = true);
     try {
       for (final r in chosen) {
@@ -354,17 +357,11 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
                           Row(
                             children: [
                               Flexible(
-                                child: Text(
-                                  snap.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                                ),
+                                child: Text(snap.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
                               ),
-                              if (canOpen) ...[
-                                const SizedBox(width: 4),
-                                Icon(Icons.open_in_new_rounded, size: 13, color: cs.primary),
-                              ],
+                              if (canOpen) ...[const SizedBox(width: 4), Icon(Icons.open_in_new_rounded, size: 13, color: cs.primary)],
+                              const SizedBox(width: 5),
+                              CapabilityBaseSourceBadge(snap: snap),
                             ],
                           ),
                           Text('ID: ${snap.appId} · v${snap.version}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: theme.hintColor)),

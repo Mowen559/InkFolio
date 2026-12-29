@@ -4,6 +4,7 @@ import '../../../core/market/community_plaza_service.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../core/toolkits/source_pool_share_codec.dart';
 import '../../../domain/models/rule.dart';
+import '../rules/rule_import_post_prompt.dart';
 import '../sync/cloud_auth_subpage.dart';
 
 /// 规则分享作者自管操作（更新短口令 / 重置30天未更新计时 / 删除分享）
@@ -146,26 +147,23 @@ Future<void> pullAndImportPlazaRule(
     if (!context.mounted) return;
     onUnlocked();
     onChanged();
-    if (res.success && res.rules.isNotEmpty && onOpenRule != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'),
-          action: SnackBarAction(
-            label: '立即打开',
-            onPressed: () {
-              if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-              onOpenRule(res.rules.first);
-            },
-          ),
-        ),
+    setImporting(false);
+    if (res.success) {
+      await RuleImportPostPrompt.showAndMaybeOpen(
+        context: context,
+        importedRules: res.rules,
+        message: '导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}',
+        warnings: res.warnings,
+        targetPageUrl: res.targetPageUrl,
+        onOpenRule: onOpenRule == null
+            ? null
+            : (rule) {
+                Navigator.of(context).popUntil((route) => route is! PopupRoute);
+                onOpenRule(rule);
+              },
       );
     } else {
-      showMsg(
-        res.success
-            ? '导入成功「${pulled.title}」${pulled.inkCharged > 0 ? "（消耗 ${pulled.inkCharged} 墨水）" : ""}'
-            : '⚠️ ${res.message}',
-        isError: !res.success,
-      );
+      showMsg('⚠️ ${res.message}', isError: true);
     }
   } on InkBalanceInsufficientException catch (e) {
     if (!context.mounted) return;

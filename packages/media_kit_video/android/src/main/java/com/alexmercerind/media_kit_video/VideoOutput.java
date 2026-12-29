@@ -113,6 +113,7 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
             textureUpdateCallback.onTextureUpdate(id, 0, surfaceProducer.getWidth(), surfaceProducer.getHeight());
             if (wid != 0) {
                 final long widReference = wid;
+                wid = 0;
                 handler.postDelayed(() -> deleteGlobalObjectRef(widReference), 5000);
             }
         }

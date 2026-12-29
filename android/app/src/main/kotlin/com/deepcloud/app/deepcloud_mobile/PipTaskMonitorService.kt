@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 
 /**
  * 系统画中画 / 应用内小窗 `mediaPlayback` 前台保活服务。
@@ -30,6 +31,8 @@ class PipTaskMonitorService : Service() {
         private const val ACTION_STOP = "com.deepcloud.pip.ACTION_STOP"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_PLAYING = "isPlaying"
+        private const val EXTRA_CAN_PREV = "canPrev"
+        private const val EXTRA_CAN_NEXT = "canNext"
         private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
 
         @Volatile
@@ -44,6 +47,7 @@ class PipTaskMonitorService : Service() {
         fun start(context: Context, title: String? = null, isPlaying: Boolean? = null) {
             if (!title.isNullOrBlank()) currentTitle = title.trim()
             if (isPlaying != null) currentPlaying = isPlaying
+            PipRemoteActionsHelper.updateState(title = currentTitle, isPlaying = currentPlaying)
             val intent = Intent(context, PipTaskMonitorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, currentTitle)
@@ -58,15 +62,29 @@ class PipTaskMonitorService : Service() {
             } catch (_: Throwable) {}
         }
 
-        fun updateMetadata(context: Context, title: String?, isPlaying: Boolean?) {
+        fun updateMetadata(
+            context: Context,
+            title: String?,
+            isPlaying: Boolean?,
+            canPrev: Boolean? = null,
+            canNext: Boolean? = null,
+        ) {
             if (!title.isNullOrBlank()) currentTitle = title.trim()
             if (isPlaying != null) currentPlaying = isPlaying
+            PipRemoteActionsHelper.updateState(
+                title = currentTitle,
+                isPlaying = currentPlaying,
+                canPrev = canPrev,
+                canNext = canNext,
+            )
             if (!isRunning) return
             try {
                 val intent = Intent(context, PipTaskMonitorService::class.java).apply {
                     action = ACTION_UPDATE
                     putExtra(EXTRA_TITLE, currentTitle)
                     putExtra(EXTRA_PLAYING, currentPlaying)
+                    if (canPrev != null) putExtra(EXTRA_CAN_PREV, canPrev)
+                    if (canNext != null) putExtra(EXTRA_CAN_NEXT, canNext)
                 }
                 context.startService(intent)
             } catch (_: Throwable) {}
@@ -102,9 +120,16 @@ class PipTaskMonitorService : Service() {
         if (intent?.hasExtra(EXTRA_PLAYING) == true) {
             currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, currentPlaying)
         }
+        val canPrev = if (intent?.hasExtra(EXTRA_CAN_PREV) == true) intent.getBooleanExtra(EXTRA_CAN_PREV, false) else null
+        val canNext = if (intent?.hasExtra(EXTRA_CAN_NEXT) == true) intent.getBooleanExtra(EXTRA_CAN_NEXT, false) else null
+        PipRemoteActionsHelper.updateState(title = currentTitle, isPlaying = currentPlaying, canPrev = canPrev, canNext = canNext)
         if (intent?.action == ACTION_STOP) {
             shutdownService()
             return START_NOT_STICKY
+        }
+        if (PipRemoteActionsHelper.dispatchControlAction(intent?.action)) {
+            currentPlaying = PipRemoteActionsHelper.isPlaying
+            MainActivity.refreshActivePipParams()
         }
 
         ensureChannel()
@@ -189,14 +214,19 @@ class PipTaskMonitorService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        return builder
+        val mediaStyle = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
+        AgentBridge.getMediaSessionToken()?.let { mediaStyle.setMediaSession(it) }
+        builder
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(currentTitle)
             .setContentText(statusText)
             .setContentIntent(pendingIntent)
-            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setStyle(mediaStyle)
+            .setOngoing(currentPlaying)
             .setOnlyAlertOnce(true)
-            .build()
+        PipRemoteActionsHelper.buildNotificationActions(this).forEach { builder.addAction(it) }
+        return builder.build()
     }
 
     private fun acquireLocks() {

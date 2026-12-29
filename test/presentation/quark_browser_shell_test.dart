@@ -1,9 +1,12 @@
 import 'package:deepcloud_mobile/core/browser/browser_dsl_store.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_web_embed_controller.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/presentation/components/browser/quark_browser_models.dart';
 import 'package:deepcloud_mobile/presentation/components/browser/quark_browser_shell.dart';
+import 'package:deepcloud_mobile/presentation/components/browser/quark_browser_start_page.dart';
 import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_floating_toolbar.dart';
+import 'package:deepcloud_mobile/presentation/dsl/dsl_web_embed_bridge_wiring.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_web_embed_widget.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,5 +199,169 @@ void main() {
     expect(find.text('+ 新建标签'), findsNothing);
     expect(find.text('旧缓存站点'), findsOneWidget);
     expect(find.textContaining('星期'), findsOneWidget);
+  });
+
+  testWidgets('QuarkBrowserShell isolates progress updates and pauses start-page clock when browsing', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    void Function(int progress)? fireProgress;
+    DslWebEmbedWidget.debugWebViewBuilder = (
+      ctx, {
+      required nodeId,
+      required initialUrl,
+      required uaMode,
+      required handle,
+      required emitUrlChange,
+      required emitTitleChange,
+      required emitProgress,
+      required emitNavigationChange,
+      required emitNewTab,
+      required emitError,
+    }) {
+      fireProgress = emitProgress;
+      return Center(child: Text('WEB:$initialUrl'));
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuarkBrowserShell(
+            node: makeNode(),
+            props: {...makeProps(), 'url': 'https://example.org'},
+            onEmitEvent: (_, {event}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final startPage = tester.widget<QuarkBrowserStartPage>(
+      find.byType(QuarkBrowserStartPage, skipOffstage: false),
+    );
+    expect(startPage.active, isFalse);
+
+    fireProgress?.call(40);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    fireProgress?.call(100);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  test('QuarkTabEntry deduplicates, caps detected media, and ignores blob URLs', () {
+    final tab = QuarkTabEntry(id: 't1', url: 'https://video.example/watch');
+    expect(tab.addDetectedMedia(url: 'blob:https://video.example/123'), isFalse);
+    expect(tab.addDetectedMedia(url: 'https://cdn.example/live/index.m3u8?token=1', mediaType: 'video', headers: {'Referer': 'https://video.example/'}), isTrue);
+    expect(tab.addDetectedMedia(url: 'https://cdn.example/live/index.m3u8?token=1'), isFalse);
+    expect(tab.detectedMediaList.length, 1);
+    expect(tab.detectedMediaList.first.formatTag, 'HLS');
+    expect(tab.detectedMedia, 'https://cdn.example/live/index.m3u8?token=1');
+
+    for (var i = 0; i < 60; i++) {
+      tab.addDetectedMedia(url: 'https://cdn.example/ep$i.mp4');
+    }
+    expect(tab.detectedMediaList.length, QuarkTabEntry.maxDetectedMedia);
+    expect(tab.detectedMediaList.first.formatTag, 'MP4');
+
+    tab.clearDetectedMedia();
+    expect(tab.detectedMediaList, isEmpty);
+    expect(tab.detectedMedia, isEmpty);
+  });
+
+  test('DslWebEmbedBridgeWiring keeps interceptRequest disabled in non-blocking sniff-only mode', () {
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: true,
+        hasMediaListener: true,
+        hasAdBlockRules: false,
+        sniffOnlyNonBlocking: true,
+        isWindowsOverride: false,
+      ),
+      isFalse,
+    );
+    expect(
+      DslWebEmbedBridgeWiring.shouldUseInterceptRequest(
+        lightweight: true,
+        hasMediaListener: true,
+        hasAdBlockRules: true,
+        sniffOnlyNonBlocking: true,
+        isWindowsOverride: false,
+      ),
+      isTrue,
+    );
+    expect(DslWebEmbedBridgeWiring.buildSniffOnlyUserScripts().length, 1);
+  });
+
+  testWidgets('QuarkBrowserShell wires sniffing badge, sheet, forwarding, clear, and opt-out', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final forwarded = <Map<String, dynamic>>[];
+    final outerNode = DeepNodeDefinition.fromJson({
+      'id': 'mainBrowser',
+      'type': 'WebEmbed',
+      'props': {'chrome': 'quark'},
+      'events': {
+        'onMediaDetected': [{'type': 'toast', 'message': 'ok'}],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuarkBrowserShell(
+            node: outerNode,
+            props: {...makeProps(), 'url': 'https://video.example/watch'},
+            onEmitEvent: (_, {event}) {
+              if (event != null) forwarded.add(event);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final web = tester.widget<DslWebEmbedWidget>(find.byType(DslWebEmbedWidget));
+    expect(web.lightweight, isTrue);
+    expect(web.enableMediaSniff, isTrue);
+    expect(web.node.events['onMediaDetected'], isNotEmpty);
+    expect(find.byKey(const ValueKey('quark_media_count_btn')), findsNothing);
+
+    web.onEmitEvent(web.node.events['onMediaDetected']!, event: {
+      'url': 'https://cdn.example/master.m3u8',
+      'mediaType': 'video',
+      'headers': {'Referer': 'https://video.example/watch'},
+    });
+    await tester.pump();
+    expect(find.byKey(const ValueKey('quark_media_count_btn')), findsOneWidget);
+    expect(forwarded.length, 1);
+
+    await tester.tap(find.byKey(const ValueKey('quark_media_count_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('嗅探到 1 个媒体资源'), findsOneWidget);
+    expect(find.text('HLS'), findsOneWidget);
+    expect(find.text('播放'), findsOneWidget);
+
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quark_media_count_btn')), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuarkBrowserShell(
+            node: makeNode(),
+            props: {...makeProps(), 'url': 'https://video.example/watch', 'enableSniffing': false},
+            onEmitEvent: (_, {event}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final disabledWeb = tester.widget<DslWebEmbedWidget>(find.byType(DslWebEmbedWidget));
+    expect(disabledWeb.enableMediaSniff, isFalse);
+    expect(disabledWeb.node.events['onMediaDetected'], isNull);
   });
 }

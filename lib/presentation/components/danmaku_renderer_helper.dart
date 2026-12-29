@@ -1,34 +1,116 @@
 import 'dart:collection';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../core/config/danmaku_preferences.dart';
 import '../../core/player/danmaku_service.dart';
 
-/// 双层描边弹幕绘制器对（底层实心描边 + 上层高对比度文字）
+/// 双层描边弹幕绘制器对（优先绘制异步预渲染的 `ui.Image` 贴图，就绪前回退双层 `TextPainter`）
 class DanmakuPainterPair {
   final TextPainter stroke;
   final TextPainter fill;
+  ui.Image? bitmap;
+  double bitmapScale = 1.0;
+  bool _rasterizing = false;
+  bool _disposed = false;
   double get width => fill.width;
   double get height => fill.height;
 
-  const DanmakuPainterPair({required this.stroke, required this.fill});
+  DanmakuPainterPair({required this.stroke, required this.fill});
+
+  bool get hasBitmap => bitmap != null && !_disposed;
+
+  void scheduleRasterize(double dpr) {
+    if (_disposed || _rasterizing || bitmap != null) return;
+    final w = fill.width;
+    final h = fill.height;
+    if (w <= 0 || h <= 0 || !w.isFinite || !h.isFinite) return;
+    final scale = (dpr.isFinite ? dpr : 1.0).clamp(1.0, 2.5).toDouble();
+    final pxW = (w * scale).ceil() + 4;
+    final pxH = (h * scale).ceil() + 4;
+    if (pxW <= 0 || pxH <= 0 || pxW > 2048 || pxH > 256) return;
+    _rasterizing = true;
+    try {
+      final recorder = ui.PictureRecorder();
+      final recCanvas = Canvas(recorder);
+      recCanvas.scale(scale);
+      const pad = Offset(1.0, 1.0);
+      stroke.paint(recCanvas, pad);
+      fill.paint(recCanvas, pad);
+      final picture = recorder.endRecording();
+      picture.toImage(pxW, pxH).then((img) {
+        picture.dispose();
+        if (_disposed) { img.dispose(); return; }
+        bitmap = img;
+        bitmapScale = scale;
+      }).catchError((_) {
+        picture.dispose();
+      }).whenComplete(() => _rasterizing = false);
+    } catch (_) {
+      _rasterizing = false;
+    }
+  }
 
   void paint(Canvas canvas, Offset offset) {
+    if (_disposed) return;
+    final img = bitmap;
+    if (img != null) {
+      final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+      final dst = Rect.fromLTWH(offset.dx - 1.0, offset.dy - 1.0, img.width / bitmapScale, img.height / bitmapScale);
+      canvas.drawImageRect(img, src, dst, _bitmapPaint);
+      return;
+    }
     stroke.paint(canvas, offset);
     fill.paint(canvas, offset);
   }
 
+  static final Paint _bitmapPaint = Paint()..filterQuality = FilterQuality.low;
+
   void dispose() {
+    _disposed = true;
+    bitmap?.dispose();
+    bitmap = null;
     stroke.dispose();
     fill.dispose();
   }
 }
 
-/// 弹幕色彩护眼映射与 LRU 双层 TextPainter 缓存（确定性释放原生 Paragraph）
+/// 弹幕色彩护眼映射与 LRU 位图精灵 / 双层 TextPainter 缓存（确定性释放原生 Image/Paragraph）
 class DanmakuPainterCache {
-  static const int _maxEntries = 420;
+  static const int _maxEntries = 320;
   final LinkedHashMap<String, DanmakuPainterPair> _cache = LinkedHashMap();
+  int _lastPrewarmMs = -1000;
 
   int get length => _cache.length;
+
+  /// 在绘制窗口前限频预热未来 1.5s 待入场弹幕（避免 `paint()` 阶段突发 `layout()`）
+  void prewarmWindow({
+    required List<DanmakuItem> sortedItems,
+    required double curSec,
+    required int nowMs,
+    required double fontSize,
+    required DanmakuColorMode colorMode,
+    required double opacity,
+    required double dpr,
+    double lookaheadSec = 1.5,
+    int maxBatch = 16,
+  }) {
+    if (sortedItems.isEmpty || (nowMs - _lastPrewarmMs) < 300) return;
+    _lastPrewarmMs = nowMs;
+    int low = 0, high = sortedItems.length;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (sortedItems[mid].time < curSec) { low = mid + 1; } else { high = mid; }
+    }
+    final endSec = curSec + lookaheadSec;
+    int warmed = 0;
+    for (int i = low; i < sortedItems.length && warmed < maxBatch; i++) {
+      final it = sortedItems[i];
+      if (it.time > endSec) break;
+      final pair = obtain(item: it, fontSize: fontSize, colorMode: colorMode, opacity: opacity, dpr: dpr);
+      pair.scheduleRasterize(dpr);
+      warmed++;
+    }
+  }
 
   void clear() {
     for (final pair in _cache.values) {
@@ -69,6 +151,7 @@ class DanmakuPainterCache {
     required double fontSize,
     required DanmakuColorMode colorMode,
     double opacity = 1.0,
+    double dpr = 1.0,
   }) {
     final safeOpacity = (opacity.isFinite ? opacity : 1.0).clamp(0.0, 1.0);
     final opacityBucket = (safeOpacity * 20).round();
@@ -117,6 +200,7 @@ class DanmakuPainterCache {
     )..layout();
 
     final pair = DanmakuPainterPair(stroke: strokePainter, fill: fillPainter);
+    pair.scheduleRasterize(dpr);
     if (_cache.length >= _maxEntries) {
       final evicted = _cache.remove(_cache.keys.first);
       evicted?.dispose();

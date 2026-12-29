@@ -5,6 +5,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../device/tv_edition_profile.dart';
 import '../database/app_database.dart';
 import '../history/history_display_formatter.dart';
 import '../history/history_episode_snapshot.dart';
@@ -196,6 +197,14 @@ class VideoPipManager extends ChangeNotifier {
         isInSystemPip.value = false;
         systemPipDismissedTick.value = systemPipDismissedTick.value + 1;
         notifyListeners();
+      } else if (call.method == 'onSystemPipAction' && hasActivePip) {
+        final cmd = call.arguments as String?;
+        if (cmd == 'pause') {
+          unawaited(pausePip());
+        } else if (cmd == 'play') {
+          final s = _session;
+          if (s != null && !s.player.state.playing) unawaited(togglePlayPause());
+        }
       }
     });
   }
@@ -321,7 +330,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// Android 系统级画中画是否可用
   Future<bool> isSystemPipSupported() async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return false;
     ensureChannelInitialized();
     try {
       final res = await _pipChannel.invokeMethod<bool>('isSystemPipSupported');
@@ -333,7 +342,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// 触发 Android 原生系统画中画 (切出 App 仍可悬浮观看)
   Future<bool> enterSystemPip({int width = 16, int height = 9}) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return false;
     ensureChannelInitialized();
     try {
       final res = await _pipChannel.invokeMethod<bool>('enterSystemPip', {
@@ -348,7 +357,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// 设置在播放器页面按 Home 键离开 App 时是否自动进入 Android 系统画中画
   Future<void> setAutoPipOnLeave(bool enabled, {bool force = false}) async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return;
     ensureChannelInitialized();
     if (!force && _lastAutoPipEnabled == enabled) return;
     try {
@@ -367,6 +376,8 @@ class VideoPipManager extends ChangeNotifier {
     required bool hasPlaybackError,
     required bool isPlaying,
     String? title,
+    bool? canPrev,
+    bool? canNext,
   }) async {
     final allow = SystemPipReadiness.shouldAllowAutoPip(
       embeddedMode: embeddedMode,
@@ -379,7 +390,7 @@ class VideoPipManager extends ChangeNotifier {
     );
     await setAutoPipOnLeave(allow);
     if (allow || isInSystemPip.value) {
-      await updateKeepaliveMeta(title: title, isPlaying: isPlaying);
+      await updateKeepaliveMeta(title: title, isPlaying: isPlaying, canPrev: canPrev, canNext: canNext);
     }
   }
 
@@ -395,16 +406,23 @@ class VideoPipManager extends ChangeNotifier {
     debugInvokeOverride = null;
   }
 
-  /// 同步当前标题与播放态至 Android 前台保活通知（带去重，避免频繁跨通道调用）
-  Future<void> updateKeepaliveMeta({String? title, required bool isPlaying}) async {
-    if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid)) return;
+  /// 同步当前标题、播放态与选集可用态至 Android 系统画中画及前台保活通知（带去重）
+  Future<void> updateKeepaliveMeta({
+    String? title,
+    required bool isPlaying,
+    bool? canPrev,
+    bool? canNext,
+  }) async {
+    if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip)) return;
     final cleanTitle = (title ?? session?.title ?? '').trim();
-    final key = '$cleanTitle|$isPlaying';
+    final key = '$cleanTitle|$isPlaying|${canPrev ?? ''}|${canNext ?? ''}';
     if (_lastMetaKey == key) return;
     _lastMetaKey = key;
     final args = <String, dynamic>{
       if (cleanTitle.isNotEmpty) 'title': cleanTitle,
       'isPlaying': isPlaying,
+      if (canPrev != null) 'canPrev': canPrev,
+      if (canNext != null) 'canNext': canNext,
     };
     try {
       if (debugInvokeOverride != null) {

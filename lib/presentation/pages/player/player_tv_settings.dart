@@ -249,8 +249,33 @@ Future<void> showTvPlayerSettings(
             outro = (totalDuration - currentPosition).inSeconds.clamp(3, 600);
             emitSkip();
           }),
-      TvSettingEntry(id: 'setting-clear-skip', title: '清除片头片尾记忆', isEnabled: () => onSkipRuleChanged != null,
-        onActivate: () { intro = 0; outro = 0; emitSkip(); }),
+      TvSettingEntry(
+          id: 'setting-clear-intro',
+          title: '清除片头记忆',
+          value: () => intro > 0 ? '$intro 秒' : '未设置',
+          isEnabled: () => onSkipRuleChanged != null && intro > 0,
+          onActivate: () {
+            intro = 0;
+            emitSkip();
+          }),
+      TvSettingEntry(
+          id: 'setting-clear-outro',
+          title: '清除片尾记忆',
+          value: () => outro > 0 ? '$outro 秒' : '未设置',
+          isEnabled: () => onSkipRuleChanged != null && outro > 0,
+          onActivate: () {
+            outro = 0;
+            emitSkip();
+          }),
+      TvSettingEntry(
+          id: 'setting-clear-skip',
+          title: '清除片头片尾记忆',
+          isEnabled: () => onSkipRuleChanged != null && (intro > 0 || outro > 0),
+          onActivate: () {
+            intro = 0;
+            outro = 0;
+            emitSkip();
+          }),
       TvSettingEntry(id: 'setting-controls-position', title: '底部控制栏位置',
         value: () => AppSettings.instance.centerPlayerBottomControls ? '居中' : '偏左',
         onActivate: () => AppSettings.instance.setCenterPlayerBottomControls(!AppSettings.instance.centerPlayerBottomControls)),

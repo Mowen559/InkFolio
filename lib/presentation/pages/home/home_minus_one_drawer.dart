@@ -237,29 +237,35 @@ class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
                 ? BorderRadius.zero
                 : const BorderRadius.horizontal(right: Radius.circular(18)),
             clipBehavior: Clip.antiAlias,
-            child: SafeArea(
-              right: false,
-              child: HikerAccordionSidebar(
-                rules: widget.rules,
-                currentRule: widget.currentRule,
-                basePanelWidth: widget.panelWidth,
-                widePanelWidth: HomeMinusOneDrawer.widePanelWidthFor(screenW),
-                onSelectRule: _selectRule,
-                onRefreshRules: widget.onRefreshRules,
-                onOpenImport: widget.onOpenImport,
-                onRichPanelExpandedChanged: (wide) {
-                  if (mounted && _widePanel != wide) setState(() => _widePanel = wide);
-                },
-                onOpenCloudPassport: () {
-                  widget.onClose();
-                  widget.onOpenCloudPassport?.call();
-                },
-                onOpenSourceManagement: widget.onOpenSourceManagement,
-                onOpenSettings: widget.onOpenSettings,
-                onOpenHistory: widget.onOpenHistory,
-                onOpenDownloads: widget.onOpenDownloads,
-                onClose: widget.onClose,
-                autofocus: true,
+            child: ScaffoldMessenger(
+              child: Scaffold(
+                backgroundColor: Colors.transparent,
+                resizeToAvoidBottomInset: false,
+                body: SafeArea(
+                  right: false,
+                  child: HikerAccordionSidebar(
+                    rules: widget.rules,
+                    currentRule: widget.currentRule,
+                    basePanelWidth: widget.panelWidth,
+                    widePanelWidth: HomeMinusOneDrawer.widePanelWidthFor(screenW),
+                    onSelectRule: _selectRule,
+                    onRefreshRules: widget.onRefreshRules,
+                    onOpenImport: widget.onOpenImport,
+                    onRichPanelExpandedChanged: (wide) {
+                      if (mounted && _widePanel != wide) setState(() => _widePanel = wide);
+                    },
+                    onOpenCloudPassport: () {
+                      widget.onClose();
+                      widget.onOpenCloudPassport?.call();
+                    },
+                    onOpenSourceManagement: widget.onOpenSourceManagement,
+                    onOpenSettings: widget.onOpenSettings,
+                    onOpenHistory: widget.onOpenHistory,
+                    onOpenDownloads: widget.onOpenDownloads,
+                    onClose: widget.onClose,
+                    autofocus: true,
+                  ),
+                ),
               ),
             ),
           )),

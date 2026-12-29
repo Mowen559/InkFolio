@@ -12,6 +12,7 @@ import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
 import '../device/device_profile.dart';
+import '../device/tv_edition_profile.dart';
 import '../database/app_database.dart';
 import '../together/together_invite_clipboard_parser.dart';
 import '../together/together_party_codec.dart';
@@ -105,17 +106,11 @@ class RuleClipboardDetector {
     _lastObservedClipboardText = null;
   }
 
-  void startForegroundWatch(
-    BuildContext Function() contextProvider, {
-    bool Function()? canPrompt,
-  }) {
-    _foregroundContextProvider = contextProvider;
-    _canPromptProvider = canPrompt;
-    _restartForegroundTimer();
+  void startForegroundWatch(BuildContext Function() contextProvider, {bool Function()? canPrompt}) {
+    if (!TvEditionProfile.enableClipboardWatch) { stopForegroundWatch(); return; }
+    _foregroundContextProvider = contextProvider; _canPromptProvider = canPrompt; _restartForegroundTimer();
     final ctx = contextProvider();
-    if (ctx.mounted && (_canPromptProvider?.call() ?? true)) {
-      unawaited(checkAndPrompt(ctx, retryAfterFocusDelay: true));
-    }
+    if (ctx.mounted && (_canPromptProvider?.call() ?? true)) unawaited(checkAndPrompt(ctx, retryAfterFocusDelay: true));
   }
 
   void pauseForegroundWatch() {
@@ -126,10 +121,9 @@ class RuleClipboardDetector {
   }
 
   void resumeForegroundWatch(BuildContext context) {
+    if (!TvEditionProfile.enableClipboardWatch) { stopForegroundWatch(); return; }
     _restartForegroundTimer();
-    if (_canPromptProvider?.call() ?? true) {
-      unawaited(checkAndPrompt(context, retryAfterFocusDelay: true));
-    }
+    if (_canPromptProvider?.call() ?? true) unawaited(checkAndPrompt(context, retryAfterFocusDelay: true));
   }
 
   void stopForegroundWatch() {
@@ -143,6 +137,7 @@ class RuleClipboardDetector {
 
   void _restartForegroundTimer() {
     _foregroundTimer?.cancel();
+    if (!TvEditionProfile.enableClipboardWatch) return;
     final isDesktop = debugIsDesktopOverride ??
         (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux));
     final isAndroid =

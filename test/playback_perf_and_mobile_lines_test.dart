@@ -110,6 +110,34 @@ void main() {
       expect(clock.autoNextRemainingSeconds.value, 3);
       expect(posNotifications, 0);
 
+      // Ceiling rounding avoids truncating 1.99s/1.50s down to 1s
+      clock.updatePosition(
+        const Duration(minutes: 19, seconds: 58, milliseconds: 10),
+        totalDuration: total,
+        danmakuActive: false,
+        controlsVisible: false,
+        canAutoNext: true,
+      );
+      expect(clock.autoNextRemainingSeconds.value, 2);
+
+      clock.updatePosition(
+        const Duration(minutes: 19, seconds: 59, milliseconds: 200),
+        totalDuration: total,
+        danmakuActive: false,
+        controlsVisible: false,
+        canAutoNext: true,
+      );
+      expect(clock.autoNextRemainingSeconds.value, 1);
+
+      clock.updatePosition(
+        total,
+        totalDuration: total,
+        danmakuActive: false,
+        controlsVisible: false,
+        canAutoNext: true,
+      );
+      expect(clock.autoNextRemainingSeconds.value, -1);
+
       // Revealing controls immediately syncs snapshot
       clock.syncVisibleControls(
         currentPosition: const Duration(minutes: 19, seconds: 50),

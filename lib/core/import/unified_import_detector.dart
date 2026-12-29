@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import '../market/hiker_adblock_token_parser.dart';
 import '../market/import/rule_command_classifier.dart';
 import '../theme/dcskin_adapter.dart';
+import '../toolkits/unified_source_domain.dart';
+import '../toolkits/unified_source_ingestor.dart';
 import 'unified_import_models.dart';
 
 /// 统一智能导入纯只读识别器（零 JS 执行、零数据库写入）。
@@ -200,6 +202,12 @@ class UnifiedImportDetector {
     if (lower.endsWith('.zip')) {
       return _inspectZip(filePath, name);
     }
+    if (lower.endsWith('.js')) {
+      try {
+        final content = await File(filePath).readAsString();
+        return _inspectJsText(content, sourceLabel: name, filePaths: paths);
+      } catch (_) {}
+    }
     if (lower.endsWith('.json') || lower.endsWith('.txt')) {
       try {
         final content = await File(filePath).readAsString();
@@ -268,6 +276,66 @@ class UnifiedImportDetector {
       summary: '请选择此链接的类型',
       allowedOverrides: urlOverrides,
       rawText: url,
+    );
+  }
+
+  static UnifiedImportPlan _inspectJsText(
+    String raw, {
+    required String sourceLabel,
+    required List<String> filePaths,
+  }) {
+    final meta = AudioScriptMetadata.parse(raw);
+    if (meta.looksLikeAudioScript) {
+      final title = meta.name.isNotEmpty ? meta.name : sourceLabel;
+      final summary = meta.isMusicFreePlugin
+          ? 'MusicFree 音乐插件 · 加入「源管理」'
+          : (meta.platforms.isNotEmpty
+              ? '洛雪 / 自定义音源（${meta.platforms.join(',')}）· 加入「源管理」'
+              : '洛雪 / 自定义音源 · 加入「源管理」');
+      return UnifiedImportPlan(
+        kind: UnifiedImportKind.lxMusicSource,
+        confidence: ImportConfidence.high,
+        title: title,
+        summary: summary,
+        filePaths: filePaths,
+      );
+    }
+    if (UnifiedSourceIngestor.looksLikeDrpyOrFongMiJs(raw)) {
+      return UnifiedImportPlan(
+        kind: UnifiedImportKind.tvboxConfig,
+        confidence: ImportConfidence.high,
+        title: sourceLabel,
+        summary: 'JS 影视源 · 加入「源管理」',
+        filePaths: filePaths,
+      );
+    }
+    if (raw.contains('catServerFactory') && raw.contains('start')) {
+      return UnifiedImportPlan(
+        kind: UnifiedImportKind.catvodConfig,
+        confidence: ImportConfidence.medium,
+        title: sourceLabel,
+        summary: 'CatVod 猫源脚本 · 建议导入完整目录或 .zip',
+        allowedOverrides: const [
+          UnifiedImportKind.catvodConfig,
+          UnifiedImportKind.lxMusicSource,
+          UnifiedImportKind.tvboxConfig,
+          UnifiedImportKind.sourcePack,
+        ],
+        filePaths: filePaths,
+      );
+    }
+    return UnifiedImportPlan(
+      kind: UnifiedImportKind.lxMusicSource,
+      confidence: ImportConfidence.low,
+      title: sourceLabel,
+      summary: '猜测为 JS 音源脚本，请确认或切换类型',
+      allowedOverrides: const [
+        UnifiedImportKind.lxMusicSource,
+        UnifiedImportKind.tvboxConfig,
+        UnifiedImportKind.catvodConfig,
+        UnifiedImportKind.sourcePack,
+      ],
+      filePaths: filePaths,
     );
   }
 

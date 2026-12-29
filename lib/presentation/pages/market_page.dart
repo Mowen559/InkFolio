@@ -69,7 +69,7 @@ class _MarketPageState extends State<MarketPage> {
         MarketRuleScope.capabilities =>
           _allMarketRules.where((r) => r.isCapabilityBase).toList(),
         MarketRuleScope.apps =>
-          _allMarketRules.where((r) => !r.isCapabilityBase).toList(),
+          _allMarketRules.where((r) => r.isVisibleInAppsMarket).toList(),
         MarketRuleScope.all => _allMarketRules,
       };
 

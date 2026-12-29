@@ -14,6 +14,7 @@ class QuarkBrowserStartPage extends StatefulWidget {
   final ValueChanged<QuarkShortcutItem> onOpenShortcut;
   final VoidCallback onAddShortcut;
   final ValueChanged<QuarkShortcutItem> onDeleteShortcut;
+  final bool active;
 
   const QuarkBrowserStartPage({
     super.key,
@@ -25,6 +26,7 @@ class QuarkBrowserStartPage extends StatefulWidget {
     required this.onOpenShortcut,
     required this.onAddShortcut,
     required this.onDeleteShortcut,
+    this.active = true,
   });
 
   @override
@@ -39,9 +41,25 @@ class _QuarkBrowserStartPageState extends State<QuarkBrowserStartPage> {
   @override
   void initState() {
     super.initState();
-    _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
-    });
+    _syncClockTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant QuarkBrowserStartPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _syncClockTimer();
+  }
+
+  void _syncClockTimer() {
+    if (widget.active) {
+      _now = DateTime.now();
+      _clockTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
+        if (mounted) setState(() => _now = DateTime.now());
+      });
+    } else {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
   }
 
   @override

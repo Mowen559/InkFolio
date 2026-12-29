@@ -133,11 +133,14 @@ void main() {
       final t1 = AdaptiveLoadTier.tier1.toMpvProperties();
       expect(t1['tone-mapping'], 'clip');
       expect(t1['dither-depth'], 'no');
+      expect(t1['glsl-shaders'], '');
       expect(t1['vd-lavc-skipframe'], 'default');
 
       final t2 = AdaptiveLoadTier.tier2.toMpvProperties();
+      expect(t2['glsl-shaders'], '');
       expect(t2['vd-lavc-skipframe'], 'nonref');
       expect(t2['vd-lavc-skiploopfilter'], 'nonref');
+      expect(PlayerAdaptiveDecodeGovernor.pollInterval, const Duration(seconds: 3));
     });
   });
 }

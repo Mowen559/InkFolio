@@ -16,6 +16,9 @@ class HikerAdBlocker {
 
   List<String> get rules => List.unmodifiable(_rawRules);
 
+  bool get hasActiveRules =>
+      enabled && (_blockedHosts.isNotEmpty || _compiledRegexes.isNotEmpty);
+
   /// 从本地 SQLite 异步加载用户配置的拦截规则
   Future<void> ensureLoaded() async {
     if (_loaded) return;

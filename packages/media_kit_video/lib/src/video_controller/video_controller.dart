@@ -68,6 +68,10 @@ class VideoController {
   /// [Rect] of the video output, received from the native implementation.
   final ValueNotifier<Rect?> rect = ValueNotifier<Rect?>(null);
 
+  /// Timestamp of the latest native Surface rebind (used to suppress stall false-positives).
+  final ValueNotifier<DateTime?> lastSurfaceRebindAt =
+      ValueNotifier<DateTime?>(null);
+
   /// {@macro video_controller}
   VideoController(
     this.player, {
@@ -118,14 +122,19 @@ class VideoController {
           // Add listeners.
           void fn0() => id.value = controller.id.value;
           void fn1() => rect.value = controller.rect.value;
+          void fn2() =>
+              lastSurfaceRebindAt.value = controller.lastSurfaceRebindAt.value;
           fn0();
           fn1();
+          fn2();
           controller.id.addListener(fn0);
           controller.rect.addListener(fn1);
+          controller.lastSurfaceRebindAt.addListener(fn2);
           // Remove listeners upon [Player.dispose].
           player.platform?.release.add(() async {
             controller.id.removeListener(fn0);
             controller.rect.removeListener(fn1);
+            controller.lastSurfaceRebindAt.removeListener(fn2);
           });
         } else {
           platform.completeError(

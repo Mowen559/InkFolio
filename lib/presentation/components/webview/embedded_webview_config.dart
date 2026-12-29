@@ -163,6 +163,9 @@ class EmbeddedWebviewConfig {
       return (isDesktop: isDesktopPlatform, customUa: null);
     }
     final lower = rawUa.toLowerCase();
+    if (lower == 'auto' || lower == 'system' || lower == 'default') {
+      return (isDesktop: isDesktopPlatform, customUa: null);
+    }
     if (lower == 'pc' || lower == 'pc_ua' || lower == 'desktop') {
       return (isDesktop: true, customUa: null);
     }

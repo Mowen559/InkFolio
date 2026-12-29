@@ -21,6 +21,8 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenTabSwitcher;
   final ValueChanged<String> onMenuAction;
+  final int mediaCount;
+  final VoidCallback? onOpenMedia;
   final Widget? trailingSlot;
 
   const QuarkBrowserDesktopBar({
@@ -39,6 +41,8 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
     required this.onToggleBookmark,
     required this.onOpenTabSwitcher,
     required this.onMenuAction,
+    this.mediaCount = 0,
+    this.onOpenMedia,
     this.trailingSlot,
   });
 
@@ -110,6 +114,8 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
           SizedBox(width: narrow ? 4 : 8),
           if (onWeb && !narrow)
             IconButton(icon: const Icon(Icons.home_outlined, size: 19), tooltip: '起始页', onPressed: onHome),
+          if (onWeb && mediaCount > 0 && onOpenMedia != null)
+            QuarkMediaCountBadge(count: mediaCount, onTap: onOpenMedia!),
           if (trailingSlot != null) trailingSlot!,
           QuarkTabCountBadge(count: tabCount, onTap: onOpenTabSwitcher),
           QuarkMoreMenuButton(ua: tab.ua, onSelected: onMenuAction),
@@ -130,6 +136,8 @@ class QuarkBrowserMobileBar extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback onOpenTabSwitcher;
   final ValueChanged<String> onMenuAction;
+  final int mediaCount;
+  final VoidCallback? onOpenMedia;
   final Widget? trailingSlot;
 
   const QuarkBrowserMobileBar({
@@ -142,6 +150,8 @@ class QuarkBrowserMobileBar extends StatelessWidget {
     required this.onHome,
     required this.onOpenTabSwitcher,
     required this.onMenuAction,
+    this.mediaCount = 0,
+    this.onOpenMedia,
     this.trailingSlot,
   });
 
@@ -163,10 +173,52 @@ class QuarkBrowserMobileBar extends StatelessWidget {
           IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18), onPressed: onWeb ? onBack : null),
           IconButton(icon: const Icon(Icons.arrow_forward_ios_rounded, size: 18), onPressed: onWeb ? onForward : null),
           IconButton(icon: Icon(onWeb ? Icons.home_rounded : Icons.search_rounded, size: 22), onPressed: onHome),
+          if (onWeb && mediaCount > 0 && onOpenMedia != null)
+            QuarkMediaCountBadge(count: mediaCount, onTap: onOpenMedia!),
           if (trailingSlot != null) trailingSlot!,
           QuarkTabCountBadge(count: tabCount, onTap: onOpenTabSwitcher),
           QuarkMoreMenuButton(ua: tab.ua, onSelected: onMenuAction),
         ],
+      ),
+    );
+  }
+}
+
+class QuarkMediaCountBadge extends StatelessWidget {
+  final int count;
+  final VoidCallback onTap;
+
+  const QuarkMediaCountBadge({super.key, required this.count, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = DeepUiTokens.of(context);
+    return InkWell(
+      key: const ValueKey('quark_media_count_btn'),
+      borderRadius: BorderRadius.circular(99),
+      onTap: onTap,
+      child: Tooltip(
+        message: '查看嗅探到的 $count 个媒体资源',
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          decoration: BoxDecoration(
+            color: t.accentSoft,
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: t.accent.withOpacity(0.45), width: 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.play_arrow_rounded, size: 15, color: t.accent),
+              Text(
+                '$count',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: t.accent),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

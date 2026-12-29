@@ -15,7 +15,47 @@
         android:name="android.permission.POST_NOTIFICATIONS"
         tools:node="remove" />
 
-    <application>
+    <!-- 显式声明硬件特性非必需，防御第三方插件合并隐式注入导致纯有线/无摄像头电视盒子拒装 -->
+    <uses-feature android:name="android.software.leanback" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.faketouch" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" tools:node="replace" />
+
+    <application
+        android:banner="@drawable/tv_banner"
+        tools:replace="android:banner">
+        <activity
+            android:name=".MainActivity"
+            android:banner="@drawable/tv_banner"
+            android:supportsPictureInPicture="false"
+            tools:replace="android:banner,android:supportsPictureInPicture">
+            <!-- 移除 TV 端非必要且易触发厂商安全拦截的网页浏览器接管与通用分享入口 -->
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/*" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".PipTaskMonitorService"
+            tools:node="remove" />
         <service
             android:name=".agent.DeepCloudAppFunctionService"
             tools:node="remove" />

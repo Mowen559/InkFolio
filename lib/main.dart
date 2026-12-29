@@ -24,14 +24,14 @@ import 'core/config/community_support_links.dart';
 import 'core/config/sponsor_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/logging/error_log_service.dart';
+import 'core/market/os_file_open_coordinator.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/lan_sync_service.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/auth/cloud_auth_vault_store.dart';
-import 'core/device/device_profile.dart';
-import 'core/device/device_style_profile.dart';
+import 'core/device/device_profile.dart'; import 'core/device/device_style_profile.dart'; import 'core/device/tv_edition_profile.dart';
 import 'core/platform/os_device_controls_bridge.dart';
 import 'core/platform/os_theme_bridge.dart';
 import 'core/engine/python/python_runtime_loader.dart';
@@ -91,9 +91,8 @@ void main([List<String> args = const []]) async {
   LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
   unawaited(DeviceStyleProfileResolver.warmUp());
-  // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
-  PaintingBinding.instance.imageCache.maximumSize = 300;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
+  PaintingBinding.instance.imageCache.maximumSize = TvEditionProfile.imageCacheMaxSize;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = TvEditionProfile.imageCacheMaxBytes;
 
   // 全局 HTTP 覆盖：穿透自签/过期证书并注入浏览器默认 UA（确保 CachedNetworkImage/Image.network 不被图床 403/HandshakeException 拦截）
   HttpOverrides.global = DeepCloudHttpOverrides();
@@ -144,11 +143,8 @@ void main([List<String> args = const []]) async {
   AgentContextRegistry.instance.isMediaPlayingProvider =
       () => AudioService.instance.isPlaying;
   registerTogetherStageLaunchers(rootNavigatorKey);
-  unawaited(CommunitySupportLinks.hydrateLocalCache()
-      .then((_) => CommunitySupportLinks.syncFromCloud()));
-  unawaited(SponsorConfigService.instance
-      .hydrateLocalCache()
-      .then((_) => SponsorConfigService.instance.syncFromCloud()));
+  unawaited(CommunitySupportLinks.hydrateLocalCache().then((_) => TvEditionProfile.enableStartupCloudMetaSync ? CommunitySupportLinks.syncFromCloud() : null));
+  unawaited(SponsorConfigService.instance.hydrateLocalCache().then((_) => TvEditionProfile.enableStartupCloudMetaSync ? SponsorConfigService.instance.syncFromCloud() : null));
   runApp(const DeepCloudMobileApp());
   startupTrace.mark(StartupMetricStage.appRun);
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -184,9 +180,7 @@ Future<void> _initializeStartupCriticalServices() async {
     } catch (e) {
       debugPrint('Error log initialization ignored: $e');
     }
-    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(
-      baseFilesDir: filesDir.path,
-    );
+    if (TvEditionProfile.enablePythonPrewarm) await PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir.path);
   } catch (e) {
     debugPrint('Persistent sandbox directory init ignored: $e');
   }
@@ -201,6 +195,13 @@ Future<void> _initializeStartupCriticalServices() async {
 }
 
 void _initServicesAsync() async {
+  // 0. 优先初始化设备物理形态与 TV 专版判定，确保后续所有后台模块按正确画像启停
+  try {
+    await DeviceProfile.init();
+  } catch (e, stack) {
+    debugPrint('DeviceProfile.init failed: $e\n$stack');
+  }
+
   // 非首屏服务在本地数据库和会话就绪后预热，不阻塞首帧。
   try {
     await CapabilityBaseRegistry.instance.ensureLoaded();
@@ -232,18 +233,16 @@ void _initServicesAsync() async {
   } catch (e) {
     debugPrint('DslAppRepository.syncContributions ignored: $e');
   }
-  try {
-    await AgentServerLifecycle.instance.attach(
-      isMediaPlaying: () =>
-          AudioService.instance.isPlaying ||
-          AgentMediaBridge.activeVideoMediaHandler != null,
-    );
-    await AppCommandBus.instance.markSystemReady();
-    await NativeAgentBridge.instance
-        .notifyDartReady(navigatorKey: rootNavigatorKey);
-    NativeAgentBridge.instance.syncDynamicShortcuts();
-  } catch (e) {
-    debugPrint('AgentServerLifecycle init ignored: $e');
+  if (TvEditionProfile.enableAgentMcpServer) {
+    try {
+      await AgentServerLifecycle.instance.attach(isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null);
+      await AppCommandBus.instance.markSystemReady();
+      await NativeAgentBridge.instance.notifyDartReady(navigatorKey: rootNavigatorKey);
+      if (TvEditionProfile.enableDynamicShortcuts) NativeAgentBridge.instance.syncDynamicShortcuts();
+    } catch (e) { debugPrint('AgentServerLifecycle init ignored: $e'); }
+  } else {
+    unawaited(AppCommandBus.instance.markSystemReady());
+    OsFileOpenCoordinator.instance.markUiReady(rootNavigatorKey);
   }
 
   // 2. 先初始化云端通行证与安全凭据，确保 SyncManager 启动时即可识别已登录态并自动拉取云端 WebDAV
@@ -284,33 +283,14 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
   }
-  if (!LanSyncService.instance.isRunning) {
-    unawaited(LanSyncService.instance.startServer());
+  if (TvEditionProfile.enableAutoLanSyncServer && !LanSyncService.instance.isRunning) unawaited(LanSyncService.instance.startServer());
+  if (TvEditionProfile.enablePythonPrewarm) {
+    try {
+      final filesDir = p.join((await AppDirectoryResolver.resolveSupportDirectory()).path, 'deepcloud_hiker_files');
+      await PythonRuntimeLoader.getRuntimePath(); await PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir);
+    } catch (e) { debugPrint('PythonRuntimeLoader prewarm error: $e'); }
   }
-
-  // 4. 初始化设备物理形态与响应式断点检测
-  try {
-    await DeviceProfile.init();
-  } catch (e, stack) {
-    debugPrint('DeviceProfile.init failed: $e\n$stack');
-  }
-
-  // 5. 异步预热端侧 Python 运行时与 Chaquopy 兼容脚手架
-  try {
-    final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
-    final filesDir = p.join(supportDir.path, 'deepcloud_hiker_files');
-    await PythonRuntimeLoader.getRuntimePath();
-    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(
-        baseFilesDir: filesDir);
-  } catch (e) {
-    debugPrint('PythonRuntimeLoader prewarm error: $e');
-  }
-
-  // 6. 仅在显式声明为 TV 模式或原生识别为真 TV 硬件时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)
-  final isTvBoot = DeviceProfile.overrideMode == FormFactorOverride.tv ||
-      (DeviceProfile.overrideMode == FormFactorOverride.auto &&
-          (DeviceProfile.nativeCapabilities?.isTvHardware ?? false));
-  if (isTvBoot) {
+  if (TvEditionProfile.isTvRuntime) {
     try {
       DlnaDmrService.instance.start(
         friendlyName: '墨海云笈 客厅电视',
@@ -388,7 +368,7 @@ class DeepCloudMobileApp extends StatelessWidget {
                             child: FloatingOverlayFocusHost(
                               navigatorChild: AppWallpaperBackdrop(child: child ?? const SizedBox.shrink()),
                               overlays: [
-                                GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                                if (TvEditionProfile.enableFloatingPip) GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
                                 GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)
                               ],
                             ),

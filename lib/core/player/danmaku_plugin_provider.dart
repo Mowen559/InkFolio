@@ -476,7 +476,7 @@ class DanmakuPluginProvider {
 
       if (content.isEmpty) return null;
       if (content.contains('<d')) {
-        final items = DanmakuItem.parseXmlDanmaku(content)..sort((a, b) => a.time.compareTo(b.time));
+        final items = (await DanmakuItem.parseXmlDanmakuAsync(content))..sort((a, b) => a.time.compareTo(b.time));
         if (items.isNotEmpty) return DanmakuMatchResult(items: items, sourceLabel: label);
       }
       final trimmed = content.trimLeft();

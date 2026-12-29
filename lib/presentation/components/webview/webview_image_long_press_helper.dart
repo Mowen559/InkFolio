@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../../../core/auth/cloud_auth_profile_helper.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/device/tv_edition_profile.dart';
 
 /// 手机端 / 全端 WebView 长按图片共享操作助手（查看链接、复制、保存至相册/本地、设为头像、打开原图）
 class WebviewImageLongPressHelper {
@@ -167,35 +168,37 @@ class WebviewImageLongPressHelper {
                     if (context.mounted) _toast(context, '已复制图片链接');
                   },
                 ),
-                ListTile(
-                  leading: const Icon(Icons.download_rounded),
-                  title: const Text('保存图片'),
-                  subtitle: Text(
-                    !kIsWeb && Platform.isAndroid ? '保存至相册 Pictures/墨海云笈' : '保存至本地图片目录',
-                    style: const TextStyle(fontSize: 11.5),
+                if (TvEditionProfile.enableMediaStoreImageActions)
+                  ListTile(
+                    leading: const Icon(Icons.download_rounded),
+                    title: const Text('保存图片'),
+                    subtitle: Text(
+                      !kIsWeb && Platform.isAndroid ? '保存至相册 Pictures/墨海云笈' : '保存至本地图片目录',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(sheetCtx);
+                      final res = await downloadAndSaveImage(imageUrl, headers: reqHeaders);
+                      if (context.mounted) _toast(context, res.message, isError: !res.ok);
+                    },
                   ),
-                  onTap: () async {
-                    Navigator.pop(sheetCtx);
-                    final res = await downloadAndSaveImage(imageUrl, headers: reqHeaders);
-                    if (context.mounted) _toast(context, res.message, isError: !res.ok);
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.account_circle_outlined, color: canSetAvatar ? null : cs.onSurface.withAlpha(90)),
-                  title: const Text('设为头像'),
-                  subtitle: Text(
-                    canSetAvatar ? '更新当前登录账号头像' : '仅支持网络图片链接设为头像',
-                    style: const TextStyle(fontSize: 11.5),
+                if (TvEditionProfile.enableMediaStoreImageActions)
+                  ListTile(
+                    leading: Icon(Icons.account_circle_outlined, color: canSetAvatar ? null : cs.onSurface.withAlpha(90)),
+                    title: const Text('设为头像'),
+                    subtitle: Text(
+                      canSetAvatar ? '更新当前登录账号头像' : '仅支持网络图片链接设为头像',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    enabled: canSetAvatar,
+                    onTap: !canSetAvatar
+                        ? null
+                        : () async {
+                            Navigator.pop(sheetCtx);
+                            final res = await setAsUserAvatar(imageUrl);
+                            if (context.mounted) _toast(context, res.message, isError: !res.ok);
+                          },
                   ),
-                  enabled: canSetAvatar,
-                  onTap: !canSetAvatar
-                      ? null
-                      : () async {
-                          Navigator.pop(sheetCtx);
-                          final res = await setAsUserAvatar(imageUrl);
-                          if (context.mounted) _toast(context, res.message, isError: !res.ok);
-                        },
-                ),
                 if (!isDataImg && onOpenOriginal != null)
                   ListTile(
                     leading: const Icon(Icons.open_in_new_rounded),

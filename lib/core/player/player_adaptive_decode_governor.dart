@@ -43,6 +43,7 @@ enum AdaptiveLoadTier {
             'linear-downscaling': 'no',
             'sigmoid-upscaling': 'no',
             'deband': 'no',
+            'glsl-shaders': '',
             'vd-lavc-skipframe': 'default',
             'vd-lavc-skiploopfilter': 'default',
           },
@@ -57,6 +58,7 @@ enum AdaptiveLoadTier {
             'linear-downscaling': 'no',
             'sigmoid-upscaling': 'no',
             'deband': 'no',
+            'glsl-shaders': '',
             'vd-lavc-skipframe': 'nonref',
             'vd-lavc-skiploopfilter': 'nonref',
           },
@@ -104,7 +106,7 @@ class PlayerAdaptiveDecodeGovernor {
 
   static const String storageKey = 'playback_hw_profile_v1';
   static const int maxProfiles = 32;
-  static const Duration pollInterval = Duration(seconds: 5);
+  static const Duration pollInterval = Duration(seconds: 3);
   static const Duration escalationCooldown = Duration(seconds: 6);
 
   final Map<int, _GovernorSession> _sessions = {};
@@ -147,7 +149,7 @@ class PlayerAdaptiveDecodeGovernor {
     required double targetFps,
     required double actualFps,
   }) {
-    if (windowSec < 3.5) return false;
+    if (windowSec < 2.5) return false;
     final totalDrops = (deltaVoDrops < 0 ? 0 : deltaVoDrops) + (deltaDecDrops < 0 ? 0 : deltaDecDrops);
     final safeTarget = targetFps >= 20 ? targetFps : 30.0;
     final expectedFrames = safeTarget * windowSec;

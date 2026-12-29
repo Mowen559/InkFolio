@@ -24,6 +24,46 @@ void main() {
     expect(calls[1].$2, {'title': '星辰大海', 'isPlaying': false});
   });
 
+  test('updateKeepaliveMeta 透传 canPrev / canNext 并在状态变化时触发更新', () async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    VideoPipManager.instance.debugInvokeOverride = (method, args) async {
+      calls.add((method, args));
+    };
+
+    await VideoPipManager.instance.updateKeepaliveMeta(
+      title: '测试剧 - 第2集',
+      isPlaying: true,
+      canPrev: true,
+      canNext: true,
+    );
+    await VideoPipManager.instance.updateKeepaliveMeta(
+      title: '测试剧 - 第2集',
+      isPlaying: true,
+      canPrev: true,
+      canNext: true,
+    );
+    await VideoPipManager.instance.updateKeepaliveMeta(
+      title: '测试剧 - 第3集',
+      isPlaying: true,
+      canPrev: true,
+      canNext: false,
+    );
+
+    expect(calls.length, 2);
+    expect(calls[0].$2, {
+      'title': '测试剧 - 第2集',
+      'isPlaying': true,
+      'canPrev': true,
+      'canNext': true,
+    });
+    expect(calls[1].$2, {
+      'title': '测试剧 - 第3集',
+      'isPlaying': true,
+      'canPrev': true,
+      'canNext': false,
+    });
+  });
+
   test('SystemPipReadiness 仅在已初始化、首帧完成且无错时允许自动画中画', () {
     expect(
       SystemPipReadiness.shouldAllowAutoPip(

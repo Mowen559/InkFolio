@@ -95,7 +95,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
           installedChild: _buildAppsExplorer(context, theme, isDark),
           onRefreshRules: onRefreshRules,
           onOpenRule: onLaunchRule,
-          showAllMarketRules: !showDeveloperSection,
+          showAllMarketRules: false,
         );
       case SidebarNavSection.sources:
       case SidebarNavSection.slots:

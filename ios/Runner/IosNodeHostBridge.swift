@@ -9,6 +9,7 @@ import Foundation
 final class IosNodeHostBridge {
   static let shared = IosNodeHostBridge()
   private var started = false
+  private var nodeHandle: UnsafeMutableRawPointer?
   private let lock = NSLock()
 
   private typealias NodeStartFn = @convention(c) (Int32, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
@@ -25,7 +26,19 @@ final class IosNodeHostBridge {
   }
 
   private func resolveNodeStartSymbol() -> NodeStartFn? {
-    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "node_start") {
+    let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+    if let sym = dlsym(rtldDefault, "node_start") {
+      return unsafeBitCast(sym, to: NodeStartFn.self)
+    }
+    lock.lock()
+    defer { lock.unlock() }
+    if nodeHandle == nil,
+       let fwUrl = Bundle.main.privateFrameworksURL?
+         .appendingPathComponent("NodeMobile.framework/NodeMobile"),
+       FileManager.default.fileExists(atPath: fwUrl.path) {
+      nodeHandle = dlopen(fwUrl.path, RTLD_NOW | RTLD_GLOBAL)
+    }
+    if let handle = nodeHandle, let sym = dlsym(handle, "node_start") {
       return unsafeBitCast(sym, to: NodeStartFn.self)
     }
     return nil

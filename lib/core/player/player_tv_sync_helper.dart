@@ -153,7 +153,7 @@ class PlayerTvSyncHelper {
     double? audioDelaySeconds,
   }) {
     final safeRate = (rate.isFinite && rate > 0) ? rate : 1.0;
-    const framedropMode = 'decoder+vo';
+    const framedropMode = 'vo';
     final delay = (audioDelaySeconds ?? AppSettings.instance.playerAudioDelaySeconds).clamp(-2.0, 2.0);
     return <String, String>{
       'video-sync': 'audio',
