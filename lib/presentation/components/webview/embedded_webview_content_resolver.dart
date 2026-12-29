@@ -130,6 +130,31 @@ class EmbeddedWebviewContentResolver {
     return port > 0 ? WebUri('http://127.0.0.1:$port/__hiker_sandbox') : WebUri('about:blank');
   }
 
+  static final RegExp _referrerMetaPattern = RegExp(
+    r'''<meta\b[^>]*\bname\s*=\s*["']?referrer\b''',
+    caseSensitive: false,
+  );
+  static final RegExp _headOpenTagPattern = RegExp(r'<head\b[^>]*>', caseSensitive: false);
+  static final RegExp _htmlOpenTagPattern = RegExp(r'<html\b[^>]*>', caseSensitive: false);
+
+  /// 内联/ data: HTML 通过本地环回 HTTP 或 about:blank 作为 baseUrl 加载时，WebView 会自动附带
+  /// 该环回地址作为 Referer，导致 `ns.chat.360.cn` 等防盗链图床返回 403。
+  /// 原海阔 data:text/html 页面本就不应携带站点 Referer，这里统一注入 no-referrer 策略。
+  static String ensureNoReferrerMeta(String html) {
+    if (html.trim().isEmpty) return html;
+    if (_referrerMetaPattern.hasMatch(html)) return html;
+    const meta = '<meta name="referrer" content="no-referrer">';
+    final headMatch = _headOpenTagPattern.firstMatch(html);
+    if (headMatch != null) {
+      return html.replaceRange(headMatch.end, headMatch.end, meta);
+    }
+    final htmlMatch = _htmlOpenTagPattern.firstMatch(html);
+    if (htmlMatch != null) {
+      return html.replaceRange(htmlMatch.end, htmlMatch.end, '<head>$meta</head>');
+    }
+    return '<head>$meta</head>$html';
+  }
+
   static ({
     InAppWebViewInitialData? initialData,
     URLRequest? initialUrlRequest,
@@ -141,6 +166,7 @@ class EmbeddedWebviewContentResolver {
     bool? isWindowsOverride,
     @visibleForTesting int? portOverride,
   }) {
+    final preparedHtml = ensureNoReferrerMeta(html);
     final port = portOverride ?? LocalMediaProxyService.instance.port;
     final isWindows = isWindowsOverride ?? Platform.isWindows;
     final useLoopbackHttp = isWindows &&
@@ -148,7 +174,7 @@ class EmbeddedWebviewContentResolver {
         (baseUrlOverride == null || baseUrlOverride.scheme.toLowerCase() != 'file');
     if (useLoopbackHttp) {
       final token = LocalEphemeralHtmlHandler.registerHtml(
-        html,
+        preparedHtml,
         ttl: const Duration(hours: 2),
       );
       final localUrl = LocalEphemeralHtmlHandler.buildLocalUrl(
@@ -164,7 +190,7 @@ class EmbeddedWebviewContentResolver {
     }
     return (
       initialData: InAppWebViewInitialData(
-        data: html,
+        data: preparedHtml,
         mimeType: 'text/html',
         encoding: 'utf-8',
         baseUrl: baseUrlOverride ?? resolveInlineBaseUrl(),

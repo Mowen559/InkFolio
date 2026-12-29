@@ -111,7 +111,9 @@ void main() {
     final body = await utf8.decoder.bind(resp).join();
     expect(resp.statusCode, HttpStatus.ok);
     expect(resp.headers.contentType?.mimeType, 'text/html');
-    expect(body, html);
+    expect(body, contains('<meta name="referrer" content="no-referrer">'));
+    expect(body, contains('<div id="ok">纪妖X5</div>'));
+    expect(body.indexOf('name="referrer"'), lessThan(body.indexOf('<div id="ok">')));
 
     final mobileSource = EmbeddedWebviewContentResolver.resolveInitialSource(
       'https://target.example/panel?id=42',
@@ -120,7 +122,26 @@ void main() {
       portOverride: server.port,
     );
     expect(mobileSource.initialUrlRequest, isNull);
-    expect(mobileSource.initialData?.data, html);
+    expect(mobileSource.initialData?.data, contains('<meta name="referrer" content="no-referrer">'));
+    expect(mobileSource.initialData?.data, contains('<div id="ok">纪妖X5</div>'));
+  });
+
+  test('inline HTML no-referrer 注入覆盖已有 head、无 head 与已有 referrer meta', () {
+    final withHead = EmbeddedWebviewContentResolver.ensureNoReferrerMeta(
+      '<html><head><meta charset="utf-8"></head><body><img src="https://example.invalid/a.jpg"></body></html>',
+    );
+    expect(
+      withHead,
+      '<html><head><meta name="referrer" content="no-referrer"><meta charset="utf-8"></head><body><img src="https://example.invalid/a.jpg"></body></html>',
+    );
+
+    final noHead = EmbeddedWebviewContentResolver.ensureNoReferrerMeta(
+      '<html><body><img src="https://example.invalid/a.jpg"></body></html>',
+    );
+    expect(noHead, startsWith('<html><head><meta name="referrer" content="no-referrer"></head><body>'));
+
+    const explicit = '<html><head><meta name="referrer" content="same-origin"></head><body></body></html>';
+    expect(EmbeddedWebviewContentResolver.ensureNoReferrerMeta(explicit), explicit);
   });
 
   test('LocalHikerX5SyncHandler and resolveLocalFileContent strip query and hash suffixes', () async {

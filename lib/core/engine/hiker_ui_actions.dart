@@ -95,7 +95,12 @@ class HikerUiActions {
           final updated = RuleItem(
             title: payloadMap['title']?.toString() ?? old.title,
             desc: payloadMap.containsKey('desc') ? payloadMap['desc']?.toString() : old.desc,
-            img: payloadMap['img']?.toString() ?? payloadMap['pic']?.toString() ?? old.img,
+            img: payloadMap['img']?.toString() ??
+                payloadMap['pic']?.toString() ??
+                payloadMap['pic_url']?.toString() ??
+                payloadMap['picture']?.toString() ??
+                payloadMap['cover']?.toString() ??
+                old.img,
             url: payloadMap.containsKey('url') ? payloadMap['url']?.toString() : old.url,
             colType: parsedCol?.colType ?? old.colType,
             content: payloadMap.containsKey('content') ? payloadMap['content']?.toString() : old.content,

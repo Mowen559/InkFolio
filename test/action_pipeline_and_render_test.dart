@@ -110,6 +110,21 @@ void main() {
       expect(r[1].extra?['id'], equals('item_2')); // 原有 ID 保持继承
     });
 
+    test('updateItem 支持 pic_url/picture/cover 图片别名更新', () {
+      final actUpdate = HikerUiAction(
+        action: 'updateItem',
+        targetId: 'item_2',
+        payload: {
+          'pic_url': 'https://av-league.com/image/act/39408/39408-0.jpg',
+          'extra': {'id': 'item_2'},
+        },
+      );
+      final r = HikerUiActions.applyActions(initialItems, [actUpdate]);
+      expect(r[1].img, 'https://av-league.com/image/act/39408/39408-0.jpg');
+      expect(r[1].title, '标题2');
+      expect(r[1].extra['id'], 'item_2');
+    });
+
     test('deleteItem 与 deleteItemByCls 准确移除条目', () {
       // 1. deleteItem
       final actDel = HikerUiAction(action: 'deleteItem', targetId: 'item_2');

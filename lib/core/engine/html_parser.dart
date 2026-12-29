@@ -368,21 +368,39 @@ class HikerHtmlParser {
   static String _ownText(dom.Element el) =>
       el.nodes.whereType<dom.Text>().map((t) => t.text).join();
 
+  static final _unquotedAttrSelector = RegExp(
+    r'''(\[[\w:-]+\s*[~|^$*]?=\s*)([^\]"'\s]+)(\s*\])''',
+  );
+  static final _plainCssIdent = RegExp(r'^[A-Za-z0-9_-]+$');
+
+  /// csslib 严格遵循 CSS 语法，`[property=og:image]` 这类未加引号且含冒号/斜杠的属性值会直接解析失败；
+  /// 海阔规则普遍使用这种宽松写法，这里先自动补引号再交给 csslib。
+  static String _normalizeAttributeSelectors(String selector) {
+    if (!selector.contains('[')) return selector;
+    return selector.replaceAllMapped(_unquotedAttrSelector, (match) {
+      final value = match.group(2)!;
+      if (_plainCssIdent.hasMatch(value)) return match.group(0)!;
+      final escaped = value.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+      return '${match.group(1)}"$escaped"${match.group(3)}';
+    });
+  }
+
   static List<dom.Element> _queryCss(dom.Element root, String selector, bool first,
       {bool includeSelf = true}) {
     if (selector.isEmpty) return [];
+    final normalized = _normalizeAttributeSelectors(selector);
     try {
       final matches = first
           ? [
-              if (root.querySelector(selector) case final dom.Element child)
+              if (root.querySelector(normalized) case final dom.Element child)
                 child
             ]
-          : root.querySelectorAll(selector);
+          : root.querySelectorAll(normalized);
       if (matches.isNotEmpty || !includeSelf) return matches;
 
       // A rule may pass a row fragment and then select its outer tag again.
       final fragment = dom.DocumentFragment()..append(root.clone(false));
-      return fragment.querySelector(selector) != null ? [root] : [];
+      return fragment.querySelector(normalized) != null ? [root] : [];
     } on Exception {
       return [];
     } on TypeError {
