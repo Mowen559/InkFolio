@@ -38,6 +38,28 @@ void main() {
       expect(cleaned, 'https://site.com/list/1---1.html');
     });
 
+    test('1.1 HikerUrlResolver: 规则 MY_URL 保留 hiker://empty##host##fypage 的 ##N 页码段', () {
+      const rawUrl = 'hiker://empty##https://avtoday.io/##fypage';
+      expect(
+        HikerUrlResolver.resolveHikerRuleUrl(rawUrl, page: 1),
+        'hiker://empty##https://avtoday.io/##1',
+      );
+      expect(
+        HikerUrlResolver.resolveHikerRuleUrl(rawUrl, page: 3),
+        'hiker://empty##https://avtoday.io/##3',
+      );
+      // 实际 HTTP 预取仍取干净地址
+      expect(
+        HikerUrlResolver.resolveHikerUrl(rawUrl, page: 1),
+        'https://avtoday.io/',
+      );
+      // 普通 http 规则维持既有 MY_URL 清洗行为
+      expect(
+        HikerUrlResolver.resolveHikerRuleUrl('https://huangguoac.com##fypage', page: 2),
+        'https://huangguoac.com',
+      );
+    });
+
     test('2. HikerUrlResolver: 多维筛选参数注入与 ## 多地址解析', () {
       const complexUrl = 'https://site.com/vod/fyclass-fyarea-fypage.html##https://backup.com/vod/list';
       final resolved = HikerUrlResolver.resolveHikerUrl(

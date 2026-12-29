@@ -70,7 +70,9 @@ extension _HomeExecutionPart on _HomePageState {
       selectedMap: useSelectedMap ? _selectedFilterMap : const {},
       defaultCategory: defaultCate,
     );
-    final targetUrl = HikerUrlResolver.resolveHikerUrl(
+    // 传给规则引擎的 currentUrl 必须保留海阔 MY_URL 语义（含 hiker://empty##host##page 的 ##N 页码段），
+    // 实际 HTTP 预取会在 JsEngineSandboxInitializer.resolveAndPrefetch 内再用 resolveHikerUrl 清洗。
+    final targetUrl = HikerUrlResolver.resolveHikerRuleUrl(
       targetRule.url,
       page: page,
       category: filterSelection.category,

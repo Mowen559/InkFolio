@@ -393,6 +393,33 @@ class VariableDao {
     );
   }
 
+  /// 删除规则时彻底清理该规则作用域变量，避免同名规则重新导入后继承旧搜索 url/page 等内存或持久化状态
+  Future<int> clearRuleScopedVars(String ruleTitle) async {
+    final cleanTitle = ruleTitle.trim();
+    if (cleanTitle.isEmpty) return 0;
+    final db = await _getDb();
+    HikerStorageBridge.clearRuleScopedMemory(cleanTitle);
+    final esc = _escapeSqlLike(cleanTitle);
+    bool inRuleScope(String k) =>
+        k.startsWith('$cleanTitle@') ||
+        k.startsWith('my:$cleanTitle:') ||
+        k.startsWith('storage0:my:$cleanTitle:') ||
+        k == '__rule_config__:$cleanTitle' ||
+        k == '__subrules__:$cleanTitle';
+    _kvReadCache.removeWhere((k, _) => inRuleScope(k));
+    return db.delete(
+      'hk_storage',
+      where: "storage_key LIKE ? ESCAPE '\\' OR storage_key LIKE ? ESCAPE '\\' OR storage_key LIKE ? ESCAPE '\\' OR storage_key = ? OR storage_key = ?",
+      whereArgs: [
+        '$esc@%',
+        'my:$esc:%',
+        'storage0:my:$esc:%',
+        '__rule_config__:$cleanTitle',
+        '__subrules__:$cleanTitle',
+      ],
+    );
+  }
+
   /// 自愈清理命中失效播放地址的规则私有缓存变量（覆盖 `<rule>@*`、`my:<rule>:*` 与内存热缓存）
   Future<int> clearRulePlayCachesForUrl(
     String ruleTitle,

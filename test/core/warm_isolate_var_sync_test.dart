@@ -142,6 +142,41 @@ void main() {
       }
     });
 
+    test('putMyVar 不写 DB；clearMyVar 同时清除内存与历史泄漏 SQLite 键', () async {
+      final rule = HikerRule(
+        id: 'warm_sync_mem_var_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([]);',
+      );
+      await AppDatabase.instance.putVar('MultiSourceApp@url', 'https://legacy.example/search');
+      HikerStorageBridge.updateVarMemoryCache('url', 'https://legacy.example/search', rule.title);
+
+      final runner = HikerIsolateRunner.acquire(rule: rule);
+      final dbCallbacks = <String>[];
+      runner.onVarChanged = (k, v) {
+        dbCallbacks.add(k);
+        AppDatabase.instance.putVar(k, v);
+      };
+      try {
+        await runner.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        await runner.executeCode('js:putMyVar("url", "https://new.example/search"); setResult([]);');
+        await HikerIsolateRunner.drainStorageWrites();
+        expect(HikerStorageBridge.getMyVar('url', '', rule.title), 'https://new.example/search');
+        expect(dbCallbacks, isEmpty);
+        expect(await AppDatabase.instance.getVar('MultiSourceApp@url'), 'https://legacy.example/search');
+
+        await runner.executeCode('js:clearMyVar("url"); setResult([]);');
+        await HikerIsolateRunner.drainStorageWrites();
+        expect(HikerStorageBridge.getMyVar('url', 'MISSING', rule.title), 'MISSING');
+        expect(await AppDatabase.instance.getVar('MultiSourceApp@url'), isNull);
+        expect(await AppDatabase.instance.getVar('url'), isNull);
+      } finally {
+        runner.dispose();
+        await AppDatabase.instance.clearVarsByPrefix('MultiSourceApp@');
+      }
+    });
+
     test('invalidateRulePool 代际围栏可阻止失效前在途 Worker 被误回收进池', () async {
       final rule = HikerRule(
         id: 'warm_sync_gen_rule',

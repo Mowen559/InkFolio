@@ -8,6 +8,8 @@ import 'package:synchronized/synchronized.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
 import '../sync/sync_models.dart';
+import '../engine/isolate/isolate_assets_and_storage.dart';
+import '../engine/isolate/isolate_warm_pool.dart';
 import 'cache_and_source_dao.dart';
 import 'database_isolate_guard.dart';
 import 'database_schema_migrator.dart';
@@ -122,8 +124,23 @@ class AppDatabase {
     getVar: getVar,
     getDeviceId: getDeviceId,
     clearRuleCache: clearRuleCache,
+    cleanupRuleScopedState: _cleanupDeletedRuleScopedState,
     onUserDataChanged: _emitUrgentUserDataChanged,
   );
+
+  /// 删除规则后清理该规则作用域变量、常驻内存缓存与暖 Isolate 槽位，
+  /// 防止同名规则重新导入后继承旧搜索 url/page 等状态。
+  Future<void> _cleanupDeletedRuleScopedState(String ruleTitle) async {
+    final title = ruleTitle.trim();
+    if (title.isEmpty) return;
+    try {
+      await IsolateAssetsAndStorage.waitForPendingWrites(
+        timeout: const Duration(milliseconds: 500),
+      );
+    } catch (_) {}
+    HikerIsolateWarmPool.instance.invalidateRule(title);
+    await runWithDb((_) => _variableDao.clearRuleScopedVars(title));
+  }
 
   late final FavoriteHistoryDao _favoriteHistoryDao = FavoriteHistoryDao(
     () => database,

@@ -19,6 +19,7 @@ class RuleDao {
   final Future<String?> Function(String key) _getVar;
   final Future<String> Function()? _getDeviceId;
   final Future<void> Function(String keyOrId)? _clearRuleCache;
+  final Future<void> Function(String ruleTitle)? _cleanupRuleScopedState;
   final VoidCallback? _onUserDataChanged;
 
   RuleDao(
@@ -28,12 +29,14 @@ class RuleDao {
     required Future<String?> Function(String key) getVar,
     Future<String> Function()? getDeviceId,
     Future<void> Function(String keyOrId)? clearRuleCache,
+    Future<void> Function(String ruleTitle)? cleanupRuleScopedState,
     VoidCallback? onUserDataChanged,
   })  : _ensureTableColumns = ensureTableColumns,
         _putVar = putVar,
         _getVar = getVar,
         _getDeviceId = getDeviceId,
         _clearRuleCache = clearRuleCache,
+        _cleanupRuleScopedState = cleanupRuleScopedState,
         _onUserDataChanged = onUserDataChanged;
 
   static final Map<String, HikerRule> _titleRuleCache = {};
@@ -340,6 +343,9 @@ class RuleDao {
         await clearRuleCache(actualId);
         if (title.isNotEmpty) await clearRuleCache(title);
       }
+      if (title.isNotEmpty) {
+        await _cleanupRuleScopedState?.call(title);
+      }
       _onUserDataChanged?.call();
     }
     return count;
@@ -358,9 +364,10 @@ class RuleDao {
     final db = await _getDb();
 
     int count = 0;
+    var existing = <Map<String, Object?>>[];
     await db.transaction((txn) async {
       final placeholders = List.filled(idList.length, '?').join(',');
-      final existing = await txn.query(
+      existing = await txn.query(
         'hk_rules',
         columns: ['id', 'title'],
         where: 'id IN ($placeholders) OR title IN ($placeholders)',
@@ -386,6 +393,18 @@ class RuleDao {
     });
 
     if (count > 0) {
+      final clearRuleCache = _clearRuleCache;
+      for (final row in existing) {
+        final actualId = row['id']?.toString() ?? '';
+        final title = row['title']?.toString() ?? '';
+        if (clearRuleCache != null) {
+          if (actualId.isNotEmpty) await clearRuleCache(actualId);
+          if (title.isNotEmpty) await clearRuleCache(title);
+        }
+        if (title.isNotEmpty) {
+          await _cleanupRuleScopedState?.call(title);
+        }
+      }
       _onUserDataChanged?.call();
     }
     return count;

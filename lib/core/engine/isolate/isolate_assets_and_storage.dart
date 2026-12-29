@@ -75,6 +75,37 @@ class IsolateAssetsAndStorage {
     });
   }
 
+  /// 清理规则内存变量（clearMyVar）时同时清除历史版本误写入 SQLite 的同名键，
+  /// 防止下次 initSandbox 通过 loadAndPurgeScopedVariables 把旧搜索 url/page 复活。
+  static Future<void> clearVariableMemoryAndPersistent(
+    String key,
+    String? ruleTitle,
+  ) {
+    variableWriteRevision++;
+    final cleanKey = key.trim();
+    if (cleanKey.isEmpty) return Future.value();
+    final cleanTitle = ruleTitle?.trim() ?? '';
+    final keys = <String>{cleanKey};
+    if (cleanTitle.isNotEmpty) {
+      final prefix = '$cleanTitle@';
+      if (cleanKey.startsWith(prefix)) {
+        keys.add(cleanKey.substring(prefix.length));
+      } else if (!cleanKey.contains('@')) {
+        keys.add('$cleanTitle@$cleanKey');
+      }
+    }
+    HikerStorageBridge.removeMemoryKeys(keys);
+    if (cleanTitle.isNotEmpty) {
+      HikerStorageBridge.clearVarMemoryCache(cleanKey, cleanTitle);
+    }
+    return _trackStorageWrite(() async {
+      for (final k in keys) {
+        if (k.isEmpty) continue;
+        await AppDatabase.instance.clearVar(k);
+      }
+    });
+  }
+
   static Future<void> drainStorageWrites() async {
     try {
       await _storageWrites;

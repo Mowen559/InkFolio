@@ -59,6 +59,37 @@ void main() {
       expect(seenRequests, equals(['https://m.example.com/item.html']));
     });
 
+    test('fetch 显式携带 headers 时不复用预取 Challenge HTML，必须发真实网络请求', () {
+      final seenRequests = <String>[];
+      final seenUa = <String>[];
+      jsRuntime.onMessage('__native_fetch_sync', (dynamic args) {
+        final decoded = args is String ? jsonDecode(args) : args;
+        final map = decoded as Map;
+        final url = map['url'].toString();
+        seenRequests.add(url);
+        seenUa.add((map['headers'] as Map?)?['User-Agent']?.toString() ?? '');
+        return '<html>fresh-with-ua:$url</html>';
+      });
+
+      jsRuntime.evaluate('''
+        global.MY_URL = 'https://huangguoac.com/video/4584/';
+        global.__preloadedUrl = 'https://huangguoac.com/video/4584/';
+        global.html = '<html>正在检查您的浏览器 __bg/verify</html>';
+      ''');
+
+      final res = jsRuntime.evaluate('''
+        fetch('https://huangguoac.com/video/4584/', { headers: { 'User-Agent': 'MobileUA' } })
+      ''').stringResult;
+      expect(res, '<html>fresh-with-ua:https://huangguoac.com/video/4584/</html>');
+      expect(seenRequests, equals(['https://huangguoac.com/video/4584/']));
+      expect(seenUa, equals(['MobileUA']));
+
+      // 无自定义 headers 的裸 GET 仍复用预取结果
+      final cached = jsRuntime.evaluate("fetch('https://huangguoac.com/video/4584/')").stringResult;
+      expect(cached, '<html>正在检查您的浏览器 __bg/verify</html>');
+      expect(seenRequests.length, 1);
+    });
+
     test('MY_URL 带 ##1 占位时 getResCode 复用预取 HTML，切换后懒拉取干净 URL', () {
       final seenRequests = <String>[];
       jsRuntime.onMessage('__native_fetch_sync', (dynamic args) {

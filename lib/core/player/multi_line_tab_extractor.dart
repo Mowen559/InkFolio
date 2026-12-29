@@ -317,6 +317,8 @@ class MultiLineTabExtractor {
     final prevTitle = engine.onPageTitleChanged;
     final prevVarChanged = engine.onVarChanged;
     final prevVarRemoved = engine.onVarRemoved;
+    final prevMemoryVarChanged = engine.onMemoryVarChanged;
+    final prevMemoryVarRemoved = engine.onMemoryVarRemoved;
     final touchedKeys = <String>{};
 
     engine.onRefresh = null;
@@ -326,6 +328,8 @@ class MultiLineTabExtractor {
     engine.onPageTitleChanged = null;
     engine.onVarChanged = (k, v) => touchedKeys.add(k);
     engine.onVarRemoved = (k) => touchedKeys.add(k);
+    engine.onMemoryVarChanged = (k, v) => touchedKeys.add(k);
+    engine.onMemoryVarRemoved = (k) => touchedKeys.add(k);
 
     final watch = Stopwatch()..start();
     int probed = 0;
@@ -384,6 +388,8 @@ class MultiLineTabExtractor {
       engine.onPageTitleChanged = prevTitle;
       engine.onVarChanged = prevVarChanged;
       engine.onVarRemoved = prevVarRemoved;
+      engine.onMemoryVarChanged = prevMemoryVarChanged;
+      engine.onMemoryVarRemoved = prevMemoryVarRemoved;
       await HikerIsolateRunner.drainStorageWrites();
       if (ownsEngine) {
         engine.dispose();

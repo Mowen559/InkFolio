@@ -469,7 +469,8 @@ class ActionScriptHandler {
         currentUrl: currentUrl, currentHtml: currentHtml, loading: loading,
         didTriggerBack: didTriggerBack, didTriggerRefresh: didTriggerRefresh,
         hasUiActions: engine.collectedUiActions.isNotEmpty,
-        invalidatePoolOnRefresh: false,
+        // refreshPage 后必须使该规则暖 Isolate 失效，避免复用带旧 __varCache/模块闭包的 Worker
+        invalidatePoolOnRefresh: true,
         dispatchClick: dispatchClick, onVarChanged: onVarChanged, onRefresh: onRefresh,
         onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
         onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,

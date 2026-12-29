@@ -85,8 +85,12 @@ class HikerIsolateRunner {
   void Function(HikerUiAction)? onUiAction;
   void Function()? onRefresh;
   void Function(bool)? onBack;
+  /// 持久化变量变更（setItem / clearItem）
   void Function(String, String)? onVarChanged;
   void Function(String)? onVarRemoved;
+  /// 内存变量变更（putMyVar / clearMyVar），不落 SQLite；仅供草稿/多线路探测等监听内存变化
+  void Function(String, String)? onMemoryVarChanged;
+  void Function(String)? onMemoryVarRemoved;
   void Function(String)? onPageTitleChanged;
   void Function(String)? onPagePicUrlChanged;
 
@@ -389,10 +393,20 @@ class HikerIsolateRunner {
         final (key, value) = payload as (String, String?);
         if (!ephemeralStorage) {
           _slot?.recordWorkerVariableMutation(key, value);
-          if (value == null) { HikerStorageBridge.clearVarMemoryCache(key, rule.title); } else { HikerStorageBridge.updateVarMemoryCache(key, value, rule.title); }
+          if (value == null) {
+            HikerStorageBridge.clearVarMemoryCache(key, rule.title);
+            // 清理历史版本误持久化的同名变量，避免 clearMyVar 后刷新又从 SQLite 读回旧值
+            _writes = IsolateAssetsAndStorage.clearVariableMemoryAndPersistent(key, rule.title);
+          } else {
+            HikerStorageBridge.updateVarMemoryCache(key, value, rule.title);
+          }
           IsolateAssetsAndStorage.variableWriteRevision++;
         }
-        if (value != null) { onVarChanged?.call(key, value); } else { onVarRemoved?.call(key); }
+        if (value != null) {
+          onMemoryVarChanged?.call(key, value);
+        } else {
+          onMemoryVarRemoved?.call(key);
+        }
       case 'rule_config':
         final cfgMap = payload as Map<String, dynamic>;
         if (!ephemeralStorage) {
@@ -442,6 +456,7 @@ class HikerIsolateRunner {
     _disposed = true;
     onInitialResult = null; onUiAction = null; onRefresh = null; onBack = null;
     onVarChanged = null; onVarRemoved = null;
+    onMemoryVarChanged = null; onMemoryVarRemoved = null;
     onPageTitleChanged = null; onPagePicUrlChanged = null;
     _markWorkerStopped();
     HikerIsolateWarmPool.instance.release(slot);

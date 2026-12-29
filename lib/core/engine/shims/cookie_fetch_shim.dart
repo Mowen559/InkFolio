@@ -344,8 +344,11 @@ class HikerCookieFetchShim {
           return '';
         }
 
-        // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致时才复用 global.html
-        var isPlainGet = !options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
+        // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致、且未携带自定义请求头/选项时才复用 global.html。
+        // 规则显式传入 headers（如 PoW 站点 bgFetch 的 User-Agent 或 Cookie）时必须走真实网络请求，
+        // 否则会复用预取阶段用默认 UA 得到的 Challenge 页，导致 /__bg/verify 校验失败（403）。
+        var hasCustomFetchHeaders = !!(options && typeof options === 'object' && options.headers && typeof options.headers === 'object' && Object.keys(options.headers).length > 0);
+        var isPlainGet = !options || (typeof options === 'object' && !hasCustomFetchHeaders && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
         var hasPreloadedUrl = (typeof global.__preloadedUrl === 'string' && global.__preloadedUrl.length > 0);
         var matchesPreloadedHtml = hasPreloadedUrl
           ? (_stripHikerUrlModifiers(url) === _stripHikerUrlModifiers(global.__preloadedUrl))

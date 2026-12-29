@@ -220,6 +220,19 @@ class HikerStorageBridge {
     _globalVarCache.removeWhere((k, _) => k.startsWith(prefix));
   }
 
+  /// 删除规则时清理该规则作用域的全部常驻内存状态（title@*、my:title:*、storage0:my:title:*、config、子规则集合）
+  static void clearRuleScopedMemory(String ruleTitle) {
+    final cleanTitle = ruleTitle.trim();
+    if (cleanTitle.isEmpty) return;
+    _globalVarCache.removeWhere((k, _) =>
+        k.startsWith('$cleanTitle@') ||
+        k.startsWith('my:$cleanTitle:') ||
+        k.startsWith('storage0:my:$cleanTitle:') ||
+        k == '__rule_config__:$cleanTitle' ||
+        k == '__subrules__:$cleanTitle');
+    _collectionSubRules.remove(cleanTitle);
+  }
+
   /// 按规则作用域与值关键字移除内存变量（清理失效果断的短效播放链接缓存）
   static List<String> clearRuleVarsMatching(String ruleTitle, Iterable<String> needles) {
     final cleanTitle = ruleTitle.trim();
