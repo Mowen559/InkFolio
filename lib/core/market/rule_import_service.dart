@@ -76,6 +76,8 @@ class RuleImportService {
     String? ruleFilesDirectory,
     String? originKind,
     String? originCode,
+    String? titleOverride,
+    RuleImportConflictResolver? onImportConflict,
   }) async {
     final text = rawInput.trim();
     if (text.isEmpty) {
@@ -166,6 +168,7 @@ class RuleImportService {
           activateImported: activateImported,
           depth: nextDepth,
           ruleFilesDirectory: ruleFilesDirectory,
+          onImportConflict: onImportConflict,
         ),
       );
       if (activateImported &&
@@ -225,15 +228,69 @@ class RuleImportService {
           : const <HikerRule>[];
 
       final mergedRules = <HikerRule>[];
-      for (final rule in parsedRules) {
-        final existingById = rule.id.isNotEmpty ? await AppDatabase.instance.getRuleById(rule.id) : null;
-        final idCollidesWithOtherType = existingById != null && existingById.isDeepApp != rule.isDeepApp;
-        final existingByTitle = await AppDatabase.instance.getRuleByTitle(rule.title);
-        final titleCollidesWithOtherType = existingByTitle != null && existingByTitle.isDeepApp != rule.isDeepApp;
+      for (final parsedRule in parsedRules) {
+        var rule = parsedRule;
+        final overrideTitle = titleOverride?.trim() ?? '';
+        if (overrideTitle.isNotEmpty &&
+            parsedRules.length == 1 &&
+            overrideTitle != rule.title.trim()) {
+          rule = await _renameImportedRuleForNewTitle(rule, overrideTitle);
+        }
+        var existingById = rule.id.isNotEmpty ? await AppDatabase.instance.getRuleById(rule.id) : null;
+        var existingByTitle = await AppDatabase.instance.getRuleByTitle(rule.title);
+        final hasTitleConflict = existingByTitle != null;
+        final hasIdTitleMismatch = existingById != null &&
+            existingById.title.trim() != rule.title.trim();
+        var forceNewRule = false;
+        if ((hasTitleConflict || hasIdTitleMismatch) && onImportConflict != null) {
+          final suggestedTitle = await _suggestUniqueTitle(rule.title);
+          final resolution = await onImportConflict(RuleImportConflict(
+            incoming: rule,
+            existingByTitle: existingByTitle,
+            existingById: existingById,
+            suggestedTitle: suggestedTitle,
+          ));
+          if (resolution == null ||
+              resolution.action == RuleImportConflictAction.cancel) {
+            return RuleImportResult(
+              success: false,
+              cancelled: true,
+              message: '已取消导入',
+            );
+          }
+          if (resolution.action == RuleImportConflictAction.renameAsNew) {
+            final newTitle = (resolution.newTitle ?? '').trim();
+            final error = await _validateNewRuleTitle(newTitle);
+            if (error != null) {
+              return RuleImportResult(success: false, message: error);
+            }
+            rule = await _renameImportedRuleForNewTitle(rule, newTitle);
+            existingById = null;
+            existingByTitle = null;
+            forceNewRule = true;
+          }
+        } else if (!hasTitleConflict && hasIdTitleMismatch) {
+          // 无 UI 回调的后台导入遇到“同 ID 不同名”：按新标题重新生成 ID，保留原规则不被覆盖
+          rule = await _renameImportedRuleForNewTitle(rule, rule.title);
+          existingById = null;
+          forceNewRule = true;
+        } else if (hasTitleConflict && hasIdTitleMismatch) {
+          // 同标题规则与同 ID 规则指向不同记录时，以同标题规则为更新目标，严禁覆盖错规则
+          existingById = existingByTitle;
+        }
+        final effectiveExistingById = forceNewRule ? null : existingById;
+        final effectiveExistingByTitle = forceNewRule ? null : existingByTitle;
+        final idCollidesWithOtherType =
+            effectiveExistingById != null && effectiveExistingById.isDeepApp != rule.isDeepApp;
+        final titleCollidesWithOtherType =
+            effectiveExistingByTitle != null && effectiveExistingByTitle.isDeepApp != rule.isDeepApp;
         final existing = idCollidesWithOtherType
-            ? (titleCollidesWithOtherType ? null : existingByTitle)
-            : (existingById ?? (titleCollidesWithOtherType ? null : existingByTitle));
-        final incomingSafe = ((idCollidesWithOtherType || titleCollidesWithOtherType) && existing == null && rule.id.isNotEmpty)
+            ? (titleCollidesWithOtherType ? null : effectiveExistingByTitle)
+            : (effectiveExistingById ??
+                (titleCollidesWithOtherType ? null : effectiveExistingByTitle));
+        final incomingSafe = ((idCollidesWithOtherType || titleCollidesWithOtherType) &&
+                existing == null &&
+                rule.id.isNotEmpty)
             ? rule.copyWith(id: '${rule.id}_${rule.isDeepApp ? "deep" : "hiker"}')
             : rule;
         final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
@@ -353,6 +410,85 @@ class RuleImportService {
   /// 递归多层解包，最终提纯出 HikerRule 列表
   Future<List<HikerRule>> resolveRulesFromText(String input, {int depth = 0}) =>
       RuleTextResolver.resolveRulesFromText(input, depth: depth);
+
+  static Future<String> _suggestUniqueTitle(String rawTitle) async {
+    final base = rawTitle.trim().isEmpty ? '未命名规则' : rawTitle.trim();
+    for (var i = 1; i <= 200; i++) {
+      final candidate = i == 1 ? base : '$base ($i)';
+      final byTitle = await AppDatabase.instance.getRuleByTitle(candidate);
+      if (byTitle == null) return candidate;
+    }
+    return '$base (${DateTime.now().millisecondsSinceEpoch})';
+  }
+
+  static Future<String?> _validateNewRuleTitle(String title) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return '规则名称不能为空';
+    if (cleanTitle == '未命名规则') return '请填写有效的规则名称';
+    final sameTitle = await AppDatabase.instance.getRuleByTitle(cleanTitle);
+    if (sameTitle != null) {
+      return '规则名称「$cleanTitle」已存在，请修改名称';
+    }
+    return null;
+  }
+
+  /// 按标题派生唯一 ID：历史数据的 id 可能恰好等于新标题的稳定哈希（例如原名 missav 的旧 ID
+  /// 实际来自旧标题 𝐌𝐢𝐬𝐬𝐀𝐕本地），因此标题唯一但稳定 ID 冲突时追加序号避开已有主键。
+  static Future<String> _resolveUniqueRuleId(String cleanTitle) async {
+    final baseId = HikerRule.generateStableId(cleanTitle);
+    if (await AppDatabase.instance.getRuleById(baseId) == null) return baseId;
+    for (var i = 2; i <= 999; i++) {
+      final candidate = '${baseId}_$i';
+      if (await AppDatabase.instance.getRuleById(candidate) == null) {
+        return candidate;
+      }
+    }
+    return '${baseId}_${DateTime.now().microsecondsSinceEpoch}';
+  }
+
+  static Future<HikerRule> _renameImportedRuleForNewTitle(
+    HikerRule rule,
+    String rawTitle,
+  ) async {
+    final cleanTitle = rawTitle.trim();
+    final newId = await _resolveUniqueRuleId(cleanTitle);
+    var sourceJson = rule.sourceJson;
+    if (sourceJson != null && sourceJson.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(sourceJson);
+        if (decoded is Map) {
+          final map = Map<String, dynamic>.from(decoded);
+          var changed = false;
+          for (final key in const ['title', 'rule_name', 'name', 'ruleName']) {
+            if (map.containsKey(key)) {
+              map[key] = cleanTitle;
+              changed = true;
+            }
+          }
+          for (final key in const ['id', 'rule_id', 'ruleId']) {
+            if (map.containsKey(key)) {
+              map[key] = newId;
+              changed = true;
+            }
+          }
+          if (map['app'] is Map) {
+            final app = Map<String, dynamic>.from(map['app'] as Map);
+            if (app.containsKey('name')) {
+              app['name'] = cleanTitle;
+              map['app'] = app;
+              changed = true;
+            }
+          }
+          if (changed) sourceJson = jsonEncode(map);
+        }
+      } catch (_) {}
+    }
+    return rule.copyWith(
+      id: newId,
+      title: cleanTitle,
+      sourceJson: sourceJson,
+    );
+  }
 
   @visibleForTesting
   static HikerRule createJuyueTemplateHostRuleForTest() =>

@@ -11,6 +11,7 @@ import '../../../core/market/rule_import_service.dart';
 import '../../../core/toolkits/dsl_resource_source_store.dart';
 import '../../../domain/models/rule.dart';
 import 'clipboard_media_action_dialog.dart';
+import 'rule_import_conflict_dialog.dart';
 import 'rule_import_group_selector.dart';
 import 'rule_import_post_prompt.dart';
 import 'tv_rule_import_dialog.dart';
@@ -104,9 +105,11 @@ class RuleImportDialog {
         targetGroup: targetGroup,
         useAutoGroupRecommendation: useAutoGroupRecommendation,
         activateImported: false,
+        onImportConflict: (conflict) => RuleImportConflictDialog.show(context, conflict),
       );
       dismissLoading();
       if (!context.mounted) return;
+      if (result.cancelled) return;
 
       if (result.success) {
         await onReloadRules();

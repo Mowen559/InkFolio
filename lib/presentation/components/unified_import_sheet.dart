@@ -288,6 +288,8 @@ class _UnifiedImportSheetState extends State<UnifiedImportSheet> {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(res.message)),
       );
+    } else if (res.message == '已取消导入') {
+      setState(() {});
     } else {
       setState(() => _error = res.message);
     }

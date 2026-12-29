@@ -7,6 +7,7 @@ import '../../presentation/kit/workspace_kit_preview_sheet.dart';
 import '../../presentation/pages/market_page.dart';
 import '../kit/workspace_kit_models.dart';
 import '../../presentation/pages/rules/clipboard_media_action_dialog.dart';
+import '../../presentation/pages/rules/rule_import_conflict_dialog.dart';
 import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
