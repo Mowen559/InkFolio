@@ -411,6 +411,21 @@ class RuleImportService {
   Future<List<HikerRule>> resolveRulesFromText(String input, {int depth = 0}) =>
       RuleTextResolver.resolveRulesFromText(input, depth: depth);
 
+  /// 为“另存为新规则 / 复制规则”场景生成唯一的候选标题（仅检查标题占用）。
+  static Future<String> suggestUniqueRuleTitle(String rawTitle) =>
+      _suggestUniqueTitle(rawTitle);
+
+  /// 校验新建规则标题是否合法且未被占用。
+  static Future<String?> validateNewRuleTitle(String title) =>
+      _validateNewRuleTitle(title);
+
+  /// 按新标题重建规则副本的 ID 与 sourceJson 元数据，不改动原规则。
+  static Future<HikerRule> rekeyRuleForNewTitle(
+    HikerRule rule,
+    String newTitle,
+  ) =>
+      _renameImportedRuleForNewTitle(rule, newTitle);
+
   static Future<String> _suggestUniqueTitle(String rawTitle) async {
     final base = rawTitle.trim().isEmpty ? '未命名规则' : rawTitle.trim();
     for (var i = 1; i <= 200; i++) {

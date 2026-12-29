@@ -44,14 +44,7 @@ class ColTypeResolver {
     final baseSpan = colType.spanCount;
     if (baseSpan >= 60) return gridCrossAxisCount;
     if (availableWidth == null || availableWidth < 600) {
-      // 仅 movie_2 尊重原始 span=30 保持 2 列；pic_2 / pic_2_card / card_pic_2 等仍保持移动端 3 列统一策略。
-      if ((availableWidth == null || availableWidth >= 300) &&
-          (colType == ArticleColType.pic2 ||
-              colType == ArticleColType.pic2Card ||
-              colType == ArticleColType.cardPic2 ||
-              colType == ArticleColType.cardPic22)) {
-        return gridCrossAxisCount ~/ 3;
-      }
+      // 移动端 span=30 卡片统一 2 列策略（movie_2 / pic_2 / pic_2_card / card_pic_2 / card_pic_2_2 等）。
       if (availableWidth != null &&
           availableWidth < 480 &&
           (colType == ArticleColType.text4 || colType == ArticleColType.text5)) {

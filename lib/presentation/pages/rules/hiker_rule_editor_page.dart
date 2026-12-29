@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/agent/agent_context_registry.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/market/rule_copy_service.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../core/market/rule_share_service.dart';
 import '../../../core/navigation/safe_navigator.dart';
@@ -261,6 +262,131 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     return rule;
   }
 
+  Future<String?> _promptCopyRuleTitle(String initialTitle) async {
+    final ctrl = TextEditingController(text: initialTitle);
+    String? errorText;
+    final result = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> submit() async {
+            final title = ctrl.text.trim();
+            final err = await RuleImportService.validateNewRuleTitle(title);
+            if (!ctx.mounted) return;
+            if (err != null) {
+              setDialogState(() => errorText = err);
+              return;
+            }
+            Navigator.of(ctx).pop(title);
+          }
+
+          return AlertDialog(
+            title: const Text('另存为新规则'),
+            content: SizedBox(
+              width: 420,
+              child: TextField(
+                controller: ctrl,
+                autofocus: true,
+                maxLength: 80,
+                decoration: InputDecoration(
+                  labelText: '新规则名称',
+                  helperText: '将按新名称重新生成规则 ID，原规则保持不变',
+                  errorText: errorText,
+                  border: const OutlineInputBorder(),
+                  counterText: '',
+                ),
+                onSubmitted: (_) => submit(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(null),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: submit,
+                child: const Text('另存为'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    ctrl.dispose();
+    return result;
+  }
+
+  Future<void> _saveAsNewRule() async {
+    if (_saving) return;
+    final source = _draft.buildDraftRule();
+    final result = HikerRuleValidator.validateRule(source);
+    if (!result.valid) {
+      final msgs = result.errors.map((e) => '• ${e.field}: ${e.message}').join('\n');
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('校验未通过'),
+          content: SelectableText(msgs),
+          actions: [
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('去修改')),
+          ],
+        ),
+      );
+      return;
+    }
+    if (result.warnings.isNotEmpty) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('发现 ${result.warnings.length} 条提示，仍要另存吗？'),
+          content: SelectableText(result.warnings.map((w) => '• ${w.message}').join('\n')),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('返回修改')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('仍要另存')),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+    }
+    final suggested = await RuleCopyService.suggestCopyTitle(
+      source.title.trim().isEmpty ? _draft.baseRule.title : source.title,
+    );
+    if (!mounted) return;
+    final newTitle = await _promptCopyRuleTitle(suggested);
+    if (newTitle == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final copyDraft = await RuleCopyService.buildCopy(
+        source: source,
+        newTitle: newTitle,
+      );
+      if (!mounted) return;
+      final saved = widget.onSaveRule != null
+          ? await widget.onSaveRule!(copyDraft)
+          : await RuleCopyService.saveAsNewCopy(
+              source: source,
+              newTitle: newTitle,
+            );
+      if (!mounted) return;
+      _draft.applyRule(saved);
+      _draft.markSavedSnapshot(saved);
+      setState(() {
+        _dirty = false;
+        _saving = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已另存为新规则「${saved.title}」')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('另存失败: $e')),
+      );
+    }
+  }
+
   Future<void> _showImportIntoEditorDialog() async {
     final inputCtrl = TextEditingController();
     final raw = await showDialog<String>(
@@ -377,12 +503,19 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
                   final cmd = RuleShareService.instance.buildStandardRuleCommand(_draft.buildDraftRule());
                   Clipboard.setData(ClipboardData(text: cmd));
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制标准规则口令')));
+                } else if (v == 'save_as_new') {
+                  _saveAsNewRule();
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'import', child: Text('从口令 / JSON 导入回填')),
-                PopupMenuItem(value: 'copy_json', child: Text('复制规则 JSON')),
-                PopupMenuItem(value: 'copy_cmd', child: Text('导出标准分享口令')),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'import', child: Text('从口令 / JSON 导入回填')),
+                const PopupMenuItem(value: 'copy_json', child: Text('复制规则 JSON')),
+                const PopupMenuItem(value: 'copy_cmd', child: Text('导出标准分享口令')),
+                if (_draft.isEditing)
+                  const PopupMenuItem(
+                    value: 'save_as_new',
+                    child: Text('另存为新规则（生成新 ID）'),
+                  ),
               ],
             ),
             Padding(

@@ -8,11 +8,11 @@ import 'package:deepcloud_mobile/presentation/components/deep_adaptive_grid_view
 
 void main() {
   group('Mobile grid column resolution', () {
-    test('movie_2 keeps 2 columns on mobile while other span-30 card types remain 3 columns', () {
+    test('movie_2 and span-30 card types keep unified 2 columns on mobile', () {
       const threeColSpan = ColTypeResolver.gridCrossAxisCount ~/ 3;
       const twoColSpan = ColTypeResolver.gridCrossAxisCount ~/ 2;
 
-      // movie_2 恢复自然 span=30 的 2 列布局
+      // movie_2 保持自然 span=30 的 2 列布局
       for (final width in [360.0, 420.0, 599.0, null, 260.0]) {
         expect(
           ColTypeResolver.resolveResponsiveSpan(ArticleColType.movie2, width),
@@ -21,19 +21,20 @@ void main() {
         );
       }
 
-      // pic_2 / card_pic_2 等仍保持移动端 3 列统一策略
+      // pic_2 / pic_2_card / card_pic_2 / card_pic_2_2 统一移动端 2 列策略
       for (final type in [
         ArticleColType.pic2,
         ArticleColType.pic2Card,
         ArticleColType.cardPic2,
         ArticleColType.cardPic22,
       ]) {
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 360), threeColSpan, reason: '${type.code} @ 360');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 420), threeColSpan, reason: '${type.code} @ 420');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 599), threeColSpan, reason: '${type.code} @ 599');
-        expect(ColTypeResolver.resolveResponsiveSpan(type, null), threeColSpan, reason: '${type.code} @ null');
-        // 超窄分屏保留 2 列防挤压
-        expect(ColTypeResolver.resolveResponsiveSpan(type, 260), twoColSpan, reason: '${type.code} @ 260');
+        for (final width in [360.0, 420.0, 599.0, null, 260.0]) {
+          expect(
+            ColTypeResolver.resolveResponsiveSpan(type, width),
+            twoColSpan,
+            reason: '${type.code} @ $width',
+          );
+        }
       }
 
       // 枚举契约原值不变
@@ -60,7 +61,7 @@ void main() {
       }
     });
 
-    testWidgets('DeviceProfile.getResponsiveColumnCount matches mobile movie2=2 and pic2=3', (tester) async {
+    testWidgets('DeviceProfile.getResponsiveColumnCount matches mobile movie2=2 and pic2=2', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -93,7 +94,7 @@ void main() {
         ),
       );
       expect(movie2Cols, 2);
-      expect(pic2Cols, 3);
+      expect(pic2Cols, 2);
       expect(movie3Cols, 3);
     });
 
