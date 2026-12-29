@@ -428,26 +428,6 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
               navAnchorId: _navAnchorId,
               onSelectSection: _selectSection,
               onSelectDynamicSlot: (key) {
-                ContributedSlotDescriptor? target;
-                for (final s in dynamicPanels) {
-                  if (s.uniqueKey == key) {
-                    target = s;
-                    break;
-                  }
-                }
-                if (target != null && isSidebarFullscreenSlot(target)) {
-                  final nav = Navigator.of(context);
-                  final rulesSnapshot = widget.rules;
-                  widget.onClose?.call();
-                  openSidebarFullscreenSlot(
-                    navigator: nav,
-                    context: nav.context,
-                    descriptor: target,
-                    rules: rulesSnapshot,
-                    onSelectRule: widget.onSelectRule,
-                  );
-                  return;
-                }
                 setState(() => _activeDynamicSlotKey = key);
                 _notifyWideMode(true);
               },
