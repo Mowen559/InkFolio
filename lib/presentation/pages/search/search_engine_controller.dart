@@ -330,6 +330,8 @@ class SearchEngineController {
     }
   }
 
+  static final DslIsolateExecutor _sharedDslExecutor = DslIsolateExecutor();
+
   /// 拉取单规则搜索的下一页（单规则分页无限滚动）
   Future<List<RuleItem>> fetchRulePage({
     required HikerRule rule,
@@ -349,7 +351,7 @@ class SearchEngineController {
         if (pipeName.isEmpty) return const [];
         final entryState =
             pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
-        final out = await DslIsolateExecutor().execute(pkg, pipeName, {
+        final out = await _sharedDslExecutor.execute(pkg, pipeName, {
           'params': {'keyword': keyword, 'page': page},
           'state': {...entryState, 'keyword': keyword, 'page': page},
           'route': const {},
@@ -362,7 +364,7 @@ class SearchEngineController {
             img: '${m['cover'] ?? m['pic'] ?? ''}'.trim(),
             desc: '${m['badge'] ?? m['subtitle'] ?? ''}'.trim(),
             url: 'deepdsl://detail',
-            colType: ArticleColType.movie3Marquee,
+            colType: ArticleColType.movie3,
             extra: {'deepAppItem': m},
           );
         }).where((it) => it.title.isNotEmpty).toList();
@@ -409,18 +411,20 @@ class SearchEngineController {
     }
   }
 
+  String _resultDedupeKey(RuleItem it) {
+    final deep = it.extra['deepAppItem'];
+    final deepId = deep is Map ? '${deep['id'] ?? deep['url'] ?? deep['vod_id'] ?? ''}' : '';
+    return '${it.title}|${it.url ?? ''}|${it.img ?? ''}|$deepId';
+  }
+
   /// 追加单规则分页结果（按规则去重并同步 itemRuleMap）
   void appendRuleResults(HikerRule rule, List<RuleItem> items) {
     if (items.isEmpty) return;
     final existing = ruleResultsMap[rule.id] ?? const <RuleItem>[];
-    final existingUrls = <String>{
-      for (final it in existing)
-        '${it.title}|${it.url ?? ''}|${it.img ?? ''}',
-    };
+    final existingUrls = <String>{for (final it in existing) _resultDedupeKey(it)};
     final fresh = <RuleItem>[];
     for (final item in items) {
-      final key = '${item.title}|${item.url ?? ''}|${item.img ?? ''}';
-      if (!existingUrls.add(key)) continue;
+      if (!existingUrls.add(_resultDedupeKey(item))) continue;
       itemRuleMap[item] = rule;
       fresh.add(item);
     }

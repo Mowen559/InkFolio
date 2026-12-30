@@ -107,11 +107,16 @@ class HikerJavaZipAndNioShimScript {
         if (this._finished) return;
         this._finished = true;
         var raw = _gzipStreamCollect(this);
+        this._parts = [];
+        this._len = 0;
         var b64In = _zipBytesToB64(raw);
         var b64Out = (typeof global.sendMessage === 'function')
             ? global.sendMessage('__native_zlibDeflate', JSON.stringify({ data: b64In, mode: 'gzip' }))
             : '';
         var gz = _zipB64ToInt8(b64Out);
+        if (raw.length > 0 && gz.length === 0) {
+          try { if (typeof global.log === 'function') global.log('[GZIPOutputStream] deflate returned empty for ' + raw.length + ' bytes'); } catch (_) {}
+        }
         if (gz.length > 0 && this._out && typeof this._out.write === 'function') {
           this._out.write(gz, 0, gz.length);
         }

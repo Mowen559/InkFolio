@@ -55,5 +55,41 @@ class CookieFetchUrlHelpers {
         }
         return res.join('; ');
       }
+
+      function _parseHikerUrlOptions(rawUrl) {
+        var s = String(rawUrl || '').trim().replace(/^hiker:\/\/empty##/i, '').trim();
+        var hashIdx = s.indexOf('#');
+        if (hashIdx >= 0) s = s.substring(0, hashIdx).trim();
+        var semiIdx = s.indexOf(';');
+        if (semiIdx < 0) return { url: s, options: null, cacheKey: s };
+        var url = s.substring(0, semiIdx).trim();
+        var optStr = s.substring(semiIdx + 1).trim();
+        var parts = optStr.split(';');
+        var method = (parts[0] || 'get').trim().toUpperCase();
+        var headers = {};
+        var body = '';
+        var mBrace = optStr.match(/\{([\s\S]*)\}\s*$/);
+        if (mBrace) {
+          var inner = mBrace[1].trim();
+          var pairs = inner.split('&&');
+          for (var i = 0; i < pairs.length; i++) {
+            var p = pairs[i].trim();
+            if (!p) continue;
+            var at = p.indexOf('@');
+            if (at > 0) {
+              var k = p.substring(0, at).trim();
+              var v = p.substring(at + 1).trim();
+              if (k.toLowerCase() === 'body') body = v;
+              else headers[k] = v;
+            } else if (/^body=/i.test(p)) {
+              body = p.substring(5);
+            }
+          }
+        }
+        var opts = { method: method === 'POST' ? 'POST' : 'GET' };
+        if (Object.keys(headers).length > 0) opts.headers = headers;
+        if (body) opts.body = body;
+        return { url: url, options: opts, cacheKey: s };
+      }
 ''';
 }

@@ -275,7 +275,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     try {
       final saved = widget.onSaveRule != null
           ? await widget.onSaveRule!(copyDraft)
-          : await RuleCopyService.saveAsNewCopy(source: copyDraft, newTitle: copyDraft.title);
+          : await RuleCopyService.savePreparedCopy(copyDraft);
       if (!mounted) return;
       _draft.applyRule(saved);
       _draft.markSavedSnapshot(saved);

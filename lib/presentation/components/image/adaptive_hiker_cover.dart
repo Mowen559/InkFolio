@@ -66,6 +66,8 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
   double? _resolvedRatio;
   ImageStream? _stream;
   ImageStreamListener? _listener;
+  CoverGroupAspectController? _ownedProbeController;
+  bool _probeDone = false;
 
   @override
   void initState() {
@@ -95,6 +97,10 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
     }
     _stream = null;
     _listener = null;
+    if (!_probeDone && _ownedProbeController != null) {
+      _ownedProbeController!.releaseProbe();
+      _ownedProbeController = null;
+    }
   }
 
   void _reportGroupRatio(String url, double ratio) {
@@ -135,6 +141,8 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
         _resolvedRatio = groupController.value;
         return;
       }
+      _ownedProbeController = groupController;
+      _probeDone = false;
     }
 
     void probeViaProvider() {
@@ -149,11 +157,16 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
         (ImageInfo info, bool _) {
           final w = info.image.width.toDouble();
           final h = info.image.height.toDouble();
-          if (w > 0 && h > 0) _applyResolvedRatio(url, w / h);
+          if (w > 0 && h > 0) {
+            _probeDone = true;
+            _ownedProbeController = null;
+            _applyResolvedRatio(url, w / h);
+          }
           _detachListener();
         },
         onError: (_, __) {
-          groupController?.releaseProbe();
+          _ownedProbeController?.releaseProbe();
+          _ownedProbeController = null;
           _detachListener();
         },
       );
@@ -188,11 +201,14 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
         frame.image.dispose();
         codec.dispose();
         if (w > 0 && h > 0) {
+          _probeDone = true;
+          _ownedProbeController = null;
           if (mounted) _applyResolvedRatio(url, w / h);
           return;
         }
       } catch (_) {}
-      groupController?.releaseProbe();
+      _ownedProbeController?.releaseProbe();
+      _ownedProbeController = null;
       fallback();
     }());
   }

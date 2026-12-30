@@ -452,17 +452,21 @@ class HikerCookieFetchShim {
         if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preCore || resolvedCore === preCore)) {
           return global.html;
         }
-        // 懒拉取使用剥离 ##修饰符 后的干净 URL（保留 ; 参数）；原始 MY_URL 常带 ##1 / ##fypage 占位
-        // 剥离 ## 修饰符与 ;get;UTF-8;{headers} 选项；否则 search_url 等带选项的地址会被当成普通 URL 发给源站
-        var fetchUrl = isHttpTarget ? _stripHikerUrlModifiers(resolved, true) : resolved;
+        // 解析 ;method;charset;{headers/body} 为 (cleanUrl, options)，既不把 ; 选项发给源站，也不丢失 POST/headers
+        var parsedTarget = isHttpTarget ? _parseHikerUrlOptions(resolved) : { url: resolved, options: null, cacheKey: resolved };
         if (isHttpTarget && typeof global.request === 'function') {
           global.__lazyResCache = global.__lazyResCache || {};
-          if (global.__lazyResCache.hasOwnProperty(fetchUrl)) {
-            return global.__lazyResCache[fetchUrl];
+          global.__lazyResCacheKeys = global.__lazyResCacheKeys || [];
+          if (global.__lazyResCache.hasOwnProperty(parsedTarget.cacheKey)) {
+            return global.__lazyResCache[parsedTarget.cacheKey];
           }
           try {
-            var fetched = global.request(fetchUrl) || '';
-            global.__lazyResCache[fetchUrl] = fetched;
+            var fetched = (parsedTarget.options ? global.request(parsedTarget.url, parsedTarget.options) : global.request(parsedTarget.url)) || '';
+            if (global.__lazyResCacheKeys.length >= 32) {
+              delete global.__lazyResCache[global.__lazyResCacheKeys.shift()];
+            }
+            global.__lazyResCacheKeys.push(parsedTarget.cacheKey);
+            global.__lazyResCache[parsedTarget.cacheKey] = fetched;
             return fetched;
           } catch (_) {}
         }
