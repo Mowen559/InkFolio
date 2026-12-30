@@ -136,6 +136,7 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
       _loading = true;
       _loadError = null;
     });
+    final probeFuture = _probeRuntimeEnv(updateState: false);
     try {
       final catalogFuture = widget.catalogLoaderOverride != null
           ? widget.catalogLoaderOverride!()
@@ -144,7 +145,6 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
         hasCustomCatalogOverride: widget.catalogLoaderOverride != null,
         forceRefresh: forceRefresh,
       );
-      final probeFuture = _probeRuntimeEnv(updateState: false);
       final bundle = await catalogFuture;
       await capFuture;
       final report = await probeFuture;
@@ -186,8 +186,10 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
         _loading = false;
       });
     } catch (e) {
+      final report = await probeFuture;
       if (!mounted) return;
       setState(() {
+        _envReport = report ?? _envReport;
         _loadError = '$e'.replaceFirst('Bad state: ', '');
         _loading = false;
       });
@@ -385,12 +387,24 @@ class _DataBootstrapWizardPageState extends State<DataBootstrapWizardPage> {
             const Expanded(child: Center(child: CircularProgressIndicator()))
           else if (_loadError != null)
             Expanded(
-              child: WizardCatalogErrorView(
-                errorText: _loadError ?? '清单加载失败',
-                onRetry: _loadCatalog,
-                onAddSource: () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
-                    .then((_) => _loadCatalog()),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                children: [
+                  if (_envReport != null || _probingEnv || _envProbeError != null || widget.catalogLoaderOverride == null)
+                    BootstrapRuntimeProbeCard(
+                      report: _envReport,
+                      isProbing: _probingEnv,
+                      probeError: _envProbeError,
+                      onReprobe: () => unawaited(_probeRuntimeEnv()),
+                    ),
+                  WizardCatalogErrorView(
+                    errorText: _loadError ?? '清单加载失败',
+                    onRetry: _loadCatalog,
+                    onAddSource: () => Navigator.of(context)
+                        .push(MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()))
+                        .then((_) => _loadCatalog()),
+                  ),
+                ],
               ),
             )
           else
