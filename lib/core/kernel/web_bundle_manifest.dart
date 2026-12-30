@@ -12,24 +12,59 @@ export 'web_bundle_font_manifest.dart'
     show kMohaiHostApiVersion, WebBundleCompatibility, WebBundleFontFace, WebBundleFontManifestHelper;
 
 class WebBundleSlotDeclaration {
+  static const Set<String> allowedPresentations = {
+    'sidePanel',
+    'modal',
+    'danmakuBar',
+    'page',
+    'directAction',
+  };
+
   final String slot;
   final String label;
   final String? icon;
+  final String? presentation;
   final int preferredWidth;
+  final int? preferredHeight;
+  final String? when;
+  final List<Map<String, dynamic>> actions;
 
   const WebBundleSlotDeclaration({
     required this.slot,
     required this.label,
     this.icon,
-    this.preferredWidth = 320,
+    this.presentation,
+    this.preferredWidth = 360,
+    this.preferredHeight,
+    this.when,
+    this.actions = const [],
   });
 
-  factory WebBundleSlotDeclaration.fromJson(Map<String, dynamic> json) => WebBundleSlotDeclaration(
-        slot: '${json['slot'] ?? ''}'.trim(),
-        label: '${json['label'] ?? ''}'.trim(),
-        icon: json['icon']?.toString(),
-        preferredWidth: int.tryParse('${json['preferredWidth'] ?? 320}') ?? 320,
-      );
+  bool get isPureDirectAction =>
+      presentation == 'directAction' && actions.isNotEmpty;
+
+  factory WebBundleSlotDeclaration.fromJson(Map<String, dynamic> json) {
+    final rawPres = json['presentation']?.toString().trim();
+    final pres = (rawPres != null && allowedPresentations.contains(rawPres)) ? rawPres : null;
+    final rawHeight = int.tryParse('${json['preferredHeight'] ?? ''}');
+    final rawWhen = json['when']?.toString().trim();
+    final rawActions = json['actions'] is List
+        ? (json['actions'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+    return WebBundleSlotDeclaration(
+      slot: '${json['slot'] ?? ''}'.trim(),
+      label: '${json['label'] ?? ''}'.trim(),
+      icon: json['icon']?.toString(),
+      presentation: pres,
+      preferredWidth: (int.tryParse('${json['preferredWidth'] ?? 360}') ?? 360).clamp(200, 960),
+      preferredHeight: (rawHeight != null && rawHeight > 0) ? rawHeight.clamp(60, 820) : null,
+      when: (rawWhen != null && rawWhen.isNotEmpty) ? rawWhen : null,
+      actions: rawActions,
+    );
+  }
 }
 
 /// 用户自编译静态前端包 / 纯字体包清单（`mohai-slot.json`）解析、校验与安全解包器
@@ -156,7 +191,15 @@ class WebBundleManifest {
     if (map['slots'] is List) {
       for (final item in map['slots'] as List) {
         if (item is! Map) continue;
-        final decl = WebBundleSlotDeclaration.fromJson(Map<String, dynamic>.from(item));
+        final itemMap = Map<String, dynamic>.from(item);
+        final rawPres = itemMap['presentation']?.toString().trim();
+        if (rawPres != null &&
+            rawPres.isNotEmpty &&
+            !WebBundleSlotDeclaration.allowedPresentations.contains(rawPres)) {
+          errors.add('未知的默认出现样式 presentation: $rawPres');
+          continue;
+        }
+        final decl = WebBundleSlotDeclaration.fromJson(itemMap);
         if (!ContributionRegistry.instance.extensions.acceptsSlotName(decl.slot) &&
             !SlotAndExtensionRegistry.isValidSlotName(decl.slot)) {
           errors.add('未知或非法插槽名: ${decl.slot}');

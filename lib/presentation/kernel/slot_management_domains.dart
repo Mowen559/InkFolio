@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../core/kernel/contribution_models.dart';
+import '../../core/kernel/font_asset_registry.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../core/kernel/slot_registry.dart';
 import '../../core/kernel/web_bundle_manifest.dart';
@@ -74,6 +75,12 @@ const Map<SlotManageDomain, List<SlotDefinitionMeta>> kSlotDomainDefinitions = {
       id: 'player.overlay',
       label: '视频画面悬浮层',
       description: '叠加在视频画面上的状态胶囊、房间弹幕或自编译前端浮层',
+      evalContext: {'mediaType': 'video'},
+    ),
+    SlotDefinitionMeta(
+      id: 'player.subtitleOverlay',
+      label: '原装字幕桥接（自动注入）',
+      description: '插件通过 subtitle.injectTrack / submitTranslation 直接注入播放器原装字幕轨，自动出现在「多音轨与外挂字幕」中切换；控制面板请挂载至底部预留插槽',
       evalContext: {'mediaType': 'video'},
     ),
     SlotDefinitionMeta(
@@ -228,20 +235,37 @@ Future<void> importWebBundleWithFeedback(BuildContext context) async {
   // 覆写升级同 ID 包时，主动失效旧 Token 映射以便 WebView 立即重载新资源
   await WebBundleStaticServer.instance.unmountBundle(res.rootDir!);
   final mf = res.manifest!;
+  if (mf.isFontBundle) {
+    FontAssetRegistry.instance.registerFontBundle(manifest: mf, rootDir: res.rootDir!);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已导入字体包「${mf.name}」（${mf.fonts.length} 款字体），可在「弹幕设置 → 弹幕字体」选择使用'),
+      ),
+    );
+    return;
+  }
   final nextMounts = [
     for (final decl in mf.slots)
       SlotMountDescriptor(
         id: 'bundle_${decl.slot}',
         providerId: mf.id,
         slot: decl.slot,
-        carrier: SlotCarrier.webBundle,
+        carrier: decl.isPureDirectAction ? SlotCarrier.action : SlotCarrier.webBundle,
         label: decl.label.isNotEmpty ? decl.label : mf.name,
         icon: decl.icon,
+        when: decl.when,
         source: 'bundle',
         permissions: mf.permissions,
+        presentation: decl.presentation != null
+            ? SlotPresentation.fromKey(decl.presentation)
+            : SlotPresentation.sidePanel,
         target: {
           'bundlePath': res.rootDir!.path,
           'entryHtml': mf.entryHtml,
+          'preferredWidth': decl.preferredWidth,
+          if (decl.preferredHeight != null) 'preferredHeight': decl.preferredHeight,
+          if (decl.actions.isNotEmpty) 'actions': decl.actions,
         },
       ),
   ];

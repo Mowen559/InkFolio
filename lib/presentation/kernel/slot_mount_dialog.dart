@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
 import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/slot_mount_models.dart';
+import '../../core/kernel/web_bundle_mount_helper.dart';
 import '../../domain/models/rule.dart';
 import 'slot_management_domains.dart';
 
@@ -76,10 +77,11 @@ Future<void> showMountRuleToSlotDialog(
   List<HikerRule>? rulesOverride,
 }) async {
   final rules = rulesOverride ?? await AppDatabase.instance.getAllRules();
+  final bundles = await listAvailableWebBundles();
   if (!context.mounted) return;
-  if (rules.isEmpty) {
+  if (rules.isEmpty && bundles.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('当前没有可挂载的本地规则或小程序')),
+      const SnackBar(content: Text('当前没有可挂载的规则、小程序或已导入扩展包')),
     );
     return;
   }
@@ -109,17 +111,26 @@ Future<void> showMountRuleToSlotDialog(
     return;
   }
 
-  var selectedRule = rules.first;
-  var pageInfo = extractDeepAppPageOptions(selectedRule);
+  var useBundleSource = rules.isEmpty && bundles.isNotEmpty;
+  var selectedBundle = bundles.isNotEmpty ? bundles.first : null;
+  var selectedRule = rules.isNotEmpty ? rules.first : null;
+  var pageInfo = selectedRule != null
+      ? extractDeepAppPageOptions(selectedRule)
+      : (defaultPage: 'home', pages: const <DeepAppPageOption>[]);
   var selectedPage = pageInfo.defaultPage;
   var selectedSlot = options.any((o) => o.$1 == presetSlotId) ? presetSlotId! : options.first.$1;
   final lockedMedia = presetMediaType;
   var scopeMedia = lockedMedia ?? 'all';
   final allowedPresentations = domain == SlotManageDomain.audioPlayer
-      ? const [SlotPresentation.modal, SlotPresentation.danmakuBar]
+      ? const [SlotPresentation.modal, SlotPresentation.danmakuBar, SlotPresentation.directAction]
       : (domain == SlotManageDomain.sidebar
           ? const [SlotPresentation.sidePanel, SlotPresentation.page]
-          : const [SlotPresentation.sidePanel, SlotPresentation.modal, SlotPresentation.danmakuBar]);
+          : const [
+              SlotPresentation.sidePanel,
+              SlotPresentation.modal,
+              SlotPresentation.danmakuBar,
+              SlotPresentation.directAction,
+            ]);
   SlotPresentation defaultPresentationFor(String slotId) {
     if (slotId.startsWith('custom.')) {
       final p = UserCustomSlotStore.instance.findById(slotId)?.presentation;
@@ -143,11 +154,13 @@ Future<void> showMountRuleToSlotDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
-        final showPagePicker = selectedRule.isDeepApp && pageInfo.pages.isNotEmpty;
-        final fallbackLabel = defaultMountLabel(selectedRule, selectedPage, pageInfo.pages);
+        final showPagePicker = !useBundleSource && selectedRule != null && selectedRule!.isDeepApp && pageInfo.pages.isNotEmpty;
+        final fallbackLabel = useBundleSource
+            ? (selectedBundle?.name ?? '')
+            : (selectedRule != null ? defaultMountLabel(selectedRule!, selectedPage, pageInfo.pages) : '');
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          title: const Text('挂载规则 / 小程序到插槽'),
+          title: const Text('挂载规则 / 扩展包到插槽'),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -155,26 +168,55 @@ Future<void> showMountRuleToSlotDialog(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  DropdownButtonFormField<HikerRule>(
-                    key: const ValueKey('mount_dialog_rule_dropdown'),
-                    value: selectedRule,
-                    decoration: const InputDecoration(labelText: '选择规则或小程序'),
-                    isExpanded: true,
-                    items: rules
-                        .map((r) => DropdownMenuItem(
-                              value: r,
-                              child: Text(r.title, overflow: TextOverflow.ellipsis),
-                            ))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setState(() {
-                        selectedRule = v;
-                        pageInfo = extractDeepAppPageOptions(v);
-                        selectedPage = pageInfo.defaultPage;
-                      });
-                    },
-                  ),
+                  if (rules.isNotEmpty && bundles.isNotEmpty) ...[
+                    SegmentedButton<bool>(
+                      key: const ValueKey('mount_dialog_source_switch'),
+                      segments: [
+                        const ButtonSegment(value: false, label: Text('规则 / 小程序')),
+                        ButtonSegment(value: true, label: Text('已导入扩展包 (${bundles.length})')),
+                      ],
+                      selected: {useBundleSource},
+                      onSelectionChanged: (s) => setState(() => useBundleSource = s.first),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (useBundleSource && selectedBundle != null)
+                    DropdownButtonFormField<InstalledWebBundleInfo>(
+                      key: const ValueKey('mount_dialog_bundle_dropdown'),
+                      value: selectedBundle,
+                      decoration: const InputDecoration(labelText: '选择已导入扩展包 (.zip)'),
+                      isExpanded: true,
+                      items: bundles
+                          .map((b) => DropdownMenuItem(
+                                value: b,
+                                child: Text('${b.name} (${b.providerId})', overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => selectedBundle = v);
+                      },
+                    )
+                  else if (selectedRule != null)
+                    DropdownButtonFormField<HikerRule>(
+                      key: const ValueKey('mount_dialog_rule_dropdown'),
+                      value: selectedRule,
+                      decoration: const InputDecoration(labelText: '选择规则或小程序'),
+                      isExpanded: true,
+                      items: rules
+                          .map((r) => DropdownMenuItem(
+                                value: r,
+                                child: Text(r.title, overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          selectedRule = v;
+                          pageInfo = extractDeepAppPageOptions(v);
+                          selectedPage = pageInfo.defaultPage;
+                        });
+                      },
+                    ),
                   if (showPagePicker) ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
@@ -300,18 +342,37 @@ Future<void> showMountRuleToSlotDialog(
   );
   if (ok != true) return;
 
-  final isDsl = selectedRule.isDeepApp;
-  final appId = selectedRule.url.startsWith('deepapp://')
-      ? selectedRule.url.substring('deepapp://'.length).split('?').first.trim()
-      : selectedRule.id;
   final whenExpr = !selectedSlot.startsWith('player.') || scopeMedia == 'all'
       ? null
       : "mediaType == '$scopeMedia'";
-  final finalLabel = customLabel.isNotEmpty
-      ? customLabel
-      : defaultMountLabel(selectedRule, selectedPage, pageInfo.pages);
-
   try {
+    if (useBundleSource && selectedBundle != null) {
+      final b = selectedBundle!;
+      await UserSlotMountStore.instance.upsertMount(
+        SlotMountDescriptor(
+          id: 'pin_${DateTime.now().millisecondsSinceEpoch}',
+          providerId: b.providerId,
+          slot: selectedSlot,
+          carrier: SlotCarrier.webBundle,
+          label: customLabel.isNotEmpty ? customLabel : b.name,
+          icon: b.icon ?? 'extension',
+          when: whenExpr,
+          presentation: selectedPresentation,
+          permissions: List<String>.from(b.permissions),
+          target: {'bundlePath': b.bundlePath, 'entryHtml': b.entryHtml},
+        ),
+      );
+      return;
+    }
+    if (selectedRule == null) return;
+    final r = selectedRule!;
+    final isDsl = r.isDeepApp;
+    final appId = r.url.startsWith('deepapp://')
+        ? r.url.substring('deepapp://'.length).split('?').first.trim()
+        : r.id;
+    final finalLabel = customLabel.isNotEmpty
+        ? customLabel
+        : defaultMountLabel(r, selectedPage, pageInfo.pages);
     await UserSlotMountStore.instance.upsertMount(
       SlotMountDescriptor(
         id: 'pin_${DateTime.now().millisecondsSinceEpoch}',
@@ -323,7 +384,7 @@ Future<void> showMountRuleToSlotDialog(
         when: whenExpr,
         presentation: selectedPresentation,
         target: {
-          if (isDsl) 'appId': appId else 'ruleId': selectedRule.id,
+          if (isDsl) 'appId': appId else 'ruleId': r.id,
           'entryPage': isDsl ? selectedPage : 'home',
         },
       ),

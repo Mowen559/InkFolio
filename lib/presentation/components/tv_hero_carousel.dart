@@ -100,9 +100,10 @@ class _TvHeroCarouselState extends State<TvHeroCarousel> {
         final next = index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
         if (next >= 0 && next < _thumbs.length) {
           TvFocusReveal.request(_thumbs[next]);
+          return KeyEventResult.handled;
         }
       }
-      return KeyEventResult.handled;
+      return TvDirectionalTraversalPolicy.move(node, event);
     }
     if (key == LogicalKeyboardKey.arrowDown && index == null && _thumbs.length > 1) {
       TvFocusReveal.request(_thumbs[widget.index]);

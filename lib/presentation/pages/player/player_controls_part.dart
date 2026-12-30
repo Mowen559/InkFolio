@@ -7,11 +7,14 @@ extension _PlayerControlsPart on _PlayerPageState {
       _topCastFocusNode.hasFocus || _danmakuFocusNode.hasFocus || _fitFocusNode.hasFocus ||
       _moreSettingsFocusNode.hasFocus;
 
-  Duration _clampSeekTarget(Duration target) =>
-      target < Duration.zero ? Duration.zero : (target > _duration ? _duration : target);
+  Duration? _clampSeekTarget(Duration target) {
+    if (_duration <= Duration.zero) return null;
+    return target < Duration.zero ? Duration.zero : (target > _duration ? _duration : target);
+  }
 
   void _seekRelative(int seconds, {String? osdText, required IconData icon}) {
     final clamped = _clampSeekTarget(_position + Duration(seconds: seconds));
+    if (clamped == null) return;
     _userSeek(clamped);
     _showOsd(text: osdText ?? '${_formatDuration(clamped)} / ${_formatDuration(_duration)}', icon: icon);
   }
@@ -160,8 +163,17 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _handleRootKeyEvent(KeyEvent event) {
-    if (_settingsOverlayDepth > 0 || ModalRoute.of(context)?.isCurrent == false || event is! KeyDownEvent) return;
+    if (_settingsOverlayDepth > 0 || ModalRoute.of(context)?.isCurrent == false) return;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return;
     final key = event.logicalKey;
+    final isRepeat = event is KeyRepeatEvent;
+    final isRepeatableKey = key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.mediaRewind ||
+        key == LogicalKeyboardKey.mediaFastForward;
+    if (isRepeat && !isRepeatableKey) return;
     final isSlacker = !widget.embeddedMode && WindowService.isWindows && CompactWindowController.instance.isSlackerMini;
     if (PlayerLockAndSwitchHelper.shouldBlockKeyWhenLocked(
       isLocked: _isLocked,

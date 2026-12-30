@@ -75,8 +75,7 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
             <FocusNode>[])
         .where((n) =>
             n != currentNode &&
-            n.canRequestFocus &&
-            !n.skipTraversal &&
+            _isTraversableWithin(n, boundary) &&
             isLaidOut(n) &&
             (excludeRegion == null ||
                 TvDirectionalRegion.of(n) != excludeRegion) &&
@@ -97,8 +96,31 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
         _collectCandidates(nodes, rect, direction, fromScroll);
     if (candidates.isEmpty) return false;
     _sortCandidates(candidates, rect, direction);
-    _history.target = candidates.first;
-    TvFocusReveal.request(_history.target!);
+    final next = candidates.first;
+    _history.target = next;
+    final editable = next.context?.findAncestorStateOfType<EditableTextState>();
+    if (editable != null) {
+      // Ensure valid selection before focus so EditableText._adjustedSelectionWhenFocused
+      // does not call _handleSelectionChanged -> requestKeyboard() and bypass consumeKeyboardToken().
+      final controller = editable.widget.controller;
+      if (!controller.value.selection.isValid) {
+        controller.selection = TextSelection.collapsed(offset: controller.text.length);
+      }
+      TvFocusReveal.markDirectionalArrival(next);
+    }
+    TvFocusReveal.request(next);
+    return true;
+  }
+
+  static bool _isTraversableWithin(FocusNode node, FocusNode? boundary) {
+    if (!node.canRequestFocus || node.skipTraversal) return false;
+    var parent = node.parent;
+    while (parent != null && parent != boundary) {
+      if (!parent.descendantsAreFocusable || !parent.descendantsAreTraversable) {
+        return false;
+      }
+      parent = parent.parent;
+    }
     return true;
   }
 

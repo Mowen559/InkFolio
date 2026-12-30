@@ -109,7 +109,7 @@ void main() {
       expect(intents, contains('itemContentType: "public.content"'));
 
       final gradle = File('android/app/build.gradle').readAsStringSync();
-      expect(gradle, contains('minSdk = 21'));
+      expect(gradle, contains('minSdk = isTvBuild ? 23 : 21'));
 
       final mediaStore = File(
         'android/app/src/main/kotlin/com/deepcloud/app/deepcloud_mobile/AndroidMediaStoreBridge.kt',

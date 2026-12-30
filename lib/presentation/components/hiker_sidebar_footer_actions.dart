@@ -219,7 +219,11 @@ class _FooterActionTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Container(
-          height: showLabel ? 40 : 30,
+          constraints: BoxConstraints(minHeight: showLabel ? 46 : 30),
+          padding: EdgeInsets.symmetric(
+            horizontal: showLabel ? 4 : 0,
+            vertical: showLabel ? 4 : 0,
+          ),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: bg,
@@ -227,6 +231,7 @@ class _FooterActionTile extends StatelessWidget {
           ),
           child: showLabel
               ? Column(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(icon, size: 15, color: fg),

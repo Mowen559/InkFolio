@@ -9,6 +9,7 @@ enum TvFocusIntent { initial, directional, pointer, restore }
 class TvFocusReveal {
   static TvFocusIntent input = TvFocusIntent.initial;
   static final _requests = Expando<TvFocusIntent>();
+  static final _directionalInputArrivals = Expando<bool>();
   static int _clients = 0;
 
   static void attach() {
@@ -51,6 +52,20 @@ class TvFocusReveal {
     if (node.context == null || !node.canRequestFocus) return;
     _requests[node] = intent;
     node.requestFocus();
+    // Must consume after requestFocus(), which sets _hasKeyboardToken = true.
+    if (_directionalInputArrivals[node] == true) {
+      node.consumeKeyboardToken();
+    }
+  }
+
+  static void markDirectionalArrival(FocusNode node) {
+    _directionalInputArrivals[node] = true;
+  }
+
+  static bool takeDirectionalArrival(FocusNode node) {
+    final hit = _directionalInputArrivals[node] == true;
+    _directionalInputArrivals[node] = null;
+    return hit;
   }
 
   static TvFocusIntent takeIntent(FocusNode node) {

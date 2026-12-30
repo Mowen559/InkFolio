@@ -17,6 +17,7 @@ Future<void> showPointerDanmakuSettings({
   VoidCallback? onOpenDanmakuMatcher,
   bool Function()? canApply,
 }) {
+  FontAssetRegistry.instance.ensurePersistedFontsScanned();
   const areaOptions = <(double, String)>[
     (0.25, '1/4 屏'),
     (0.50, '半屏'),

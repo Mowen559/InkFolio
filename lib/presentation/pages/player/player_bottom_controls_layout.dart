@@ -138,7 +138,13 @@ class PlayerBottomControlsLayout {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               reverse: true,
-              child: secondaryActions,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const PlayerBottomReservedSlotsBar(mediaType: 'video'),
+                  secondaryActions,
+                ],
+              ),
             ),
           ),
         ),

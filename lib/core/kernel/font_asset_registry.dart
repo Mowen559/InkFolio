@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import '../engine/bridge/engine_filesystem_bridge.dart';
 import 'web_bundle_manifest.dart';
 
 /// 已注册的外部纯字体包条目（供弹幕 / 阅读器 / 主题统一消费）
@@ -92,9 +93,41 @@ class FontAssetRegistry extends ChangeNotifier {
     }
   }
 
+  bool _persistedScanned = false;
+
+  /// 扫描已解压的 `slot_bundles` 目录并重新登记所有 `kind: "font"` 纯字体包（重启后可自动恢复）
+  Future<int> scanBundlesDirectory(Directory bundlesRoot) async {
+    if (!await bundlesRoot.exists()) return 0;
+    var count = 0;
+    await for (final entity in bundlesRoot.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final mfFile = File(p.join(entity.path, WebBundleManifest.manifestFileName));
+      if (!await mfFile.exists()) continue;
+      try {
+        final raw = await mfFile.readAsString();
+        final parsed = WebBundleManifest.parseAndValidate(raw);
+        if (parsed.manifest != null && parsed.manifest!.isFontBundle) {
+          registerFontBundle(manifest: parsed.manifest!, rootDir: entity);
+          count++;
+        }
+      } catch (_) {}
+    }
+    return count;
+  }
+
+  /// 幂等懒加载持久化目录中的纯字体包（避免启动期阻塞）
+  Future<void> ensurePersistedFontsScanned() async {
+    if (_persistedScanned) return;
+    _persistedScanned = true;
+    final root = EngineFileSystemBridge.persistentRootDirectory;
+    if (root == null || root.trim().isEmpty) return;
+    await scanBundlesDirectory(Directory(p.join(root, 'slot_bundles')));
+  }
+
   @visibleForTesting
   void resetForTest() {
     _fonts.clear();
     _loadedFamilies.clear();
+    _persistedScanned = false;
   }
 }

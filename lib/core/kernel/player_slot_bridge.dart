@@ -19,6 +19,7 @@ class PlayerSlotContextSnapshot {
   final Map<String, String> externalIds;
   final int positionMs;
   final int durationMs;
+  final int? lastSeekFromMs;
   final bool paused;
   final double playbackRate;
   final bool fullscreen;
@@ -41,6 +42,7 @@ class PlayerSlotContextSnapshot {
     this.externalIds = const {},
     this.positionMs = 0,
     this.durationMs = 0,
+    this.lastSeekFromMs,
     this.paused = true,
     this.playbackRate = 1.0,
     this.fullscreen = false,
@@ -68,6 +70,7 @@ class PlayerSlotContextSnapshot {
         'externalIds': Map<String, String>.from(externalIds),
         'positionMs': positionMs,
         'durationMs': durationMs,
+        if (lastSeekFromMs != null) 'lastSeekFromMs': lastSeekFromMs,
         'paused': paused,
         'playbackRate': playbackRate,
         'fullscreen': fullscreen,
@@ -106,6 +109,7 @@ class PlayerSlotBridge {
     'play',
     'pause',
     'seek',
+    'seekBack',
     'seekStep',
     'next',
     'previous',
@@ -184,6 +188,13 @@ class PlayerSlotBridge {
   int? _activeToken;
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastCaptureAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _lastSeekFromMs;
+
+  int? get lastSeekFromMs => _lastSeekFromMs;
+
+  void recordSeekFrom(int? fromMs) {
+    _lastSeekFromMs = (fromMs != null && fromMs >= 0) ? fromMs : null;
+  }
 
   /// 绑定当前活跃播放器命令处理器与可选能力回调，返回所有权 `token`（防重叠切页误清）
   int attachHandler(
@@ -215,6 +226,14 @@ class PlayerSlotBridge {
   void publishSnapshot(PlayerSlotContextSnapshot snap, {bool force = false}) {
     final prev = snapshotNotifier.value;
     final identityChanged = prev.mediaIdentityKey != snap.mediaIdentityKey;
+    if (identityChanged) {
+      _lastSeekFromMs = snap.lastSeekFromMs;
+    } else if (snap.lastSeekFromMs != null) {
+      _lastSeekFromMs = snap.lastSeekFromMs;
+    } else if (prev.durationMs > 0 &&
+        (snap.positionMs - prev.positionMs).abs() > 3000) {
+      _lastSeekFromMs = prev.positionMs;
+    }
     final lyricChanged = prev.lyricIndex != snap.lyricIndex || prev.lyricText != snap.lyricText;
     final now = DateTime.now();
     if (!force &&
@@ -224,7 +243,29 @@ class PlayerSlotBridge {
       return;
     }
     _lastPush = now;
-    snapshotNotifier.value = snap;
+    snapshotNotifier.value = PlayerSlotContextSnapshot(
+      mediaType: snap.mediaType,
+      title: snap.title,
+      seriesTitle: snap.seriesTitle,
+      episodeTitle: snap.episodeTitle,
+      year: snap.year,
+      coverUrl: snap.coverUrl,
+      detailUrl: snap.detailUrl,
+      artist: snap.artist,
+      album: snap.album,
+      externalIds: snap.externalIds,
+      positionMs: snap.positionMs,
+      durationMs: snap.durationMs,
+      lastSeekFromMs: _lastSeekFromMs,
+      paused: snap.paused,
+      playbackRate: snap.playbackRate,
+      fullscreen: snap.fullscreen,
+      ruleTitle: snap.ruleTitle,
+      lyricText: snap.lyricText,
+      nextLyricText: snap.nextLyricText,
+      lyricIndex: snap.lyricIndex,
+      dominantColor: snap.dominantColor,
+    );
   }
 
   /// 执行来自插槽的受控命令（校验 `player.control` 权限与白名单）
