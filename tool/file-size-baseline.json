@@ -1,0 +1,21 @@
+{
+  "maxLines": 500,
+  "note": "Legacy files temporarily grandfathered (ratchet: only allowed to shrink, never grow).",
+  "files": {
+    "lib/core/database/app_database.dart": 621,
+    "lib/core/database/rule_dao.dart": 529,
+    "lib/core/engine/hiker_network_bridge.dart": 589,
+    "lib/core/engine/sandbox/hiker_env_dsl_script.dart": 576,
+    "lib/core/engine/sandbox/sandbox_context_script.dart": 582,
+    "lib/core/player/audio_service.dart": 556,
+    "lib/core/sync/webdav_sync_service.dart": 727,
+    "lib/main.dart": 587,
+    "lib/presentation/components/filter_bar.dart": 663,
+    "lib/presentation/components/hiker_banner_carousel.dart": 731,
+    "lib/presentation/pages/player_page.dart": 619,
+    "lib/presentation/pages/search_page.dart": 595,
+    "android/app/src/main/java/com/xunlei/downloadlib/android/XLUtil.java": 596,
+    "android/app/src/main/java/com/xunlei/downloadlib/XLDownloadManager.java": 1052,
+    "windows/runner/desktop_lyric_window.cpp": 594
+  }
+}

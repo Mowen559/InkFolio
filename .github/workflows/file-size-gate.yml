@@ -1,0 +1,30 @@
+name: File Size Gate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: file-size-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  file-size-gate:
+    name: File Size Gate (<= 500 lines)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Enforce 500-line per-file limit (with legacy ratchet)
+        run: node tool/check_file_size.mjs
