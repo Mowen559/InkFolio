@@ -4,11 +4,11 @@ import '../../core/kernel/contribution_registry.dart';
 import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_mount_models.dart';
-import '../../core/kernel/slot_shortcut_codec.dart';
-import 'domain_custom_slots_host.dart';
 import 'kernel_slot_action_runner.dart';
 import 'slot_carrier_host.dart';
 import 'slot_icon_view.dart';
+
+export 'player_bottom_reserved_slots_bar.dart';
 
 /// 播放器底部预留的 4 个可扩展插槽位置
 const List<String> kPlayerBottomReservedSlots = [
@@ -134,19 +134,37 @@ class PlayerSlotPresentationController extends ChangeNotifier {
     }
   }
 
+  static double _resolveTargetDim(
+    ContributedSlotDescriptor slot,
+    String key, {
+    required double fallback,
+    required double min,
+    required double max,
+  }) {
+    final raw = double.tryParse('${slot.target[key] ?? ''}');
+    final safeMax = max < min ? min : max;
+    if (raw == null || !raw.isFinite || raw <= 0) return fallback.clamp(min, safeMax);
+    return raw.clamp(min, safeMax);
+  }
+
   Future<void> showModalDialog(
     BuildContext context,
     ContributedSlotDescriptor slot, {
     Map<String, dynamic> readOnlyContext = const {},
   }) {
+    final screen = MediaQuery.sizeOf(context);
+    final modalW = _resolveTargetDim(slot, 'preferredWidth',
+        fallback: 460, min: 280, max: (screen.width - 32).clamp(280, 900));
+    final modalH = _resolveTargetDim(slot, 'preferredHeight',
+        fallback: screen.height * 0.72, min: 160, max: (screen.height * 0.88).clamp(220, 820));
     return showDialog<void>(
       context: context,
       builder: (dialogCtx) => Dialog(
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         child: SizedBox(
-          width: 460,
-          height: (MediaQuery.sizeOf(dialogCtx).height * 0.72).clamp(320.0, 560.0),
+          width: modalW,
+          height: modalH,
           child: Column(
             children: [
               Padding(
@@ -220,9 +238,20 @@ class _PlayerSplitStageHostState extends State<PlayerSplitStageHost> {
           builder: (context, constraints) {
             final showSplit = ctrl.hasSidePanel &&
                 constraints.maxWidth >= PlayerSlotPresentationController.wideSplitBreakpoint;
+            final activeSide = ctrl.sideSlots.isNotEmpty
+                ? ctrl.sideSlots[ctrl.activeSideIndex.clamp(0, ctrl.sideSlots.length - 1)]
+                : null;
+            final panelW = activeSide != null
+                ? PlayerSlotPresentationController._resolveTargetDim(
+                    activeSide,
+                    'preferredWidth',
+                    fallback: PlayerSlotPresentationController.sidePanelWidth,
+                    min: 260,
+                    max: (constraints.maxWidth * 0.55).clamp(260, 640),
+                  )
+                : PlayerSlotPresentationController.sidePanelWidth;
             final videoWidth = showSplit
-                ? (constraints.maxWidth - PlayerSlotPresentationController.sidePanelWidth)
-                    .clamp(320.0, constraints.maxWidth)
+                ? (constraints.maxWidth - panelW).clamp(320.0, constraints.maxWidth)
                 : constraints.maxWidth;
             final stage = Stack(
               fit: StackFit.expand,
@@ -237,7 +266,7 @@ class _PlayerSplitStageHostState extends State<PlayerSplitStageHost> {
               children: [
                 Expanded(child: stage),
                 Container(
-                  width: PlayerSlotPresentationController.sidePanelWidth,
+                  width: panelW,
                   height: constraints.maxHeight,
                   color: theme.colorScheme.surface.withOpacity(1.0),
                   child: SafeArea(
@@ -331,13 +360,18 @@ class PlayerDanmakuFloatingLayer extends StatelessWidget {
       builder: (context, _) {
         final slot = ctrl.danmakuSlot;
         if (slot == null) return const SizedBox.shrink();
+        final sz = MediaQuery.sizeOf(context);
+        final floatW = PlayerSlotPresentationController._resolveTargetDim(
+          slot, 'preferredWidth', fallback: 520, min: 260, max: (sz.width - 32).clamp(260, 760));
+        final floatH = PlayerSlotPresentationController._resolveTargetDim(
+          slot, 'preferredHeight', fallback: 170, min: 68, max: (sz.height * 0.55).clamp(120, 460));
         return Positioned(
           left: 16,
           right: 16,
           bottom: 78,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520, maxHeight: 220),
+              constraints: BoxConstraints(maxWidth: floatW, maxHeight: floatH + 52),
               child: Material(
                 color: const Color(0xD9161922),
                 borderRadius: BorderRadius.circular(18),
@@ -378,7 +412,7 @@ class PlayerDanmakuFloatingLayer extends StatelessWidget {
                     const Divider(height: 1, color: Colors.white12),
                     Flexible(
                       child: SizedBox(
-                        height: 170,
+                        height: floatH,
                         child: SlotCarrierHost(
                           descriptor: slot,
                           readOnlyContext: ctrl.danmakuContext,
@@ -393,90 +427,6 @@ class PlayerDanmakuFloatingLayer extends StatelessWidget {
               ),
             ),
           ),
-        );
-      },
-    );
-  }
-}
-
-/// 播放器底部 / 音频快捷栏 4 个预留插槽条（未挂载时占用 `0px`，挂载后自动显现）
-class PlayerBottomReservedSlotsBar extends StatelessWidget {
-  final String mediaType;
-  final Color iconColor;
-
-  const PlayerBottomReservedSlotsBar({
-    super.key,
-    this.mediaType = 'video',
-    this.iconColor = Colors.white,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final ctx = <String, dynamic>{'mediaType': mediaType};
-    final allowSide = mediaType != 'audio';
-    final listenable = Listenable.merge([
-      ContributionRegistry.instance,
-      UserCustomSlotStore.instance,
-    ]);
-    return AnimatedBuilder(
-      animation: listenable,
-      builder: (context, _) {
-        final ext = ContributionRegistry.instance.extensions;
-        final seen = <String>{};
-        final items = <ContributedSlotDescriptor>[];
-        for (final slotName in kPlayerBottomReservedSlots) {
-          final found = ext.resolveSlot(slotName, evalContext: ctx);
-          if (found.isNotEmpty && seen.add(found.first.uniqueKey)) {
-            items.add(found.first);
-          }
-        }
-        if (mediaType == 'audio') {
-          for (final desc in resolveEnabledDomainCustomMounts(
-            CustomSlotDomainKey.audioPlayer,
-            evalContext: ctx,
-          )) {
-            if (seen.add(desc.uniqueKey)) items.add(desc);
-          }
-        }
-        if (items.isEmpty) return const SizedBox.shrink();
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final desc in items)
-              IconButton(
-                key: ValueKey('bottom_slot_${desc.uniqueKey}'),
-                icon: SlotIconView(
-                  icon: ext.effectiveIconOf(desc),
-                  color: iconColor,
-                  size: 20,
-                ),
-                tooltip: SlotShortcutCodec.formatWithShortcut(
-                  desc.label.isNotEmpty ? desc.label : desc.providerId,
-                  ext.effectiveShortcutOf(desc.uniqueKey, authorDefault: desc.shortcut),
-                ),
-                padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(),
-                onPressed: () {
-                  final rc = {
-                    ...ctx,
-                    'host': HostSlotContextHub.instance.buildHostSnapshot(),
-                  };
-                  final isActionOnly = SlotCarrier.fromKey(desc.carrier) == SlotCarrier.action &&
-                      !(desc.entryPage?.trim().isNotEmpty ?? false);
-                  if (isActionOnly) {
-                    runKernelSlotActions(context, desc, readOnlyContext: rc);
-                  } else {
-                    PlayerSlotPresentationController.instance.openSlot(
-                      context,
-                      desc,
-                      readOnlyContext: rc,
-                      allowSidePanel: allowSide,
-                    );
-                  }
-                },
-              ),
-            const SizedBox(width: 4),
-          ],
         );
       },
     );

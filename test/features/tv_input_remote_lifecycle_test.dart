@@ -388,4 +388,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(submissions, ['关键词']);
   });
+
+  testWidgets('directional arrival at TextField does not pop IME or swallow first Back', (tester) async {
+    late BuildContext pageContext;
+    await tester.pumpWidget(app(Builder(builder: (context) {
+      pageContext = context;
+      return const Text('页面');
+    })));
+    final topButton = FocusNode(debugLabel: 'top-button');
+    final inputNode = FocusNode(debugLabel: 'dialog-input');
+    addTearDown(() {
+      topButton.dispose();
+      inputNode.dispose();
+    });
+    showDialog<void>(
+      context: pageContext,
+      builder: (_) => AlertDialog(
+        content: TvNavigationScope(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TvFocusable(focusNode: topButton, autoFocus: true, onTap: () {}, child: const Text('顶部按钮')),
+              TextField(focusNode: inputNode),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(inputNode.hasPrimaryFocus, isTrue);
+    expect(tester.testTextInput.log.where((call) => call.method == 'TextInput.show'), isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
 }

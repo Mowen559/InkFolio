@@ -80,7 +80,21 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
         if (_blockIfTogetherMemberLocked()) return false;
         final posMs = int.tryParse('${payload['positionMs'] ?? ''}');
         if (posMs == null || posMs < 0) return false;
+        final prevMs = _position.inMilliseconds;
+        if ((posMs - prevMs).abs() > 1000) {
+          PlayerSlotBridge.instance.recordSeekFrom(prevMs);
+        }
         final pos = Duration(milliseconds: posMs);
+        _mutateState(() => _position = pos);
+        await _player.seek(pos);
+        return true;
+      case 'seekBack':
+        if (_blockIfTogetherMemberLocked()) return false;
+        final targetMs = PlayerSlotBridge.instance.lastSeekFromMs;
+        if (targetMs == null || targetMs < 0) return false;
+        final currentMs = _position.inMilliseconds;
+        PlayerSlotBridge.instance.recordSeekFrom(currentMs);
+        final pos = Duration(milliseconds: targetMs);
         _mutateState(() => _position = pos);
         await _player.seek(pos);
         return true;

@@ -37,8 +37,16 @@ class PlayerKeyboardController {
     required VoidCallback startHideTimer,
     required VoidCallback cancelHideTimer,
   }) {
-    if (event is! KeyDownEvent) return;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return;
     final key = event.logicalKey;
+    final isRepeat = event is KeyRepeatEvent;
+    final isRepeatableKey = key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.mediaRewind ||
+        key == LogicalKeyboardKey.mediaFastForward;
+    if (isRepeat && !isRepeatableKey) return;
 
     // 1. 确定键 / 播放暂停 (遥控器 OK / Select / Enter / Space / MediaPlayPause)
     if (TvRemoteKeyMapper.isPlayPauseTrigger(key)) {
@@ -76,6 +84,7 @@ class PlayerKeyboardController {
     }
     // 4. 快退 10 秒 (ArrowLeft / MediaRewind)
     else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
+      if (duration <= Duration.zero) return;
       final target = position - const Duration(seconds: 10);
       onSeek(target < Duration.zero ? Duration.zero : target);
       showOsd('快退 10 秒', Icons.fast_rewind);
@@ -83,6 +92,7 @@ class PlayerKeyboardController {
     }
     // 5. 快进 10 秒 (ArrowRight / MediaFastForward)
     else if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
+      if (duration <= Duration.zero) return;
       final target = position + const Duration(seconds: 10);
       onSeek(target > duration ? duration : target);
       showOsd('快进 10 秒', Icons.fast_forward);

@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:deepcloud_mobile/core/config/danmaku_preferences.dart';
 import 'package:deepcloud_mobile/core/kernel/bridge_namespace_registry.dart';
+import 'package:deepcloud_mobile/core/kernel/font_asset_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/slot_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/subtitle_transform_bridge.dart';
 import 'package:deepcloud_mobile/core/kernel/web_bundle_manifest.dart';
@@ -276,6 +278,110 @@ void main() {
       expect(clearRes!['ok'], isTrue);
       expect(SubtitleTransformBridge.instance.overlayCues, isEmpty);
       expect(SubtitleTransformBridge.instance.lookupOverlayCue(1500), isNull);
+    });
+
+    test('submitTranslation/injectTrack generates SRT and injects into native player track callbacks', () async {
+      String? injectedPath;
+      String? injectedTitle;
+      String? injectedContent;
+      String? removedTitle;
+      String? selectedTrack;
+      SubtitleTransformBridge.instance.attachPlayerTrackCallbacks(
+        onInjectTrack: ({required filePath, required title, activate = true}) async {
+          injectedPath = filePath;
+          injectedTitle = title;
+          injectedContent = await File(filePath).readAsString();
+          return true;
+        },
+        onRemoveTrack: (title) async {
+          removedTitle = title;
+        },
+        onSelectTrack: (trackId) async {
+          selectedTrack = trackId;
+          return true;
+        },
+        onListTracks: () => const [
+          {'id': 'trk_en', 'title': '英语', 'language': 'en'},
+        ],
+        onGetPositionMs: () => 238000,
+      );
+      const ctx = BridgeNamespaceCallContext(
+        providerId: 'demo.bilingual-subtitle',
+        grantedPermissions: ['subtitle.transform'],
+      );
+
+      final stateRes = await BridgeNamespaceRegistry.instance.tryDispatch('subtitle.getState', const {}, ctx);
+      expect((stateRes!['data'] as Map)['positionMs'], 238000);
+      expect((stateRes['data'] as Map)['hasSoftSubtitleTrack'], isTrue);
+
+      final res = await BridgeNamespaceRegistry.instance.tryDispatch(
+        'subtitle.submitTranslation',
+        {
+          'title': '演示双语字幕',
+          'cues': [
+            {'startMs': 1000, 'endMs': 3500, 'text': 'Welcome', 'translatedText': '欢迎使用墨海'},
+          ],
+        },
+        ctx,
+      );
+      expect(res!['ok'], isTrue);
+      expect((res['data'] as Map)['injectedToPlayer'], isTrue);
+      expect(injectedTitle, '演示双语字幕');
+      expect(injectedContent, contains('00:00:01,000 --> 00:00:03,500'));
+      expect(injectedContent, contains('Welcome'));
+      expect(injectedContent, contains('欢迎使用墨海'));
+      expect(injectedPath, isNotNull);
+
+      final listRes = await BridgeNamespaceRegistry.instance.tryDispatch('subtitle.listTracks', const {}, ctx);
+      expect((listRes!['data'] as Map)['tracks'], isNotEmpty);
+
+      final selRes = await BridgeNamespaceRegistry.instance.tryDispatch(
+        'subtitle.selectTrack',
+        const {'trackId': 'trk_en'},
+        ctx,
+      );
+      expect(selRes!['ok'], isTrue);
+      expect(selectedTrack, 'trk_en');
+
+      final rawRes = await BridgeNamespaceRegistry.instance.tryDispatch(
+        'subtitle.injectTrack',
+        const {'title': '原始VTT', 'format': 'vtt', 'content': 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi'},
+        ctx,
+      );
+      expect(rawRes!['ok'], isTrue);
+      expect(injectedTitle, '原始VTT');
+      expect(injectedContent, startsWith('WEBVTT'));
+
+      final clearRes = await BridgeNamespaceRegistry.instance.tryDispatch('subtitle.clear', const {}, ctx);
+      expect(clearRes!['ok'], isTrue);
+      expect(removedTitle, '原始VTT');
+    });
+
+    test('FontAssetRegistry.scanBundlesDirectory restores persisted font bundles', () async {
+      FontAssetRegistry.instance.resetForTest();
+      final tmp = await Directory.systemTemp.createTemp('mohai_font_scan_');
+      addTearDown(() async {
+        FontAssetRegistry.instance.resetForTest();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final bundleDir = Directory('${tmp.path}${Platform.pathSeparator}demo.font');
+      await Directory('${bundleDir.path}${Platform.pathSeparator}assets').create(recursive: true);
+      await File('${bundleDir.path}${Platform.pathSeparator}assets${Platform.pathSeparator}demo.ttf')
+          .writeAsBytes([0, 1, 0, 0]);
+      await File('${bundleDir.path}${Platform.pathSeparator}mohai-slot.json').writeAsString(jsonEncode({
+        'schemaVersion': 2,
+        'kind': 'font',
+        'id': 'demo.font',
+        'name': '演示字体包',
+        'version': '1.0.0',
+        'fonts': [
+          {'id': 'sans', 'label': '演示无衬线', 'regular': 'assets/demo.ttf'},
+        ],
+      }));
+
+      final loadedCount = await FontAssetRegistry.instance.scanBundlesDirectory(tmp);
+      expect(loadedCount, 1);
+      expect(FontAssetRegistry.instance.registeredFonts.map((f) => f.displayName), contains('演示无衬线'));
     });
   });
 }

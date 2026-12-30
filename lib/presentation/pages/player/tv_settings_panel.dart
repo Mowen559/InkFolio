@@ -33,14 +33,16 @@ class _TvSettingsPanelState extends State<TvSettingsPanel> {
   final _close = FocusNode(debugLabel: 'settings-close');
   final _scroll = ScrollController();
   final _nodes = <String, FocusNode>{};
-  late int _category =
-      widget.memory.category.clamp(0, widget.groups.length - 1);
+  late int _category = widget.groups.isEmpty
+      ? 0
+      : widget.memory.category.clamp(0, widget.groups.length - 1);
   bool _busy = false;
   int _epoch = 0, _lastStep = 0;
   String? _error;
   FocusNode _node(String id) =>
       _nodes.putIfAbsent(id, () => FocusNode(debugLabel: id));
-  List<TvSettingEntry> get _entries => widget.groups[_category].entries;
+  List<TvSettingEntry> get _entries =>
+      widget.groups.isEmpty ? const [] : widget.groups[_category].entries;
   double get _rowExtent =>
       math.max(88, 76 * MediaQuery.textScalerOf(context).scale(1));
   List<int> get _enabled => [
@@ -52,6 +54,10 @@ class _TvSettingsPanelState extends State<TvSettingsPanel> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (widget.groups.isEmpty) {
+        TvFocusReveal.request(_close, intent: TvFocusIntent.initial);
+        return;
+      }
       final selected =
           _entries.indexWhere((e) => e.isSelected?.call() ?? false);
       final remembered =

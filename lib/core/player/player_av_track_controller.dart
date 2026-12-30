@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
+import '../kernel/subtitle_transform_bridge.dart';
 import '../router/parser/hiker_action_models.dart';
 
 /// 播放器多音轨与内封/外挂字幕控制器（封装 libmpv 轨道管理、外挂加载与字幕样式/时间轴同步）
@@ -62,12 +63,97 @@ class PlayerAvTrackController {
       _syncFromState(player.state.tracks, track);
       _onChanged?.call();
     }));
+    _subs.add(player.stream.subtitle.listen((lines) {
+      _syncActiveSubtitleLines(lines, player.state.position.inMilliseconds);
+    }));
+    SubtitleTransformBridge.instance.attachPlayerTrackCallbacks(
+      onInjectTrack: ({required filePath, required title, activate = true}) =>
+          mountPluginSubtitleFile(filePath: filePath, title: title, activate: activate),
+      onRemoveTrack: removePluginSubtitleByTitle,
+      onSelectTrack: selectSubtitleTrackById,
+      onListTracks: listSubtitleTracksSnapshot,
+      onGetPositionMs: () => player.state.position.inMilliseconds,
+    );
+  }
+
+  List<Map<String, String>> listSubtitleTracksSnapshot() => [
+        for (var i = 0; i < subtitleTracks.length; i++)
+          {
+            'id': subtitleTracks[i].id,
+            'title': formatSubtitleLabel(subtitleTracks[i], i),
+            'language': subtitleTracks[i].language ?? '',
+          },
+      ];
+
+  Future<bool> selectSubtitleTrackById(String trackId) async {
+    final clean = trackId.trim();
+    if (clean == 'no' || clean == 'off') {
+      await disableSubtitles();
+      return true;
+    }
+    final match = subtitleTracks.where((t) => t.id == clean || t.title == clean).firstOrNull;
+    if (match == null) return false;
+    await selectSubtitleTrack(match);
+    return true;
+  }
+
+  Future<bool> mountPluginSubtitleFile({
+    required String filePath,
+    required String title,
+    bool activate = true,
+  }) async {
+    final player = _player;
+    if (player == null) return false;
+    final file = File(filePath);
+    if (!await file.exists()) return false;
+    final uriStr = Uri.file(filePath, windows: Platform.isWindows).toString();
+    final track = SubtitleTrack.uri(uriStr, title: title);
+    _externalSubtitleTracks.removeWhere((t) => t.title == title);
+    _externalSubtitleTracks.add(track);
+    _mountedExternalUrls.add(uriStr);
+    if (activate) {
+      _subtitlesEnabled = true;
+      _activeSubtitleTrack = track;
+      try {
+        await player.setSubtitleTrack(track);
+      } catch (_) {
+        return false;
+      }
+    }
+    if (identical(player, _player)) _onChanged?.call();
+    return true;
+  }
+
+  Future<void> removePluginSubtitleByTitle(String title) async {
+    final player = _player;
+    _externalSubtitleTracks.removeWhere((t) => t.title == title);
+    if (_activeSubtitleTrack?.title == title && player != null) {
+      await disableSubtitles();
+    } else if (identical(player, _player)) {
+      _onChanged?.call();
+    }
   }
 
   void resetForNewEpisode() {
     _externalSubtitleTracks.clear();
     _mountedExternalUrls.clear();
     _delaySeconds = 0.0;
+    SubtitleTransformBridge.instance.updateTrackMetadata(trackId: '');
+    SubtitleTransformBridge.instance.updateActiveCue(positionMs: 0, cue: null);
+  }
+
+  void _syncActiveSubtitleLines(List<String> lines, int posMs) {
+    final text = lines.map((e) => e.trim()).where((e) => e.isNotEmpty).join('\n');
+    final safePos = posMs < 0 ? 0 : posMs;
+    if (text.isEmpty) {
+      SubtitleTransformBridge.instance.updateActiveCue(positionMs: safePos, cue: null);
+      return;
+    }
+    final translated = SubtitleTransformBridge.instance.lookupOverlayCue(safePos)?.translatedText ?? '';
+    SubtitleTransformBridge.instance.updateActiveCue(
+      positionMs: safePos,
+      cue: SubtitleOverlayCue(startMs: safePos, endMs: safePos + 4000, text: text, translatedText: translated),
+    );
   }
 
   void _syncFromState(Tracks tracks, Track active) {
@@ -76,6 +162,14 @@ class PlayerAvTrackController {
     _activeAudioTrack = active.audio;
     _activeSubtitleTrack = active.subtitle;
     _subtitlesEnabled = active.subtitle.id != 'no';
+    final sub = active.subtitle;
+    final subId = sub.id == 'no' ? '' : sub.id;
+    final fmt = sub.title != null && sub.title!.contains('.') ? sub.title!.split('.').last : '';
+    SubtitleTransformBridge.instance.updateTrackMetadata(
+      trackId: subId,
+      language: sub.language ?? '',
+      format: fmt,
+    );
   }
 
   static String formatAudioLabel(AudioTrack track, int index) {
@@ -250,6 +344,7 @@ class PlayerAvTrackController {
   }
 
   void disposeSubscriptions() {
+    SubtitleTransformBridge.instance.detachPlayerTrackCallbacks();
     for (final s in _subs) {
       s.cancel();
     }

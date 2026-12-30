@@ -158,4 +158,50 @@ void main() {
     expect(res2.manifest, isNull);
     expect(res2.errors.first, contains('纯字体包仅允许'));
   });
+
+  test('slot declaration supports presentation, preferredHeight, when, actions and rejects invalid presentation', () {
+    final validRaw = jsonEncode({
+      'schemaVersion': 2,
+      'id': 'demo.seek-back-zip',
+      'name': '回到上次跳转',
+      'version': '1.0.0',
+      'slots': [
+        {
+          'slot': 'player.bottomBar.slot3',
+          'label': '回跳',
+          'icon': 'history',
+          'presentation': 'directAction',
+          'preferredWidth': 420,
+          'preferredHeight': 180,
+          'when': "mediaType == 'video'",
+          'actions': [
+            {'type': 'playerCommand', 'command': 'seekBack'},
+          ],
+        },
+      ],
+      'permissions': ['player.control'],
+    });
+    final ok = WebBundleManifest.parseAndValidate(validRaw);
+    expect(ok.errors, isEmpty);
+    final slot = ok.manifest!.slots.first;
+    expect(slot.presentation, 'directAction');
+    expect(slot.isPureDirectAction, isTrue);
+    expect(slot.preferredWidth, 420);
+    expect(slot.preferredHeight, 180);
+    expect(slot.when, "mediaType == 'video'");
+    expect(slot.actions.length, 1);
+
+    final badRaw = jsonEncode({
+      'schemaVersion': 2,
+      'id': 'demo.bad-pres',
+      'name': 'Bad',
+      'version': '1.0.0',
+      'slots': [
+        {'slot': 'player.bottomBar.slot1', 'label': 'Bad', 'presentation': 'unknownMode'},
+      ],
+    });
+    final bad = WebBundleManifest.parseAndValidate(badRaw);
+    expect(bad.manifest, isNull);
+    expect(bad.errors.join(' '), contains('unknownMode'));
+  });
 }

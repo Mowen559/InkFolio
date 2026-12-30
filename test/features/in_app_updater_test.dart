@@ -83,6 +83,23 @@ void main() {
     expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'armeabi-v7a')?.name, 'MoHai-armeabi-v7a-v1.1.0.apk');
     expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'arm64-v8a')?.name, 'MoHai-arm64-v8a-v1.1.0.apk');
     expect(release.selectBestAsset(ReleasePlatform.android, preferredArch: 'arm64-v8a', isTv: true)?.name, 'MoHai-TV-universal-v1.1.0.apk');
+
+    const splitTvRelease = AppReleaseInfo(
+      tagName: 'v1.1.1',
+      version: '1.1.1',
+      title: 'v1.1.1',
+      releaseNotes: '',
+      publishedAt: '',
+      htmlUrl: '',
+      assets: [
+        ReleaseAsset(name: 'MoHai-TV-arm64-v8a-v1.1.1.apk', downloadUrl: 'u1', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'arm64'),
+        ReleaseAsset(name: 'MoHai-TV-armeabi-v7a-v1.1.1.apk', downloadUrl: 'u2', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'armv7'),
+        ReleaseAsset(name: 'MoHai-arm64-v8a-v1.1.1.apk', downloadUrl: 'u3', sizeBytes: 1, platform: ReleasePlatform.android, archHint: 'arm64'),
+      ],
+    );
+    expect(splitTvRelease.selectBestAsset(ReleasePlatform.android, preferredArch: 'armeabi-v7a', isTv: true)?.name, 'MoHai-TV-armeabi-v7a-v1.1.1.apk');
+    expect(splitTvRelease.selectBestAsset(ReleasePlatform.android, preferredArch: 'arm64-v8a', isTv: true)?.name, 'MoHai-TV-arm64-v8a-v1.1.1.apk');
+    expect(splitTvRelease.selectBestAsset(ReleasePlatform.android, preferredArch: '', isTv: true)?.name, 'MoHai-TV-arm64-v8a-v1.1.1.apk');
   });
 
   test('ReleaseChecksumsManifest 解析与 downloadAsset SHA-256 校验阻断及旧包清理', () async {

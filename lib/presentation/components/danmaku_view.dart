@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../../core/config/danmaku_preferences.dart';
+import '../../core/kernel/font_asset_registry.dart';
 import '../../core/player/danmaku_service.dart';
 import 'danmaku_renderer_helper.dart';
 
@@ -175,6 +176,7 @@ class _DanmakuViewState extends State<DanmakuView>
     WidgetsBinding.instance.addObserver(this);
     _ticker = createTicker(_onTick);
     DanmakuPreferences.instance.addListener(_onPrefsChanged);
+    FontAssetRegistry.instance.addListener(_onFontChanged);
     _rebuildSortedCacheIfNeeded();
     _syncPositionSource(null);
     if (_anchorSec > 0.05) {
@@ -219,6 +221,7 @@ class _DanmakuViewState extends State<DanmakuView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     DanmakuPreferences.instance.removeListener(_onPrefsChanged);
+    FontAssetRegistry.instance.removeListener(_onFontChanged);
     widget.positionListenable?.removeListener(_onPositionChanged);
     _ticker.dispose();
     _paintNotifier.dispose();
@@ -232,6 +235,10 @@ class _DanmakuViewState extends State<DanmakuView>
     _scheduler.invalidate();
     _paintNotifier.tick();
     if (mounted) setState(() {});
+  }
+
+  void _onFontChanged() {
+    if (DanmakuPreferences.instance.fontFamily.trim().isNotEmpty) _onPrefsChanged();
   }
 
   void _syncPositionSource(DanmakuView? oldWidget) {

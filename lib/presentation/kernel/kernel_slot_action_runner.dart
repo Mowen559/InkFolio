@@ -6,6 +6,7 @@ import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
+import '../../core/kernel/player_slot_bridge.dart';
 import '../dsl/deep_app_host_page.dart';
 import 'kernel_slot_modal_host.dart';
 import 'slot_carrier_host.dart';
@@ -100,6 +101,30 @@ Future<void> runKernelSlotActions(
         '${act['event'] ?? act['name'] ?? 'message'}',
         payload,
       );
+    } else if (type == 'playerCommand') {
+      final cmd = '${act['command'] ?? ''}'.trim();
+      final payload = act['payload'] is Map
+          ? Map<String, dynamic>.from(act['payload'] as Map)
+          : const <String, dynamic>{};
+      final res = await PlayerSlotBridge.instance.dispatchCommand(
+        command: cmd,
+        grantedPermissions: slot.permissions,
+        payload: payload,
+      );
+      if (!context.mounted) continue;
+      final okMsg = act['successToast']?.toString().trim() ?? '';
+      final errMsg = act['emptyToast']?.toString().trim() ??
+          act['errorToast']?.toString().trim() ??
+          res.message;
+      if (res.ok && okMsg.isNotEmpty) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(okMsg)));
+      } else if (!res.ok && errMsg.isNotEmpty) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(errMsg)));
+      }
     } else if (type == 'toast') {
       final msg = act['message']?.toString().trim() ?? '';
       if (msg.isNotEmpty && context.mounted) {

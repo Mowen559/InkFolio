@@ -34,7 +34,8 @@ enum SlotPresentation {
   sidePanel('sidePanel', '侧边分屏'),
   modal('modal', '居中弹窗'),
   danmakuBar('danmakuBar', '弹幕式浮窗'),
-  page('page', '全屏页面');
+  page('page', '全屏页面'),
+  directAction('directAction', '直接按钮（无弹窗）');
 
   final String key;
   final String label;
@@ -123,6 +124,15 @@ class SlotMountDescriptor {
         when: when,
         order: order,
         entryPage: target['entryPage']?.toString(),
+        actions: target['actions'] is List
+            ? (target['actions'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : const [],
+        action: target['action'] is Map
+            ? Map<String, dynamic>.from(target['action'] as Map)
+            : null,
         carrier: carrier.key,
         source: source,
         target: target,

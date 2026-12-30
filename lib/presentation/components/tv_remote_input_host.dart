@@ -61,7 +61,9 @@ class _TvRemoteInputHostState extends State<TvRemoteInputHost> with WidgetsBindi
     final editable = _focusedEditable();
     if (editable != null) {
       if (_lastEditable != editable) {
-        _dismissedInput = null;
+        final arrivedByDpad =
+            TvFocusReveal.takeDirectionalArrival(editable.widget.focusNode);
+        _dismissedInput = arrivedByDpad ? editable.widget.focusNode : null;
         _keyboardWasVisible = View.of(editable.context).viewInsets.bottom > 0;
       }
       _lastEditable = editable;

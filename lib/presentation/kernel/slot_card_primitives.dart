@@ -7,6 +7,7 @@ import 'slot_appearance_dialog.dart';
 import 'slot_icon_view.dart';
 import 'slot_live_preview_dialog.dart';
 import 'slot_management_dialogs.dart';
+import 'slot_remount_dialog.dart';
 
 /// 共享的插槽卡片元数据模型
 class SlotCardMeta {
@@ -243,45 +244,64 @@ class SlotCardFooter extends StatelessWidget {
                 if (canPreview)
                   TextButton.icon(
                     key: ValueKey('slot_preview_btn_${meta.desc.uniqueKey}'),
-                    icon: const Icon(Icons.visibility_outlined, size: 15),
-                    label: const Text('预览', style: TextStyle(fontSize: 12)),
+                    icon: const Icon(Icons.visibility_outlined, size: 14),
+                    label: const Text('预览', style: TextStyle(fontSize: 11.5)),
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
                     ),
                     onPressed: () => SlotLivePreviewDialog.show(context, meta.desc),
                   ),
                 TextButton.icon(
                   key: ValueKey('slot_customize_btn_${meta.desc.uniqueKey}'),
-                  icon: const Icon(Icons.palette_outlined, size: 15),
-                  label: const Text('外观', style: TextStyle(fontSize: 12)),
+                  icon: const Icon(Icons.palette_outlined, size: 14),
+                  label: const Text('外观', style: TextStyle(fontSize: 11.5)),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
                   ),
                   onPressed: () => showSlotAppearanceDialog(context, meta.desc),
                 ),
+                const Spacer(),
                 if (meta.carrier == SlotCarrier.webBundle)
                   IconButton(
                     key: ValueKey('slot_bundle_perms_${meta.desc.providerId}'),
-                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 17),
+                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 16),
                     tooltip: '权限管理',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showWebBundlePermissionsDialog(context, meta.desc),
                   ),
-                const Spacer(),
-                if (meta.canRemove)
+                if (meta.canRemove) ...[
                   IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                    key: ValueKey('slot_remount_btn_${meta.desc.uniqueKey}'),
+                    icon: const Icon(Icons.drive_file_move_outlined, size: 16),
+                    tooltip: '调整挂载位置 / 样式',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => showRemountSlotDialog(context, meta.desc),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
                     tooltip: '移除挂载',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => UserSlotMountStore.instance.removeMount(meta.desc.uniqueKey),
                   ),
+                ],
                 if (showOverflow)
                   PopupMenuButton<String>(
                     tooltip: '排序与更多',
-                    icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                    icon: const Icon(Icons.more_horiz_rounded, size: 16),
                     padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                     onSelected: (val) async {
                       if (val == 'up') {
                         await UserSlotMountStore.instance.moveSlotItem(slotName, items, index, index - 1);
