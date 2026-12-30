@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import '../../core/dsl/dsl_app_repository.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../domain/models/rule.dart';
+import '../dsl/deep_app_host_page.dart';
 import 'domain_custom_slots_host.dart';
 import 'kernel_slot_action_runner.dart';
+import 'kernel_slot_bar.dart';
 import 'slot_carrier_host.dart';
 
 /// 根据插槽描述在已安装规则列表中查找对应的本地规则/小程序
@@ -169,19 +172,51 @@ class _HomeSurfaceSlotHostState extends State<HomeSurfaceSlotHost> {
             );
           }
         }
+        final homeCtx = {
+          'surface': 'home',
+          'host': HostSlotContextHub.instance.buildHostSnapshot(),
+        };
+        final quickActions = ext.resolveSlot('home.quickActions', evalContext: homeCtx);
+        final homeWidgets = ext.resolveSlot('home.widgets', evalContext: homeCtx);
         final hasHomeCustom = resolveEnabledDomainCustomMounts(
           CustomSlotDomainKey.home,
           evalContext: const {'surface': 'home'},
         ).isNotEmpty;
-        if (!hasHomeCustom) return baseView;
+        if (!hasHomeCustom && quickActions.isEmpty && homeWidgets.isEmpty) return baseView;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (quickActions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: KernelSlotBar(slotName: 'home.quickActions', evalContext: homeCtx),
+              ),
             Expanded(child: baseView),
-            const DomainCustomSlotsHost(
-              domain: CustomSlotDomainKey.home,
-              readOnlyContext: {'surface': 'home'},
-            ),
+            if (homeWidgets.isNotEmpty)
+              SizedBox(
+                height: 168,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  itemCount: homeWidgets.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, i) {
+                    final pw = int.tryParse('${homeWidgets[i].target['preferredWidth'] ?? 280}') ?? 280;
+                    return SizedBox(
+                      width: pw > 0 ? pw.toDouble() : 280,
+                      child: Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: SlotCarrierHost(descriptor: homeWidgets[i], readOnlyContext: homeCtx),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            if (hasHomeCustom)
+              const DomainCustomSlotsHost(
+                domain: CustomSlotDomainKey.home,
+                readOnlyContext: {'surface': 'home'},
+              ),
           ],
         );
       },
@@ -209,6 +244,75 @@ List<ContributedSlotDescriptor> resolveSidebarDynamicSlots() {
       .effectiveOrderOf(a.uniqueKey, a.order)
       .compareTo(ext.effectiveOrderOf(b.uniqueKey, b.order)));
   return merged;
+}
+
+/// 判断侧边栏动态槽位是否声明直达全屏页面（兼容 `page` / `fullscreen`）
+bool isSidebarFullscreenSlot(ContributedSlotDescriptor descriptor) {
+  final raw = '${descriptor.presentation.isNotEmpty ? descriptor.presentation : (descriptor.target['presentation'] ?? '')}'
+      .trim()
+      .toLowerCase();
+  final targetRaw = '${descriptor.target['presentation'] ?? ''}'.trim().toLowerCase();
+  return raw == 'page' || raw == 'fullscreen' || targetRaw == 'page' || targetRaw == 'fullscreen';
+}
+
+/// 侧边栏全屏态动态槽位导航器（调用前建议先捕获 `NavigatorState`，再关闭抽屉以免 `context` 卸载）
+Future<void> openSidebarFullscreenSlot({
+  required NavigatorState navigator,
+  required BuildContext context,
+  required ContributedSlotDescriptor descriptor,
+  required List<HikerRule> rules,
+  required ValueChanged<HikerRule> onSelectRule,
+}) async {
+  final effectiveCarrier = (descriptor.carrier == 'action' &&
+          (descriptor.entryPage?.trim().isNotEmpty ?? false))
+      ? 'dsl'
+      : descriptor.carrier.trim().toLowerCase();
+  if (effectiveCarrier == 'hiker') {
+    final rid = '${descriptor.target['ruleId'] ?? descriptor.providerId}';
+    for (final r in rules) {
+      if (r.id == rid || r.title == descriptor.label) {
+        onSelectRule(r);
+        return;
+      }
+    }
+    return;
+  }
+  if (effectiveCarrier == 'dsl') {
+    final appId = '${descriptor.target['appId'] ?? descriptor.providerId}'.trim();
+    final pkg = await DslAppRepository.resolveAppById(appId);
+    if (pkg == null) return;
+    final page = (descriptor.entryPage ?? descriptor.target['entryPage']?.toString() ?? '').trim();
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => DeepAppHostPage(
+          pkg: pkg,
+          initialPage: page.isNotEmpty ? page : pkg.entryPage,
+        ),
+      ),
+    );
+    return;
+  }
+  if (effectiveCarrier == 'webbundle') {
+    final title = descriptor.label.isNotEmpty ? descriptor.label : descriptor.providerId;
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: SlotCarrierHost(
+            descriptor: descriptor,
+            readOnlyContext: {
+              'surface': 'fullscreen',
+              'host': HostSlotContextHub.instance.buildHostSnapshot(),
+            },
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+  if (context.mounted) {
+    await runKernelSlotActions(context, descriptor);
+  }
 }
 
 /// 侧边栏动态插槽统一渲染器（支持 `dsl` / `hiker` / `webBundle` / `action` 四大载体）

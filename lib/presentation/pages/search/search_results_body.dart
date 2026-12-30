@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/dsl/dsl_isolate_executor.dart';
+import '../../../core/navigation/safe_navigator.dart';
 import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
@@ -35,20 +36,25 @@ class SearchPlaybackLauncher {
       final rawExtra = hydratedDeepAppItem ?? item.extra['deepAppItem'];
       final itemMap = rawExtra is Map ? Map<String, dynamic>.from(rawExtra) : <String, dynamic>{};
       final entryState = pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
-      Navigator.of(context).push(
+      final targetPage = pkg.mobilePages.containsKey('detail') ? 'detail' : pkg.entryPage;
+      final routeParams = {
+        ...entryState,
+        ...itemMap,
+        'id': itemMap['id'] ?? '',
+        'title': itemMap['title'] ?? item.title,
+        'cover': itemMap['cover'] ?? item.picUrl ?? '',
+      };
+      SafeNavigator.pushUnique(
+        context,
         MaterialPageRoute(
+          settings: const RouteSettings(name: '/deep_app'),
           builder: (_) => DeepAppHostPage(
             pkg: pkg,
-            initialPage: pkg.mobilePages.containsKey('detail') ? 'detail' : pkg.entryPage,
-            routeParams: {
-              ...entryState,
-              ...itemMap,
-              'id': itemMap['id'] ?? '',
-              'title': itemMap['title'] ?? item.title,
-              'cover': itemMap['cover'] ?? item.picUrl ?? '',
-            },
+            initialPage: targetPage,
+            routeParams: routeParams,
           ),
         ),
+        dedupeKey: SafeNavigator.deepAppRouteKey(pkg.id, targetPage, routeParams),
       );
       return;
     }

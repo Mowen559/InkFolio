@@ -1,4 +1,4 @@
-/// 墨海原生 DeepPage DSL v1 / v2 / v3 中立开发示例与管道算子说明（零真实站点脚本）
+/// 墨海原生统一 DeepPage DSL 中立开发示例与管道算子说明（零真实站点脚本）
 class DeepAppDevExamples {
   DeepAppDevExamples._();
 
@@ -336,40 +336,60 @@ class DeepAppDevExamples {
     },
   };
 
-  /// 完整可校验的 DSL v3 自由布局与纯声明式六算子示例（If/Match/Repeat + style + emitEvent）
-  static const Map<String, dynamic> minimalV3FreeformApp = {
+  /// 完整可校验的统一 DeepPage DSL 示例（含 computed、AST 表达式、控制流、集合算子、具名插槽与插件插槽）
+  static const Map<String, dynamic> unifiedDeepAppExample = {
     'kind': 'DeepApp',
     'schemaVersion': '1.0',
-    'dslContract': 'v3',
+    'dslContract': 'v4',
+    'appState': {'activeFilter': 'all'},
     'app': {
-      'id': 'example.v3.freeform',
-      'name': '示例 DSL v3 自由布局应用',
+      'id': 'example.unified.app',
+      'name': '示例统一 DeepPage DSL 应用',
       'version': 1,
       'entryPage': 'home',
       'author': 'dev',
     },
     'styleRecipe': {'preset': 'bento', 'brandAccent': 'indigo'},
     'components': {
-      'TagPill': {
+      'CardShell': {
         'events': ['picked'],
+        'slots': ['header', 'default'],
         'propsSchema': {'required': ['label']},
         'root': {
-          'id': 'tag_box',
-          'type': 'Badge',
-          'props': {'text': '\${props.label}'},
-          'onClick': [{'type': 'emitEvent', 'event': 'picked', 'payload': {'label': '\${props.label}'}}],
+          'id': 'card_box',
+          'type': 'Box',
+          'children': [
+            {'id': 'card_hdr', 'type': 'Slot', 'props': {'name': 'header'}},
+            {
+              'id': 'card_tag',
+              'type': 'Badge',
+              'props': {'text': r'${props.label}'},
+              'onClick': [{'type': 'emitEvent', 'event': 'picked', 'payload': {'label': r'${props.label}'}}],
+            },
+            {'id': 'card_body', 'type': 'Slot', 'props': {'name': 'default'}},
+          ],
         },
       },
     },
     'pipelines': {
       'curateList': {
+        'cachePolicy': 'memory',
         'steps': [
-          {'op': 'http', 'url': 'https://example.invalid/api/v3/feed', 'method': 'GET'},
-          {'op': 'jsonExtract', 'path': 'items', 'fields': {'id': 'id', 'title': 'title', 'status': 'status', 'score': 'score'}},
-          {'op': 'filter', 'where': {'field': 'status', 'cmp': 'eq', 'value': 'active'}},
-          {'op': 'dedup', 'by': 'id', 'keep': 'first'},
-          {'op': 'sort', 'by': 'score', 'order': 'desc'},
-          {'op': 'slice', 'offset': 0, 'limit': 20},
+          {
+            'op': 'tryCatch',
+            'retries': 2,
+            'trySteps': [
+              {'op': 'http', 'url': 'https://example.invalid/api/feed', 'method': 'GET'},
+              {'op': 'jsonExtract', 'root': r'$..items', 'fields': {'id': 'id', 'title': 'title | trim', 'status': 'status', 'score': 'score'}},
+              {'op': 'filter', 'where': {'field': 'status', 'cmp': 'eq', 'value': 'active'}},
+              {'op': 'dedup', 'by': 'id', 'keep': 'first'},
+              {'op': 'sort', 'by': 'score', 'order': 'desc'},
+              {'op': 'slice', 'offset': 0, 'limit': 20},
+            ],
+            'catchSteps': [
+              {'op': 'hostQuery', 'target': 'static', 'value': []},
+            ],
+          },
         ],
       },
     },
@@ -377,38 +397,51 @@ class DeepAppDevExamples {
       'home': {
         'title': '精选',
         'state': {'tab': 'all', 'items': []},
-        'onEnter': [
-          {'type': 'fetchPipeline', 'pipeline': 'curateList', 'assign': 'items'},
+        'computed': {
+          'summary': r"${state.items.length > 0 ? '共 ' + state.items.length + ' 项' : '暂无内容'}",
+        },
+        'onLoad': [
+          {'type': 'fetchPipeline', 'pipeline': 'curateList', 'assignTo': 'state.items'},
         ],
         'root': {
-          'id': 'v3_page',
+          'id': 'home_page',
           'type': 'Page',
           'children': [
             {
-              'id': 'v3_tabs',
+              'id': 'home_tabs',
               'type': 'TopTabs',
-              'props': {'activeKey': '\${state.tab}', 'items': [{'key': 'all', 'label': '全部'}, {'key': 'top', 'label': '榜单'}]},
-              'onChange': [{'type': 'setState', 'patch': {'tab': '\${event.value}'}}],
+              'props': {'activeValue': r'${state.tab}', 'items': [{'key': 'all', 'label': '全部'}, {'key': 'top', 'label': '榜单'}]},
+              'onChange': [{'type': 'setState', 'patch': {'tab': r'${event.value}'}}],
             },
             {
-              'id': 'v3_if_empty',
+              'id': 'home_summary',
+              'type': 'Text',
+              'props': {'text': r'${computed.summary}'},
+            },
+            {
+              'id': 'home_if_empty',
               'type': 'If',
-              'props': {'condition': '\${state.items}'},
+              'props': {'condition': r'${state.items.length > 0}'},
               'thenChild': {
-                'id': 'v3_repeat',
+                'id': 'home_repeat',
                 'type': 'Repeat',
-                'bind': '\${state.items}',
+                'bind': r'${state.items}',
                 'itemTemplate': {
-                  'id': 'v3_item_row',
+                  'id': 'home_item_row',
                   'type': 'ListRow',
-                  'props': {'title': '\${item.title}'},
+                  'props': {'title': r'${item.title}'},
                 },
               },
               'elseChild': {
-                'id': 'v3_empty',
+                'id': 'home_empty',
                 'type': 'Empty',
                 'props': {'title': '暂无内容'},
               },
+            },
+            {
+              'id': 'home_ext_slot',
+              'type': 'ExtensionSlot',
+              'props': {'slotId': 'home.widgets', 'capabilities': ['widget']},
             },
           ],
         },
@@ -416,35 +449,40 @@ class DeepAppDevExamples {
     },
   };
 
+  /// 兼容别名：指向统一 DeepPage DSL 示例
+  static const Map<String, dynamic> minimalV3FreeformApp = unifiedDeepAppExample;
+
   static const Map<String, dynamic> pipelineOperatorGuide = {
     'http': '{ op: "http", url: "https://example.invalid/...", method: "GET|POST", headers?: {}, body?: {} }',
-    'htmlExtract': '{ op: "htmlExtract", list?: "css", single?: bool, baseUrl?: "...", fields: { key: "sel@attr|absUrl" } }',
-    'jsonExtract': '{ op: "jsonExtract", path?: "data.list", single?: bool, fields: { key: "fieldA|fieldB" } }',
-    'parsePlaylists': '{ op: "parsePlaylists", sourceField?: "rawPlaylists" }',
+    'htmlExtract': '{ op: "htmlExtract", list?: "css", single?: bool, baseUrl?: "...", fields: { key: "sel@attr[] | trim" }, children?: {} }',
+    'jsonExtract': '{ op: "jsonExtract", root?: "\$..items", objectToEntries?: bool, single?: bool, fields: { key: "fieldA || fieldB | trim" } }',
+    'regexExtract': '{ op: "regexExtract", pattern: "id=(\\\\d{4})", all?: bool, group?: 1, fields?: {}, parseJson?: bool }',
+    'parsePlaylists': '{ op: "parsePlaylists", fromField?: "playFrom", urlField?: "playUrl", mergeUnified?: bool }',
     'filter': '{ op: "filter", where: { field: "status", cmp: "eq", value: "active" } } // cmp 枚举校验，支持最多两层 all/any',
     'sort': '{ op: "sort", by: "score", order: "desc|asc" }',
-    'mapFields': '{ op: "mapFields", fields: { id: "\${item.id}", title: "\${item.name}" } }',
+    'mapFields': '{ op: "mapFields", fields: { id: "\${item.id}", title: "\${item.name | trim}" } }',
     'slice': '{ op: "slice", offset: 0, limit: 20 }',
     'dedup': '{ op: "dedup", by: "id", keep: "first|last" }',
     'merge': '{ op: "merge", mode: "concat|objectMerge", inputs: ["\${state.a}", "\${state.b}"] }',
+    'branch': '{ op: "branch", when: { value: "\${params.mode}", eq: "fast" }, thenSteps: [...], elseSteps?: [...] }',
+    'tryCatch': '{ op: "tryCatch", retries?: 2, trySteps: [...], catchSteps?: [...], fallback?: [] }',
+    'forEach': '{ op: "forEach", items?: "\${vars.ids}", concurrency?: 2, maxItems?: 50, flatten?: true, steps: [...] }',
     'hostQuery': '{ op: "hostQuery", target: "mediaCatalog|localVault|installedRules|favorites|history|lanRpc|resourceStore" }',
     'callRole': '{ op: "callRole", role: "catalog-provider|stream-resolver", pipeline: "...", params?: {} }',
   };
 
   static const List<String> commonPitfalls = [
-    'app.id 仅允许 2~64 位小写字母、数字、点、下划线或连字符（如 example.portal.demo）。',
+    'app.id 仅允许 2~64 位小写字母、数字、点、下划线或连字符（如 example.unified.app）。',
     'app.version 必须为 >= 1 的整数；app.entryPage 必须在 pages 中存在。',
-    'v2/v3 UI 节点绑定禁止使用 \${params.*}，请改用 \${route.*} / \${state.*} / \${appState.*}。',
-    'SidebarShell 导航事件必须使用 onChange（而非已废弃的 onSelect），且 setState/setAppState 必须带非空 patch。',
-    'v3 声明式算子严格契约：filter 使用 where.{field,cmp,value}、slice 使用 offset/limit、merge 使用 mode + inputs。',
+    'UI 节点绑定禁止使用 \${params.*}，请统一改用 \${route.*} / \${state.*} / \${computed.*} / \${appState.*}。',
+    'SidebarShell 导航事件统一使用 onChange（禁 onSelect）；setState/setAppState 必须带非空 patch 或 ops。',
+    '声明式变换契约：filter 使用 where.{field,cmp,value}、slice 使用 offset/limit、merge 使用 mode + inputs。',
     'style 禁止像素偏移/zIndex/裸色值/嵌套 scrollable；components.<name>.root 隔离域禁止读取外部 state/appState/vault。',
-    '试跑管道请调用 test_rule_draft(rule=..., pipeline="fetchHome")，真机热预览请调用 preview_deep_app。',
+    '试跑管道请调用 test_rule_draft(rule=..., pipeline="curateList")，真机热预览请调用 preview_deep_app。',
   ];
 
   static Map<String, dynamic> toExamplesMap() => {
-        'minimalHtmlPortalApp': minimalHtmlPortalApp,
-        'minimalV2ContractApp': minimalV2ContractApp,
-        'minimalV3FreeformApp': minimalV3FreeformApp,
+        'unifiedDeepAppExample': unifiedDeepAppExample,
         'minimalTemplateApp': minimalTemplateApp,
         'pipelineOperatorGuide': pipelineOperatorGuide,
         'commonPitfalls': commonPitfalls,

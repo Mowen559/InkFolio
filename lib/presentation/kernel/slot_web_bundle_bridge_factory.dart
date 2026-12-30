@@ -6,7 +6,7 @@ import '../../core/agent/app_command_bus.dart';
 import '../../core/database/app_database.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_role_dispatcher.dart';
-import '../../core/kernel/browser_debug_bridge.dart';
+import '../../core/kernel/bridge_namespace_registry.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/kernel/web_bundle_bridge_dispatcher.dart';
@@ -25,6 +25,7 @@ class SlotWebBundleBridgeFactory {
     required String? Function() slotEventChannelProvider,
     void Function(String eventName, Map<String, dynamic> payload)? onSlotEvent,
   }) {
+    BridgeNamespaceRegistry.instance.ensureBuiltinsRegistered();
     return WebBundleBridgeDispatcher(
       providerId: providerId,
       permissions: permissionsProvider(),
@@ -97,11 +98,6 @@ class SlotWebBundleBridgeFactory {
         }
         return HostSlotContextHub.instance.emitToChannel(slotEventChannelProvider(), name, payload);
       },
-      browserDebugHandler: (action, payload) => BrowserDebugBridge.instance.dispatchBridgeAction(
-        action,
-        payload,
-        grantedPermissions: permissionsProvider(),
-      ),
     );
   }
 }

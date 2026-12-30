@@ -29,11 +29,12 @@ enum SlotCarrier {
   }
 }
 
-/// 播放器插槽弹出呈现样式
+/// 通用插槽呈现样式（播放器域支持侧边分屏/弹窗/弹幕浮窗；侧栏域支持二级面板/全屏页面）
 enum SlotPresentation {
   sidePanel('sidePanel', '侧边分屏'),
   modal('modal', '居中弹窗'),
-  danmakuBar('danmakuBar', '弹幕式浮窗');
+  danmakuBar('danmakuBar', '弹幕式浮窗'),
+  page('page', '全屏页面');
 
   final String key;
   final String label;
@@ -41,6 +42,7 @@ enum SlotPresentation {
 
   static SlotPresentation fromKey(String? raw) {
     final clean = (raw ?? '').trim().toLowerCase();
+    if (clean == 'fullscreen') return SlotPresentation.page;
     for (final p in values) {
       if (p.key.toLowerCase() == clean) return p;
     }

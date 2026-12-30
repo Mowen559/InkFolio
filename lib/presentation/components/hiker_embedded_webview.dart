@@ -8,6 +8,7 @@ import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
 import '../../core/router/hiker_action_parser.dart';
+import '../dsl/dsl_web_embed_bridge_wiring.dart';
 import 'webview/embedded_webview_bridge.dart';
 import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
@@ -133,15 +134,36 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     return _isDesktopUa ? AppHttpClient.defaultDesktopUa : AppHttpClient.defaultUa;
   }
 
+  bool get _useOnLoadResource => DslWebEmbedBridgeWiring.shouldUseOnLoadResource(
+        hasMediaListener: widget.onMediaDetected != null,
+        debugCaptureEnabled: false,
+      );
+
+  bool get _shouldInterceptRequests =>
+      !Platform.isWindows &&
+      (HikerAdBlocker.instance.hasActiveRules || widget.onMediaDetected != null || widget.extra?['sniffMedia'] == true);
+
+  InAppWebViewSettings _buildSettings({required bool isCompactCard}) => InAppWebViewSettings(
+        userAgent: _resolveEffectiveUa(),
+        javaScriptEnabled: true, javaScriptCanOpenWindowsAutomatically: true, supportMultipleWindows: true,
+        useHybridComposition: DslWebEmbedBridgeWiring.shouldUseHybridComposition(),
+        mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW, isInspectable: kDebugMode,
+        allowsInlineMediaPlayback: true, mediaPlaybackRequiresUserGesture: false,
+        disableVerticalScroll: isCompactCard, disableHorizontalScroll: false,
+        verticalScrollBarEnabled: false, horizontalScrollBarEnabled: false, transparentBackground: true,
+        allowFileAccessFromFileURLs: true, allowUniversalAccessFromFileURLs: true,
+        useShouldInterceptRequest: _shouldInterceptRequests, useOnLoadResource: _useOnLoadResource,
+        contentBlockers: _config.buildContentBlockers(),
+      );
+
   Future<void> _toggleUaMode() async {
     setState(() {
       _isDesktopUa = !_isDesktopUa;
       _uaManuallyToggled = true;
     });
     if (_webViewController != null) {
-      await _webViewController!.setSettings(
-        settings: InAppWebViewSettings(userAgent: _resolveEffectiveUa()),
-      );
+      final isCompact = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
+      await _webViewController!.setSettings(settings: _buildSettings(isCompactCard: isCompact));
       _webViewController!.reload();
     }
   }
@@ -307,6 +329,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     final effectiveHeight = _dynamicHeight ?? widget.height;
     final isCompactCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(effectiveHeight);
 
+    final useIntercept = _shouldInterceptRequests;
+    final useLoadResource = _useOnLoadResource;
     final webContent = ColoredBox(
       color: theme.scaffoldBackgroundColor,
       child: Stack(
@@ -323,26 +347,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             isCompactCard: isCompactCard,
             ruleTitle: widget.ruleTitle,
           ),
-          initialSettings: InAppWebViewSettings(
-            userAgent: _resolveEffectiveUa(),
-            javaScriptEnabled: true,
-            javaScriptCanOpenWindowsAutomatically: true,
-            supportMultipleWindows: true,
-            useHybridComposition: true,
-            mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-            isInspectable: kDebugMode,
-            allowsInlineMediaPlayback: true,
-            mediaPlaybackRequiresUserGesture: false,
-            disableVerticalScroll: isCompactCard,
-            disableHorizontalScroll: false,
-            verticalScrollBarEnabled: false,
-            horizontalScrollBarEnabled: false,
-            transparentBackground: true,
-            allowFileAccessFromFileURLs: true,
-            allowUniversalAccessFromFileURLs: true,
-            useShouldInterceptRequest: !Platform.isWindows,
-            contentBlockers: _config.buildContentBlockers(),
-          ),
+          initialSettings: _buildSettings(isCompactCard: isCompactCard),
           onConsoleMessage: (_, msg) => debugPrint('[HikerWebviewConsole][${msg.messageLevel}] ${msg.message}'),
           onWebViewCreated: (controller) {
             _webViewController = controller;
@@ -401,7 +406,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             }
           },
           shouldInterceptRequest: (_, request) async {
-            if (Platform.isWindows) return null;
+            if (!useIntercept) return null;
             final reqUrl = request.url.toString();
             if (HikerAdBlocker.instance.shouldBlock(reqUrl)) {
               return WebResourceResponse(contentType: 'text/plain', data: Uint8List(0), statusCode: 204, reasonPhrase: 'Blocked');
@@ -409,10 +414,12 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (_isMediaStream(reqUrl)) _onMediaFound(reqUrl);
             return null;
           },
-          onLoadResource: (_, resource) {
-            final resUrl = resource.url.toString();
-            if (_isMediaStream(resUrl)) _onMediaFound(resUrl);
-          },
+          onLoadResource: !useLoadResource
+              ? null
+              : (_, resource) {
+                  final resUrl = resource.url.toString();
+                  if (_isMediaStream(resUrl)) _onMediaFound(resUrl);
+                },
           onLongPressHitTestResult: (ctrl, hit) =>
               WebviewImageLongPressHelper.handleHitTest(context, ctrl, hit),
         ),

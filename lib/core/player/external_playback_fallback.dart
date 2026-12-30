@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -51,7 +53,9 @@ class ExternalPlaybackFallback {
     final target = url.trim();
     if (target.isEmpty) return false;
     final uri = Uri.tryParse(target);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    if (uri == null || !uri.hasScheme) return false;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'javascript' || scheme == 'data' || scheme == 'vbscript') {
       return false;
     }
 
@@ -62,6 +66,24 @@ class ExternalPlaybackFallback {
       }
     } catch (e) {
       debugPrint('[ExternalPlaybackFallback] externalApplication 打开失败: $e');
+    }
+
+    // 桌面端兜底：通过系统 shell 调用默认关联播放器
+    try {
+      if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', target], runInShell: true);
+        return true;
+      }
+      if (Platform.isMacOS) {
+        await Process.start('open', [target]);
+        return true;
+      }
+      if (Platform.isLinux) {
+        await Process.start('xdg-open', [target]);
+        return true;
+      }
+    } catch (e) {
+      debugPrint('[ExternalPlaybackFallback] 系统打开失败: $e');
     }
     return false;
   }

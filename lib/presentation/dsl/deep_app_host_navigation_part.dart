@@ -17,25 +17,34 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
   }
 
   Future<bool> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
-    final targetPkg = await DslAppRepository.resolveAppById(appId);
-    if (!mounted) return false;
-    if (targetPkg == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
-      );
-      return false;
-    }
-    _inlineBridge.pause();
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(
-          pkg: targetPkg,
-          initialPage: targetPage,
-          routeParams: params,
+    final routeKey = SafeNavigator.deepAppRouteKey(appId, targetPage, params);
+    final opened = await SafeNavigator.runWithNavLock<bool>('nav:$routeKey', () async {
+      final targetPkg = await DslAppRepository.resolveAppById(appId);
+      if (!mounted) return false;
+      if (targetPkg == null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
+        );
+        return false;
+      }
+      final effectivePage = targetPkg.mobilePages.containsKey(targetPage) ? targetPage : targetPkg.entryPage;
+      final finalKey = SafeNavigator.deepAppRouteKey(targetPkg.id, effectivePage, params);
+      _inlineBridge.pause();
+      await SafeNavigator.pushUnique(
+        context,
+        MaterialPageRoute(
+          settings: const RouteSettings(name: '/deep_app'),
+          builder: (_) => DeepAppHostPage(
+            pkg: targetPkg,
+            initialPage: effectivePage,
+            routeParams: params,
+          ),
         ),
-      ),
-    );
-    return true;
+        dedupeKey: finalKey,
+      );
+      return true;
+    });
+    return opened ?? false;
   }
 
   void _handleNavigateBack(int delta, Map<String, dynamic>? result) {
@@ -54,8 +63,15 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
     List<Map<String, dynamic>>? onReturn,
   ) async {
     if (!widget.pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    if (!widget.pkg.isV2Contract &&
-        mode == 'push' &&
+    final nextSig = SafeNavigator.canonicalParamsSignature(params);
+    final curSig = SafeNavigator.canonicalParamsSignature(widget.routeParams);
+    // 1. 同页同参跳转：原地刷新而不叠加重复页面
+    if (mode != 'replace' && targetPage == _pageKey && nextSig == curSig) {
+      _bootPage();
+      return;
+    }
+    // 2. 无参返回 entryPage（覆盖全部契约版本，修复影客等新版包不断叠加首页）
+    if (mode == 'push' &&
         onReturn == null &&
         params.isEmpty &&
         targetPage == widget.pkg.entryPage &&
@@ -64,8 +80,9 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
       return;
     }
     _inlineBridge.pause();
-    final nav = Navigator.of(context);
+    final routeKey = SafeNavigator.deepAppRouteKey(widget.pkg.id, targetPage, params);
     final routeBuilder = MaterialPageRoute<dynamic>(
+      settings: const RouteSettings(name: '/deep_app'),
       builder: (_) => DeepAppHostPage(
         pkg: widget.pkg,
         initialPage: targetPage,
@@ -74,7 +91,10 @@ extension _DeepAppHostNavigation on _DeepAppHostPageState {
         sharedAppState: _appStateNotifier,
       ),
     );
-    final res = mode == 'replace' ? await nav.pushReplacement(routeBuilder) : await nav.push(routeBuilder);
+    final Future<dynamic> navFuture = mode == 'replace'
+        ? SafeNavigator.pushReplacementUnique(context, routeBuilder, dedupeKey: routeKey)
+        : SafeNavigator.pushUnique(context, routeBuilder, dedupeKey: routeKey);
+    final res = await navFuture;
     if (!mounted) return;
     final eventPayload = {'result': res is Map ? Map<String, dynamic>.from(res) : res};
     if (onReturn != null && onReturn.isNotEmpty) await _runActions(onReturn, event: eventPayload);

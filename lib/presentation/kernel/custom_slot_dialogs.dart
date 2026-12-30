@@ -93,8 +93,17 @@ Future<void> showCustomSlotEditDialog(
                 DropdownButtonFormField<SlotPresentation>(
                   value: presentation,
                   decoration: const InputDecoration(labelText: '默认呈现样式'),
-                  items: SlotPresentation.values
-                      .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
+                  items: (domain == CustomSlotDomainKey.sidebar
+                          ? const [SlotPresentation.sidePanel, SlotPresentation.page]
+                          : const [SlotPresentation.sidePanel, SlotPresentation.modal, SlotPresentation.danmakuBar])
+                      .map((p) => DropdownMenuItem(
+                            value: p,
+                            child: Text(
+                              domain == CustomSlotDomainKey.sidebar && p == SlotPresentation.sidePanel
+                                  ? '二级面板'
+                                  : p.label,
+                            ),
+                          ))
                       .toList(),
                   onChanged: (v) {
                     if (v != null) setState(() => presentation = v);

@@ -92,8 +92,12 @@ class RuleManagerMoreToolsView extends StatelessWidget {
         trailing: Icon(Icons.chevron_right_rounded, size: 17, color: theme.hintColor.withOpacity(0.7)),
         onTap: enabled
             ? () {
-                if (!embedded) Navigator.of(context).pop();
-                onTap();
+                if (!embedded) {
+                  Navigator.of(context).pop();
+                  WidgetsBinding.instance.addPostFrameCallback((_) => onTap());
+                } else {
+                  onTap();
+                }
               }
             : null,
       );

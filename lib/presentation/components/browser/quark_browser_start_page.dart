@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../../../core/kernel/contribution_registry.dart';
+import '../../../core/kernel/host_slot_context_hub.dart';
+import '../../kernel/slot_carrier_host.dart';
 import '../../theme/deep_ui_tokens.dart';
 import 'quark_browser_models.dart';
 
@@ -122,6 +125,28 @@ class _QuarkBrowserStartPageState extends State<QuarkBrowserStartPage> {
                   _buildGlassSearchPill(t, cs, isDark),
                   SizedBox(height: isMobile ? 28 : 34),
                   _buildShortcutDock(t, cs, isDark, isMobile),
+                  AnimatedBuilder(
+                    animation: ContributionRegistry.instance,
+                    builder: (_, __) {
+                      final newTabCtx = {'surface': 'browser.newTab', 'host': HostSlotContextHub.instance.buildHostSnapshot()};
+                      final slots = ContributionRegistry.instance.extensions.resolveSlot('browser.newTab', evalContext: newTabCtx);
+                      if (slots.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final slot in slots)
+                              Container(
+                                height: 220, margin: const EdgeInsets.only(bottom: 12), clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: t.borderSubtle)),
+                                child: SlotCarrierHost(descriptor: slot, readOnlyContext: newTabCtx),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

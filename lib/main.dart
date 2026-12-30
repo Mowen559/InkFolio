@@ -25,6 +25,7 @@ import 'core/config/sponsor_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/logging/error_log_service.dart';
 import 'core/market/os_file_open_coordinator.dart';
+import 'core/navigation/safe_navigator.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/lan_sync_service.dart';
@@ -336,6 +337,7 @@ class DeepCloudMobileApp extends StatelessWidget {
         final styleProfile = DeviceStyleProfileResolver.ofContext(context);
         return MaterialApp(
           navigatorKey: rootNavigatorKey,
+          navigatorObservers: [SafeNavigator.observer],
           title: '墨海云笈',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const AppScrollBehavior(),
@@ -385,6 +387,7 @@ class DeepCloudMobileApp extends StatelessWidget {
           onGenerateRoute: (settings) {
             if (settings.name == '/') {
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => AppStartupHomeRoute(
                   coordinator: AppStartupCoordinator.instance,
                   homeBuilder: () => const HomePage(),
@@ -404,6 +407,7 @@ class DeepCloudMobileApp extends StatelessWidget {
                 return <String, String>{};
               }).toList();
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => DetailPage(
                   rule: args['rule'] as HikerRule,
                   item: args['item'] as RuleItem,
@@ -465,12 +469,13 @@ class DeepCloudMobileApp extends StatelessWidget {
                       FadeTransition(opacity: animation, child: child),
                 );
               }
-              return MaterialPageRoute(builder: buildPlayerPage);
+              return MaterialPageRoute(settings: settings, builder: buildPlayerPage);
             }
 
             if (settings.name == '/search') {
               final args = settings.arguments as Map<String, dynamic>?;
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => SearchPage(
                   rule: args?['rule'] as HikerRule?,
                   initialKeyword: args?['initialKeyword'] as String?,
@@ -480,11 +485,13 @@ class DeepCloudMobileApp extends StatelessWidget {
 
             if (settings.name == '/rules_manager') {
               return MaterialPageRoute(
+                  settings: settings,
                   builder: (_) => const RulesManagerPage());
             }
 
             if (settings.name == '/widget_hub') {
               return MaterialPageRoute(
+                  settings: settings,
                   builder: (_) => const WidgetRepoHubPage());
             }
 
@@ -495,32 +502,37 @@ class DeepCloudMobileApp extends StatelessWidget {
                   : (args?['rule'] as HikerRule?);
               if (targetRule != null && targetRule.isDeepApp) {
                 return MaterialPageRoute(
+                  settings: settings,
                   builder: (_) => DeepAppStudioRedirectPage(rule: targetRule),
                 );
               }
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => HikerRuleEditorPage(initialRule: targetRule),
               );
             }
 
             if (settings.name == '/dsl_preview') {
               return MaterialPageRoute(
+                  settings: settings,
                   builder: (_) => const DslSandboxPreviewPage());
             }
 
             if (settings.name == '/hiker_draft_preview') {
               return MaterialPageRoute(
+                  settings: settings,
                   builder: (_) => const HikerDraftPreviewPage());
             }
 
-            if (settings.name == '/market') return MaterialPageRoute(builder: (_) => const MarketPage());
-            if (settings.name == '/sync') return MaterialPageRoute(builder: (_) => const SyncPage());
-            if (settings.name == '/favorites_history') return MaterialPageRoute(builder: (_) => const FavoritesHistoryPage());
-            if (settings.name == '/downloads') return MaterialPageRoute(builder: (_) => const DownloadsPage());
+            if (settings.name == '/market') return MaterialPageRoute(settings: settings, builder: (_) => const MarketPage());
+            if (settings.name == '/sync') return MaterialPageRoute(settings: settings, builder: (_) => const SyncPage());
+            if (settings.name == '/favorites_history') return MaterialPageRoute(settings: settings, builder: (_) => const FavoritesHistoryPage());
+            if (settings.name == '/downloads') return MaterialPageRoute(settings: settings, builder: (_) => const DownloadsPage());
 
             if (settings.name == '/novel_reader') {
               final args = settings.arguments as Map<String, dynamic>;
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => NovelReaderPage(
                   bookTitle: args['bookTitle'] as String? ?? '小说阅读',
                   chapterTitle: args['chapterTitle'] as String? ?? '',
@@ -538,6 +550,7 @@ class DeepCloudMobileApp extends StatelessWidget {
             if (settings.name == '/comic_reader') {
               final args = settings.arguments as Map<String, dynamic>;
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => ComicReaderPage(
                   comicTitle: args['comicTitle'] as String? ?? '漫画阅览',
                   episodeTitle: args['episodeTitle'] as String? ?? '',
@@ -558,6 +571,7 @@ class DeepCloudMobileApp extends StatelessWidget {
 
             if (settings.name == '/audio_stage') {
               return MaterialPageRoute(
+                settings: settings,
                 builder: (_) => const AudioStagePage(),
                 fullscreenDialog: true,
               );

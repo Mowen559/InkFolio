@@ -258,23 +258,50 @@ class LineAggregatorHelpers {
     return valid ? total : null;
   }
 
-  /// 线路质量加权评分（对齐 Electron 矩阵：原画/4K > 1080P/蓝光 > 官源 > 网盘/专线 > 备用）
+  static final RegExp _score8kRegex = RegExp(r'(?:^|[^a-z0-9])(?:8k|4320p?)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _score4kRegex = RegExp(r'(?:^|[^a-z0-9])(?:4k|2160p?|uhd)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _score2kRegex = RegExp(r'(?:^|[^a-z0-9])(?:2k|1440p?|qhd)(?:[^a-z0-9]|$)', caseSensitive: false);
+  static final RegExp _score1080Regex = RegExp(r'(?:^|[^a-z0-9])(?:1080p?|fhd|bd)(?:[^a-z0-9]|$)|蓝光', caseSensitive: false);
+  static final RegExp _score720Regex = RegExp(r'(?:^|[^a-z0-9])720p?(?:[^a-z0-9]|$)|超清', caseSensitive: false);
+  static final RegExp _score480Regex = RegExp(r'(?:^|[^a-z0-9])(?:540p?|480p?)(?:[^a-z0-9]|$)|高清|普清|标清', caseSensitive: false);
+  static final RegExp _score360Regex = RegExp(r'(?:^|[^a-z0-9])360p?(?:[^a-z0-9]|$)|流畅', caseSensitive: false);
+
+  /// 线路质量加权评分：单一主导画质阶梯（禁止叠加倒挂）+ 有界平局修正 + 封顶序号惩罚
   static int calculateLineScore(String lineTitle, [int index = 0]) {
-    if (lineTitle.isEmpty) return 100 - index * 2;
-    int score = 100;
+    final safeIdx = index < 0 ? 0 : index;
+    final idxPenalty = (safeIdx * 2).clamp(0, 8);
+    if (lineTitle.isEmpty) return 100 - idxPenalty;
     final t = lineTitle.toLowerCase();
-    if (t.contains('原画') || t.contains('4k') || t.contains('2160p') || t.contains('uhd')) score += 55;
-    if (t.contains('2k') || t.contains('1440p')) score += 45;
-    if (t.contains('1080p') || t.contains('1080') || t.contains('蓝光') || t.contains('bd')) score += 40;
-    if (t.contains('官源') || t.contains('腾讯') || t.contains('爱奇艺') || t.contains('优酷') || t.contains('b站')) score += 35;
-    if (t.contains('阿里') || t.contains('夸克') || t.contains('百度') || t.contains('115')) score += 30;
-    if (t.contains('秒播') || t.contains('极速') || t.contains('专线') || t.contains('推荐')) score += 25;
-    if (t.contains('720p') || t.contains('720') || t.contains('超清')) score += 20;
-    if (t.contains('540p') || t.contains('480p') || t.contains('高清')) score += 8;
-    if (t.contains('360p') || t.contains('360') || t.contains('流畅') || t.contains('标清')) score -= 12;
-    if (t.contains('备用') || t.contains('备线')) score -= 15;
-    if (t.contains('卡顿') || t.contains('慢速') || t.contains('广告')) score -= 40;
-    return score - index * 2;
+
+    int base = 100;
+    if (_score8kRegex.hasMatch(t)) {
+      base = 288;
+    } else if (_score4kRegex.hasMatch(t)) {
+      base = 252;
+    } else if (_score2kRegex.hasMatch(t)) {
+      base = 222;
+    } else if (t.contains('原画')) {
+      base = 202;
+    } else if (_score1080Regex.hasMatch(t)) {
+      base = 180;
+    } else if (_score720Regex.hasMatch(t)) {
+      base = 140;
+    } else if (_score480Regex.hasMatch(t)) {
+      base = 110;
+    } else if (_score360Regex.hasMatch(t)) {
+      base = 70;
+    }
+
+    int bonus = 0;
+    if (t.contains('官源') || t.contains('官方') || t.contains('腾讯') || t.contains('爱奇艺') || t.contains('优酷') || t.contains('芒果') || t.contains('b站')) bonus += 5;
+    if (t.contains('阿里') || t.contains('夸克') || t.contains('百度') || t.contains('115')) bonus += 4;
+    if (t.contains('秒播') || t.contains('极速') || t.contains('专线') || t.contains('推荐')) bonus += 4;
+    if (bonus > 12) bonus = 12;
+
+    int penalty = 0;
+    if (t.contains('备用') || t.contains('备线')) penalty += 8;
+    if (t.contains('卡顿') || t.contains('慢速') || t.contains('广告')) penalty += 30;
+    return base + bonus - penalty - idxPenalty;
   }
 
   /// 判断是否为选集排序或分页区间控件（如 `1-40`、`选集正序`、`共 4 集 · 正序 ⇅ 点击切换`）

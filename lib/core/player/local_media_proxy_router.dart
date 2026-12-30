@@ -27,6 +27,8 @@ class LocalMediaProxyRouter {
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
 
   String? _capturedProxyDirective;
+  String? _managedProxyDirective;
+  String _managedRoutingMode = 'smart'; // 'smart' | 'force_proxy' | 'direct'
   String? _lastProxyFingerprint;
   bool _capturedFromEnv = false;
   DateTime? _lastProxyRefreshAt;
@@ -41,13 +43,14 @@ class LocalMediaProxyRouter {
   });
 
   void _applyCapturedDirective(String? directive, {required bool fromEnv}) {
-    _capturedFromEnv = fromEnv;
     final normalized = directive?.trim();
     final effective = (normalized != null && normalized.isNotEmpty) ? normalized : null;
-    if (effective != _lastProxyFingerprint) {
-      _lastProxyFingerprint = effective;
-      clearCache();
+    // 防自指污染：当受管代理内核把自身端口写入系统代理时，绝不覆盖启动前快照的原始系统代理
+    if (!fromEnv && _managedProxyDirective != null && effective != null && effective.toUpperCase() == _managedProxyDirective!.toUpperCase()) {
+      return;
     }
+    _capturedFromEnv = fromEnv;
+    if (effective != _lastProxyFingerprint) { _lastProxyFingerprint = effective; clearCache(); }
     _capturedProxyDirective = effective;
   }
 
@@ -158,12 +161,27 @@ class LocalMediaProxyRouter {
     _hostRouteCache[key] = _CachedRoute(useProxy, (now ?? DateTime.now()).add(routeCacheTtl));
   }
 
-  /// 为 `_proxyClient.findProxy` 提供已快照的系统代理指令（绕过 libmpv 的 NO_PROXY=* 清理）
+  /// 注入受管代理内核覆盖（优先级高于系统代理，清空时自动回退系统代理/直连）
+  void setManagedProxyOverride(String? directive, {String routingMode = 'smart'}) {
+    final norm = _normalizeProxyDirective(directive);
+    final mode = (routingMode == 'force_proxy' || routingMode == 'direct') ? routingMode : 'smart';
+    if (_managedProxyDirective != norm || _managedRoutingMode != mode) {
+      _managedProxyDirective = norm;
+      _managedRoutingMode = mode;
+      clearCache();
+    }
+  }
+
+  String? get managedProxyDirective => _managedProxyDirective;
+  String get managedRoutingMode => _managedRoutingMode;
+
+  /// 为 `_proxyClient.findProxy` 提供代理指令（受管内核覆盖 > 已快照系统代理 > 环境变量）
   String resolveProxyDirective(Uri uri) {
     if (isLocalOrPrivateHost(uri.host)) return 'DIRECT';
-    if (_capturedProxyDirective != null && _capturedProxyDirective!.isNotEmpty) {
-      return _capturedProxyDirective!;
+    if (_managedProxyDirective != null && _managedProxyDirective!.isNotEmpty) {
+      return _managedRoutingMode == 'direct' ? 'DIRECT' : _managedProxyDirective!;
     }
+    if (_capturedProxyDirective != null && _capturedProxyDirective!.isNotEmpty) return _capturedProxyDirective!;
     final live = HttpClient.findProxyFromEnvironment(uri).trim();
     return live.isNotEmpty ? live : 'DIRECT';
   }
@@ -187,20 +205,14 @@ class LocalMediaProxyRouter {
     DateTime? now,
   }) async {
     final host = uri.host.toLowerCase();
-    if (!hasUsableSystemProxy(uri)) {
-      final res = await _openDirectWithRetry(open);
-      return (response: res, usedProxy: false);
+    if (!hasUsableSystemProxy(uri)) { final res = await _openDirectWithRetry(open); return (response: res, usedProxy: false); }
+    if (_managedProxyDirective != null && _managedRoutingMode == 'force_proxy' && !isLocalOrPrivateHost(host)) {
+      try { return (response: await open(direct: false), usedProxy: true); } catch (_) { return (response: await _openDirectWithRetry(open), usedProxy: false); }
     }
     final tier = SmartProxyPolicy.classifyUri(uri);
     if (tier == SmartProxyTier.directOnly) {
-      try {
-        final directRes = await _openDirectWithRetry(open);
-        rememberHostRoute(host, useProxy: false, now: now);
-        return (response: directRes, usedProxy: false);
-      } catch (_) {
-        final proxyRes = await open(direct: false);
-        return (response: proxyRes, usedProxy: true);
-      }
+      try { final directRes = await _openDirectWithRetry(open); rememberHostRoute(host, useProxy: false, now: now); return (response: directRes, usedProxy: false); }
+      catch (_) { return (response: await open(direct: false), usedProxy: true); }
     }
     if (tier == SmartProxyTier.proxyPrefer) {
       try {
@@ -468,27 +480,15 @@ class LocalMediaProxyRouter {
 
   static Future<String?> _readWindowsRegistryProxyAsync() async {
     try {
-      final res = await Process.run(
-        'reg',
-        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings'],
-      ).timeout(const Duration(milliseconds: 500));
-      if (res.exitCode != 0) return null;
-      return _parseWindowsRegistryOutput(res.stdout.toString());
-    } catch (_) {
-      return null;
-    }
+      final res = await Process.run('reg', ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings']).timeout(const Duration(milliseconds: 500));
+      return res.exitCode == 0 ? _parseWindowsRegistryOutput(res.stdout.toString()) : null;
+    } catch (_) { return null; }
   }
 
   static String? _readWindowsRegistryProxy() {
     try {
-      final res = Process.runSync(
-        'reg',
-        ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings'],
-      );
-      if (res.exitCode != 0) return null;
-      return _parseWindowsRegistryOutput(res.stdout.toString());
-    } catch (_) {
-      return null;
-    }
+      final res = Process.runSync('reg', ['query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings']);
+      return res.exitCode == 0 ? _parseWindowsRegistryOutput(res.stdout.toString()) : null;
+    } catch (_) { return null; }
   }
 }

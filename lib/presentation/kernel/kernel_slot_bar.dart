@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_shortcut_codec.dart';
 import '../../core/together/together_room_service.dart';
 import 'kernel_slot_action_runner.dart';
@@ -57,13 +58,14 @@ class KernelSlotBar extends StatelessWidget {
       builder: (context, _) {
         final mergedCtx = <String, dynamic>{
           'room': TogetherRoomService.instance.toSnapshotMap(),
+          'host': HostSlotContextHub.instance.buildHostSnapshot(),
           ...evalContext,
         };
         final items = registry.extensions.resolveSlot(slotName, evalContext: mergedCtx);
         if (items.isEmpty) return const SizedBox.shrink();
         final color = foregroundColor ?? Theme.of(context).iconTheme.color ?? Colors.white;
         void invoke(ContributedSlotDescriptor slot) =>
-            (onInvokeSlot ?? (s) => runKernelSlotActions(context, s)).call(slot);
+            (onInvokeSlot ?? (s) => runKernelSlotActions(context, s, readOnlyContext: mergedCtx)).call(slot);
 
         if (itemBuilder != null) {
           return Column(

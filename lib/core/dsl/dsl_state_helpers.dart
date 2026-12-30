@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dsl_unified_expr_engine.dart';
+
 class DslStateHelpers {
   static List<dynamic> mergeUniqueRecords(dynamic existing, List<dynamic> incoming) {
     final base = existing is List ? List<dynamic>.from(existing) : <dynamic>[];
@@ -17,7 +19,7 @@ class DslStateHelpers {
   ) {
     final clean = rawAssignTo.replaceFirst(RegExp(r'^state\.'), '');
     final parts = clean.split('.').where((s) => s.isNotEmpty).toList();
-    if (parts.isEmpty) return prev;
+    if (parts.isEmpty || parts.any(DslUnifiedExprEngine.isForbiddenProtoKey)) return prev;
     final next = Map<String, dynamic>.from(prev);
     Map<String, dynamic> cur = next;
     for (var i = 0; i < parts.length - 1; i++) {

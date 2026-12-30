@@ -9,6 +9,7 @@ import '../../core/kernel/slot_registry.dart';
 import '../../core/kernel/web_bundle_manifest.dart';
 import '../../core/kernel/web_bundle_static_server.dart';
 import '../../core/kit/slot_auto_mount_helper.dart';
+import '../components/audio/audio_background_skin_host.dart' show promptWebBundleConsentDialog;
 
 export 'slot_mount_dialog.dart' show extractDeepAppPageOptions, showMountRuleToSlotDialog;
 
@@ -261,6 +262,16 @@ Future<void> importWebBundleWithFeedback(BuildContext context) async {
     installedProviderIds: {mf.id},
   );
   if (!context.mounted) return;
+  if (mf.permissions.isNotEmpty) {
+    await promptWebBundleConsentDialog(
+      context,
+      providerId: mf.id,
+      title: mf.name,
+      declaredPermissions: mf.permissions,
+      allowCancel: false,
+    );
+    if (!context.mounted) return;
+  }
   final suggestion = autoReport.switchSuggestions.isNotEmpty
       ? autoReport.switchSuggestions.first
       : null;

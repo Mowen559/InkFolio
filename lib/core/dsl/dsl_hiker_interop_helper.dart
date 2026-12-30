@@ -7,6 +7,7 @@ import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../navigation/safe_navigator.dart';
 import '../router/subpage_rule_resolver.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_media_catalog_bridge.dart';
@@ -373,13 +374,15 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
       fallbackTitle: safeFallback,
     );
     if (!context.mounted) return false;
+    final routeKey = SafeNavigator.deepAppRouteKey(resolvedPkg.id, targetPage, routeParams);
     final route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: '/deep_app'),
       builder: (_) => DeepAppHostPage(pkg: resolvedPkg, initialPage: targetPage, routeParams: routeParams),
     );
     if (replaceCurrent) {
-      Navigator.of(context).pushReplacement(route);
+      SafeNavigator.pushReplacementUnique(context, route, dedupeKey: routeKey);
     } else {
-      Navigator.of(context).push(route);
+      SafeNavigator.pushUnique(context, route, dedupeKey: routeKey);
     }
     return true;
   }

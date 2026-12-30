@@ -99,14 +99,15 @@ class MultiLineRacingEngine {
     Future<void>? cancelled,
   }) async {
     final raceStopwatch = Stopwatch()..start();
-    int scoreWithPref(String label, String url, int idx) {
-      var score = RacingQualityPolicy.scoreCandidateQuality(label: label, url: url, rankIndex: idx) +
+    if (debugResolveOverride == null && debugHttpProbeOverride == null) {
+      unawaited(LineHealthMemory.instance.ensureLoaded());
+    }
+    int scoreWithPref(String label, String url, int idx, {int bandwidth = 0}) {
+      var score = RacingQualityPolicy.scoreCandidateQuality(label: label, url: url, rankIndex: idx, bandwidth: bandwidth) +
           LineHealthMemory.instance.scoreBonus(ruleTitle: ruleTitle, lineLabel: label, url: url);
       if (preferredQuality != null && preferredQuality.isNotEmpty) {
-        final q = M3u8QualityService.inferQualityFromHint(label: label, url: url);
-        if (q != null && q.toUpperCase() == preferredQuality.toUpperCase()) {
-          score += 700;
-        }
+        final q = M3u8QualityService.inferQualityFromHint(label: label, url: url, bandwidth: bandwidth);
+        if (q != null && q.toUpperCase() == preferredQuality.toUpperCase()) score += 1500;
       }
       return score;
     }
@@ -172,7 +173,7 @@ class MultiLineRacingEngine {
     }).toList();
 
     late final RaceQualityArbiter<({int index, HikerPlaybackEntry entry, String url, Map<String, String> headers})> arbiter;
-    final resolvedSnapshots = <int, ({String label, String url, Map<String, String> headers, String? audioUrl})>{};
+    final resolvedSnapshots = <int, ({String label, String url, Map<String, String> headers, String? audioUrl, int score, List<M3u8Track> subs})>{};
     final failedEntryIndices = <int>{};
     final failedRawUrls = <String>{};
 
@@ -187,80 +188,76 @@ class MultiLineRacingEngine {
       arbiter.dispose();
     }
 
+    List<M3u8Track> buildMergedSortedTracks(int pickedSlot, String pickedUrl, Map<String, String> pickedHeaders, HikerPlaybackEntry pickedEntry) {
+      final seen = <String>{};
+      final out = <M3u8Track>[];
+      final scoreByUrl = <String, int>{};
+      void pushTrack(M3u8Track t, int s) {
+        final key = HikerActionParser.extractUrlAndHeaders(t.url).url.trim();
+        if (key.isEmpty || !seen.add(key)) return;
+        scoreByUrl[key] = s;
+        out.add(t);
+      }
+      for (final entry in allTracks.asMap().entries) {
+        final slot = entry.key;
+        final t = entry.value;
+        if (slot == pickedSlot) {
+          final snap = resolvedSnapshots[slot];
+          pushTrack(M3u8Track(label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: snap?.label ?? t.label, trackUrl: pickedUrl), url: pickedUrl, bandwidth: t.bandwidth, isDefault: true, headers: pickedHeaders, audioUrl: pickedEntry.audioUrl ?? t.audioUrl), snap?.score ?? scoreWithPref(t.label, pickedUrl, slot));
+          for (final sub in snap?.subs ?? const <M3u8Track>[]) {
+            pushTrack(sub, scoreWithPref(sub.label, sub.url, slot, bandwidth: sub.bandwidth));
+          }
+          continue;
+        }
+        if (failedEntryIndices.contains(slot)) continue;
+        final snap = resolvedSnapshots[slot];
+        if (snap != null) {
+          pushTrack(M3u8Track(label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: snap.label, trackUrl: snap.url), url: snap.url, bandwidth: t.bandwidth, isDefault: false, headers: snap.headers, audioUrl: t.audioUrl), snap.score);
+          for (final sub in snap.subs) {
+            pushTrack(sub, scoreWithPref(sub.label, sub.url, slot, bandwidth: sub.bandwidth));
+          }
+        } else {
+          pushTrack(t, scoreWithPref(t.label, t.url, slot, bandwidth: t.bandwidth));
+        }
+      }
+      out.sort((a, b) {
+        final ka = HikerActionParser.extractUrlAndHeaders(a.url).url.trim();
+        final kb = HikerActionParser.extractUrlAndHeaders(b.url).url.trim();
+        return (scoreByUrl[kb] ?? 0).compareTo(scoreByUrl[ka] ?? 0);
+      });
+      return out;
+    }
+
     MultiLineRaceWinner buildFallbackFromSnapshots() {
       if (resolvedSnapshots.isNotEmpty) {
         int bestIdx = resolvedSnapshots.keys.first;
         int bestScore = -1 << 30;
         for (final entry in resolvedSnapshots.entries) {
-          final s = scoreWithPref(entry.value.label, entry.value.url, entry.key);
-          if (s > bestScore) {
-            bestScore = s;
-            bestIdx = entry.key;
-          }
+          final s = entry.value.score;
+          if (s > bestScore) { bestScore = s; bestIdx = entry.key; }
         }
         final bestSnap = resolvedSnapshots[bestIdx]!;
-        final tracks = <M3u8Track>[
-          for (final e in allTracks.asMap().entries)
-            if (!failedEntryIndices.contains(e.key))
-              resolvedSnapshots[e.key] != null
-                  ? M3u8Track(
-                      label: M3u8QualityService.resolveDisplayBadgeLabel(
-                        trackLabel: resolvedSnapshots[e.key]!.label,
-                        trackUrl: resolvedSnapshots[e.key]!.url,
-                      ),
-                      url: resolvedSnapshots[e.key]!.url,
-                      bandwidth: e.value.bandwidth,
-                      isDefault: e.key == bestIdx,
-                      headers: resolvedSnapshots[e.key]!.headers,
-                    )
-                  : e.value,
-        ];
         return MultiLineRaceWinner(
           playUrl: bestSnap.url, lineName: bestSnap.label, headers: bestSnap.headers, audioUrl: bestSnap.audioUrl,
-          candidateTracks: tracks, isMultiLine: true, failedUrls: Set<String>.unmodifiable(failedRawUrls),
+          candidateTracks: buildMergedSortedTracks(bestIdx, bestSnap.url, bestSnap.headers, racingTargets.firstWhere((e) => e.label == bestSnap.label, orElse: () => racingTargets.first)),
+          isMultiLine: true, failedUrls: Set<String>.unmodifiable(failedRawUrls),
         );
       }
       final first = racingTargets.first;
       final clean = HikerActionParser.extractUrlAndHeaders(first.url, initialHeaders: first.headers);
-      return MultiLineRaceWinner(
-        playUrl: clean.url, lineName: first.label, headers: clean.headers, audioUrl: first.audioUrl,
-        candidateTracks: allTracks, isMultiLine: true, failedUrls: Set<String>.unmodifiable(failedRawUrls),
-      );
+      return MultiLineRaceWinner(playUrl: clean.url, lineName: first.label, headers: clean.headers, audioUrl: first.audioUrl, candidateTracks: allTracks, isMultiLine: true, failedUrls: Set<String>.unmodifiable(failedRawUrls));
     }
 
     arbiter = RaceQualityArbiter(
       graceWindowMs: qualityGraceWindowMs,
+      requiredPreferredScore: (preferredQuality != null && preferredQuality.isNotEmpty) ? 1500 : 0,
       onWinner: (picked) {
         if (completer.isCompleted) return;
         LineHealthMemory.instance.recordSuccess(ruleTitle: ruleTitle, lineLabel: picked.entry.label, url: picked.url, latencyMs: raceStopwatch.elapsedMilliseconds);
-        final tracks = <M3u8Track>[];
-        for (final entry in allTracks.asMap().entries) {
-          final t = entry.value;
-          if (entry.key == picked.index) {
-            tracks.add(M3u8Track(
-              label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: t.label, trackUrl: picked.url),
-              url: picked.url, bandwidth: t.bandwidth, isDefault: true, headers: picked.headers, audioUrl: picked.entry.audioUrl ?? t.audioUrl,
-            ));
-            continue;
-          }
-          if (failedEntryIndices.contains(entry.key)) continue;
-          final snap = resolvedSnapshots[entry.key];
-          tracks.add(snap != null
-              ? M3u8Track(
-                  label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: snap.label, trackUrl: snap.url),
-                  url: snap.url, bandwidth: t.bandwidth, isDefault: false, headers: snap.headers, audioUrl: t.audioUrl,
-                )
-              : t);
-        }
-        tracks.sort((a, b) => RacingQualityPolicy.scoreCandidateQuality(
-              label: b.label, url: b.url, bandwidth: b.bandwidth,
-            ).compareTo(RacingQualityPolicy.scoreCandidateQuality(
-              label: a.label, url: a.url, bandwidth: a.bandwidth,
-            )));
         completer.complete(MultiLineRaceWinner(
-          playUrl: picked.url, lineName: picked.entry.label, headers: picked.headers,
-          audioUrl: picked.entry.audioUrl, candidateTracks: tracks, isMultiLine: true,
-          failedUrls: Set<String>.unmodifiable(failedRawUrls),
+          playUrl: picked.url, lineName: picked.entry.label, headers: picked.headers, audioUrl: picked.entry.audioUrl,
+          candidateTracks: buildMergedSortedTracks(picked.index, picked.url, picked.headers, picked.entry),
+          isMultiLine: true, failedUrls: Set<String>.unmodifiable(failedRawUrls),
         ));
         cleanupPending();
       },
@@ -341,6 +338,7 @@ class MultiLineRacingEngine {
           Map<String, String> candidateHeaders = Map<String, String>.from(entry.headers);
 
           for (int depth = 0; depth < 2; depth++) {
+            if (debugResolveOverride == null && !needsHikerVideoResolution(candidateUrl, pageParams: pageParams)) break;
             if (debugResolveOverride == null &&
                 DslEpisodePlayResolver.needsDslResolution(candidateUrl, pageParams: pageParams)) {
               final dslResolved = await DslEpisodePlayResolver.resolveSingleUrl(
@@ -399,7 +397,7 @@ class MultiLineRacingEngine {
           }
 
           final resolvedScore = scoreWithPref(entry.label, finalUrl, scoredIndices[targetSlot]);
-          resolvedSnapshots[targetSlot] = (label: entry.label, url: finalUrl, headers: extracted.headers, audioUrl: entry.audioUrl);
+          resolvedSnapshots[targetSlot] = (label: entry.label, url: finalUrl, headers: extracted.headers, audioUrl: entry.audioUrl, score: resolvedScore, subs: const <M3u8Track>[]);
           arbiter.updateCandidate(
             slotIdx,
             (index: targetSlot, entry: entry, url: finalUrl, headers: extracted.headers),
@@ -423,6 +421,7 @@ class MultiLineRacingEngine {
                 RacingQualityPolicy.evaluateProbeQualityBonus(url: finalUrl, data: probeRes.data, contentType: probeRes.contentType);
             var targetUrl = finalUrl;
             var targetLabel = entry.label;
+            var discoveredSubs = const <M3u8Track>[];
             if (probeRes.data != null && probeRes.data!.isNotEmpty) {
               try {
                 final text = utf8.decode(probeRes.data!, allowMalformed: true);
@@ -432,15 +431,16 @@ class MultiLineRacingEngine {
                       ? M3u8QualityService.instance.parseMasterPlaylist(completeLines, finalUrl, headers: extracted.headers)
                       : const <M3u8Track>[];
                   if (subs.isNotEmpty) {
+                    discoveredSubs = subs;
                     final pickedSub = PlayerQualityMemory.pickBestOrPreferredTrack(subs, preferredQuality: preferredQuality);
-                    postProbeScore = scoreWithPref(pickedSub.label, pickedSub.url, scoredIndices[targetSlot]);
+                    postProbeScore = scoreWithPref(pickedSub.label, pickedSub.url, scoredIndices[targetSlot], bandwidth: pickedSub.bandwidth);
                     targetUrl = pickedSub.url;
                     targetLabel = pickedSub.label;
                   }
                 }
               } catch (_) {}
             }
-            resolvedSnapshots[targetSlot] = (label: targetLabel, url: targetUrl, headers: extracted.headers, audioUrl: entry.audioUrl);
+            resolvedSnapshots[targetSlot] = (label: targetLabel, url: targetUrl, headers: extracted.headers, audioUrl: entry.audioUrl, score: postProbeScore, subs: discoveredSubs);
             arbiter.updateCandidate(slotIdx, (index: targetSlot, entry: entry, url: targetUrl, headers: extracted.headers), postProbeScore, unresolved: false);
             arbiter.markSuccess(slotIdx);
           } else {

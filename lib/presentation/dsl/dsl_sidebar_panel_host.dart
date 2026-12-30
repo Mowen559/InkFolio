@@ -7,6 +7,7 @@ import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/player_slot_bridge.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'deep_page_renderer.dart';
@@ -265,14 +266,17 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
       },
       onNavigate: (page, params) {
         if (!mounted) return;
-        Navigator.of(context).push(
+        SafeNavigator.pushUnique(
+          context,
           MaterialPageRoute(
+            settings: const RouteSettings(name: '/deep_app'),
             builder: (_) => DeepAppHostPage(
               pkg: pkg,
               initialPage: page,
               routeParams: params,
             ),
           ),
+          dedupeKey: SafeNavigator.deepAppRouteKey(pkg.id, page, params),
         );
       },
       onNavigateBack: (_, __) => Navigator.of(context).maybePop(),

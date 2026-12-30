@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('DeveloperManualEntryCard opens DeveloperManualPage on selected tab', (tester) async {
+  testWidgets('DeveloperManualEntryCard opens DeveloperManualPage on unified overview tab', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -17,7 +17,7 @@ void main() {
       ),
     );
 
-    expect(find.text('开发者手册（海阔规则 · DSL v1/v2/v3）'), findsOneWidget);
+    expect(find.text('开发者手册（海阔规则 · DeepPage DSL）'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tutorial_open_dev_manual_btn')));
     await tester.pumpAndSettle();
 
@@ -25,18 +25,19 @@ void main() {
     expect(find.text('一、双引擎选型与零内置代码红线'), findsOneWidget);
   });
 
-  testWidgets('DeveloperManualPage switches all 6 tabs and filters sections by search', (tester) async {
+  testWidgets('DeveloperManualPage shows 4 unified tabs and filters single DeepPage DSL tab by search', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: DeveloperManualPage(initialTab: ManualTabId.overview),
       ),
     );
 
+    expect(ManualTabId.values, hasLength(4));
     for (final tab in ManualTabId.values) {
       expect(find.byKey(ValueKey('dev_manual_tab_${tab.name}')), findsOneWidget);
     }
 
-    expect(find.text('二、DSL v1 / v2 / v3 核心能力对比矩阵'), findsOneWidget);
+    expect(find.text('二、统一 DeepPage DSL 核心能力全景'), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const ValueKey('dev_manual_search_input')),
@@ -44,9 +45,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('dev_manual_tab_dslV3')));
+    await tester.tap(find.byKey(const ValueKey('dev_manual_tab_dsl')));
     await tester.pumpAndSettle();
-    expect(find.text('二、零 JS 纯声明式数据变换六算子（真契约）'), findsOneWidget);
-    expect(find.text('一、DSL v3 专属自由编排组件与无头原语'), findsNothing);
+    expect(find.text('三、数据提取器、纯声明式六算子与管道控制流'), findsOneWidget);
+    expect(find.text('一、统一协议结构、AST 表达式与 35+ 管道'), findsNothing);
   });
 }

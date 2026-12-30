@@ -1,3 +1,5 @@
+import 'module_builtin_asset_script.dart';
+
 /// 模块路径解析、远端/本地加载与 require/$.extend/$.setLib API 脚本
 class ModuleResolverApiScript {
   ModuleResolverApiScript._();
@@ -199,7 +201,9 @@ class ModuleResolverApiScript {
           cleanPath = qTarget;
         }
 
-        var isExternalOrFile = pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||
+        var isBuiltinAsset = pathStr.indexOf('hiker://assets/') === 0;
+        var isExternalOrFile = isBuiltinAsset ||
+                               pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||
                                pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0;
         var effOwner = targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title ? String(MY_RULE.title) : '');
         var cacheKey = isExternalOrFile ? cleanPath : (effOwner ? (effOwner + '@' + cleanPath) : cleanPath);
@@ -250,6 +254,7 @@ class ModuleResolverApiScript {
             }
             if (pathStr.indexOf('hiker://page/') === 0) throw new Error('Subpage not found: ' + pathStr);
           }
+${ModuleBuiltinAssetScript.buildBranchSnippet()}
           if (pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0) {
             try {
               var localRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';

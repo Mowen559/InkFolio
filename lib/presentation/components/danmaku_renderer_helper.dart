@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../core/config/danmaku_preferences.dart';
+import '../../core/kernel/font_asset_registry.dart';
 import '../../core/player/danmaku_service.dart';
 
 /// 双层描边弹幕绘制器对（优先绘制异步预渲染的 `ui.Image` 贴图，就绪前回退双层 `TextPainter`）
@@ -146,35 +147,85 @@ class DanmakuPainterCache {
     ).toColor();
   }
 
+  static String buildCacheKey({
+    required Color effectiveColor,
+    required double fontSize,
+    required int opacityBucket,
+    required double strokeWidthScale,
+    required bool textGradient,
+    required String fontFamily,
+    required String text,
+  }) {
+    final strokeBucket = (DanmakuPreferences.clampStrokeScale(strokeWidthScale) * 10).round();
+    final gradFlag = textGradient ? 1 : 0;
+    // ignore: deprecated_member_use
+    return '${effectiveColor.value}_${fontSize.toStringAsFixed(1)}_${opacityBucket}_${strokeBucket}_${gradFlag}_${fontFamily}_$text';
+  }
+
+  /// 计算弹幕水平坐标（mode 4/5 居中静止，mode 6 逆向自左向右，其余自右向左）
+  static double computeDrawX({
+    required int rawMode,
+    required double canvasWidth,
+    required double textWidth,
+    required double progress,
+  }) {
+    if (rawMode == 4 || rawMode == 5) {
+      return ((canvasWidth - textWidth) / 2.0).clamp(0.0, canvasWidth);
+    }
+    final totalTravel = canvasWidth + textWidth;
+    return rawMode == 6 ? -textWidth + progress * totalTravel : canvasWidth - progress * totalTravel;
+  }
+
   DanmakuPainterPair obtain({
     required DanmakuItem item,
     required double fontSize,
     required DanmakuColorMode colorMode,
     double opacity = 1.0,
     double dpr = 1.0,
+    double? strokeWidthScale,
+    bool? textGradient,
+    String? fontFamily,
   }) {
+    final prefs = DanmakuPreferences.instance;
+    final effStrokeScale = DanmakuPreferences.clampStrokeScale(strokeWidthScale ?? prefs.strokeWidthScale);
+    final effGradient = textGradient ?? prefs.textGradient;
+    final effFont = (fontFamily ?? prefs.fontFamily).trim();
+    if (effFont.isNotEmpty && !FontAssetRegistry.instance.isLoaded(effFont)) {
+      FontAssetRegistry.instance.ensureFontLoaded(effFont);
+    }
+
     final safeOpacity = (opacity.isFinite ? opacity : 1.0).clamp(0.0, 1.0);
     final opacityBucket = (safeOpacity * 20).round();
     final effectiveColor = resolveEffectiveColor(item.color, colorMode);
-    // ignore: deprecated_member_use
-    final key = '${effectiveColor.value}_${fontSize.toStringAsFixed(1)}_${opacityBucket}_${item.text}';
+    final key = buildCacheKey(
+      effectiveColor: effectiveColor,
+      fontSize: fontSize,
+      opacityBucket: opacityBucket,
+      strokeWidthScale: effStrokeScale,
+      textGradient: effGradient,
+      fontFamily: effFont,
+      text: item.text,
+    );
     final existing = _cache.remove(key);
     if (existing != null) {
       _cache[key] = existing;
       return existing;
     }
 
-    final strokeWidth = (fontSize * 0.14).clamp(1.6, 2.6).toDouble();
-    final strokeAlpha = (225 * safeOpacity).round().clamp(0, 255);
+    final baseStroke = (fontSize * 0.14).clamp(1.6, 2.6).toDouble();
+    final strokeWidth = baseStroke * effStrokeScale;
+    final strokeAlpha = effStrokeScale <= 0.01 ? 0 : (225 * safeOpacity).round().clamp(0, 255);
     final fillColor = effectiveColor.withOpacity(
       (effectiveColor.opacity * safeOpacity).clamp(0.0, 1.0),
     );
+    final effectiveFontFamily = effFont.isNotEmpty ? effFont : null;
     final strokePainter = TextPainter(
       text: TextSpan(
         text: item.text,
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
+          fontFamily: effectiveFontFamily,
           foreground: Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = strokeWidth
@@ -186,15 +237,30 @@ class DanmakuPainterCache {
       maxLines: 1,
     )..layout();
 
+    final TextStyle fillStyle = effGradient
+        ? TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w600,
+            fontFamily: effectiveFontFamily,
+            foreground: Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.lerp(fillColor, Colors.white, 0.28) ?? fillColor,
+                  fillColor,
+                ],
+              ).createShader(Rect.fromLTWH(0, 0, strokePainter.width.clamp(1.0, 4096.0), fontSize * 1.35)),
+          )
+        : TextStyle(
+            color: fillColor,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w600,
+            fontFamily: effectiveFontFamily,
+          );
+
     final fillPainter = TextPainter(
-      text: TextSpan(
-        text: item.text,
-        style: TextStyle(
-          color: fillColor,
-          fontSize: fontSize,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
+      text: TextSpan(text: item.text, style: fillStyle),
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();

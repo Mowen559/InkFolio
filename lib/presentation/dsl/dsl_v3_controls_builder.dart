@@ -53,14 +53,18 @@ class DslV3ControlsBuilder {
         return DslExtensionSlotWidget(
           hostAppId: hostAppId,
           props: props,
-          onSlotEvent: eventActs.isEmpty
-              ? null
-              : (eventName, payload) => onTrigger(
-                    eventActs,
-                    item: item,
-                    index: index,
-                    event: {...payload, 'payload': payload, 'name': eventName, 'event': eventName},
-                  ),
+          onSlotEvent: (eventName, payload) {
+            final targetActs = (node.events[eventName]?.isNotEmpty == true)
+                ? node.events[eventName]!
+                : eventActs;
+            if (targetActs.isEmpty) return;
+            onTrigger(
+              targetActs,
+              item: item,
+              index: index,
+              event: {...payload, 'payload': payload, 'name': eventName, 'event': eventName},
+            );
+          },
         );
       case 'TopTabs':
       case 'BottomNav':
@@ -395,20 +399,33 @@ class DslV3ControlsBuilder {
     required Map<String, dynamic> outerScope,
     required int componentDepth,
     required List<DeepNodeDefinition>? slotChildren,
+    Map<String, List<DeepNodeDefinition>>? namedSlots,
     required Map<String, List<Map<String, dynamic>>>? compEvents,
     required Widget Function(
       DeepNodeDefinition nextNode, {
       Map<String, dynamic>? compProps,
       List<DeepNodeDefinition>? slotChildren,
+      Map<String, List<DeepNodeDefinition>>? namedSlots,
       Map<String, List<Map<String, dynamic>>>? compEvents,
       int componentDepth,
     }) renderScoped,
     required dynamic Function(dynamic template, Map<String, dynamic> scope)
         evalFn,
   }) {
-    if (node.type == 'Slot' ||
-        node.props.values.any((v) => v == r'${slot.default}')) {
-      final kids = slotChildren ?? const <DeepNodeDefinition>[];
+    String? matchedSlotExpr;
+    for (final v in node.props.values) {
+      if (v is String && RegExp(r'^\$\{slot\.[a-zA-Z0-9_-]+\}$').hasMatch(v)) {
+        matchedSlotExpr = v;
+        break;
+      }
+    }
+    if (node.type == 'Slot' || matchedSlotExpr != null) {
+      final slotName = node.type == 'Slot'
+          ? '${node.props['name'] ?? 'default'}'
+          : matchedSlotExpr!.substring(7, matchedSlotExpr.length - 1);
+      final kids = (slotName != 'default' ? (namedSlots == null ? null : namedSlots[slotName]) : null) ??
+          (slotName == 'default' ? ((namedSlots == null ? null : namedSlots['default']) ?? slotChildren) : null) ??
+          node.children;
       if (kids.isEmpty) return const SizedBox.shrink();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -418,6 +435,7 @@ class DslV3ControlsBuilder {
             renderScoped(sc,
                 compProps: null,
                 slotChildren: null,
+                namedSlots: null,
                 compEvents: compEvents,
                 componentDepth: componentDepth),
         ],
@@ -446,6 +464,7 @@ class DslV3ControlsBuilder {
       def.root,
       compProps: nextProps,
       slotChildren: node.children,
+      namedSlots: node.slots,
       compEvents: node.events,
       componentDepth: nextDepth,
     );

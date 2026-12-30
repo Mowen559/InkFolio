@@ -1,7 +1,7 @@
 import '../agent/generated_ui_kit_blocks.g.dart';
 import 'deep_app_dev_examples.dart';
 
-/// 墨海原生 DeepPage DSL v1 / v2 / v3 开发速查指南数据（与 packages/deep-page-dsl/src/schema.js 对齐，严格中立）
+/// 墨海原生统一 DeepPage DSL 开发速查指南数据（与 packages/deep-page-dsl/src/schema.js 对齐，严格中立）
 class DeepAppDevGuide {
   DeepAppDevGuide._();
 
@@ -88,6 +88,7 @@ class DeepAppDevGuide {
     'ActionButton',
     'Pagination',
     'BlockRef',
+    'ExtensionSlot',
     'CapabilityProviders',
     ...v3OnlyComponents,
   };
@@ -180,6 +181,7 @@ class DeepAppDevGuide {
     'hostQuery',
     'jsonExtract',
     'htmlExtract',
+    'regexExtract',
     'parsePlaylists',
     'md5',
     'sha256',
@@ -195,6 +197,10 @@ class DeepAppDevGuide {
     'slice',
     'dedup',
     'merge',
+    'branch',
+    'tryCatch',
+    'forEach',
+    'mapSteps',
     'callProvider',
     'callRole',
     'callFunction',
@@ -226,6 +232,8 @@ class DeepAppDevGuide {
     'callRole',
     'webCommand',
     'emitEvent',
+    'slotEmit',
+    'slotInvoke',
     'toast',
     'openExternal',
   };
@@ -233,6 +241,7 @@ class DeepAppDevGuide {
   static const Set<String> expressionRoots = {
     'state',
     'appState',
+    'computed',
     'route',
     'form',
     'item',
@@ -293,56 +302,39 @@ class DeepAppDevGuide {
     'federated-vod-matrix',
   };
 
-  static Map<String, dynamic> toGuideMap({String version = 'all'}) {
-    final normVer = version.trim().toLowerCase();
-    final isV1Only = normVer == 'v1';
-    final isV2Only = normVer == 'v2';
-    final isV3Only = normVer == 'v3';
-    final protocol = isV1Only
-        ? 'DeepPage DSL v1 (kind: "DeepApp", schemaVersion: "1.0")'
-        : isV2Only
-            ? 'DeepPage DSL v2 (kind: "DeepApp", schemaVersion: "1.0", dslContract: "v2")'
-            : isV3Only
-                ? 'DeepPage DSL v3 (kind: "DeepApp", schemaVersion: "1.0", dslContract: "v3")'
-                : 'DeepPage DSL v1 / v2 / v3 (kind: "DeepApp", schemaVersion: "1.0", 可选 dslContract: "v2"|"v3")';
-
+  static Map<String, dynamic> toGuideMap({String version = 'v4'}) {
+    const protocol = 'DeepPage DSL 统一标准 (kind: "DeepApp", schemaVersion: "1.0", dslContract: "v4"，完全兼容历史包)';
     final topLevel = <String>[
       'kind ("DeepApp")',
       'schemaVersion ("1.0")',
-      if (!isV1Only) 'dslContract? ("v2" | "v3" — 声明启用强契约多页、自由编排与声明式算子)',
-      if (!isV1Only) 'appState? ({ ... } — v2/v3 包内跨页共享状态，由 setAppState.patch 更新)',
+      'dslContract ("v4" — 单一统一标准，兼容读取历史 v1/v2/v3 包)',
+      'appState? ({ ... } — 包内跨页共享状态，由 setAppState.patch/ops 更新)',
       'app { id, name, version (int), entryPage, description?, author? }',
       'styleRecipe { preset, chrome?, surfaceMode?, brandAccent?, ... }',
       'extendsData? { template, params }',
       'roles? (${ecosystemRoles.join(' | ')})',
-      'contributes? { providers?, mcpTools?, slots?, viewers?, themes? }',
+      'contributes? { providers?, mcpTools?, slots?, viewers?, themes?, uiAssets? }',
       'exports? { pipelines: { ... } }',
-      'components? { <customName>: { defaultProps?, root } }',
-      'pipelines { <name>: { steps: [ ... ], paramsSchema?, outputContract? } }',
-      'pages { <pageKey>: { title, targets?, ${!isV1Only ? 'paramsSchema?, onResume?, ' : ''}state?, onEnter?, onLoad?, root } }',
+      'components? { <customName>: { propsSchema?, events?, slots?, defaultProps?, root } }',
+      'pipelines { <name>: { steps: [ ... ], paramsSchema?, outputContract?, cachePolicy? } }',
+      'pages { <pageKey>: { title, targets?, paramsSchema?, state?, computed?, onLoad?, onResume?, pagination?, root } }',
+    ];
+
+    const unifiedHighlights = [
+      '单一统一协议（不再区分 v1/v2/v3 功能隔离），Electron 与 Flutter 共用同一解释器与安全防线',
+      '零 eval 递归下降 AST 表达式 + 35+ 管道 + 平衡 \${...} 扫描 + ReDoS 与原型链污染拦截',
+      '增强提取器（regexExtract / JSON \$..key & objectToEntries / HTML [] & children）+ 6 声明式变换 + 结构化控制流（branch / tryCatch / forEach）',
+      '支持 page.computed 派生状态、setState.ops 6 类集合算子、具名多插槽与 ExtensionSlot + slotInvoke 双向高交互插件调用',
     ];
 
     return {
-      'version': isV1Only ? 'v1' : (isV2Only ? 'v2' : (isV3Only ? 'v3' : 'all')),
+      'version': 'v4',
       'protocol': protocol,
       'neutralityNotice': '仅提供通用组件、算子与结构契约，不包含任何第三方站点脚本',
       'topLevelFields': topLevel,
-      if (!isV1Only)
-        'v2ContractHighlights': const [
-          '顶层声明 dslContract: "v2" 启用强契约门禁（保留 schemaVersion: "1.0" 向后兼容）',
-          '页面 paramsSchema.required 校验 navigate 必传参数；支持 navigate.mode ("push"|"replace")、navigateBack 与 onResume',
-          'setState / setAppState 必须提供非空 patch 对象；支持 parallel 并行动作与组件级 pagination / errorTo',
-        ],
-      if (isV3Only || normVer == 'all' || normVer.isEmpty)
-        'v3ContractHighlights': const [
-          '顶层声明 dslContract: "v3"（包含 v2 全部强契约能力），支持 TopTabs / BottomNav / 无壳自由 Page 编排',
-          '支持受控流程节点 If (thenChild/elseChild)、Match (cases/defaultCase)、Repeat (bind + itemTemplate)',
-          '支持 6 个零 JS 纯声明式数据变换算子：filter / sort / mapFields / slice / dedup / merge',
-          '支持 WebEmbed + webCommand 浏览器运行时组件，以及 styleRecipe.brandAccent 安全品牌强调色',
-        ],
+      'unifiedHighlights': unifiedHighlights,
       'atomicComponents': atomicComponents.toList(),
       'coreComponents': coreComponents.toList(),
-      'v3OnlyComponents': v3OnlyComponents.toList(),
       'headlessPrimitiveComponents': headlessPrimitiveComponents.toList(),
       'desktopSupersetComponents': desktopSupersetComponents.toList(),
       'pipelineOperators': pipelineOperators.toList(),

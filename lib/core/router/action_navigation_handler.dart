@@ -7,6 +7,7 @@ import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_ui_actions.dart';
 import '../market/import/rule_click_import_handler.dart';
+import '../navigation/safe_navigator.dart';
 import '../../presentation/pages/comic_reader_page.dart';
 import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/novel_reader_page.dart';
@@ -244,24 +245,17 @@ class ActionNavigationHandler {
           return;
         }
 
-        final navFuture = Navigator.of(context).push<bool>(
-          MaterialPageRoute(
+        final navFuture = SafeNavigator.pushUnique<bool>(
+          context,
+          MaterialPageRoute<bool>(
+            settings: const RouteSettings(name: '/subpage'),
             builder: (_) => SubpagePage(
-              rule: rule,
-              subpagePath: path,
-              initialTitle: PageTitleResolver.resolve(
-                item: item,
-                targetUrl: nav.url,
-                rule: rule,
-                subpagePath: path,
-                fallback: path,
-                defaultLabel: '子页面',
-              ),
-              targetUrl: nav.url,
-              parentItem: item,
-              parentHtml: currentHtml,
+              rule: rule, subpagePath: path,
+              initialTitle: PageTitleResolver.resolve(item: item, targetUrl: nav.url, rule: rule, subpagePath: path, fallback: path, defaultLabel: '子页面'),
+              targetUrl: nav.url, parentItem: item, parentHtml: currentHtml,
             ),
           ),
+          dedupeKey: 'subpage:${rule.id}:$path:${nav.url}',
         );
         navFuture.then((didRefresh) {
           if (didRefresh == true) onRefresh();
@@ -277,12 +271,10 @@ class ActionNavigationHandler {
         break;
 
       case HikerNavKind.search:
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => SearchPage(
-              initialKeyword: nav.keyword,
-            ),
-          ),
+        SafeNavigator.pushUnique(
+          context,
+          MaterialPageRoute(settings: const RouteSettings(name: '/search'), builder: (_) => SearchPage(initialKeyword: nav.keyword)),
+          dedupeKey: 'search:global:${nav.keyword ?? ''}',
         );
         break;
 
@@ -392,15 +384,13 @@ class ActionNavigationHandler {
         }
 
         if (context.mounted) {
-          Navigator.of(context).push(
+          SafeNavigator.pushUnique(
+            context,
             MaterialPageRoute(
-              builder: (_) => DetailPage(
-                rule: rule,
-                item: item,
-                targetUrl: detailTargetUrl,
-                inlineRule: detailInlineRule,
-              ),
+              settings: const RouteSettings(name: '/detail'),
+              builder: (_) => DetailPage(rule: rule, item: item, targetUrl: detailTargetUrl, inlineRule: detailInlineRule),
             ),
+            dedupeKey: 'detail:${rule.id}:$detailTargetUrl',
           );
         }
         break;
@@ -445,15 +435,13 @@ class ActionNavigationHandler {
         return;
       }
       if (context.mounted) {
-        Navigator.of(context).push(
+        SafeNavigator.pushUnique(
+          context,
           MaterialPageRoute(
-            builder: (_) => DetailPage(
-              rule: rule,
-              item: item,
-              targetUrl: cleanTargetUrl,
-              inlineRule: inlineRule,
-            ),
+            settings: const RouteSettings(name: '/detail'),
+            builder: (_) => DetailPage(rule: rule, item: item, targetUrl: cleanTargetUrl, inlineRule: inlineRule),
           ),
+          dedupeKey: 'detail:${rule.id}:$cleanTargetUrl',
         );
       }
       return;
@@ -466,18 +454,17 @@ class ActionNavigationHandler {
       return;
     }
     if (context.mounted) {
-      final navFuture = Navigator.of(context).push<bool>(
-        MaterialPageRoute(
+      final navFuture = SafeNavigator.pushUnique<bool>(
+        context,
+        MaterialPageRoute<bool>(
+          settings: const RouteSettings(name: '/subpage'),
           builder: (_) => SubpagePage(
-            rule: rule,
-            subpagePath: subpagePath,
+            rule: rule, subpagePath: subpagePath,
             initialTitle: item.title.isNotEmpty ? item.title : null,
-            targetUrl: cleanTargetUrl,
-            inlineRule: inlineRule,
-            parentItem: item,
-            parentHtml: currentHtml,
+            targetUrl: cleanTargetUrl, inlineRule: inlineRule, parentItem: item, parentHtml: currentHtml,
           ),
         ),
+        dedupeKey: 'subpage:${rule.id}:$subpagePath:$cleanTargetUrl',
       );
       navFuture.then((didRefresh) {
         if (didRefresh == true) onRefresh();

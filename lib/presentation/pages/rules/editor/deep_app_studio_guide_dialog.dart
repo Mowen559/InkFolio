@@ -24,11 +24,9 @@ class _DeepAppMeta {
     try {
       final decoded = jsonDecode(rawJson ?? '');
       if (decoded is Map) {
-        final rawVer = (decoded['dslVersion'] ?? decoded['version'] ?? '1').toString().trim();
-        final ver = rawVer.toLowerCase().startsWith('v') ? rawVer : 'v$rawVer';
         final pages = decoded['pages'] is Map ? (decoded['pages'] as Map).length : 0;
         final pipes = decoded['pipelines'] is Map ? (decoded['pipelines'] as Map).length : 0;
-        return _DeepAppMeta(versionLabel: 'DSL $ver', pageCount: pages, pipelineCount: pipes);
+        return _DeepAppMeta(versionLabel: 'DeepPage DSL', pageCount: pages, pipelineCount: pipes);
       }
     } catch (_) {}
     return const _DeepAppMeta(versionLabel: 'DeepPage DSL', pageCount: 0, pipelineCount: 0);

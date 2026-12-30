@@ -11,6 +11,8 @@ class ScriptActionParser {
     r'^(?:(?:#[^#]+#)+|(?:x5play|video):\/\/)+',
     caseSensitive: false,
   );
+  static final RegExp _payloadSchemePrefix =
+      RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://(?=[\{\[])');
   static final RegExp _trailingTagRegex = RegExp(r'#[^#]+#');
   static final RegExp _headerSuffixRegex = RegExp(
     r'^(?:[;@]\s*(?:\{|%7B)|[;@]\s*(?:Headers|User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])',
@@ -20,13 +22,18 @@ class ScriptActionParser {
   /// 提取带可选前/后缀海阔修饰符（如 `#isMusic=true#`、`;{Referer@...}`）的顶层 JSON 对象或数组
   static ({dynamic decoded, String jsonSlice, String suffix})?
       extractJsonPayload(String rawText) {
-    final clean = rawText.trim().replaceFirst(_leadingTagsRegex, '').trim();
+    final clean = rawText
+        .trim()
+        .replaceFirst(_leadingTagsRegex, '')
+        .trim()
+        .replaceFirst(_payloadSchemePrefix, '')
+        .trim();
     if (!clean.startsWith('{') && !clean.startsWith('[')) return null;
 
     final openChar = clean[0];
     final closeChar = openChar == '{' ? '}' : ']';
     int depth = 0;
-    bool inString = false;
+    String? quote;
     bool escaped = false;
     int endIndex = -1;
 
@@ -36,16 +43,16 @@ class ScriptActionParser {
         escaped = false;
         continue;
       }
-      if (inString) {
+      if (quote != null) {
         if (ch == r'\') {
           escaped = true;
-        } else if (ch == '"') {
-          inString = false;
+        } else if (ch == quote) {
+          quote = null;
         }
         continue;
       }
-      if (ch == '"') {
-        inString = true;
+      if (ch == '"' || ch == "'") {
+        quote = ch;
       } else if (ch == openChar) {
         depth++;
       } else if (ch == closeChar) {
@@ -74,45 +81,70 @@ class ScriptActionParser {
         return (decoded: decoded, jsonSlice: jsonSlice, suffix: suffix);
       }
     } catch (_) {
-      // 兼容海阔 x5Play://{urls:[...],names:[...],headers:[...]} 未加引号键名的 JS 对象字面量
-      try {
-        final quoted = _quoteUnquotedObjectKeys(jsonSlice);
-        final decoded = jsonDecode(quoted);
-        if (decoded is Map || decoded is List) {
-          return (decoded: decoded, jsonSlice: quoted, suffix: suffix);
-        }
-      } catch (_) {}
+      // 兼容海阔 x5Play://{urls:[...],names:[...],headers:[...]} 未加引号键名与单引号字符串的 JS 对象字面量
+      final quoted = _quoteUnquotedObjectKeys(jsonSlice);
+      if (quoted != null) {
+        try {
+          final decoded = jsonDecode(quoted);
+          if (decoded is Map || decoded is List) {
+            return (decoded: decoded, jsonSlice: quoted, suffix: suffix);
+          }
+        } catch (_) {}
+      }
     }
     return null;
   }
 
-  /// 仅在字符串字面量之外为未加引号的 JS 对象键名补双引号（如 `{urls:[` -> `{"urls":[`）
-  static String _quoteUnquotedObjectKeys(String input) {
+  /// 在字符串字面量之外为未加引号的 JS 对象键名补双引号，并将单引号字符串转为双引号 JSON 字符串
+  static String? _quoteUnquotedObjectKeys(String input) {
     final buf = StringBuffer();
-    var inStr = false;
-    var quote = '';
-    var escaped = false;
     final identRe = RegExp(r'^([a-zA-Z_$][a-zA-Z0-9_$]*)(\s*:)');
     for (var i = 0; i < input.length; i++) {
       final ch = input[i];
-      if (escaped) {
+      if (ch == '"') {
         buf.write(ch);
-        escaped = false;
-        continue;
-      }
-      if (inStr) {
-        buf.write(ch);
-        if (ch == r'\') {
-          escaped = true;
-        } else if (ch == quote) {
-          inStr = false;
+        var escaped = false;
+        i++;
+        while (i < input.length) {
+          final c = input[i];
+          buf.write(c);
+          if (escaped) {
+            escaped = false;
+          } else if (c == r'\') {
+            escaped = true;
+          } else if (c == '"') {
+            break;
+          }
+          i++;
         }
         continue;
       }
-      if (ch == '"' || ch == "'") {
-        inStr = true;
-        quote = ch;
-        buf.write(ch);
+      if (ch == "'") {
+        buf.write('"');
+        var closed = false;
+        i++;
+        while (i < input.length) {
+          final c = input[i];
+          if (c == r'\' && i + 1 < input.length) {
+            final n = input[i + 1];
+            buf.write(n == "'" ? "'" : (n == '"' ? r'\"' : '$c$n'));
+            i += 2;
+            continue;
+          }
+          if (c == '"') {
+            buf.write(r'\"');
+            i++;
+            continue;
+          }
+          if (c == "'") {
+            buf.write('"');
+            closed = true;
+            break;
+          }
+          buf.write(c);
+          i++;
+        }
+        if (!closed) return null;
         continue;
       }
       final prev = i > 0 ? input.substring(0, i).trimRight() : '';

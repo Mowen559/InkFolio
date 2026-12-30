@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
+import '../history/canonical_media_identity.dart';
 import '../history/history_cross_source_service.dart';
 import '../history/history_dedupe_helper.dart';
 import '../history/history_episode_snapshot.dart';
+import '../history/history_resume_storage_helper.dart';
 import 'resilient_table_loader.dart';
 
 part 'favorite_history_recording_part.dart';
@@ -54,10 +56,8 @@ class FavoriteHistoryDao {
         norm.episodeTitle.isNotEmpty ? norm.episodeTitle : episodeTitle.trim();
     final series =
         norm.seriesTitle.isNotEmpty ? norm.seriesTitle : seriesTitle.trim();
-    final saved = (duration > 30 &&
-            (progress / duration >= 0.92 || (duration - progress) <= 15))
-        ? 0
-        : progress;
+    final completed = CanonicalMediaIdentity.isEpisodeCompleted(progress: progress, duration: duration);
+    final saved = completed ? 0 : progress;
     final now = DateTime.now().millisecondsSinceEpoch;
     await db.update(
       'hk_history',
@@ -76,9 +76,17 @@ class FavoriteHistoryDao {
     );
     final putVar = _putVar;
     if (hasDetail && ep.isNotEmpty && putVar != null) {
-      await putVar('play_pos:$effectiveDetail#${_cleanTitleText(ep)}',
-              '$saved|$duration|$now')
-          .catchError((_) {});
+      await HistoryResumeStorageHelper.writePerEpisodePos(
+        putVar: putVar,
+        detailUrl: effectiveDetail,
+        seriesTitle: series,
+        episodeTitle: ep,
+        cleanEpisodeTitle: _cleanTitleText(ep),
+        progress: saved,
+        duration: duration,
+        updateTime: now,
+        completed: completed,
+      );
     }
     await HistoryCrossSourceService.writeSeriesProgress(
       db,
@@ -89,9 +97,10 @@ class FavoriteHistoryDao {
       episodeTitle: ep,
       detailUrl: effectiveDetail,
       mediaType: hasDetail ? 'video' : 'audio',
-      progress: saved,
+      progress: progress,
       duration: duration,
       updateTime: now,
+      completedOverride: completed,
     );
   }
 
@@ -338,68 +347,18 @@ class FavoriteHistoryDao {
     String? seriesTitle,
   }) async {
     final db = await _getDb();
-
-    // 0. 优先对比本地 detailUrl 单集缓存与跨源同剧同集进度，取更新时间最新者
-    final getVar = _getVar;
-    ({int progress, int updateTime})? localCached;
-    if (detailUrl != null &&
-        detailUrl.isNotEmpty &&
-        episodeTitle != null &&
-        episodeTitle.isNotEmpty &&
-        getVar != null) {
-      final epKey = 'play_pos:$detailUrl#${_cleanTitleText(episodeTitle)}';
-      try {
-        final cached = await getVar(epKey);
-        if (cached != null && cached.isNotEmpty) {
-          final parts = cached.split('|');
-          final pos = int.tryParse(parts[0]);
-          final ts = parts.length >= 3 ? (int.tryParse(parts[2]) ?? 0) : 0;
-          if (pos != null) localCached = (progress: pos, updateTime: ts);
-        }
-      } catch (_) {}
-    }
-
-    ({int progress, int updateTime})? crossCached;
-    if (seriesTitle != null &&
-        seriesTitle.trim().isNotEmpty &&
-        episodeTitle != null &&
-        episodeTitle.trim().isNotEmpty) {
-      crossCached = await HistoryCrossSourceService.readCrossSourceEpisodePos(
-        db,
-        getVar: getVar,
-        seriesTitle: seriesTitle,
-        episodeTitle: episodeTitle,
-      );
-    }
-
-    if (localCached != null || crossCached != null) {
-      final pickCross = crossCached != null &&
-          (localCached == null || crossCached.updateTime > localCached.updateTime);
-      final chosen = pickCross ? crossCached : localCached!;
-      return chosen.progress > 3 ? chosen.progress : null;
-    }
-
-    if (videoUrl.isNotEmpty) {
-      final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
-      final res = await db.query(
-        'hk_history',
-        columns: ['progress', 'duration'],
-        where: hasEp ? 'video_url = ? AND episode_title = ?' : 'video_url = ?',
-        whereArgs: hasEp ? [videoUrl, episodeTitle] : [videoUrl],
-        orderBy: 'update_time DESC',
-        limit: 1,
-      );
-      if (res.isNotEmpty) {
-        final p = res.first['progress'] as int?;
-        final d = res.first['duration'] as int? ?? 0;
-        if (p != null && p > 3 && (d <= 0 || p < d - 5)) return p;
-      }
-    }
-
-    if (detailUrl != null && detailUrl.isNotEmpty) {
-      return _queryDetailProgressFallback(db, detailUrl, episodeTitle);
-    }
-    return null;
+    final snap = await HistoryResumeStorageHelper.resolveEpisodeResumeSnapshot(
+      db: db,
+      getVar: _getVar,
+      videoUrl: videoUrl,
+      detailUrl: detailUrl,
+      episodeTitle: episodeTitle,
+      seriesTitle: seriesTitle,
+      cleanTitleText: _cleanTitleText,
+      detailFallback: _queryDetailProgressFallback,
+    );
+    if (snap == null || snap.completed) return null;
+    return snap.progress > 3 ? snap.progress : null;
   }
 
   Future<int?> _queryDetailProgressFallback(

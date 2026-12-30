@@ -1,11 +1,13 @@
 import 'dsl_credential_broker.dart';
 import 'dsl_state_helpers.dart';
+import 'dsl_state_ops_helper.dart';
 import 'dsl_capability_policy.dart';
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../kernel/host_slot_context_hub.dart';
+import '../navigation/safe_navigator.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
@@ -136,18 +138,15 @@ class DslActionExecutor {
       final act = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawAct, scope) as Map);
       final type = act['type']?.toString() ?? '';
 
-      if (type == 'setState' && act['patch'] is Map) {
-        final patch = Map<String, dynamic>.from(act['patch']);
-        workingState = {...workingState, ...patch};
+      if (type == 'setState' && (act['patch'] is Map || act['ops'] is List)) {
+        final patch = act['patch'] is Map ? Map<String, dynamic>.from(act['patch']) : const <String, dynamic>{};
+        workingState = DslStateOpsHelper.applyStateOps({...workingState, ...patch}, act['ops']);
         final prefPatch = <String, dynamic>{
           if (patch.containsKey('activeSourceId') &&
               '${patch['activeSourceId'] ?? ''}'.trim().isNotEmpty &&
               '${patch['activeSourceId'] ?? ''}'.trim() != 'whitebox-empty') ...{
             'activeSourceId': '${patch['activeSourceId']}'.trim(),
-            if (!patch.containsKey('category') && !patch.containsKey('activeCategory')) ...{
-              'category': '',
-              'activeCategory': '',
-            },
+            if (!patch.containsKey('category') && !patch.containsKey('activeCategory')) ...{'category': '', 'activeCategory': ''},
           },
           if (patch.containsKey('category') || patch.containsKey('activeCategory')) ...{
             'category': '${patch['category'] ?? patch['activeCategory'] ?? ''}'.trim(),
@@ -158,8 +157,9 @@ class DslActionExecutor {
           workingState = {...workingState, 'prefs': await DslHostBridge.saveAppPrefs(pkg.id, prefPatch)};
         }
         onStateUpdated(workingState);
-      } else if (type == 'setAppState' && act['patch'] is Map) {
-        workingAppState = {...workingAppState, ...Map<String, dynamic>.from(act['patch'])};
+      } else if (type == 'setAppState' && (act['patch'] is Map || act['ops'] is List)) {
+        final patch = act['patch'] is Map ? Map<String, dynamic>.from(act['patch']) : const <String, dynamic>{};
+        workingAppState = DslStateOpsHelper.applyStateOps({...workingAppState, ...patch}, act['ops']);
         onAppStateUpdated?.call(workingAppState);
       } else if (type == 'slotEmit') {
         final payload = act['payload'] is Map ? Map<String, dynamic>.from(act['payload']) : <String, dynamic>{'value': act['payload']};
@@ -252,7 +252,7 @@ class DslActionExecutor {
       } else if (type == 'openSearch' && uiContext != null && uiContext.mounted) {
         final kw = '${act['keyword'] ?? ''}'.trim();
         if (kw.isNotEmpty) {
-          Navigator.of(uiContext).pushNamed('/search', arguments: {'initialKeyword': kw});
+          SafeNavigator.pushNamedUnique(uiContext, '/search', arguments: {'initialKeyword': kw});
         }
       } else if (type == 'playMedia' && uiContext != null && uiContext.mounted) {
         await _handlePlayMedia(uiContext, rawAct, act, pkg, scope, resolvedSiblings, cancelToken);
@@ -267,6 +267,7 @@ class DslActionExecutor {
           form: form,
           pipelineExecutor: pipelineExecutor,
           onStateUpdated: onStateUpdated,
+          onAuthChallenge: onAuthChallenge,
           cancelToken: cancelToken,
           uiContext: uiContext,
           runNestedActions: (acts, nextSt, {extraEvent}) => runSub(acts, baseState: nextSt, extraEvent: extraEvent),

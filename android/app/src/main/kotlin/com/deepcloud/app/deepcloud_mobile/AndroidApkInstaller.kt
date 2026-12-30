@@ -29,6 +29,14 @@ object AndroidApkInstaller {
                 "hasInstallPermissionDeclared" -> {
                     result.success(hasInstallPermissionDeclared(activity))
                 }
+                "openContainingFolder" -> {
+                    val path = call.argument<String>("filePath")
+                    if (path.isNullOrBlank()) {
+                        result.success("unavailable")
+                        return@setMethodCallHandler
+                    }
+                    result.success(openContainingFolder(activity, path))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -84,5 +92,32 @@ object AndroidApkInstaller {
         }
         activity.startActivity(installIntent)
         return "started"
+    }
+
+    private fun openContainingFolder(activity: Activity, filePath: String): String {
+        val target = File(filePath).let { if (it.isDirectory) it else it.parentFile } ?: return "unavailable"
+        if (!target.exists()) return "unavailable"
+        return try {
+            val dirUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", target)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(dirUri, "resource/folder")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (viewIntent.resolveActivity(activity.packageManager) != null) {
+                activity.startActivity(viewIntent)
+                return "opened"
+            }
+            val docIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(dirUri, "vnd.android.document/directory")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (docIntent.resolveActivity(activity.packageManager) != null) {
+                activity.startActivity(docIntent)
+                return "opened"
+            }
+            "unavailable"
+        } catch (_: Throwable) {
+            "unavailable"
+        }
     }
 }

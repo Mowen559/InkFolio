@@ -118,20 +118,20 @@ class AgentRuleToolCatalog {
     AgentToolDescriptor(
       name: 'generate_deep_app',
       description:
-          '按 DeepPage DSL 协议版本（v1 / v2 / v3）生成合规白盒 DeepApp 规则草稿，或将海阔规则按目标版本转译为 DeepApp',
+          '按统一 DeepPage DSL 标准生成合规白盒 DeepApp 规则草稿，或将海阔规则一键转译为 DeepApp',
       category: AgentToolCategory.query,
       inputSchema: {
         'type': 'object',
         'properties': {
           'version': {
             'type': 'string',
-            'enum': ['v1', 'v2', 'v3'],
-            'description': '目标 DSL 协议版本（v1 / v2 / v3），默认 v2'
+            'enum': ['v1', 'v2', 'v3', 'v4'],
+            'description': '可选兼容参数（DeepPage DSL 已统一为单版本标准，默认 v4）'
           },
           'mode': {
             'type': 'string',
             'enum': ['json', 'html', 'bento', 'blank', 'top-tabs', 'bottom-nav', 'blank-workbench'],
-            'description': '生成骨架模式（含 v3 的 top-tabs / bottom-nav / blank-workbench），默认 json'
+            'description': '生成骨架模式（含 top-tabs / bottom-nav / blank-workbench），默认 json'
           },
           'title': {'type': 'string', 'description': '应用名称'},
           'url': {'type': 'string', 'description': '目标接口或网页地址'},

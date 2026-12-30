@@ -7,7 +7,7 @@ import '../../../core/rules/manual/developer_manual_hiker_sections.dart';
 import '../../../core/rules/manual/developer_manual_models.dart';
 import 'developer_manual_section_view.dart';
 
-/// 客户端内置离线开发者手册页面（融合海阔全景 + DeepPage DSL v1/v2/v3 + 能力字典）
+/// 客户端内置离线开发者手册页面（海阔规则 + 统一 DeepPage DSL + 能力字典）
 class DeveloperManualPage extends StatefulWidget {
   final ManualTabId initialTab;
 
@@ -58,9 +58,7 @@ class _DeveloperManualPageState extends State<DeveloperManualPage>
   List<ManualSection> _sectionsFor(ManualTabId tab) => switch (tab) {
         ManualTabId.overview => DeveloperManualDslSections.overviewSections,
         ManualTabId.hiker => DeveloperManualHikerSections.sections,
-        ManualTabId.dslV1 => DeveloperManualDslSections.dslV1Sections,
-        ManualTabId.dslV2 => DeveloperManualDslSections.dslV2Sections,
-        ManualTabId.dslV3 => DeveloperManualDslSections.dslV3Sections,
+        ManualTabId.dsl => DeveloperManualDslSections.dslSections,
         ManualTabId.capabilities => const [],
       };
 

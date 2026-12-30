@@ -8,6 +8,7 @@ import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/host_slot_context_hub.dart';
 import '../dsl/deep_app_host_page.dart';
 import 'kernel_slot_modal_host.dart';
+import 'slot_carrier_host.dart';
 
 /// 通用微内核插槽动作执行器：支持 `fetchPipeline`、`hostQuery`、`slotEmit`、`toast`、`navigate` / `openModal`。
 Future<void> runKernelSlotActions(
@@ -18,7 +19,25 @@ Future<void> runKernelSlotActions(
   final actions = slot.actions.isNotEmpty
       ? slot.actions
       : (slot.action != null ? [slot.action!] : const <Map<String, dynamic>>[]);
-  if (actions.isEmpty) return;
+  if (actions.isEmpty) {
+    final carrier = slot.carrier.trim().toLowerCase();
+    if ((carrier == 'webbundle' || (carrier == 'dsl' && (slot.entryPage?.trim().isNotEmpty ?? false))) && context.mounted) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetCtx) => SizedBox(
+          height: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+          child: SlotCarrierHost(
+            descriptor: slot,
+            readOnlyContext: readOnlyContext,
+            pushSnapshots: HostSlotContextHub.isPlayerDomainSlot(slot.slot),
+          ),
+        ),
+      );
+    }
+    return;
+  }
 
   final hasPipeline = actions.any((a) => '${a['type'] ?? ''}'.trim() == 'fetchPipeline');
   if (hasPipeline) {

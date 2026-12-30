@@ -1,6 +1,6 @@
 import 'deep_app_rule_validator.dart';
 
-/// 墨海原生 DeepPage DSL (v1 / v2 / v3) 纯白盒规则生成器
+/// 墨海原生统一 DeepPage DSL 纯白盒规则生成器
 ///
 /// 严格遵守零内置第三方站点铁律：所有目标网址由调用方传入或使用中立占位符。
 class DeepAppRuleGenerator {
@@ -13,9 +13,9 @@ class DeepAppRuleGenerator {
     return base.isNotEmpty ? base : 'app-${DateTime.now().millisecondsSinceEpoch}';
   }
 
-  /// 按指定 DSL 协议版本（v1 / v2 / v3）生成合规白盒 DeepApp 规则并返回校验摘要
+  /// 生成统一 DeepPage DSL 合规白盒规则并返回校验摘要（兼容忽略历史 version 入参）
   static Map<String, dynamic> generate({
-    String version = 'v2',
+    String version = 'v4',
     String mode = 'json',
     String title = '快速采集应用',
     String url = r'https://example.com/api/list?page=${state.page}',
@@ -24,8 +24,7 @@ class DeepAppRuleGenerator {
     String recipe = 'editorial',
     Map<String, dynamic>? hikerRule,
   }) {
-    final rawVer = version.trim().toLowerCase();
-    final normVer = rawVer == 'v1' ? 'v1' : (rawVer == 'v3' ? 'v3' : 'v2');
+    const normVer = 'v4';
     var normMode = mode.trim().toLowerCase();
     if (!const {
       'json',
@@ -42,7 +41,7 @@ class DeepAppRuleGenerator {
     var effectiveTitle = title.trim().isNotEmpty ? title.trim() : '快速采集应用';
     var effectiveUrl = url.trim().isNotEmpty ? url.trim() : r'https://example.com/api/list?page=${state.page}';
     var author = 'DeepCloud MCP';
-    var description = '按 DeepPage DSL $normVer 契约生成的白盒跨端应用';
+    var description = '按统一 DeepPage DSL 契约生成的白盒跨端应用';
 
     if (hikerRule != null) {
       final hTitle = hikerRule['title']?.toString().trim() ?? '';
@@ -56,7 +55,7 @@ class DeepAppRuleGenerator {
       final findRule = hikerRule['find_rule']?.toString() ?? '';
       final isJsonLike = RegExp(r'json|api', caseSensitive: false).hasMatch(effectiveUrl) || findRule.contains('JSON.parse');
       normMode = isJsonLike ? 'json' : 'html';
-      description = '由扩展规则「$effectiveTitle」按 DeepPage DSL $normVer 转译生成';
+      description = '由扩展规则「$effectiveTitle」按统一 DeepPage DSL 转译生成';
     }
 
     final pkg = _buildPackage(
@@ -92,8 +91,8 @@ class DeepAppRuleGenerator {
     required String author,
     required String description,
   }) {
-    final isV3 = version == 'v3';
-    final isStrict = isV3 || version == 'v2';
+    const isV3 = true;
+    const isStrict = true;
     final isBlank = mode == 'blank' || mode == 'blank-workbench';
     final isBento = mode == 'bento';
     final isTopTabs = mode == 'top-tabs';
@@ -289,8 +288,8 @@ class DeepAppRuleGenerator {
       'kind': 'DeepApp',
       'schemaVersion': '1.0',
       'engine': 'deep-dsl-v1',
-      if (isV3) 'dslContract': 'v3' else if (isStrict) 'dslContract': 'v2',
-      if (isStrict) 'appState': const {'refreshedAt': ''},
+      'dslContract': 'v4',
+      'appState': const {'refreshedAt': ''},
       'app': {
         'id': _slugifyId(title),
         'name': title,

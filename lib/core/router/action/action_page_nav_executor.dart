@@ -19,6 +19,7 @@ import '../../download/download_service.dart';
 import '../../engine/bridge/js_code_sanitizer.dart';
 import '../../engine/hiker_ui_actions.dart';
 import '../../market/import/rule_click_import_handler.dart';
+import '../../navigation/safe_navigator.dart';
 import '../../util/media_url_kind.dart';
 import '../action_script_handler.dart';
 import '../hiker_action.dart';
@@ -114,24 +115,17 @@ class ActionPageNavExecutor {
           onForwardSubpage(item, path, nav.url);
           return;
         }
-        final popped = await Navigator.of(context).push<bool>(
-          MaterialPageRoute(
+        final popped = await SafeNavigator.pushUnique<bool>(
+          context,
+          MaterialPageRoute<bool>(
+            settings: const RouteSettings(name: '/subpage'),
             builder: (_) => SubpagePage(
-              rule: rule,
-              subpagePath: path,
-              initialTitle: HikerActionDispatcher.resolvePageTitle(
-                item,
-                path,
-                targetUrl: nav.url,
-                rule: rule,
-                subpagePath: path,
-                defaultLabel: '子页面',
-              ),
-              targetUrl: nav.url,
-              parentItem: item,
-              parentHtml: currentHtml,
+              rule: rule, subpagePath: path,
+              initialTitle: HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: nav.url, rule: rule, subpagePath: path, defaultLabel: '子页面'),
+              targetUrl: nav.url, parentItem: item, parentHtml: currentHtml,
             ),
           ),
+          dedupeKey: 'subpage:${rule.id}:$path:${nav.url}',
         );
         if (popped == true && context.mounted) {
           onRefresh();
@@ -156,8 +150,10 @@ class ActionPageNavExecutor {
         if (!context.mounted) break;
         final customRules = resolvedSearch.customRules;
         final labelBase = rule.title.trim();
-        Navigator.of(context).push(
+        SafeNavigator.pushUnique(
+          context,
           MaterialPageRoute(
+            settings: const RouteSettings(name: '/search'),
             builder: (_) => SearchPage(
               rule: resolvedSearch.singleRule ??
                   (customRules != null && customRules.isNotEmpty ? rule : null),
@@ -168,6 +164,7 @@ class ActionPageNavExecutor {
                   : null,
             ),
           ),
+          dedupeKey: 'search:${resolvedSearch.singleRule?.id ?? rule.id}:${nav.keyword ?? ''}',
         );
         break;
 
@@ -237,8 +234,10 @@ class ActionPageNavExecutor {
 
       case HikerNavKind.collection:
         if (context.mounted) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const FavoritesHistoryPage()),
+          SafeNavigator.pushUnique(
+            context,
+            MaterialPageRoute(settings: const RouteSettings(name: '/favorites_history'), builder: (_) => const FavoritesHistoryPage()),
+            dedupeKey: '/favorites_history',
           );
         }
         break;
@@ -390,8 +389,10 @@ class ActionPageNavExecutor {
             label: '查看',
             onPressed: () {
               if (context.mounted) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const DownloadsPage()),
+                SafeNavigator.pushUnique(
+                  context,
+                  MaterialPageRoute(settings: const RouteSettings(name: '/downloads'), builder: (_) => const DownloadsPage()),
+                  dedupeKey: '/downloads',
                 );
               }
             },
@@ -474,15 +475,13 @@ class ActionPageNavExecutor {
     }
 
     if (context.mounted) {
-      Navigator.of(context).push(
+      SafeNavigator.pushUnique(
+        context,
         MaterialPageRoute(
-          builder: (_) => DetailPage(
-            rule: rule,
-            item: item,
-            targetUrl: detailTargetUrl,
-            inlineRule: detailInlineRule,
-          ),
+          settings: const RouteSettings(name: '/detail'),
+          builder: (_) => DetailPage(rule: rule, item: item, targetUrl: detailTargetUrl, inlineRule: detailInlineRule),
         ),
+        dedupeKey: 'detail:${rule.id}:$detailTargetUrl',
       );
     }
   }

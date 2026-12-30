@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Color;
+import '../player/local_media_proxy_router.dart';
+import 'bridge_namespace_registry.dart';
 
 /// `webBundle` 零代理直驱桥接分发器（可脱离 WebView/BuildContext 独立单测）
 class WebBundleBridgeDispatcher {
@@ -123,28 +125,15 @@ class WebBundleBridgeDispatcher {
   final void Function(String message)? showToast;
   final bool Function(String eventName, Map<String, dynamic> payload)? slotEventEmitter;
   final Future<Map<String, dynamic>> Function(String action, Map<String, dynamic> payload)? browserDebugHandler;
+  final Future<Map<String, dynamic>> Function(String action, Map<String, dynamic> payload)? proxyHandler;
 
   const WebBundleBridgeDispatcher({
-    required this.providerId,
-    required this.permissions,
-    this.permissionsProvider,
-    this.readOnlyContextProvider,
-    this.playerSnapshotProvider,
-    this.themeTokensProvider,
-    this.storageGet,
-    this.storageSet,
-    this.storageRemove,
-    this.httpProxy,
-    this.playerCommand,
-    this.frameCapturer,
-    this.capabilitiesProvider,
-    this.configApplier,
-    this.roleInvoker,
-    this.navigatorInvoker,
-    this.openUrl,
-    this.showToast,
-    this.slotEventEmitter,
-    this.browserDebugHandler,
+    required this.providerId, required this.permissions, this.permissionsProvider,
+    this.readOnlyContextProvider, this.playerSnapshotProvider, this.themeTokensProvider,
+    this.storageGet, this.storageSet, this.storageRemove, this.httpProxy,
+    this.playerCommand, this.frameCapturer, this.capabilitiesProvider, this.configApplier,
+    this.roleInvoker, this.navigatorInvoker, this.openUrl, this.showToast,
+    this.slotEventEmitter, this.browserDebugHandler, this.proxyHandler,
   });
 
   List<String> get _activePermissions => permissionsProvider?.call() ?? permissions;
@@ -343,19 +332,21 @@ class WebBundleBridgeDispatcher {
         }
         final proxy = httpProxy ?? defaultHttpRequest;
         return proxy(payload);
-      case 'browser.getState':
-      case 'browser.setCapture':
-      case 'browser.setPreserveLog':
-      case 'browser.getConsole':
-      case 'browser.getNetwork':
-      case 'browser.eval':
-      case 'browser.inspectDom':
-      case 'browser.inspectStorage':
-      case 'browser.clear':
-        if (!perms.contains('browser.debug')) return {'ok': false, 'message': '未授权 browser.debug'};
-        if (browserDebugHandler == null) return {'ok': false, 'message': '浏览器调试桥未挂载'};
-        return browserDebugHandler!(method.substring('browser.'.length), payload);
       default:
+        if (method.startsWith('browser.') && browserDebugHandler != null) {
+          if (!perms.contains('browser.debug')) return {'ok': false, 'message': '未授权 browser.debug'};
+          return browserDebugHandler!(method.substring('browser.'.length), payload);
+        }
+        if (method.startsWith('proxy.') && proxyHandler != null) {
+          if (!perms.contains('proxy.manage')) return {'ok': false, 'message': '未授权 proxy.manage'};
+          return proxyHandler!(method.substring('proxy.'.length), payload);
+        }
+        final dynamicRes = await BridgeNamespaceRegistry.instance.tryDispatch(
+          method,
+          payload,
+          BridgeNamespaceCallContext(providerId: providerId, grantedPermissions: perms),
+        );
+        if (dynamicRes != null) return dynamicRes;
         return {'ok': false, 'message': '未知桥接方法: $method'};
     }
   }
@@ -435,7 +426,9 @@ class WebBundleBridgeDispatcher {
         if (key.isNotEmpty) headersMap[key] = '$v';
       });
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
     try {
       for (var hop = 0; hop <= maxHttpRedirects; hop++) {
         final uriErr = await validateHttpUri(uri!);

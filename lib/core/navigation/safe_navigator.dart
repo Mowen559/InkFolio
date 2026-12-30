@@ -1,8 +1,73 @@
 import 'package:flutter/material.dart';
+import 'safe_navigator_dedupe.dart';
 
-/// 根路由与页面弹出安全守卫，防止在单路由栈底或重入回调中误调 `pop()` 清空 `Navigator._history`
+export 'safe_navigator_dedupe.dart' show RouteDedupeObserver, SafeNavigatorDedupe;
+
+/// 根路由与页面弹出/去重推入安全守卫，防止单路由栈底误弹空及相同页面反复叠栈
 class SafeNavigator {
   SafeNavigator._();
+
+  static RouteDedupeObserver get observer => SafeNavigatorDedupe.observer;
+
+  static String canonicalParamsSignature(Map<String, dynamic>? params) =>
+      SafeNavigatorDedupe.canonicalParamsSignature(params);
+
+  static String deepAppRouteKey(String appId, String pageKey, [Map<String, dynamic>? params]) =>
+      SafeNavigatorDedupe.deepAppRouteKey(appId, pageKey, params);
+
+  static Future<T?> runWithNavLock<T>(
+    String key,
+    Future<T?> Function() action, {
+    Duration leaseTimeout = SafeNavigatorDedupe.defaultLease,
+  }) =>
+      SafeNavigatorDedupe.runWithNavLock<T>(key, action, leaseTimeout: leaseTimeout);
+
+  static Future<T?> pushUnique<T extends Object?>(
+    BuildContext context,
+    Route<T> route, {
+    required String dedupeKey,
+    bool rootNavigator = false,
+    Duration cooldown = SafeNavigatorDedupe.defaultCooldown,
+  }) =>
+      SafeNavigatorDedupe.pushUnique<T>(
+        context,
+        route,
+        dedupeKey: dedupeKey,
+        rootNavigator: rootNavigator,
+        cooldown: cooldown,
+      );
+
+  static Future<T?> pushNamedUnique<T extends Object?>(
+    BuildContext context,
+    String routeName, {
+    Object? arguments,
+    String? dedupeKey,
+    bool rootNavigator = false,
+    Duration cooldown = SafeNavigatorDedupe.defaultCooldown,
+  }) =>
+      SafeNavigatorDedupe.pushNamedUnique<T>(
+        context,
+        routeName,
+        arguments: arguments,
+        dedupeKey: dedupeKey,
+        rootNavigator: rootNavigator,
+        cooldown: cooldown,
+      );
+
+  static Future<T?> pushReplacementUnique<T extends Object?, TO extends Object?>(
+    BuildContext context,
+    Route<T> route, {
+    required String dedupeKey,
+    TO? result,
+    bool rootNavigator = false,
+  }) =>
+      SafeNavigatorDedupe.pushReplacementUnique<T, TO>(
+        context,
+        route,
+        dedupeKey: dedupeKey,
+        result: result,
+        rootNavigator: rootNavigator,
+      );
 
   /// 安全弹出当前路由；仅当目标 `Navigator` 存在且 `canPop()` 为真时才执行 `pop`
   static bool safePop<T extends Object?>(

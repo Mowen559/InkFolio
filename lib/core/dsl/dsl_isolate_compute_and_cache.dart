@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import '../database/app_database.dart';
+import 'dsl_crypto_transform_helper.dart';
 import 'dsl_declarative_transforms.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_unified_control_flow.dart';
 
 class DslPipelineOutcome {
   final dynamic data;
@@ -51,6 +53,8 @@ class DslIsolateComputeAndCache {
             step,
             baseUrl: baseUrl,
           );
+        } else if (op == 'regexExtract') {
+          current = DslUnifiedControlFlow.runRegexExtract(current, step);
         } else if (op == 'parsePlaylists' && current is Map) {
           current = DslExpressionAndExtractors.runParsePlaylists(
             Map<String, dynamic>.from(current),
@@ -65,6 +69,10 @@ class DslIsolateComputeAndCache {
           'aesDecrypt',
         }.contains(op)) {
           current = DslExpressionAndExtractors.runCryptoStep(current, step);
+        } else if (op == 'rsaSign') {
+          current = DslCryptoTransformHelper.runRsaSign(current, step);
+        } else if (op == 'mediaTransform') {
+          current = DslCryptoTransformHelper.runMediaTransform(current, step);
         } else if (DslDeclarativeTransforms.isTransformOp(op)) {
           current = DslDeclarativeTransforms.runStep(current, step, stepCtx);
         }

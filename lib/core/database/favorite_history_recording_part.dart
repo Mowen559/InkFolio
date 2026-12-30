@@ -33,12 +33,12 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
         ? normalizedTitles.seriesTitle
         : seriesTitle.trim();
     final effectiveEpisode = normalizedTitles.episodeTitle;
-    if (effectiveDuration > 30) {
-      final ratio = effectiveProgress / effectiveDuration;
-      if (ratio >= 0.92 || (effectiveDuration - effectiveProgress) <= 15) {
-        effectiveProgress = 0;
-      }
-    }
+    final completed = CanonicalMediaIdentity.isEpisodeCompleted(
+      progress: effectiveProgress,
+      duration: effectiveDuration,
+    );
+    final rawProgressBeforeCompletion = effectiveProgress;
+    if (completed) effectiveProgress = 0;
 
     String effectiveRuleTitle = ruleTitle.trim();
     String effectiveDetailUrl = detailUrl.trim();
@@ -145,11 +145,12 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
       effectiveDetailUrl,
       effectiveEpisode,
       effectiveMediaType,
-      effectiveProgress,
+      rawProgressBeforeCompletion,
       effectiveDuration,
       now,
       standaloneAudio,
       allowResetProgress,
+      completed,
     );
     onUserDataChanged?.call();
   }
@@ -172,23 +173,31 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
     String detail,
     String episode,
     String mediaType,
-    int progress,
+    int rawProgress,
     int duration,
     int now,
     bool standaloneAudio,
     bool allowResetProgress,
+    bool completed,
   ) async {
     final putVar = _putVar;
+    final saved = completed ? 0 : rawProgress;
     if (HistoryDedupeHelper.isRealDetailUrl(detail) &&
         !standaloneAudio &&
         episode.isNotEmpty &&
         putVar != null &&
-        (progress > 3 || allowResetProgress || progress == 0)) {
-      final key =
-          'play_pos:$detail#${FavoriteHistoryDao._cleanTitleText(episode)}';
-      try {
-        await putVar(key, '$progress|$duration|$now');
-      } catch (_) {}
+        (saved > 3 || allowResetProgress || completed || saved == 0)) {
+      await HistoryResumeStorageHelper.writePerEpisodePos(
+        putVar: putVar,
+        detailUrl: detail,
+        seriesTitle: seriesTitle,
+        episodeTitle: episode,
+        cleanEpisodeTitle: FavoriteHistoryDao._cleanTitleText(episode),
+        progress: saved,
+        duration: duration,
+        updateTime: now,
+        completed: completed,
+      );
     }
     await HistoryCrossSourceService.writeSeriesProgress(
       db,
@@ -199,10 +208,11 @@ extension FavoriteHistoryRecordingDao on FavoriteHistoryDao {
       episodeTitle: episode,
       detailUrl: detail,
       mediaType: standaloneAudio ? 'audio' : mediaType,
-      progress: progress,
+      progress: rawProgress,
       duration: duration,
       updateTime: now,
       allowResetProgress: allowResetProgress,
+      completedOverride: completed,
     );
   }
 

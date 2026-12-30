@@ -1,7 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 import '../database/resilient_table_loader.dart';
+import 'canonical_media_identity.dart';
 import 'history_dedupe_helper.dart';
 import 'history_episode_matcher.dart';
+import 'history_resume_storage_helper.dart';
 
 /// 跨源/跨线路统一剧集进度读写、三级回退查询与足迹折叠服务
 class HistoryCrossSourceService {
@@ -60,7 +62,7 @@ class HistoryCrossSourceService {
     } catch (_) {}
   }
 
-  /// 双写跨源最新观看集与单集断点索引（排除独立音频及泛化剧名）
+  /// 双写跨源最新观看集与单集断点索引（落实 1A/2A/3A/4A/5A；排除独立音频及泛化剧名）
   static Future<void> writeSeriesProgress(
     DatabaseExecutor db, {
     Future<void> Function(String, String)? putVar,
@@ -74,88 +76,94 @@ class HistoryCrossSourceService {
     required int duration,
     required int updateTime,
     bool allowResetProgress = false,
+    bool? completedOverride,
   }) async {
     if (isExcludedMedia(mediaType, detailUrl)) return;
-    final seriesKey = HistoryEpisodeMatcher.normalizeSeriesKey(
-      seriesTitle,
-      episodeTitle: episodeTitle,
-      ruleTitle: ruleTitle,
-    );
-    final epKey = HistoryEpisodeMatcher.normalizeEpisodeKey(episodeTitle);
+    final work = CanonicalMediaIdentity.parseWorkAndSeason(seriesTitle, ruleTitle: ruleTitle);
+    final seriesKey = work.workKey.isNotEmpty ? work.workKey : HistoryEpisodeMatcher.normalizeSeriesKey(seriesTitle, episodeTitle: episodeTitle, ruleTitle: ruleTitle);
+    final epKey = HistoryEpisodeMatcher.normalizeEpisodeKey(episodeTitle, seriesSeason: work.season);
     if (seriesKey.isEmpty || epKey.isEmpty) return;
 
-    final isCompletionReset = duration > 30 && progress == 0;
+    final completed = completedOverride ?? CanonicalMediaIdentity.isEpisodeCompleted(progress: progress, duration: duration);
+    final effectivePos = completed ? 0 : progress;
+    final tmdbAlias = TmdbWorkAliasStore.instance.peekTmdbAlias(seriesKey);
+    final scopeKeys = <String>[seriesKey, if (tmdbAlias != null && tmdbAlias != seriesKey) tmdbAlias];
+
+    final isCompletionReset = completed || (duration > 30 && progress == 0);
     final shouldPersistPos = progress > 3 || allowResetProgress || isCompletionReset;
     if (shouldPersistPos) {
-      final posKey = HistoryEpisodeMatcher.seriesEpisodeStorageKey(seriesKey, epKey);
-      await _writeStorage(db, posKey, '$progress|$duration|$updateTime', updateTime, putVar: putVar);
-    }
-
-    final latestKey = HistoryEpisodeMatcher.seriesLatestStorageKey(seriesKey);
-    final existing = HistoryEpisodeMatcher.decodeSeriesLatestPayload(
-      await _readStorage(db, latestKey, getVar: getVar),
-    );
-    final oldTs = (existing?['updateTime'] as num?)?.toInt() ?? 0;
-    if (oldTs > updateTime) return;
-
-    var effProgress = progress;
-    var effDuration = duration;
-    if (!shouldPersistPos && existing != null) {
-      final oldEpKey = existing['episodeKey']?.toString() ?? '';
-      final oldProg = (existing['progress'] as num?)?.toInt() ?? 0;
-      final oldDur = (existing['duration'] as num?)?.toInt() ?? 0;
-      if (oldEpKey == epKey && oldProg > 3) {
-        effProgress = oldProg;
-        if (effDuration <= 0 && oldDur > 0) effDuration = oldDur;
+      final posPayload = HistoryResumeStorageHelper.encodePosPayload(progress: effectivePos, duration: duration, updateTime: updateTime, completed: completed);
+      for (final sk in scopeKeys) {
+        final posKey = HistoryEpisodeMatcher.seriesEpisodeStorageKey(sk, epKey);
+        final prevSnap = HistoryResumeStorageHelper.decodePosPayload(await _readStorage(db, posKey, getVar: getVar));
+        if (prevSnap != null && !completed && CanonicalMediaIdentity.shouldBlockCrossSourceLowOverwrite(incomingProgress: effectivePos, existingProgress: prevSnap.progress, isSameEpisode: true, allowReset: allowResetProgress)) {
+          continue;
+        }
+        await _writeStorage(db, posKey, posPayload, updateTime, putVar: putVar);
       }
     }
 
-    final encoded = HistoryEpisodeMatcher.encodeSeriesLatestPayload(
-      seriesTitle: seriesTitle.trim(),
-      episodeTitle: episodeTitle.trim(),
-      episodeKey: epKey,
-      progress: effProgress,
-      duration: effDuration,
-      updateTime: updateTime,
-      ruleTitle: ruleTitle.trim(),
-    );
-    await _writeStorage(db, latestKey, encoded, updateTime, putVar: putVar);
+    for (final sk in scopeKeys) {
+      final latestKey = HistoryEpisodeMatcher.seriesLatestStorageKey(sk);
+      final existing = HistoryEpisodeMatcher.decodeSeriesLatestPayload(await _readStorage(db, latestKey, getVar: getVar));
+      final oldTs = (existing?['updateTime'] as num?)?.toInt() ?? 0;
+      if (oldTs > updateTime) continue;
+
+      final oldEpKey = existing != null ? HistoryEpisodeMatcher.normalizeEpisodeKey(existing['episodeKey']?.toString(), seriesSeason: work.season) : '';
+      final isSameEp = oldEpKey.isNotEmpty && oldEpKey == epKey;
+      final oldProg = (existing?['progress'] as num?)?.toInt() ?? 0;
+      final oldDur = (existing?['duration'] as num?)?.toInt() ?? 0;
+
+      if (!CanonicalMediaIdentity.shouldUpdatePrimarySeriesPointer(watchedSeconds: progress, isSameEpisode: isSameEp, completed: completed, allowReset: allowResetProgress, hasExistingPointer: existing != null && oldEpKey.isNotEmpty)) {
+        continue;
+      }
+
+      var effProgress = effectivePos;
+      var effDuration = duration;
+      if (!completed && CanonicalMediaIdentity.shouldBlockCrossSourceLowOverwrite(incomingProgress: effProgress, existingProgress: oldProg, isSameEpisode: isSameEp, allowReset: allowResetProgress)) {
+        effProgress = oldProg;
+        if (effDuration <= 0 && oldDur > 0) effDuration = oldDur;
+      } else if (!shouldPersistPos && isSameEp && oldProg > 3) {
+        effProgress = oldProg;
+        if (effDuration <= 0 && oldDur > 0) effDuration = oldDur;
+      }
+
+      final encoded = HistoryEpisodeMatcher.encodeSeriesLatestPayload(seriesTitle: seriesTitle.trim(), episodeTitle: episodeTitle.trim(), episodeKey: epKey, progress: effProgress, duration: effDuration, updateTime: updateTime, ruleTitle: ruleTitle.trim(), completed: completed);
+      await _writeStorage(db, latestKey, encoded, updateTime, putVar: putVar);
+    }
   }
 
-  /// 读取跨源单集秒级进度与时间戳（用于和本地 detail_url 单集缓存比较新旧）
-  static Future<({int progress, int updateTime})?> readCrossSourceEpisodePos(
+  /// 读取跨源单集完整续播快照（兼容 `S1-E3` / 老键 `3` / TMDB 别名，并将回退扫库上限扩至 500）
+  static Future<PlaybackResumeSnapshot?> readCrossSourceEpisodeSnapshot(
     DatabaseExecutor db, {
     Future<String?> Function(String)? getVar,
     required String seriesTitle,
     required String episodeTitle,
     String? ruleTitle,
   }) async {
-    final seriesKey = HistoryEpisodeMatcher.normalizeSeriesKey(
-      seriesTitle,
-      episodeTitle: episodeTitle,
-      ruleTitle: ruleTitle,
-    );
-    final epKey = HistoryEpisodeMatcher.normalizeEpisodeKey(episodeTitle);
+    final work = CanonicalMediaIdentity.parseWorkAndSeason(seriesTitle, ruleTitle: ruleTitle);
+    final seriesKey = work.workKey.isNotEmpty ? work.workKey : HistoryEpisodeMatcher.normalizeSeriesKey(seriesTitle, episodeTitle: episodeTitle, ruleTitle: ruleTitle);
+    final epKey = HistoryEpisodeMatcher.normalizeEpisodeKey(episodeTitle, seriesSeason: work.season);
     if (seriesKey.isEmpty || epKey.isEmpty) return null;
 
-    final cached = await _readStorage(
-      db,
-      HistoryEpisodeMatcher.seriesEpisodeStorageKey(seriesKey, epKey),
-      getVar: getVar,
-    );
-    if (cached != null && cached.isNotEmpty) {
-      final parts = cached.split('|');
-      final pos = int.tryParse(parts[0]);
-      final ts = parts.length >= 3 ? (int.tryParse(parts[2]) ?? 0) : 0;
-      if (pos != null) return (progress: pos, updateTime: ts);
-    }
+    final tmdbAlias = await TmdbWorkAliasStore.instance.resolveTmdbAlias(seriesKey, getVar: getVar);
+    final scopeKeys = <String>[seriesKey, if (tmdbAlias != null && tmdbAlias != seriesKey) tmdbAlias];
+    final candidateEpKeys = CanonicalMediaIdentity.compatibleEpisodeKeys(epKey);
 
-    // 兜底扫 hk_history 中同剧同集的记录
+    PlaybackResumeSnapshot? best;
+    for (final sk in scopeKeys) {
+      for (final ek in candidateEpKeys) {
+        final snap = HistoryResumeStorageHelper.decodePosPayload(await _readStorage(db, HistoryEpisodeMatcher.seriesEpisodeStorageKey(sk, ek), getVar: getVar));
+        if (snap != null && (best == null || snap.updateTime > best.updateTime)) best = snap;
+      }
+    }
+    if (best != null) return best;
+
     final rows = await ResilientTableLoader.queryHistorySafe(
       db,
-      columns: ['rule_title', 'series_title', 'episode_title', 'detail_url', 'media_type', 'progress', 'update_time'],
+      columns: ['rule_title', 'series_title', 'episode_title', 'detail_url', 'media_type', 'progress', 'duration', 'update_time'],
       orderBy: 'update_time DESC',
-      limit: 120,
+      limit: 500,
     );
     for (final row in rows) {
       if (isExcludedMedia(row['media_type']?.toString(), row['detail_url']?.toString())) continue;
@@ -165,13 +173,32 @@ class HistoryCrossSourceService {
         ruleTitle: row['rule_title']?.toString(),
       );
       if (rowKey != seriesKey) continue;
-      if (HistoryEpisodeMatcher.isSameEpisode(row['episode_title']?.toString(), episodeTitle)) {
+      if (HistoryEpisodeMatcher.isSameEpisode(row['episode_title']?.toString(), episodeTitle, seriesSeason: work.season)) {
         final p = (row['progress'] as num?)?.toInt() ?? 0;
+        final d = (row['duration'] as num?)?.toInt() ?? 0;
         final ts = (row['update_time'] as num?)?.toInt() ?? 0;
-        return (progress: p, updateTime: ts);
+        return PlaybackResumeSnapshot(progress: p, duration: d, updateTime: ts);
       }
     }
     return null;
+  }
+
+  /// 读取跨源单集秒级进度与时间戳（兼容既有调用方）
+  static Future<({int progress, int updateTime})?> readCrossSourceEpisodePos(
+    DatabaseExecutor db, {
+    Future<String?> Function(String)? getVar,
+    required String seriesTitle,
+    required String episodeTitle,
+    String? ruleTitle,
+  }) async {
+    final snap = await readCrossSourceEpisodeSnapshot(
+      db,
+      getVar: getVar,
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      ruleTitle: ruleTitle,
+    );
+    return snap != null ? (progress: snap.progress, updateTime: snap.updateTime) : null;
   }
 
   /// 三级回退解析详情页续播目标：精确 detail_url → 同源同剧名 → 跨源最新进度
@@ -206,16 +233,26 @@ class HistoryCrossSourceService {
     );
     if (seriesKey.isEmpty) return exactRow;
 
-    final latest = HistoryEpisodeMatcher.decodeSeriesLatestPayload(
+    final tmdbAlias = await TmdbWorkAliasStore.instance.resolveTmdbAlias(seriesKey, getVar: getVar);
+    Map<String, dynamic>? latest = HistoryEpisodeMatcher.decodeSeriesLatestPayload(
       await _readStorage(db, HistoryEpisodeMatcher.seriesLatestStorageKey(seriesKey), getVar: getVar),
     );
+    if (tmdbAlias != null && tmdbAlias != seriesKey) {
+      final aliasLatest = HistoryEpisodeMatcher.decodeSeriesLatestPayload(
+        await _readStorage(db, HistoryEpisodeMatcher.seriesLatestStorageKey(tmdbAlias), getVar: getVar),
+      );
+      if (aliasLatest != null &&
+          ((aliasLatest['updateTime'] as num?)?.toInt() ?? 0) > ((latest?['updateTime'] as num?)?.toInt() ?? -1)) {
+        latest = aliasLatest;
+      }
+    }
 
     Map<String, dynamic>? latestSeriesRow;
     final rows = await ResilientTableLoader.queryHistorySafe(
       db,
       columns: ['id', 'rule_title', 'series_title', 'episode_title', 'detail_url', 'pic_url', 'media_type', 'progress', 'duration', 'update_time'],
       orderBy: 'update_time DESC',
-      limit: 120,
+      limit: 500,
     );
     for (final row in rows) {
       if (isExcludedMedia(row['media_type']?.toString(), row['detail_url']?.toString())) continue;
@@ -243,6 +280,7 @@ class HistoryCrossSourceService {
         'episode_key': latest['episodeKey'] ?? '',
         'progress': latest['progress'] ?? base['progress'] ?? 0,
         'duration': latest['duration'] ?? base['duration'] ?? 0,
+        'completed': latest['completed'] == true,
         'update_time': latestTs,
         'rule_title': latest['ruleTitle'] ?? base['rule_title'] ?? ruleTitle ?? '',
       };

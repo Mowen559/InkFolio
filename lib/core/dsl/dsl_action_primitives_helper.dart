@@ -7,6 +7,7 @@ import '../toolkits/dsl_toolkit_host_actions.dart';
 import 'dsl_action_executor.dart';
 import 'dsl_browser_host_helper.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_extra_actions_helper.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
 
@@ -21,7 +22,9 @@ class DslActionPrimitivesHelper {
   DslActionPrimitivesHelper._();
 
   static bool supports(String actionType) =>
-      actionType == 'pollPipeline' || actionType == 'captureWebCredential';
+      actionType == 'pollPipeline' ||
+      actionType == 'captureWebCredential' ||
+      DslExtraActionsHelper.supports(actionType);
 
   static Future<Map<String, dynamic>> dispatchAction({
     required String actionType,
@@ -34,9 +37,27 @@ class DslActionPrimitivesHelper {
     required DslIsolateExecutor pipelineExecutor,
     required void Function(Map<String, dynamic>) onStateUpdated,
     required DslNestedActionsRunner runNestedActions,
+    Future<bool> Function(String url, String ua)? onAuthChallenge,
     CancelToken? cancelToken,
     BuildContext? uiContext,
   }) {
+    if (DslExtraActionsHelper.supports(actionType)) {
+      return DslExtraActionsHelper.dispatch(
+        actionType: actionType,
+        rawAct: rawAct,
+        act: evaluatedAct,
+        pkg: pkg,
+        workingState: workingState,
+        route: route,
+        form: form,
+        pipelineExecutor: pipelineExecutor,
+        onStateUpdated: onStateUpdated,
+        runNestedActions: runNestedActions,
+        onAuthChallenge: onAuthChallenge,
+        cancelToken: cancelToken,
+        uiContext: uiContext,
+      );
+    }
     if (actionType == 'pollPipeline') {
       return executePollPipeline(
         rawAct: rawAct,

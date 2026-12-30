@@ -105,6 +105,13 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        KernelSlotBar(
+          slotName: 'toolbar.global',
+          evalContext: const {'surface': 'toolbar'},
+          compactIconOnly: true,
+          foregroundColor: onHero ? Colors.white : null,
+        ),
+        ManagedProxyStatusPill(onHero: onHero),
         TitleBarMediaActions(isTv: isTv, onHero: onHero),
         _buildIconButton(
           context: context,
@@ -122,7 +129,7 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
             isTv: isTv,
             onHero: onHero,
             onTap: widget.onHistoryTap ?? () {
-              Navigator.of(context).pushNamed('/favorites');
+              SafeNavigator.pushNamedUnique(context, '/favorites_history');
             },
           ),
         if (showExtraButtons)
@@ -133,7 +140,7 @@ extension _DeepCloudTitleBarActionsPart on _DeepCloudTitleBarState {
             isTv: isTv,
             onHero: onHero,
             onTap: widget.onAccountTap ?? () {
-              Navigator.of(context).pushNamed('/sync');
+              SafeNavigator.pushNamedUnique(context, '/sync');
             },
           ),
       ],

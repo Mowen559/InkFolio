@@ -217,12 +217,12 @@ void main() {
         tool: 'get_rule_dev_guide',
         args: {'topic': 'deep_app'},
       ));
-      expect(guideRes.data['protocol'], contains('DeepPage DSL v1'));
+      expect(guideRes.data['protocol'], contains('DeepPage DSL 统一标准'));
       expect(guideRes.data['pipelineOperators'], contains('federate'));
       final examples = guideRes.data['examples'] as Map<String, dynamic>;
-      final portalExample = Map<String, dynamic>.from(examples['minimalHtmlPortalApp'] as Map);
+      final unifiedExample = Map<String, dynamic>.from(examples['unifiedDeepAppExample'] as Map);
       final tplExample = Map<String, dynamic>.from(examples['minimalTemplateApp'] as Map);
-      expect(DeepAppRuleValidator.validatePackageMap(portalExample).valid, isTrue);
+      expect(DeepAppRuleValidator.validatePackageMap(unifiedExample).valid, isTrue);
       expect(DeepAppRuleValidator.validatePackageMap(tplExample).valid, isTrue);
 
       final newDeepApp = {
@@ -246,64 +246,48 @@ void main() {
       expect(stored.url, 'deepapp://mcp.native.new');
     });
 
-    test('MCP generate_deep_app and versioned get_rule_dev_guide support v1 and v2', () async {
+    test('MCP generate_deep_app and get_rule_dev_guide unify to single DeepPage DSL standard', () async {
       final v1Res = await bus.dispatch(const AgentInvocation(
         tool: 'generate_deep_app',
-        args: {'version': 'v1', 'mode': 'json', 'title': '经典v1源', 'url': 'https://api.example.com/v1'},
+        args: {'version': 'v1', 'mode': 'json', 'title': '经典兼容源', 'url': 'https://api.example.com/v1'},
       ));
       expect(v1Res.status, AgentResultStatus.ok);
-      expect(v1Res.data['dslVersion'], 'v1');
-      expect(v1Res.data['rule']['dslContract'], isNull);
+      expect(v1Res.data['dslVersion'], 'v4');
+      expect(v1Res.data['rule']['dslContract'], 'v4');
       expect(v1Res.data['validation']['valid'], isTrue);
 
       final v2Res = await bus.dispatch(const AgentInvocation(
         tool: 'generate_deep_app',
-        args: {'version': 'v2', 'mode': 'html', 'title': '强契约v2源', 'url': 'https://portal.example.com/list'},
+        args: {'version': 'v2', 'mode': 'html', 'title': '统一多页源', 'url': 'https://portal.example.com/list'},
       ));
       expect(v2Res.status, AgentResultStatus.ok);
-      expect(v2Res.data['dslVersion'], 'v2');
-      expect(v2Res.data['rule']['dslContract'], 'v2');
+      expect(v2Res.data['dslVersion'], 'v4');
+      expect(v2Res.data['rule']['dslContract'], 'v4');
       expect(v2Res.data['rule']['appState'], isA<Map>());
       expect(v2Res.data['validation']['valid'], isTrue);
 
-      final v2Guide = await bus.dispatch(const AgentInvocation(
+      final guide = await bus.dispatch(const AgentInvocation(
         tool: 'get_rule_dev_guide',
-        args: {'topic': 'deep_app', 'version': 'v2'},
+        args: {'topic': 'deep_app', 'version': 'v4'},
       ));
-      expect(v2Guide.status, AgentResultStatus.ok);
-      expect(v2Guide.data['version'], 'v2');
-      expect(v2Guide.data['v2ContractHighlights'], isA<List>());
+      expect(guide.status, AgentResultStatus.ok);
+      expect(guide.data['version'], 'v4');
+      expect(guide.data['unifiedHighlights'], isA<List>());
+      expect(guide.data['actionTypes'], containsAll(['callRole', 'webCommand', 'slotInvoke']));
+      expect(guide.data['pipelineOperators'], containsAll(['regexExtract', 'branch', 'tryCatch', 'forEach']));
+      expect(guide.data['hostQueryTargets'], containsAll(['lanRpc', 'resourceStore']));
 
-      final v3Res = await bus.dispatch(const AgentInvocation(
+      final bench = await bus.dispatch(const AgentInvocation(
         tool: 'generate_deep_app',
-        args: {'version': 'v3', 'mode': 'top-tabs', 'title': '自由布局v3源', 'url': 'https://api.example.com/v3'},
+        args: {'mode': 'blank-workbench', 'title': '自由工作台'},
       ));
-      expect(v3Res.status, AgentResultStatus.ok);
-      expect(v3Res.data['dslVersion'], 'v3');
-      expect(v3Res.data['rule']['dslContract'], 'v3');
-      expect(v3Res.data['validation']['valid'], isTrue);
-
-      final v3Bench = await bus.dispatch(const AgentInvocation(
-        tool: 'generate_deep_app',
-        args: {'version': 'v3', 'mode': 'blank-workbench', 'title': '自由工作台'},
-      ));
-      expect(v3Bench.status, AgentResultStatus.ok);
-      expect(v3Bench.data['rule']['dslContract'], 'v3');
-      expect(v3Bench.data['validation']['valid'], isTrue);
-
-      final v3Guide = await bus.dispatch(const AgentInvocation(
-        tool: 'get_rule_dev_guide',
-        args: {'topic': 'deep_app', 'version': 'v3'},
-      ));
-      expect(v3Guide.status, AgentResultStatus.ok);
-      expect(v3Guide.data['version'], 'v3');
-      expect(v3Guide.data['v3ContractHighlights'], isA<List>());
-      expect(v3Guide.data['actionTypes'], containsAll(['callRole', 'webCommand']));
-      expect(v3Guide.data['hostQueryTargets'], containsAll(['lanRpc', 'resourceStore']));
+      expect(bench.status, AgentResultStatus.ok);
+      expect(bench.data['rule']['dslContract'], 'v4');
+      expect(bench.data['validation']['valid'], isTrue);
 
       final caps = await bus.dispatch(const AgentInvocation(
         tool: 'list_host_capabilities',
-        args: {'category': 'dsl_primitive', 'dslVersion': 'v3'},
+        args: {'category': 'dsl_primitive'},
       ));
       expect(caps.status, AgentResultStatus.ok);
       final primIds = (caps.data['dslPrimitives'] as List).map((e) => e['id']).toList();

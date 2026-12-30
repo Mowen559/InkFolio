@@ -6,6 +6,7 @@ import '../../components/hiker_image.dart';
 import '../../components/hiker_rich_text.dart';
 import '../../components/media_detail_primitives.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../kernel/kernel_slot_bar.dart';
 import '../../theme/deep_ui_primitives.dart';
 import '../../theme/deep_ui_tokens.dart';
 
@@ -254,6 +255,25 @@ class DetailHeroHeader extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: KernelSlotBar(
+                slotName: 'detail.actions',
+                evalContext: {
+                  'surface': 'detail',
+                  'title': item.title,
+                  'detailUrl': item.url,
+                  'coverUrl': item.img,
+                  'ruleTitle': rule.title,
+                  'ruleId': rule.id,
+                  'mediaType': isNovel ? 'novel' : (isComic ? 'comic' : (isAudio ? 'audio' : 'video')),
+                  'episodeCount': episodes.length,
+                },
+              ),
+            ),
           ),
         ],
       ),

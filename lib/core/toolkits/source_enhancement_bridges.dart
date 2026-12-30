@@ -1,3 +1,5 @@
+import '../kernel/bridge_namespace_registry.dart';
+import '../network/managed_proxy_runtime_service.dart';
 import 'danmaku_source_bridge.dart';
 import 'hls_ad_rule_source_bridge.dart';
 
@@ -8,5 +10,7 @@ class SourceEnhancementBridges {
   static void attachAll() {
     HlsAdRuleSourceBridge.attach();
     DanmakuSourceBridge.attach();
+    BridgeNamespaceRegistry.instance.ensureBuiltinsRegistered();
+    ManagedProxyRuntimeService.instance.attachLifecycleHooks();
   }
 }

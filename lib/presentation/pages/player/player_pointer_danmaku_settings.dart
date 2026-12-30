@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/danmaku_preferences.dart';
+import '../../../core/kernel/font_asset_registry.dart';
 
 Future<void> showPointerDanmakuSettings({
   required BuildContext context,
@@ -34,6 +35,14 @@ Future<void> showPointerDanmakuSettings({
       double currentArea = displayArea.clamp(0.25, 1.0).toDouble();
       double currentSpeed = DanmakuPreferences.instance.danmakuSpeed;
       DanmakuColorMode currentColorMode = DanmakuPreferences.instance.colorMode;
+      final prefs = DanmakuPreferences.instance;
+      bool showScroll = prefs.showScroll;
+      bool showTop = prefs.showTop;
+      bool showBottom = prefs.showBottom;
+      bool showReverse = prefs.showReverse;
+      double strokeScale = prefs.strokeWidthScale;
+      bool textGradient = prefs.textGradient;
+      String selectedFont = prefs.fontFamily;
 
       return StatefulBuilder(
         builder: (context, setSheetState) {
@@ -241,6 +250,100 @@ Future<void> showPointerDanmakuSettings({
                                           : null,
                                     ),
                                 ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            const Text('显示类型', style: TextStyle(fontSize: 13)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  FilterChip(
+                                    label: const Text('滚动', style: TextStyle(fontSize: 12)),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: showScroll,
+                                    onSelected: currentEnabled ? (v) { showScroll = v; prefs.setShowScroll(v); setSheetState(() {}); } : null,
+                                  ),
+                                  FilterChip(
+                                    label: const Text('顶部', style: TextStyle(fontSize: 12)),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: showTop,
+                                    onSelected: currentEnabled ? (v) { showTop = v; prefs.setShowTop(v); setSheetState(() {}); } : null,
+                                  ),
+                                  FilterChip(
+                                    label: const Text('底部', style: TextStyle(fontSize: 12)),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: showBottom,
+                                    onSelected: currentEnabled ? (v) { showBottom = v; prefs.setShowBottom(v); setSheetState(() {}); } : null,
+                                  ),
+                                  FilterChip(
+                                    label: const Text('逆向', style: TextStyle(fontSize: 12)),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: showReverse,
+                                    onSelected: currentEnabled ? (v) { showReverse = v; prefs.setShowReverse(v); setSheetState(() {}); } : null,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Text('描边粗细', style: TextStyle(fontSize: 13)),
+                            Expanded(
+                              child: Slider(
+                                value: strokeScale,
+                                min: DanmakuPreferences.minStrokeScale,
+                                max: DanmakuPreferences.maxStrokeScale,
+                                divisions: 8,
+                                label: '${(strokeScale * 100).round()}%',
+                                onChanged: currentEnabled
+                                    ? (v) {
+                                        strokeScale = v;
+                                        prefs.setStrokeWidthScale(v);
+                                        setSheetState(() {});
+                                      }
+                                    : null,
+                              ),
+                            ),
+                            SizedBox(width: 44, child: Text('${(strokeScale * 100).round()}%', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12))),
+                          ],
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('文字柔光渐变', style: TextStyle(fontSize: 13)),
+                          value: textGradient,
+                          onChanged: currentEnabled ? (v) { textGradient = v; prefs.setTextGradient(v); setSheetState(() {}); } : null,
+                        ),
+                        Row(
+                          children: [
+                            const Text('弹幕字体', style: TextStyle(fontSize: 13)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: DropdownButton<String>(
+                                isExpanded: true,
+                                value: FontAssetRegistry.instance.registeredFonts.any((f) => f.familyName == selectedFont) ? selectedFont : '',
+                                items: [
+                                  const DropdownMenuItem(value: '', child: Text('系统默认字体', style: TextStyle(fontSize: 12.5))),
+                                  for (final f in FontAssetRegistry.instance.registeredFonts)
+                                    DropdownMenuItem(value: f.familyName, child: Text(f.displayName, style: const TextStyle(fontSize: 12.5))),
+                                ],
+                                onChanged: currentEnabled
+                                    ? (v) {
+                                        selectedFont = v ?? '';
+                                        prefs.setFontFamily(selectedFont);
+                                        if (selectedFont.isNotEmpty) FontAssetRegistry.instance.ensureFontLoaded(selectedFont);
+                                        setSheetState(() {});
+                                      }
+                                    : null,
                               ),
                             ),
                           ],

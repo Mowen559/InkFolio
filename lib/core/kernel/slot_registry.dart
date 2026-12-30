@@ -22,6 +22,7 @@ class SlotAndExtensionRegistry {
     'player.moreMenu',
     'player.sidePanel',
     'player.overlay',
+    'player.subtitleOverlay',
     'player.background',
     'player.bottomBar.slot1',
     'player.bottomBar.slot2',
@@ -35,6 +36,17 @@ class SlotAndExtensionRegistry {
     'media.pipeline.segment',
     'media.pipeline.manifest',
   };
+
+  /// 尚未挂钩宿主 UI/管线的远期预留插槽（供工具链与开发者文档如实区分 `active` vs `planned`）
+  static const Set<String> plannedSlots = {
+    'file.contextMenu',
+    'media.pipeline.segment',
+    'media.pipeline.manifest',
+  };
+
+  /// 查询插槽成熟度：`active`（宿主已挂载并传递上下文）| `planned`（仅协议预留）
+  static String slotMaturity(String slotName) =>
+      plannedSlots.contains(slotName.trim()) ? 'planned' : 'active';
 
   final Set<String> _customSlotNames = {};
 

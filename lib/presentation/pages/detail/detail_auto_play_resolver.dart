@@ -4,6 +4,7 @@ import '../../../core/agent/agent_fuzzy_matcher.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
+import '../../../core/history/canonical_media_identity.dart';
 import '../../../core/history/history_episode_matcher.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
@@ -25,6 +26,8 @@ class DetailAutoPlayTarget {
   final String episodeTitle;
   final Duration? initialPosition;
   final bool fromHistory;
+  final bool autoAdvancedNext;
+  final bool finishedLatest;
 
   const DetailAutoPlayTarget({
     required this.episodeIndex,
@@ -32,6 +35,8 @@ class DetailAutoPlayTarget {
     required this.episodeTitle,
     this.initialPosition,
     this.fromHistory = false,
+    this.autoAdvancedNext = false,
+    this.finishedLatest = false,
   });
 }
 
@@ -116,7 +121,9 @@ class DetailAutoPlayResolver {
     if (episodes.isEmpty) return null;
 
     String histTitle = preferDbHistory ? '' : (explicitEpisodeTitle ?? '').trim();
+    String histEpisodeKey = '';
     int histProgress = preferDbHistory ? 0 : (explicitProgress ?? 0);
+    bool histCompleted = false;
 
     if (histTitle.isEmpty &&
         (detailUrl.trim().isNotEmpty || (seriesTitle?.trim().isNotEmpty ?? false))) {
@@ -130,7 +137,9 @@ class DetailAutoPlayResolver {
               );
         if (row != null) {
           histTitle = (row['episode_title']?.toString() ?? '').trim();
+          histEpisodeKey = (row['episode_key']?.toString() ?? '').trim();
           histProgress = (row['progress'] as int?) ?? 0;
+          histCompleted = row['completed'] == true;
         }
       } catch (_) {}
     }
@@ -140,24 +149,46 @@ class DetailAutoPlayResolver {
       histProgress = explicitProgress ?? histProgress;
     }
 
-    if (histTitle.isNotEmpty) {
-      var idx = findMatchingEpisodeIndex(episodes, histTitle);
+    if (histTitle.isNotEmpty || histEpisodeKey.isNotEmpty) {
+      final work = CanonicalMediaIdentity.parseWorkAndSeason(seriesTitle, ruleTitle: ruleTitle);
+      var idx = histTitle.isNotEmpty ? findMatchingEpisodeIndex(episodes, histTitle) : -1;
       if (idx < 0) {
-        idx = HistoryEpisodeMatcher.findBestEpisodeIndex(episodes, episodeTitle: histTitle);
+        idx = HistoryEpisodeMatcher.findBestEpisodeIndex(
+          episodes,
+          episodeTitle: histTitle,
+          episodeKey: histEpisodeKey,
+          seriesSeason: work.season,
+        );
       }
       if (idx < 0 && explicitEpisodeTitle != null && fallbackEpisodeIndex >= 0 && fallbackEpisodeIndex < episodes.length) {
         idx = fallbackEpisodeIndex;
       }
       if (idx >= 0 && idx < episodes.length) {
-        final matched = episodes[idx];
+        // 2A：本集已看完时自动前进至下一集 00:00；若已是最新一集则停在最新集并标记 finishedLatest
+        var targetIdx = idx;
+        var autoAdvanced = false;
+        var finishedLatest = false;
+        Duration? startPos = histProgress > 3 ? Duration(seconds: histProgress) : null;
+        if (histCompleted) {
+          startPos = null;
+          if (idx + 1 < episodes.length) {
+            targetIdx = idx + 1;
+            autoAdvanced = true;
+          } else {
+            finishedLatest = true;
+          }
+        }
+        final matched = episodes[targetIdx];
         final epUrl = (matched['url'] ?? '').trim();
         if (epUrl.isNotEmpty) {
           return DetailAutoPlayTarget(
-            episodeIndex: idx,
+            episodeIndex: targetIdx,
             url: epUrl,
             episodeTitle: matched['title'] ?? '',
-            initialPosition: histProgress > 3 ? Duration(seconds: histProgress) : null,
+            initialPosition: startPos,
             fromHistory: true,
+            autoAdvancedNext: autoAdvanced,
+            finishedLatest: finishedLatest,
           );
         }
       }

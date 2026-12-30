@@ -1,31 +1,25 @@
 import 'package:flutter/material.dart';
 
-/// 开发者手册一级标签分类
+/// 开发者手册一级标签分类（DeepPage DSL 已统一为单一标准版本，不再区分 v1/v2/v3）
 enum ManualTabId {
   overview,
   hiker,
-  dslV1,
-  dslV2,
-  dslV3,
+  dsl,
   capabilities,
 }
 
 extension ManualTabIdMeta on ManualTabId {
   String get label => switch (this) {
-        ManualTabId.overview => '总览对比',
+        ManualTabId.overview => '总览指南',
         ManualTabId.hiker => '海阔规则',
-        ManualTabId.dslV1 => 'DSL v1',
-        ManualTabId.dslV2 => 'DSL v2',
-        ManualTabId.dslV3 => 'DSL v3',
+        ManualTabId.dsl => 'DeepPage DSL',
         ManualTabId.capabilities => '能力字典',
       };
 
   IconData get icon => switch (this) {
-        ManualTabId.overview => Icons.compare_arrows_rounded,
+        ManualTabId.overview => Icons.menu_book_outlined,
         ManualTabId.hiker => Icons.code_rounded,
-        ManualTabId.dslV1 => Icons.layers_outlined,
-        ManualTabId.dslV2 => Icons.verified_outlined,
-        ManualTabId.dslV3 => Icons.auto_awesome_outlined,
+        ManualTabId.dsl => Icons.auto_awesome_outlined,
         ManualTabId.capabilities => Icons.extension_outlined,
       };
 }

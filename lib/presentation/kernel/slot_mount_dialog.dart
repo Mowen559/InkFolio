@@ -117,7 +117,9 @@ Future<void> showMountRuleToSlotDialog(
   var scopeMedia = lockedMedia ?? 'all';
   final allowedPresentations = domain == SlotManageDomain.audioPlayer
       ? const [SlotPresentation.modal, SlotPresentation.danmakuBar]
-      : SlotPresentation.values;
+      : (domain == SlotManageDomain.sidebar
+          ? const [SlotPresentation.sidePanel, SlotPresentation.page]
+          : const [SlotPresentation.sidePanel, SlotPresentation.modal, SlotPresentation.danmakuBar]);
   SlotPresentation defaultPresentationFor(String slotId) {
     if (slotId.startsWith('custom.')) {
       final p = UserCustomSlotStore.instance.findById(slotId)?.presentation;
@@ -248,13 +250,37 @@ Future<void> showMountRuleToSlotDialog(
                         value: selectedPresentation,
                         decoration: const InputDecoration(labelText: '出现样式'),
                         items: allowedPresentations
-                            .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
+                            .map((p) => DropdownMenuItem(
+                                  value: p,
+                                  child: Text(
+                                    domain == SlotManageDomain.sidebar && p == SlotPresentation.sidePanel
+                                        ? '二级面板'
+                                        : p.label,
+                                  ),
+                                ))
                             .toList(),
                         onChanged: (v) {
                           if (v != null) setState(() => selectedPresentation = v);
                         },
                       ),
                     ],
+                  ],
+                  if (selectedSlot.startsWith('sidebar.')) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<SlotPresentation>(
+                      key: const ValueKey('mount_dialog_sidebar_presentation_dropdown'),
+                      value: selectedPresentation == SlotPresentation.page
+                          ? SlotPresentation.page
+                          : SlotPresentation.sidePanel,
+                      decoration: const InputDecoration(labelText: '打开方式'),
+                      items: const [
+                        DropdownMenuItem(value: SlotPresentation.sidePanel, child: Text('二级面板')),
+                        DropdownMenuItem(value: SlotPresentation.page, child: Text('全屏页面')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => selectedPresentation = v);
+                      },
+                    ),
                   ],
                 ],
               ),

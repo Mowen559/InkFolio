@@ -7,6 +7,7 @@ import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../../presentation/toolkits/data_bootstrap_wizard_page.dart';
 import '../browser/browser_app_launcher.dart';
 import '../database/app_database.dart';
+import '../navigation/safe_navigator.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
 
@@ -38,14 +39,13 @@ class DslHostNavigationHelper {
             img: '${params?['cover'] ?? ''}',
             url: detailUrl,
           );
-          await Navigator.of(context).push(
+          await SafeNavigator.pushUnique(
+            context,
             MaterialPageRoute(
-              builder: (_) => DetailPage(
-                rule: rule,
-                item: item,
-                targetUrl: detailUrl.split(';').first,
-              ),
+              settings: const RouteSettings(name: '/detail'),
+              builder: (_) => DetailPage(rule: rule, item: item, targetUrl: detailUrl.split(';').first),
             ),
+            dedupeKey: 'detail:${rule.id}:${detailUrl.split(';').first}',
           );
           return true;
         }
@@ -57,32 +57,34 @@ class DslHostNavigationHelper {
         RuleImportDialog.showImportDialog(context: context, onReloadRules: () async {});
         return true;
       case 'ruleManager':
-        await Navigator.of(context).pushNamed('/rules_manager');
+        await SafeNavigator.pushNamedUnique(context, '/rules_manager');
         return true;
       case 'dataBootstrapWizard':
-        await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const DataBootstrapWizardPage()),
+        await SafeNavigator.pushUnique(
+          context,
+          MaterialPageRoute(settings: const RouteSettings(name: '/data_bootstrap'), builder: (_) => const DataBootstrapWizardPage()),
+          dedupeKey: '/data_bootstrap',
         );
         return true;
       case 'market':
         final cat = '${params?['category'] ?? ''}'.trim();
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => MarketPage(initialCategory: cat.isEmpty ? null : cat),
-          ),
+        await SafeNavigator.pushUnique(
+          context,
+          MaterialPageRoute(settings: const RouteSettings(name: '/market'), builder: (_) => MarketPage(initialCategory: cat.isEmpty ? null : cat)),
+          dedupeKey: '/market:${cat.isEmpty ? 'all' : cat}',
         );
         return true;
       case 'search':
-        await Navigator.of(context).pushNamed('/search');
+        await SafeNavigator.pushNamedUnique(context, '/search');
         return true;
       case 'favorites':
-        await Navigator.of(context).pushNamed('/favorites_history');
+        await SafeNavigator.pushNamedUnique(context, '/favorites_history');
         return true;
       case 'sync':
-        await Navigator.of(context).pushNamed('/sync');
+        await SafeNavigator.pushNamedUnique(context, '/sync');
         return true;
       case 'downloads':
-        await Navigator.of(context).pushNamed('/downloads');
+        await SafeNavigator.pushNamedUnique(context, '/downloads');
         return true;
       case 'batchDownload':
         DslDetailEnrichmentService.openBatchDownloadSheet(context, params ?? const {});

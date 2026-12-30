@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_directory_resolver.dart';
 import '../config/app_settings.dart';
 import '../device/app_device_info_service.dart';
-import '../device/device_profile.dart';
+import '../device/tv_edition_profile.dart';
 import 'release_checksums.dart';
 import 'release_html_parser.dart';
 import 'release_mirror.dart';
@@ -94,10 +94,7 @@ class AppUpdateService {
     final localVer = devInfo.clientVersion;
     final platform = AppReleaseInfo.detectCurrentPlatform();
     final mirror = preferredMirror ?? AppSettings.instance.updateMirrorPrefix;
-    final isTv = isTvOverride ??
-        (DeviceProfile.overrideMode == FormFactorOverride.tv ||
-            (DeviceProfile.overrideMode == FormFactorOverride.auto &&
-                (DeviceProfile.nativeCapabilities?.isTvHardware ?? false)));
+    final isTv = isTvOverride ?? TvEditionProfile.isTvRuntime;
 
     final fetched = await _resolveRelease(client, mirror);
     final release = await _enrichWithChecksums(client, fetched.$1, mirror);
@@ -456,14 +453,24 @@ class AppUpdateService {
     }
   }
 
-  /// 在桌面或文件管理器中选中/打开已下载文件所在目录
-  Future<void> revealInFolder(String filePath) async {
-    if (Platform.isWindows) {
-      await Process.run('explorer.exe', ['/select,$filePath']);
-    } else if (Platform.isMacOS) {
-      await Process.run('open', ['-R', filePath]);
-    } else {
-      await launchUrl(Uri.file(p.dirname(filePath)), mode: LaunchMode.externalApplication);
+  /// 在桌面或文件管理器中选中/打开已下载文件所在目录（返回是否成功唤起）
+  Future<bool> revealInFolder(String filePath) async {
+    try {
+      if (Platform.isWindows) {
+        await Process.run('explorer.exe', ['/select,$filePath']);
+        return true;
+      }
+      if (Platform.isMacOS) {
+        await Process.run('open', ['-R', filePath]);
+        return true;
+      }
+      if (Platform.isAndroid) {
+        final res = await _updaterChannel.invokeMethod<String>('openContainingFolder', {'filePath': filePath});
+        return res == 'opened';
+      }
+      return await launchUrl(Uri.file(p.dirname(filePath)), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
     }
   }
 

@@ -154,6 +154,17 @@ class HikerShimBridge {
             };
             mergeDollarProps(curDollar, false);
             mergeDollarProps(savedDollar, true);
+            if (typeof callableDollar.require !== 'function') {
+              callableDollar.require = function(path, options) {
+                if (typeof global.require === 'function' && global.require !== callableDollar.require) {
+                  return global.require(path, options);
+                }
+                return function() { return []; };
+              };
+            }
+            if (typeof callableDollar.movie === 'undefined') {
+              callableDollar.movie = ['mp4', 'm3u8', 'flv', 'mkv', 'ts', 'avi', 'rmvb', 'wmv', 'mov', 'webm'];
+            }
             global['\$'] = callableDollar;
             if (typeof window !== 'undefined') window['\$'] = callableDollar;
           }

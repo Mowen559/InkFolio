@@ -49,16 +49,17 @@ class PlayerQualityMemory {
   }) =>
       '${ruleTitle ?? ''}|${detailUrl ?? ''}|${episodeIndex ?? -1}|${rawPlayUrl.trim()}';
 
-  /// 标准画质等级序（数值越高画质越好）
+  /// 标准画质等级序（数值越高画质越好；独立区分 `原画` > `1080P` 以对齐 RacingQualityPolicy）
   static int qualityTierRank(String? qualityLabel) {
     switch (qualityLabel?.toUpperCase()) {
       case '8K':
-        return 7;
+        return 8;
       case '4K':
-        return 6;
+        return 7;
       case '2K':
-        return 5;
+        return 6;
       case '原画':
+        return 5;
       case '1080P':
         return 4;
       case '720P':

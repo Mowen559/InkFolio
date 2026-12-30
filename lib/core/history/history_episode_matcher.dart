@@ -1,5 +1,5 @@
 import 'dart:convert';
-import '../player/multi_line_aggregator.dart';
+import 'canonical_media_identity.dart';
 import 'history_dedupe_helper.dart';
 import 'history_display_formatter.dart';
 
@@ -7,43 +7,49 @@ import 'history_display_formatter.dart';
 class HistoryEpisodeMatcher {
   HistoryEpisodeMatcher._();
 
-  static final RegExp _movieTokenRegex = RegExp(
-    r'^(?:正片|全集|电影|高清|超清|1080P|4K|2160P|原画|蓝光|HD|BD|播放|立即播放|国语|粤语|中字)+$',
-    caseSensitive: false,
-  );
-
-  /// 规范化剧名（复用去重规则并排除泛化占位名与规则名本身）
+  /// 规范化剧名（提取纯净作品名并剥离季/年份/清晰度噪声，落实 1A + 5A）
   static String normalizeSeriesKey(
     String? rawSeries, {
     String? episodeTitle,
     String? ruleTitle,
-  }) =>
-      HistoryDedupeHelper.normalizeSeriesKey(
-        rawSeries,
-        episodeTitle: episodeTitle,
-        ruleTitle: ruleTitle,
-      );
-
-  /// 规范化集号键：兼容 `第03集`、`03`、`EP03`、`S01E03`、`《片名》 3`、`正片`/`HD国语` 等写法
-  static String normalizeEpisodeKey(String? rawEpisodeTitle) {
-    final clean = HistoryDisplayFormatter.cleanText(rawEpisodeTitle).trim();
-    if (clean.isEmpty) return '';
-    final stripped = MultiLineAggregator.stripDecorations(clean)
-        .replaceAll(RegExp(r'\s+'), '');
-    if (_movieTokenRegex.hasMatch(stripped)) {
-      return 'MOVIE_MAIN';
-    }
-    return MultiLineAggregator.extractUniversalEpisodeKey(clean, 0, 2).key;
+  }) {
+    final base = HistoryDedupeHelper.normalizeSeriesKey(
+      rawSeries,
+      episodeTitle: episodeTitle,
+      ruleTitle: ruleTitle,
+    );
+    if (base.isEmpty) return '';
+    final parsed = CanonicalMediaIdentity.parseWorkAndSeason(base, ruleTitle: ruleTitle);
+    return parsed.workKey.isNotEmpty ? parsed.workKey : base;
   }
 
-  /// 判断两个集名是否指向同一集（优先集号归一化，避免 `3` 误匹配 `13`）
-  static bool isSameEpisode(String? a, String? b) {
+  /// 规范化集号键：兼容老约定（无季号返回 `3`、显式季号或 `seriesSeason >= 2` 返回 `S{season}-E{ep}`）
+  static String normalizeEpisodeKey(
+    String? rawEpisodeTitle, {
+    int? seriesSeason,
+  }) {
+    final canonical = CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(
+      rawEpisodeTitle,
+      seriesSeason: seriesSeason,
+    );
+    if (canonical.isEmpty || canonical == 'MOVIE_MAIN') return canonical;
+    final hasExplicitSeason = RegExp(r'(?:^|[^a-z])s\d+[\s._-]*e\d+|第\s*[一二两三四五六七八九十\d]+\s*季|\d+\s*[-–]\s*\d+', caseSensitive: false)
+        .hasMatch(rawEpisodeTitle ?? '');
+    if (!hasExplicitSeason && (seriesSeason == null || seriesSeason <= 1)) {
+      final m = RegExp(r'^S1-E(\d+)(_[A-Z0-9\u4e00-\u9fa5]+)?$').firstMatch(canonical);
+      if (m != null) return '${m.group(1)}${m.group(2) ?? ''}';
+    }
+    return canonical;
+  }
+
+  /// 判断两个集名是否指向同一集（统一通过 `S{season}-E{ep}` 规范键比对，落实 5A）
+  static bool isSameEpisode(String? a, String? b, {int? seriesSeason}) {
     final cleanA = HistoryDisplayFormatter.cleanText(a).trim();
     final cleanB = HistoryDisplayFormatter.cleanText(b).trim();
     if (cleanA.isEmpty || cleanB.isEmpty) return false;
     if (cleanA.toLowerCase() == cleanB.toLowerCase()) return true;
-    final keyA = normalizeEpisodeKey(cleanA);
-    final keyB = normalizeEpisodeKey(cleanB);
+    final keyA = CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(cleanA, seriesSeason: seriesSeason);
+    final keyB = CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(cleanB, seriesSeason: seriesSeason);
     if (keyA.isNotEmpty && keyB.isNotEmpty && keyA == keyB) return true;
     if (keyA.isEmpty || keyB.isEmpty) {
       return cleanA.contains(cleanB) || cleanB.contains(cleanA);
@@ -57,6 +63,7 @@ class HistoryEpisodeMatcher {
     String? episodeTitle,
     String? episodeKey,
     String? sourceUrl,
+    int? seriesSeason,
   }) {
     if (episodes.isEmpty) return -1;
 
@@ -71,9 +78,12 @@ class HistoryEpisodeMatcher {
     }
 
     final cleanTarget = HistoryDisplayFormatter.cleanText(episodeTitle).trim();
-    final targetKey = (episodeKey != null && episodeKey.trim().isNotEmpty)
+    final rawTargetKey = (episodeKey != null && episodeKey.trim().isNotEmpty)
         ? episodeKey.trim()
-        : normalizeEpisodeKey(cleanTarget);
+        : CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(cleanTarget, seriesSeason: seriesSeason);
+    final targetKey = rawTargetKey.isNotEmpty
+        ? CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(rawTargetKey, seriesSeason: seriesSeason)
+        : '';
     if (cleanTarget.isEmpty && targetKey.isEmpty) return -1;
 
     if (cleanTarget.isNotEmpty) {
@@ -84,7 +94,7 @@ class HistoryEpisodeMatcher {
 
     if (targetKey.isNotEmpty) {
       final keyIdx = episodes.indexWhere((ep) {
-        final epKey = normalizeEpisodeKey(_episodeTitleOf(ep));
+        final epKey = CanonicalMediaIdentity.normalizeCanonicalEpisodeKey(_episodeTitleOf(ep), seriesSeason: seriesSeason);
         return epKey.isNotEmpty && epKey == targetKey;
       });
       if (keyIdx >= 0) return keyIdx;
@@ -115,6 +125,7 @@ class HistoryEpisodeMatcher {
     required int duration,
     required int updateTime,
     required String ruleTitle,
+    bool completed = false,
   }) =>
       jsonEncode({
         'seriesTitle': seriesTitle,
@@ -124,6 +135,7 @@ class HistoryEpisodeMatcher {
         'duration': duration,
         'updateTime': updateTime,
         'ruleTitle': ruleTitle,
+        if (completed) 'completed': true,
       });
 
   static Map<String, dynamic>? decodeSeriesLatestPayload(String? raw) {

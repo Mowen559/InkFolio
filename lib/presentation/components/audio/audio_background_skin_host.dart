@@ -1,14 +1,39 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../core/kernel/contribution_models.dart';
 import '../../../core/kernel/contribution_registry.dart';
 import '../../../core/kernel/slot_mount_models.dart';
+import '../../../core/kernel/web_bundle_permission_store.dart';
 import '../../kernel/slot_carrier_host.dart';
 import '../../kernel/slot_management_domains.dart';
 import '../../kernel/slot_management_page.dart';
+import 'audio_background_skin_helpers.dart';
 
-/// 音频舞台底层背景皮肤插槽宿主（单选互斥、零内置皮肤、不拦截点击与遥控器焦点）
+export 'audio_background_skin_helpers.dart';
+
+/// 音频舞台底层背景皮肤插槽宿主（WebView 本体忽略点击；待授权/错误状态通过 `bannerNotifier` 投递至顶层）
 class AudioBackgroundSkinHost extends StatelessWidget {
-  const AudioBackgroundSkinHost({super.key});
+  const AudioBackgroundSkinHost({
+    super.key,
+    this.onVisualReadyChanged,
+    this.bannerNotifier,
+  });
+
+  final ValueChanged<bool>? onVisualReadyChanged;
+  final ValueNotifier<AudioBackgroundBannerState?>? bannerNotifier;
+
+  void _postBanner(AudioBackgroundBannerState? next) {
+    final notifier = bannerNotifier;
+    if (notifier == null || notifier.value?.keyId == next?.keyId) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (notifier.value?.keyId != next?.keyId) notifier.value = next;
+    });
+  }
+
+  void _postReady(bool ready) {
+    if (onVisualReadyChanged == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onVisualReadyChanged?.call(ready));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -16,18 +41,41 @@ class AudioBackgroundSkinHost extends StatelessWidget {
       animation: ContributionRegistry.instance,
       builder: (_, __) {
         final active = ContributionRegistry.instance.extensions.resolveActiveAudioBackground();
-        if (active == null) return const SizedBox.shrink();
+        if (active == null) {
+          _postBanner(null);
+          _postReady(false);
+          return const SizedBox.shrink();
+        }
         return Positioned.fill(
-          child: IgnorePointer(
-            child: ExcludeFocus(
-              child: SlotCarrierHost(
-                key: ValueKey('audio_bg_skin_${active.uniqueKey}'),
-                descriptor: active,
-                readOnlyContext: const {'mediaType': 'audio', 'layer': 'background'},
-                interactive: false,
-                pushSnapshots: true,
-              ),
-            ),
+          child: SlotCarrierHost(
+            key: ValueKey('audio_bg_skin_${active.uniqueKey}'),
+            descriptor: active,
+            readOnlyContext: const {'mediaType': 'audio', 'layer': 'background'},
+            interactive: false,
+            pushSnapshots: true,
+            onVisualReadyChanged: (ready) {
+              if (ready) _postBanner(null);
+              _postReady(ready);
+            },
+            consentBuilder: (_, pending, decide) {
+              _postBanner(AudioBackgroundBannerState(
+                keyId: 'consent_${active.uniqueKey}_${pending.join(",")}',
+                isError: false,
+                title: '「${active.label.isNotEmpty ? active.label : active.providerId}」请求权限',
+                body: pending.map((p) => '• ${WebBundlePermissionStore.labelOf(p)} ($p)').join('\n'),
+                onDecidePermissions: decide,
+              ));
+              return const SizedBox.shrink();
+            },
+            errorBuilder: (_, message) {
+              _postBanner(AudioBackgroundBannerState(
+                keyId: 'error_${active.uniqueKey}_$message',
+                isError: true,
+                title: '背景皮肤加载失败',
+                body: message,
+              ));
+              return const SizedBox.shrink();
+            },
           ),
         );
       },
@@ -74,8 +122,23 @@ class AudioBackgroundSkinPickerSheet extends StatelessWidget {
     );
   }
 
-  void _select(BuildContext context, String? uniqueKey) {
-    unawaited(UserSlotMountStore.instance.setActiveAudioBackground(uniqueKey));
+  Future<void> _select(BuildContext context, ContributedSlotDescriptor? desc) async {
+    if (desc == null) {
+      unawaited(UserSlotMountStore.instance.setActiveAudioBackground(null));
+      Navigator.of(context).maybePop();
+      return;
+    }
+    if (desc.carrier == 'webBundle' && desc.permissions.isNotEmpty) {
+      final decision = await promptWebBundleConsentDialog(
+        context,
+        providerId: desc.providerId,
+        title: desc.label.isNotEmpty ? desc.label : desc.id,
+        declaredPermissions: desc.permissions,
+      );
+      if (decision == null) return;
+    }
+    if (!context.mounted) return;
+    unawaited(UserSlotMountStore.instance.setActiveAudioBackground(desc.uniqueKey));
     Navigator.of(context).maybePop();
   }
 
@@ -142,7 +205,7 @@ class AudioBackgroundSkinPickerSheet extends StatelessWidget {
                             subtitle: desc.carrier == 'webBundle' ? 'WebBundle 前端包' : 'DSL 插槽',
                             selected: activeKey == desc.uniqueKey,
                             accent: cs.primaryContainer,
-                            onTap: () => _select(context, desc.uniqueKey),
+                            onTap: () => _select(context, desc),
                           ),
                       ],
                     ),

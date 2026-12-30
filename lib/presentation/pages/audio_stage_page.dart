@@ -45,7 +45,14 @@ class _AudioStagePageState extends State<AudioStagePage> {
   final FocusScopeNode _lyricScopeNode = FocusScopeNode(debugLabel: 'audio_lyric_scope');
 
   final AudioSlotBridgeHelper _slotBridgeHelper = AudioSlotBridgeHelper();
+  final ValueNotifier<AudioBackgroundBannerState?> _bgBanner = ValueNotifier(null);
   int? _slotBridgeToken;
+  bool _bgSkinVisualReady = false;
+
+  void _onBgSkinVisualReady(bool ready) {
+    if (!mounted || _bgSkinVisualReady == ready) return;
+    setState(() => _bgSkinVisualReady = ready);
+  }
 
   @override
   void initState() {
@@ -83,6 +90,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
       node.dispose();
     }
     _lyricScopeNode.dispose();
+    _bgBanner.dispose();
     super.dispose();
   }
 
@@ -224,44 +232,40 @@ class _AudioStagePageState extends State<AudioStagePage> {
           final key = event.logicalKey;
 
           if (key == LogicalKeyboardKey.mediaPlayPause || key == LogicalKeyboardKey.space) {
-            audio.togglePlay();
-            return KeyEventResult.handled;
+            audio.togglePlay(); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaPlay) {
-            if (!audio.isPlaying) audio.resume();
-            return KeyEventResult.handled;
+            if (!audio.isPlaying) audio.resume(); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaPause) {
-            if (audio.isPlaying) audio.pause();
-            return KeyEventResult.handled;
+            if (audio.isPlaying) audio.pause(); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaTrackNext) {
-            audio.next();
-            return KeyEventResult.handled;
+            audio.next(); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaTrackPrevious) {
-            audio.previous();
-            return KeyEventResult.handled;
+            audio.previous(); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaFastForward) {
-            audio.seekStepSeconds(10);
-            return KeyEventResult.handled;
+            audio.seekStepSeconds(10); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaRewind) {
-            audio.seekStepSeconds(-10);
-            return KeyEventResult.handled;
+            audio.seekStepSeconds(-10); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.contextMenu) {
-            _openMoreSheet(context, audio, track);
-            return KeyEventResult.handled;
+            _openMoreSheet(context, audio, track); return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
-            Navigator.of(context).maybePop();
-            return KeyEventResult.handled;
+            Navigator.of(context).maybePop(); return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
         },
         child: AnimatedBuilder(
           animation: ContributionRegistry.instance,
           builder: (context, _) {
-            final hasBgSkin =
-                ContributionRegistry.instance.extensions.resolveActiveAudioBackground() != null;
-            return Scaffold(
+            final hasBgSkin = ContributionRegistry.instance.extensions.resolveActiveAudioBackground() != null;
+            final skinActive = hasBgSkin && _bgSkinVisualReady;
+            final stageTheme = skinActive ? buildAudioSkinForegroundTheme(theme) : theme;
+            return Theme(
+              data: stageTheme,
+              child: Scaffold(
               extendBodyBehindAppBar: hasBgSkin,
+              backgroundColor: skinActive ? const Color(0xFF060914) : null,
               appBar: AppBar(
                 backgroundColor: hasBgSkin ? Colors.transparent : null,
+                foregroundColor: skinActive ? Colors.white : null,
                 elevation: hasBgSkin ? 0 : null,
                 scrolledUnderElevation: hasBgSkin ? 0 : null,
             leading: Padding(
@@ -347,27 +351,26 @@ class _AudioStagePageState extends State<AudioStagePage> {
           ),
           body: Stack(
             children: [
-              const AudioBackgroundSkinHost(),
+              AudioBackgroundSkinHost(
+                onVisualReadyChanged: _onBgSkinVisualReady,
+                bannerNotifier: _bgBanner,
+              ),
               SafeArea(
                 child: Stack(
                   children: [
-                    isWide
-                        ? _buildWideSplitLayout(audio, track, isTv)
-                        : _buildCompactLayout(activeMode, audio, track, isTv),
+                    isWide ? _buildWideSplitLayout(audio, track, isTv) : _buildCompactLayout(activeMode, audio, track, isTv),
                     const Positioned.fill(
-                      child: PlayerOverlaySlotHost(
-                        mediaType: 'audio',
-                        overDarkVideo: false,
-                        showTopStatusPill: false,
-                      ),
+                      child: PlayerOverlaySlotHost(mediaType: 'audio', overDarkVideo: false, showTopStatusPill: false),
                     ),
                     const PlayerDanmakuFloatingLayer(),
                   ],
                 ),
               ),
+              AudioBackgroundSkinBannerLayer(bannerListenable: _bgBanner),
             ],
           ),
-        );
+            ),
+            );
           },
         ),
       ),

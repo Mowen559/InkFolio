@@ -11,6 +11,7 @@ import '../../database/app_database.dart';
 import '../../engine/episode_cluster.dart';
 import '../../engine/hiker_isolate_runner.dart';
 import '../../engine/hiker_ui_actions.dart';
+import '../../navigation/safe_navigator.dart';
 import '../action_dialog_helper.dart';
 import '../action_script_handler.dart';
 import 'action_loading_overlay.dart';
@@ -221,18 +222,18 @@ class ActionScriptResultDispatcher {
       } else if (context.mounted) {
         loading.close();
         final targetTitle = item.title.isNotEmpty ? item.title : '页面内容';
-        final subFuture = Navigator.of(context).push<bool>(
-          MaterialPageRoute(
+        final targetUrl = item.url ?? currentUrl;
+        final subFuture = SafeNavigator.pushUnique<bool>(
+          context,
+          MaterialPageRoute<bool>(
+            settings: const RouteSettings(name: '/subpage'),
             builder: (_) => SubpagePage(
-              rule: rule,
-              subpagePath: targetTitle,
-              initialTitle: targetTitle,
-              targetUrl: item.url ?? currentUrl,
+              rule: rule, subpagePath: targetTitle, initialTitle: targetTitle, targetUrl: targetUrl,
               inlineRule: 'setResult(${jsonEncode(jsResult.map((e) => e.toJson()).toList())});',
-              parentItem: item,
-              parentHtml: currentHtml,
+              parentItem: item, parentHtml: currentHtml,
             ),
           ),
+          dedupeKey: 'subpage:${rule.id}:$targetTitle:$targetUrl',
         );
         subFuture.then((didRefresh) {
           if (didRefresh == true) onRefresh();

@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../engine/bridge/native_directory_picker.dart';
 import '../../engine/bridge/storage_permission_helper.dart';
 
 /// 解析后的 `fileSelect://` 选择请求规格
@@ -81,9 +82,12 @@ class ActionFileSelectHelper {
     String? rawPath;
     if (spec.isDirectoryMode) {
       final override = debugDirectoryPickerOverride;
-      rawPath = override != null
-          ? await override()
-          : await FilePicker.getDirectoryPath(dialogTitle: '选择文件夹');
+      if (override != null) {
+        rawPath = await override();
+      } else {
+        final handle = await NativeDirectoryPicker.pickDirectory(dialogTitle: '选择文件夹');
+        rawPath = handle?.path;
+      }
     } else {
       final override = debugFilePickerOverride;
       if (override != null) {

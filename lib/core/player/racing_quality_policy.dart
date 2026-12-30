@@ -166,10 +166,15 @@ class RacingQualityPolicy {
       return (statusCode: status, data: preview, contentType: ct);
     }
 
-    const rangeRejectedStatuses = {400, 403, 405, 416, 501};
+    const rangeRejectedStatuses = {400, 405, 416, 501};
     var res = await sendProbe(withRange: true);
-    if (rangeRejectedStatuses.contains(res.statusCode) &&
-        !cancelToken.isCancelled) {
+    final isHtml403 = res.statusCode == 403 &&
+        ((res.contentType ?? '').toLowerCase().contains('text/html') ||
+            (res.data != null &&
+                res.data!.isNotEmpty &&
+                _badBodyPattern.hasMatch(utf8.decode(res.data!.take(256).toList(), allowMalformed: true).trimLeft())));
+    final shouldFallbackFullGet = (rangeRejectedStatuses.contains(res.statusCode) || (res.statusCode == 403 && !isHtml403));
+    if (shouldFallbackFullGet && !cancelToken.isCancelled) {
       res = await sendProbe(withRange: false);
     }
     return res;
@@ -272,6 +277,7 @@ class _RaceCandidateState<T> {
 /// - 全部候选均失败时立即触发 [onAllFailed]，避免空等整体超时。
 class RaceQualityArbiter<T> {
   final int graceWindowMs;
+  final int requiredPreferredScore;
   final void Function(T winner) onWinner;
   final void Function()? onAllFailed;
   final List<_RaceCandidateState<T>> _states = [];
@@ -281,6 +287,7 @@ class RaceQualityArbiter<T> {
 
   RaceQualityArbiter({
     this.graceWindowMs = 240,
+    this.requiredPreferredScore = 0,
     required this.onWinner,
     this.onAllFailed,
   });
@@ -336,11 +343,12 @@ class RaceQualityArbiter<T> {
       return;
     }
 
+    final waitThreshold = requiredPreferredScore > 600 ? requiredPreferredScore : 600;
     final hasHigherPending = _states.any(
       (s) =>
           !s.settled &&
           (s.score > bestReady!.score ||
-              (s.unresolved && bestReady.score < 600)),
+              (s.unresolved && bestReady.score < waitThreshold)),
     );
 
     if (!hasHigherPending || graceWindowMs <= 0) {

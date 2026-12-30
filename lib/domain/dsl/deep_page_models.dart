@@ -83,32 +83,16 @@ class DeepNodeDefinition {
   final List<Map<String, dynamic>> onRefresh;
   final List<Map<String, dynamic>> onLoadMore;
   final Map<String, List<Map<String, dynamic>>> events;
+  final Map<String, List<DeepNodeDefinition>> slots;
   final List<DeepNodeDefinition> children;
 
   const DeepNodeDefinition({
-    required this.id,
-    required this.type,
-    this.variant,
-    this.props = const {},
-    this.style = const {},
-    this.bind,
-    this.pagination,
-    this.visibleWhen,
-    this.thenChild,
-    this.elseChild,
-    this.cases = const {},
-    this.defaultCase,
-    this.itemTemplate,
-    this.mobileFallback,
-    this.onClick = const [],
-    this.onRemove = const [],
-    this.onChange = const [],
-    this.onChangeEnd = const [],
-    this.onSubmit = const [],
-    this.onRefresh = const [],
-    this.onLoadMore = const [],
-    this.events = const {},
-    this.children = const [],
+    required this.id, required this.type, this.variant,
+    this.props = const {}, this.style = const {}, this.bind, this.pagination, this.visibleWhen,
+    this.thenChild, this.elseChild, this.cases = const {}, this.defaultCase, this.itemTemplate, this.mobileFallback,
+    this.onClick = const [], this.onRemove = const [], this.onChange = const [], this.onChangeEnd = const [],
+    this.onSubmit = const [], this.onRefresh = const [], this.onLoadMore = const [],
+    this.events = const {}, this.slots = const {}, this.children = const [],
   });
 
   factory DeepNodeDefinition.fromJson(Map<String, dynamic> json) {
@@ -124,6 +108,12 @@ class DeepNodeDefinition {
     final parsedEvents = <String, List<Map<String, dynamic>>>{};
     if (json['events'] is Map) {
       (json['events'] as Map).forEach((k, v) => parsedEvents['$k'] = parseActs(v));
+    }
+    final parsedSlots = <String, List<DeepNodeDefinition>>{};
+    if (json['slots'] is Map) {
+      (json['slots'] as Map).forEach((k, v) {
+        if (v is List) parsedSlots['$k'] = v.whereType<Map>().map((c) => DeepNodeDefinition.fromJson(Map<String, dynamic>.from(c))).toList();
+      });
     }
 
     return DeepNodeDefinition(
@@ -149,18 +139,15 @@ class DeepNodeDefinition {
       onRefresh: parseActs(json['onRefresh']),
       onLoadMore: parseActs(json['onLoadMore']),
       events: parsedEvents,
+      slots: parsedSlots,
       children: (json['children'] is List)
-          ? (json['children'] as List)
-              .whereType<Map>()
-              .map((c) => DeepNodeDefinition.fromJson(Map<String, dynamic>.from(c)))
-              .toList()
+          ? (json['children'] as List).whereType<Map>().map((c) => DeepNodeDefinition.fromJson(Map<String, dynamic>.from(c))).toList()
           : const [],
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': type,
+        'id': id, 'type': type,
         if (variant != null) 'variant': variant,
         if (props.isNotEmpty) 'props': props,
         if (style.isNotEmpty) 'style': style,
@@ -181,6 +168,7 @@ class DeepNodeDefinition {
         if (onRefresh.isNotEmpty) 'onRefresh': onRefresh,
         if (onLoadMore.isNotEmpty) 'onLoadMore': onLoadMore,
         if (events.isNotEmpty) 'events': events,
+        if (slots.isNotEmpty) 'slots': slots.map((k, v) => MapEntry(k, v.map((e) => e.toJson()).toList())),
         if (children.isNotEmpty) 'children': children.map((e) => e.toJson()).toList(),
       };
 }
@@ -243,6 +231,7 @@ class DeepPageDefinition {
   final List<String> targets;
   final Map<String, dynamic> paramsSchema;
   final Map<String, dynamic> state;
+  final Map<String, dynamic> computed;
   final List<Map<String, dynamic>> onLoad;
   final List<Map<String, dynamic>> onResume;
   final List<Map<String, dynamic>> onReachBottom;
@@ -254,6 +243,7 @@ class DeepPageDefinition {
     this.targets = const ['desktop', 'mobile'],
     this.paramsSchema = const {},
     this.state = const {},
+    this.computed = const {},
     this.onLoad = const [],
     this.onResume = const [],
     this.onReachBottom = const [],
@@ -270,6 +260,7 @@ class DeepPageDefinition {
             : const ['desktop', 'mobile'],
         paramsSchema: _coerceJsonMap(json['paramsSchema']),
         state: _coerceJsonMap(json['state']),
+        computed: _coerceJsonMap(json['computed']),
         onLoad: (json['onLoad'] is List)
             ? (json['onLoad'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const [],
@@ -288,6 +279,7 @@ class DeepPageDefinition {
         'targets': targets,
         if (paramsSchema.isNotEmpty) 'paramsSchema': paramsSchema,
         'state': state,
+        if (computed.isNotEmpty) 'computed': computed,
         if (onLoad.isNotEmpty) 'onLoad': onLoad,
         if (onResume.isNotEmpty) 'onResume': onResume,
         if (onReachBottom.isNotEmpty) 'onReachBottom': onReachBottom,
@@ -340,8 +332,8 @@ class DeepAppPackage {
   });
 
   bool get isV2Contract => isStrictContract;
-  bool get isV3Contract => dslContract == 'v3';
-  bool get isStrictContract => dslContract == 'v2' || dslContract == 'v3';
+  bool get isV3Contract => dslContract == 'v3' || dslContract == 'v4';
+  bool get isStrictContract => dslContract == 'v2' || dslContract == 'v3' || dslContract == 'v4';
 
   String? pipelineCachePolicy(String pipelineName) => pipelineMeta[pipelineName]?['cachePolicy']?.toString();
 

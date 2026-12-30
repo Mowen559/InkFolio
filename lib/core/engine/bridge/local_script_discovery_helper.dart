@@ -30,6 +30,7 @@ class LocalScriptDiscoveryResult {
   final List<DiscoveredLocalScript> items;
   final bool truncated;
   final String? truncatedReason;
+  final String? accessError;
   final int elapsedMs;
 
   const LocalScriptDiscoveryResult({
@@ -37,6 +38,7 @@ class LocalScriptDiscoveryResult {
     required this.items,
     required this.truncated,
     required this.truncatedReason,
+    this.accessError,
     required this.elapsedMs,
   });
 }
@@ -52,7 +54,14 @@ class LocalScriptDiscoveryHelper {
   static const int hardMaxDepth = 8;
   static const int defaultMaxEntries = 2000;
 
-  static const Set<String> defaultExtensions = {'py', 'js', 'json', 'hiker'};
+  static const Set<String> defaultExtensions = {
+    'py',
+    'js',
+    'json',
+    'hiker',
+    'hkzip',
+    'hkpkg',
+  };
 
   static const Set<String> ignoredDirNames = {
     '.git',
@@ -95,6 +104,7 @@ class LocalScriptDiscoveryHelper {
         items: const [],
         truncated: false,
         truncatedReason: null,
+        accessError: '目录不存在或当前应用无访问权限，请重新授权目录或改用「改选文件」直接多选导入',
         elapsedMs: sw.elapsedMilliseconds,
       );
     }
@@ -116,6 +126,7 @@ class LocalScriptDiscoveryHelper {
     final results = <DiscoveredLocalScript>[];
     var truncated = false;
     String? truncatedReason;
+    String? accessError;
 
     void walk(Directory dir, String relPrefix, int depth) {
       if (results.length >= entryCap) {
@@ -126,7 +137,18 @@ class LocalScriptDiscoveryHelper {
       List<FileSystemEntity> entities;
       try {
         entities = dir.listSync(followLinks: false);
+      } on FileSystemException catch (e) {
+        if (depth == 1) {
+          final detail = (e.osError?.message ?? e.message).trim();
+          accessError = detail.isEmpty
+              ? '无法读取所选目录，请确认访问权限或改用「改选文件」导入'
+              : '无法读取所选目录（$detail），请确认访问权限或改用「改选文件」导入';
+        }
+        return;
       } catch (_) {
+        if (depth == 1) {
+          accessError = '无法读取所选目录，请确认访问权限或改用「改选文件」导入';
+        }
         return;
       }
       for (final entity in entities) {
@@ -195,6 +217,7 @@ class LocalScriptDiscoveryHelper {
       items: results,
       truncated: truncated,
       truncatedReason: truncatedReason,
+      accessError: accessError,
       elapsedMs: sw.elapsedMilliseconds,
     );
   }

@@ -14,6 +14,7 @@ class WebBundleStaticServer {
       "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
       "style-src 'self' 'unsafe-inline'; "
       "img-src 'self' data: blob: https:; "
+      "media-src 'self' data: blob: https: http:; "
       "font-src 'self' data:; "
       "connect-src 'self'";
 
@@ -30,6 +31,11 @@ class WebBundleStaticServer {
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.ogv': 'video/ogg',
     '.wasm': 'application/wasm',
     '.woff2': 'font/woff2',
     '.txt': 'text/plain; charset=utf-8',
@@ -123,9 +129,30 @@ class WebBundleStaticServer {
         return;
       }
       final ext = p.extension(resolved).toLowerCase();
+      final totalLen = await targetFile.length();
       req.response.headers.set('Content-Type', _mimeTypes[ext] ?? 'application/octet-stream');
       req.response.headers.set('Content-Security-Policy', cspHeader);
       req.response.headers.set('X-Content-Type-Options', 'nosniff');
+      req.response.headers.set('Accept-Ranges', 'bytes');
+      final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+      final parsedRange = parseByteRange(rangeHeader, totalLen);
+      if (parsedRange != null) {
+        if (!parsedRange.satisfiable) {
+          req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          req.response.headers.set('Content-Range', 'bytes */$totalLen');
+          await req.response.close();
+          return;
+        }
+        final start = parsedRange.start;
+        final end = parsedRange.end;
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set('Content-Range', 'bytes $start-$end/$totalLen');
+        req.response.headers.contentLength = end - start + 1;
+        await req.response.addStream(targetFile.openRead(start, end + 1));
+        await req.response.close();
+        return;
+      }
+      req.response.headers.contentLength = totalLen;
       await req.response.addStream(targetFile.openRead());
       await req.response.close();
     } catch (_) {
@@ -134,6 +161,41 @@ class WebBundleStaticServer {
         await req.response.close();
       } catch (_) {}
     }
+  }
+
+  /// 解析标准单区间 HTTP `Range: bytes=...` 请求头；非法或多区间返回 `null`（回退 200 全量）
+  @visibleForTesting
+  static ({bool satisfiable, int start, int end})? parseByteRange(
+    String? header,
+    int totalLength,
+  ) {
+    if (header == null || totalLength <= 0) return null;
+    final clean = header.trim().toLowerCase();
+    if (!clean.startsWith('bytes=') || clean.contains(',')) return null;
+    final spec = clean.substring(6).trim();
+    final dashIdx = spec.indexOf('-');
+    if (dashIdx < 0) return null;
+    final startStr = spec.substring(0, dashIdx).trim();
+    final endStr = spec.substring(dashIdx + 1).trim();
+    if (startStr.isEmpty && endStr.isEmpty) return null;
+    if (startStr.isEmpty) {
+      final suffix = int.tryParse(endStr);
+      if (suffix == null || suffix <= 0) return (satisfiable: false, start: -1, end: -1);
+      final start = (totalLength - suffix).clamp(0, totalLength - 1);
+      return (satisfiable: true, start: start, end: totalLength - 1);
+    }
+    final start = int.tryParse(startStr);
+    if (start == null || start < 0 || start >= totalLength) {
+      return (satisfiable: false, start: -1, end: -1);
+    }
+    if (endStr.isEmpty) {
+      return (satisfiable: true, start: start, end: totalLength - 1);
+    }
+    final rawEnd = int.tryParse(endStr);
+    if (rawEnd == null || rawEnd < start) {
+      return (satisfiable: false, start: -1, end: -1);
+    }
+    return (satisfiable: true, start: start, end: rawEnd >= totalLength ? totalLength - 1 : rawEnd);
   }
 
   @visibleForTesting

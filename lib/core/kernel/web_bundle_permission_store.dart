@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import 'bridge_namespace_registry.dart';
 
 /// `WebBundle` 敏感权限运行期用户授权持久化存储（默认 fail-closed，严禁 manifest 自授权）
 class WebBundlePermissionStore extends ChangeNotifier {
@@ -19,6 +20,7 @@ class WebBundlePermissionStore extends ChangeNotifier {
     'host.openUrl',
     'storage.isolated',
     'browser.debug',
+    'proxy.manage',
   };
 
   static const Map<String, String> permissionLabels = {
@@ -33,9 +35,14 @@ class WebBundlePermissionStore extends ChangeNotifier {
     'host.openUrl': '调用系统浏览器打开外部链接',
     'host.toast': '展示宿主轻提示（节流 800ms）',
     'browser.debug': '监听墨海浏览器控制台日志与网络请求（自动脱敏 Cookie/鉴权头），并允许在当前网页执行调试脚本',
+    'proxy.manage': '托管本机代理内核（Mihomo）、导入订阅配置并切换应用内/系统代理',
   };
 
-  static String labelOf(String permission) => permissionLabels[permission] ?? permission;
+  static String labelOf(String permission) =>
+      permissionLabels[permission] ?? BridgeNamespaceRegistry.instance.labelOfPermission(permission) ?? permission;
+
+  static bool isSensitive(String permission) =>
+      sensitivePermissions.contains(permission) || BridgeNamespaceRegistry.instance.isSensitivePermission(permission);
 
   final Map<String, ({Set<String> granted, Set<String> denied})> _records = {};
   bool _loaded = false;
@@ -93,7 +100,7 @@ class WebBundlePermissionStore extends ChangeNotifier {
   List<String> effectivePermissions(String providerId, List<String> declared) {
     final rec = _records[providerId];
     return declared.where((p) {
-      if (!sensitivePermissions.contains(p)) return true;
+      if (!isSensitive(p)) return true;
       return rec?.granted.contains(p) ?? false;
     }).toList();
   }
@@ -102,7 +109,7 @@ class WebBundlePermissionStore extends ChangeNotifier {
   List<String> pendingSensitivePermissions(String providerId, List<String> declared) {
     final rec = _records[providerId];
     return declared.where((p) {
-      if (!sensitivePermissions.contains(p)) return false;
+      if (!isSensitive(p)) return false;
       final decided = (rec?.granted.contains(p) ?? false) || (rec?.denied.contains(p) ?? false);
       return !decided;
     }).toList();

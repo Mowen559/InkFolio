@@ -358,7 +358,7 @@ class PlayerTrackQualityEnricher {
     Future<bool> Function(String url, Map<String, String> headers)? probePlayableStream,
     required bool Function(String url) isSensitiveAuthUrl,
     required bool Function() isCancelled,
-    int maxConcurrentWorkers = 1,
+    int maxConcurrentWorkers = 2,
     int maxTargetProbes = 4,
   }) async {
     final activeKey = activeTrack != null ? _normUrl(activeTrack.url) : '';

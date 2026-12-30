@@ -4,20 +4,11 @@ part of '../player_page.dart';
 extension _PlayerPlaybackPart on _PlayerPageState {
   /// 校验流媒体是否已完整加载出画就绪，并在解码管线稳态后显式执行精准跳转
   void _checkAndApplyResumeIfReady([Duration? currentEnginePos]) {
-    if (_isEffectiveLivePlayback) {
-      _clearResumeGuard();
-      return;
-    }
+    if (_isEffectiveLivePlayback) { _clearResumeGuard(); return; }
     if (!_isResumePending || _hasAppliedResume) return;
     final target = _pendingResumePosition;
-    if (target == null || target.inSeconds <= 3) {
-      _clearResumeGuard();
-      return;
-    }
-
-    if (!_hasRenderedFirstFrame || _duration <= Duration.zero || _isBuffering) {
-      return;
-    }
+    if (target == null || target.inSeconds <= 3) { _clearResumeGuard(); return; }
+    if (!_hasRenderedFirstFrame || _duration <= Duration.zero || _isBuffering) return;
 
     if (!PlayerEofAndProgressGuard.canSeekToResumeTarget(target: target, duration: _duration)) {
       _firstShortDurationAt ??= DateTime.now();
@@ -36,11 +27,23 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     }
 
     if (_isSeekingResume) return;
+    // 3A：跨源/换线总时长差 > 30s 时按进度百分比对齐并提示
+    var effectiveTarget = target;
+    final epTitle = (_episodes != null && _currentEpIndex < _episodes!.length) ? _episodes![_currentEpIndex]['title'] : null;
+    final snap = HistoryResumeStorageHelper.peekLastResolvedSnapshot(detailUrl: widget.detailUrl, seriesTitle: _displaySeriesTitle, episodeTitle: epTitle);
+    if (snap != null && snap.duration > 60 && _duration.inSeconds > 60) {
+      final aligned = CanonicalMediaIdentity.alignCrossSourceResumeSeconds(savedProgress: target.inSeconds, savedDuration: snap.duration, currentDuration: _duration.inSeconds);
+      if (aligned.alignedByRatio) {
+        effectiveTarget = Duration(seconds: aligned.targetSeconds);
+        _pendingResumePosition = effectiveTarget;
+        _showOsd(text: '当前源时长与上次略有差异，已按进度对齐 ${_formatDuration(effectiveTarget)}', icon: Icons.history_rounded);
+      }
+    }
     _isSeekingResume = true;
     _resumeSeekSentAt = DateTime.now();
     Future.delayed(const Duration(milliseconds: 100), () {
       if (!mounted || !_isResumePending || _hasAppliedResume) return;
-      _player.seek(target).then((_) {
+      _player.seek(effectiveTarget).then((_) {
         Future.delayed(const Duration(milliseconds: 1200), () {
           if (mounted && _isResumePending && !_hasAppliedResume) {
             _isSeekingResume = false;

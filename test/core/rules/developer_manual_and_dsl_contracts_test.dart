@@ -21,12 +21,12 @@ void main() {
     }
   });
 
-  test('all neutral DSL v1/v2/v3 examples pass DeepAppRuleValidator', () {
+  test('all neutral unified DSL examples pass DeepAppRuleValidator', () {
     for (final entry in {
       'minimalHtmlPortalApp': DeepAppDevExamples.minimalHtmlPortalApp,
       'minimalTemplateApp': DeepAppDevExamples.minimalTemplateApp,
       'minimalV2ContractApp': DeepAppDevExamples.minimalV2ContractApp,
-      'minimalV3FreeformApp': DeepAppDevExamples.minimalV3FreeformApp,
+      'unifiedDeepAppExample': DeepAppDevExamples.unifiedDeepAppExample,
     }.entries) {
       final res = DeepAppRuleValidator.validatePackageMap(entry.value);
       expect(res.valid, isTrue, reason: '${entry.key} failed: ${res.errors}');
@@ -85,7 +85,10 @@ void main() {
         'WebSurface',
       ]),
     );
-    expect(DeepAppDevGuide.expressionRoots, containsAll(['vars', 'room']));
+    expect(DeepAppDevGuide.expressionRoots, containsAll(['vars', 'room', 'computed']));
+    expect(DeepAppDevGuide.pipelineOperators, containsAll(['regexExtract', 'branch', 'tryCatch', 'forEach', 'mapSteps']));
+    expect(DeepAppDevGuide.actionTypes, containsAll(['slotEmit', 'slotInvoke']));
+    expect(DeepAppDevGuide.allBuiltinComponents, contains('ExtensionSlot'));
     expect(DeepAppDevGuide.webCommands, hasLength(11));
     expect(DeepAppDevGuide.webEmbedEvents, hasLength(8));
     expect(DeepAppDevGuide.contributionSlots, hasLength(8));
@@ -98,9 +101,7 @@ void main() {
     final allSections = [
       ...DeveloperManualDslSections.overviewSections,
       ...DeveloperManualHikerSections.sections,
-      ...DeveloperManualDslSections.dslV1Sections,
-      ...DeveloperManualDslSections.dslV2Sections,
-      ...DeveloperManualDslSections.dslV3Sections,
+      ...DeveloperManualDslSections.dslSections,
     ];
     final urlRe = RegExp(r'https?://[^\s"\x27`\],;)]+');
     for (final s in allSections) {
@@ -123,8 +124,8 @@ void main() {
 
     final md = McpRuleDevResources.readMarkdown(McpRuleDevResources.deepAppQuickstartUri);
     expect(md, isNotNull);
-    expect(md, contains('minimalV2ContractApp'.replaceAll('minimalV2ContractApp', 'example.v2.contract')));
-    expect(md, contains('example.v3.freeform'));
+    expect(md, contains('example.unified.app'));
+    expect(md, contains('slotInvoke'));
     expect(md, contains('webCommand'));
     expect(md, contains('oss_widgets'));
     expect(md, contains('mohai-web-bridge'));

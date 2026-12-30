@@ -2,15 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:encrypt/encrypt.dart' as enc;
-import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import '../engine/html_parser.dart';
 import '../toolkits/netdisk_tvbox_extend_helper.dart';
+import 'dsl_unified_control_flow.dart';
+import 'dsl_unified_expr_engine.dart';
 
 class DslExpressionAndExtractors {
-  static final RegExp _exactExpr = RegExp(r'^\$\{([^}]+)\}$');
-  static final RegExp _inlineExpr = RegExp(r'\$\{([^}]+)\}');
-
   static dynamic readPath(dynamic source, String rawPath) {
     if (source == null || rawPath.trim().isEmpty) return null;
     final clean = rawPath
@@ -20,9 +17,16 @@ class DslExpressionAndExtractors {
     if (clean.isEmpty) return source;
     dynamic cur = source;
     for (final seg in clean.split('.').where((s) => s.isNotEmpty)) {
-      if (cur is Map) {
+      if (DslUnifiedExprEngine.isForbiddenProtoKey(seg)) return null;
+      if (cur is String && seg == 'length') {
+        cur = cur.length;
+      } else if (cur is Map) {
         cur = cur[seg];
       } else if (cur is List) {
+        if (seg == 'length') {
+          cur = cur.length;
+          continue;
+        }
         final idx = int.tryParse(seg);
         if (idx == null || idx < 0 || idx >= cur.length) return null;
         cur = cur[idx];
@@ -33,21 +37,12 @@ class DslExpressionAndExtractors {
     return cur;
   }
 
-  static dynamic _evalExpr(String rawExpr, Map<String, dynamic> context) {
-    if (!rawExpr.contains('|')) return readPath(context, rawExpr);
-    final (candidates, pipes) = parseFallbackAndPipes(rawExpr);
-    dynamic val;
-    for (final c in candidates) {
-      dynamic v;
-      try { v = jsonDecode(c); } catch (_) { v = readPath(context, c); }
-      if (v != null && '$v'.isNotEmpty) {
-        val = v;
-        break;
-      }
-      val ??= v;
-    }
-    for (final p in pipes) {
-      val = applyPipe(val, p);
+  static dynamic _evalExpr(String rawExpr, Map<String, dynamic> context, {String baseUrl = ''}) {
+    final pipeParts = DslUnifiedExprEngine.splitTopLevelPipes(rawExpr);
+    if (pipeParts.isEmpty) return null;
+    var val = DslUnifiedExprEngine.evalAstExpr(pipeParts.first, context);
+    for (var i = 1; i < pipeParts.length; i++) {
+      val = applyPipe(val, pipeParts[i], baseUrl: baseUrl);
     }
     return val;
   }
@@ -59,25 +54,29 @@ class DslExpressionAndExtractors {
     if (template is Map) {
       return template.map((k, v) => MapEntry(k.toString(), evaluate(v, context)));
     }
-    if (template is! String) return template;
+    if (template is! String || !template.contains(r'${')) return template;
 
-    final exact = _exactExpr.firstMatch(template);
-    if (exact != null) {
-      return _evalExpr(exact.group(1)!, context);
+    final spans = DslUnifiedExprEngine.findTemplateExpressions(template);
+    if (spans.isEmpty) return template;
+    if (spans.length == 1 && spans.first.start == 0 && spans.first.end == template.length) {
+      return _evalExpr(spans.first.expr, context);
     }
-    return template.replaceAllMapped(_inlineExpr, (m) {
-      final val = _evalExpr(m.group(1)!, context);
-      return val == null ? '' : val.toString();
-    });
+    final sb = StringBuffer();
+    var cursor = 0;
+    for (final span in spans) {
+      sb.write(template.substring(cursor, span.start));
+      final val = _evalExpr(span.expr, context);
+      if (val != null) sb.write(val.toString());
+      cursor = span.end;
+    }
+    sb.write(template.substring(cursor));
+    return sb.toString();
   }
 
   static (List<String>, List<String>) parseFallbackAndPipes(String expr) {
-    const token = '\u0000OR\u0000';
-    final protected = expr.replaceAll('||', token);
-    final segments = protected.split('|').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    final segments = DslUnifiedExprEngine.splitTopLevelPipes(expr);
     if (segments.isEmpty) return (const [], const []);
-    final candidates = segments.first.split(token).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-    return (candidates, segments.sublist(1));
+    return (DslUnifiedExprEngine.splitTopLevelOr(segments.first), segments.sublist(1));
   }
 
   static String encodeSafeHttpUrl(String rawUrl) {
@@ -90,30 +89,8 @@ class DslExpressionAndExtractors {
     }
   }
 
-  static dynamic applyPipe(dynamic value, String pipeExpr, {String baseUrl = ''}) {
-    final p = pipeExpr.trim();
-    if (p == 'trim') return value?.toString().trim() ?? '';
-    if (p == 'toNumber') return double.tryParse(value?.toString() ?? '') ?? 0;
-    if (p == 'urlEncode' || p == 'urlencode') return Uri.encodeComponent(value?.toString() ?? '');
-    if (p == 'resolveUrl') return HikerHtmlParser.resolveUrl(value?.toString() ?? '', baseUrl);
-    final resolveMatch = RegExp(r'''^resolveUrl\(\s*['"](.+?)['"]\s*\)$''').firstMatch(p);
-    if (resolveMatch != null) {
-      final raw = value?.toString().trim() ?? '';
-      return raw.isEmpty ? '' : HikerHtmlParser.resolveUrl(raw, resolveMatch.group(1)!);
-    }
-    final regMatch = RegExp(r'''^regex\(\s*['"](.+?)['"](?:\s*,\s*(\d+))?\s*\)$''').firstMatch(p);
-    if (regMatch != null) {
-      final grp = int.tryParse(regMatch.group(2) ?? '1') ?? 1;
-      final m = RegExp(regMatch.group(1)!).firstMatch(value?.toString() ?? '');
-      if (m == null) return '';
-      return grp <= m.groupCount ? (m.group(grp) ?? '') : (m.group(0) ?? '');
-    }
-    final defMatch = RegExp(r'''^default\(\s*['"](.*?)['"]\s*\)$''').firstMatch(p);
-    if (defMatch != null) {
-      return (value == null || value.toString().isEmpty) ? defMatch.group(1) : value;
-    }
-    return value;
-  }
+  static dynamic applyPipe(dynamic value, String pipeExpr, {String baseUrl = ''}) =>
+      DslUnifiedExprEngine.applyExtendedPipe(value, pipeExpr, baseUrl: baseUrl);
 
   static dynamic runJsonExtract(dynamic inputData, Map<String, dynamic> step, {String baseUrl = ''}) {
     dynamic payload = inputData;
@@ -131,8 +108,18 @@ class DslExpressionAndExtractors {
         } catch (_) {}
       }
     }
-    final rootExpr = (step['root']?.toString() ?? r'$').replaceFirst(RegExp(r'^\$\.?'), '').replaceFirst(RegExp(r'\[\*\]$'), '');
-    final selected = rootExpr.isEmpty ? payload : readPath(payload, rootExpr);
+    final rawRoot = step['root']?.toString() ?? r'$';
+    dynamic selected;
+    if (rawRoot.startsWith(r'$..')) {
+      final deepKey = rawRoot.substring(3).replaceFirst(RegExp(r'\[\*\]$'), '').trim();
+      selected = DslUnifiedControlFlow.deepFindJsonKey(payload, deepKey);
+    } else {
+      final rootExpr = rawRoot.replaceFirst(RegExp(r'^\$\.?'), '').replaceFirst(RegExp(r'\[\*\]$'), '');
+      selected = rootExpr.isEmpty ? payload : readPath(payload, rootExpr);
+    }
+    if (step['objectToEntries'] == true && selected is Map) {
+      selected = selected.entries.map((e) => {'key': '${e.key}', 'value': e.value}).toList();
+    }
     final fields = step['fields'] is Map ? Map<String, dynamic>.from(step['fields']) : null;
     final effectiveBase = step['baseUrl']?.toString() ?? baseUrl;
 
@@ -168,44 +155,13 @@ class DslExpressionAndExtractors {
   static dynamic runHtmlExtract(String html, Map<String, dynamic> step, {String baseUrl = ''}) {
     final doc = html_parser.parse(html);
     final effectiveBase = step['baseUrl']?.toString() ?? baseUrl;
-    final fields = step['fields'] is Map ? Map<String, dynamic>.from(step['fields']) : const <String, dynamic>{};
-
-    String extractSingle(dom.Element scope, String cand) {
-      final at = cand.lastIndexOf('@');
-      final sel = at != -1 ? cand.substring(0, at).trim() : cand.trim();
-      final attr = at != -1 ? cand.substring(at + 1).trim() : 'text';
-      final el = sel.isEmpty ? scope : scope.querySelector(sel);
-      if (el == null) return '';
-      if (attr == 'text' || attr == 'Text') return el.text;
-      if (attr == 'html' || attr == 'Html') return el.innerHtml;
-      return el.attributes[attr] ?? '';
-    }
-
-    Map<String, dynamic> mapElement(dom.Element scope) {
-      final item = <String, dynamic>{};
-      fields.forEach((slot, rawRule) {
-        final (cands, pipes) = parseFallbackAndPipes(rawRule.toString());
-        dynamic val = '';
-        for (final c in cands) {
-          final extracted = extractSingle(scope, c);
-          if (extracted.trim().isNotEmpty) {
-            val = extracted;
-            break;
-          }
-        }
-        for (final pipe in pipes) {
-          val = applyPipe(val, pipe, baseUrl: effectiveBase);
-        }
-        item[slot] = val;
-      });
-      return item;
-    }
-
     final listSel = step['list']?.toString() ?? '';
     if (step['single'] == true || listSel.isEmpty) {
-      return doc.body != null ? mapElement(doc.body!) : <String, dynamic>{};
+      final scopeSel = step['scope']?.toString() ?? '';
+      final rootEl = scopeSel.isNotEmpty ? (doc.querySelector(scopeSel) ?? doc.body) : doc.body;
+      return rootEl != null ? DslUnifiedControlFlow.extractHtmlScope(rootEl, step, baseUrl: effectiveBase) : <String, dynamic>{};
     }
-    return doc.querySelectorAll(listSel).map(mapElement).toList();
+    return doc.querySelectorAll(listSel).map((el) => DslUnifiedControlFlow.extractHtmlScope(el, step, baseUrl: effectiveBase)).toList();
   }
 
   static String _normalizeEpisodeKey(String name, int index, int totalInLine) {

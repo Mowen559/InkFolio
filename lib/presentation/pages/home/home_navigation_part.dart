@@ -258,61 +258,64 @@ extension _HomeNavigationPart on _HomePageState {
   /// 转发至子页面 (hiker://page/{path})
   Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
-    if (_hasActiveInlinePlayer) _inlineBridge.pause();
-    _recordAndResetScrollForNewFrame();
-
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
-    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
-    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, inheritedParams);
-
-    final pageTitle = HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: effectiveUrl, rule: _currentRule, subpagePath: path, defaultLabel: '子页面');
-    final targetRes = await DslHikerInteropHelper.resolveSubpageTarget(
-      context, fallbackRule: _currentRule!, subpageUrl: effectiveUrl, cleanPath: path, fallbackTitle: pageTitle,
-    );
-    if (targetRes.forwardedToDeepApp || !mounted) return;
-    final subpageFrame = PageFrame(
-      sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
-      rule: targetRes.effectiveRule, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
-      pageTitle: pageTitle, subpagePath: path,
-      parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
-    );
-
-    _mutateState(() { _pageStack.add(subpageFrame); _isLoading = true; _errorMessage = null; });
-
-    final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(effectiveUrl, item);
-    await _executeFrameSandbox(
-      targetFrame: subpageFrame, targetUrl: sandboxUrl, pageParams: pageParams, entry: 'subpage', path: path,
-      onRefreshFrame: () => _refreshSubpageFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveSubpageCode(engine, subpageFrame.rule, path, effectiveInline),
-      onEmptyCode: () => throw Exception('子页面 [$path] 未配置执行脚本'),
-    );
+    final lockKey = 'frame_sub:${_currentRule!.id}:$path:$effectiveUrl';
+    await SafeNavigator.runWithNavLock<void>(lockKey, () async {
+      final top = _pageStack.isNotEmpty ? _pageStack.last : null;
+      if (top != null && top.entry == 'subpage' && top.rule.id == _currentRule!.id && top.subpagePath == path && top.targetUrl == effectiveUrl) {
+        await _refreshSubpageFrame(top);
+        return;
+      }
+      if (_hasActiveInlinePlayer) _inlineBridge.pause();
+      _recordAndResetScrollForNewFrame();
+      final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, top?.pageParams);
+      final pageTitle = HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: effectiveUrl, rule: _currentRule, subpagePath: path, defaultLabel: '子页面');
+      final targetRes = await DslHikerInteropHelper.resolveSubpageTarget(context, fallbackRule: _currentRule!, subpageUrl: effectiveUrl, cleanPath: path, fallbackTitle: pageTitle);
+      if (targetRes.forwardedToDeepApp || !mounted) return;
+      final subpageFrame = PageFrame(
+        sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
+        rule: targetRes.effectiveRule, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
+        pageTitle: pageTitle, subpagePath: path, parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
+      );
+      _mutateState(() { _pageStack.add(subpageFrame); _isLoading = true; _errorMessage = null; });
+      final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(effectiveUrl, item);
+      await _executeFrameSandbox(
+        targetFrame: subpageFrame, targetUrl: sandboxUrl, pageParams: pageParams, entry: 'subpage', path: path,
+        onRefreshFrame: () => _refreshSubpageFrame(_pageStack.last),
+        resolveCode: (engine) => _resolveSubpageCode(engine, subpageFrame.rule, path, effectiveInline),
+        onEmptyCode: () => throw Exception('子页面 [$path] 未配置执行脚本'),
+      );
+    });
   }
 
   /// 转发至影视二级详情选集页 (Detail In-Viewport)
   Future<void> _forwardToDetail(RuleItem item, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
-    if (_hasActiveInlinePlayer) _inlineBridge.pause();
-    _recordAndResetScrollForNewFrame();
-
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
-    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
-    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, inheritedParams);
-
-    final detailFrame = PageFrame(
-      sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!, entry: 'detail', targetUrl: effectiveUrl, inlineRule: effectiveInline,
-      pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl, targetUrl: effectiveUrl, rule: _currentRule, defaultLabel: '详情页'),
-      parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
-    );
-
-    _mutateState(() { _pageStack.add(detailFrame); _isLoading = true; _errorMessage = null; });
-
-    await _executeFrameSandbox(
-      targetFrame: detailFrame, targetUrl: effectiveUrl, pageParams: pageParams, entry: 'detail',
-      onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveDetailCode(engine, detailFrame.rule, effectiveUrl, effectiveInline),
-      onEmptyCode: () { _popFrame(); _handlePlayMedia(effectiveUrl, item.title); },
-    );
+    final lockKey = 'frame_detail:${_currentRule!.id}:$effectiveUrl';
+    await SafeNavigator.runWithNavLock<void>(lockKey, () async {
+      final top = _pageStack.isNotEmpty ? _pageStack.last : null;
+      if (top != null && top.entry == 'detail' && top.rule.id == _currentRule!.id && top.targetUrl == effectiveUrl) {
+        await _refreshDetailFrame(top);
+        return;
+      }
+      if (_hasActiveInlinePlayer) _inlineBridge.pause();
+      _recordAndResetScrollForNewFrame();
+      final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, top?.pageParams);
+      final detailFrame = PageFrame(
+        sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
+        rule: _currentRule!, entry: 'detail', targetUrl: effectiveUrl, inlineRule: effectiveInline,
+        pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl, targetUrl: effectiveUrl, rule: _currentRule, defaultLabel: '详情页'),
+        parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
+      );
+      _mutateState(() { _pageStack.add(detailFrame); _isLoading = true; _errorMessage = null; });
+      await _executeFrameSandbox(
+        targetFrame: detailFrame, targetUrl: effectiveUrl, pageParams: pageParams, entry: 'detail',
+        onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),
+        resolveCode: (engine) => _resolveDetailCode(engine, detailFrame.rule, effectiveUrl, effectiveInline),
+        onEmptyCode: () { _popFrame(); _handlePlayMedia(effectiveUrl, item.title); },
+      );
+    });
   }
 
   /// 原地刷新子页面栈帧 (不新增栈深度)

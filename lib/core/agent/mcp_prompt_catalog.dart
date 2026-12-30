@@ -5,7 +5,7 @@ class McpPromptCatalog {
   static const String serverInstructions = '''
 DeepCloud Client Local MCP (rule-authoring-v1 / ui-assets-v1).
 1. 三轨 UI 选型：
-   - 轨道 A（声明式积木）：DeepPage DSL v3 + BlockRef("provider:*")，适合跨端/TV 焦点/跨规则复用；
+   - 轨道 A（声明式积木）：统一 DeepPage DSL + BlockRef("provider:*")，适合跨端/TV 焦点/跨规则复用；
    - 轨道 B（开源库构建期直通）：oss:<lib>:<Widget>（shadcn/forui/fluent/cupertino，清单驱动代码生成，原厂主题隔离）；
    - 轨道 C（WebBundle 零代理直驱）：静态前端包（含 player.background 背景皮肤）+ packages/mohai-web-bridge/ 薄桥原语（含 onSnapshot 实时歌词推送），适合任意 React/Vue/Tailwind/shadcn Web 生态。
    注：DeepPageRenderer 已冻结新增手写重型 UI 代理；能力底座须声明 capabilityBase/roles（含 browser-provider）。
@@ -19,7 +19,7 @@ DeepCloud Client Local MCP (rule-authoring-v1 / ui-assets-v1).
   static const List<Map<String, dynamic>> descriptors = [
     {
       'name': 'create_deep_app_v3',
-      'description': '按 5 步闭环从零创建并校验一个 DeepPage DSL v3 应用',
+      'description': '按 5 步闭环从零创建并校验一个统一 DeepPage DSL 应用',
       'arguments': [
         {'name': 'title', 'description': '应用名称', 'required': false},
         {'name': 'goal', 'description': '应用核心功能说明', 'required': false},
@@ -53,9 +53,9 @@ DeepCloud Client Local MCP (rule-authoring-v1 / ui-assets-v1).
   /// 面向人类用户在客户端 MCP 引导页展示的一键复制常用指令卡
   static const List<Map<String, String>> userQuickCards = [
     {
-      'title': '新建 v3 工具应用',
-      'desc': '让 AI 先查能力与组件，生成、校验、试跑并热预览一个全新 v3 页面',
-      'prompt': '请先调用 list_host_capabilities(category="authoring") 和 get_rule_dev_guide(topic="deep_app", version="v3")，然后帮我创建一个名为「我的效率看板」的 DeepPage DSL v3 草稿，执行 validate_rule 与 test_rule_draft，再调用 preview_deep_app 并按 ackPoll 轮询确认渲染结果。',
+      'title': '新建 DeepPage DSL 工具应用',
+      'desc': '让 AI 先查能力与组件，生成、校验、试跑并热预览一个全新 DeepPage DSL 页面',
+      'prompt': '请先调用 list_host_capabilities(category="authoring") 和 get_rule_dev_guide(topic="deep_app")，然后帮我创建一个名为「我的效率看板」的统一 DeepPage DSL 草稿，执行 validate_rule 与 test_rule_draft，再调用 preview_deep_app 并按 ackPoll 轮询确认渲染结果。',
     },
     {
       'title': '跨规则复用小组件',
@@ -88,9 +88,9 @@ DeepCloud Client Local MCP (rule-authoring-v1 / ui-assets-v1).
 
     final String text = switch (name) {
       'create_deep_app_v3' =>
-        '请遵循 DeepCloud MCP 闭环新建 DeepPage DSL v3 应用「${val('title', '示例工具')}」（目标：${val('goal', '中立效率看板')}）。\n'
-            '步骤：1) list_host_capabilities(category="authoring") 与 get_rule_dev_guide(topic="deep_app", version="v3")；'
-            '2) generate_deep_app(version="v3", mode="blank-workbench")；'
+        '请遵循 DeepCloud MCP 闭环新建统一 DeepPage DSL 应用「${val('title', '示例工具')}」（目标：${val('goal', '中立效率看板')}）。\n'
+            '步骤：1) list_host_capabilities(category="authoring") 与 get_rule_dev_guide(topic="deep_app")；'
+            '2) generate_deep_app(mode="blank-workbench")；'
             '3) validate_rule -> test_rule_draft -> preview_deep_app，并按 ackPoll 轮询 get_rule_debug_logs(runId=...)；'
             '4) 确认无误后带 idempotencyKey 调用 save_rule。',
       'compose_cross_app_blocks' =>

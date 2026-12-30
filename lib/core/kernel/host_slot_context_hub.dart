@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'custom_slot_models.dart';
 import 'player_slot_bridge.dart';
 
 typedef SlotEventListener = void Function(String eventName, Map<String, dynamic> payload);
+typedef SlotInvokeHandler = FutureOr<dynamic> Function(String method, Map<String, dynamic> params);
 
 /// 宿主插槽全局只读上下文与子向父双向事件中枢
 ///
@@ -19,6 +21,7 @@ class HostSlotContextHub extends ChangeNotifier {
   String _themeBrightness = 'dark';
   int _channelSeq = 0;
   final Map<String, SlotEventListener> _eventChannels = {};
+  final Map<String, SlotInvokeHandler> _invokeHandlers = {};
 
   String get surface => _surface;
   String get currentRuleId => _currentRuleId;
@@ -100,6 +103,39 @@ class HostSlotContextHub extends ChangeNotifier {
     return true;
   }
 
+  void registerInvokeHandler(String key, SlotInvokeHandler handler) {
+    final clean = key.trim();
+    if (clean.isEmpty) return;
+    _invokeHandlers[clean] = handler;
+  }
+
+  void unregisterInvokeHandler(String key) {
+    _invokeHandlers.remove(key.trim());
+  }
+
+  Future<({bool ok, dynamic data, String? error, bool timedOut})> invokeSlotMethod({
+    required String slotId,
+    required String pluginId,
+    required String method,
+    required Map<String, dynamic> params,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final handler = (slotId.isNotEmpty ? _invokeHandlers[slotId] : null) ??
+        (pluginId.isNotEmpty ? _invokeHandlers[pluginId] : null);
+    if (handler == null) {
+      return (ok: false, data: null, error: '未挂载目标插槽处理器 (${slotId.isNotEmpty ? slotId : pluginId})', timedOut: false);
+    }
+    try {
+      final result = await Future<dynamic>.sync(() => handler(method, Map<String, dynamic>.from(params)))
+          .timeout(timeout);
+      return (ok: true, data: result, error: null, timedOut: false);
+    } on TimeoutException {
+      return (ok: false, data: null, error: '插槽调用超时 ($method)', timedOut: true);
+    } catch (e) {
+      return (ok: false, data: null, error: '$e', timedOut: false);
+    }
+  }
+
   @visibleForTesting
   void resetForTest() {
     _surface = 'home';
@@ -108,5 +144,6 @@ class HostSlotContextHub extends ChangeNotifier {
     _themeBrightness = 'dark';
     _channelSeq = 0;
     _eventChannels.clear();
+    _invokeHandlers.clear();
   }
 }

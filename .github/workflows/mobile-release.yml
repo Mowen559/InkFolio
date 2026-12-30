@@ -327,6 +327,20 @@ jobs:
           echo "Building split-per-abi for: ${TARGET_ARG}"
           flutter build apk --split-per-abi --target-platform "${TARGET_ARG}" --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
+      - name: Preserve Mobile Split-ABI APKs before TV Build
+        if: ${{ needs.prepare.outputs.build_android_arm64 == 'true' || needs.prepare.outputs.build_android_armv7 == 'true' }}
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          if [ "${{ needs.prepare.outputs.build_android_arm64 }}" = "true" ]; then
+            mkdir -p dist-android-arm64
+            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_armv7 }}" = "true" ]; then
+            mkdir -p dist-android-armv7
+            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
+          fi
+
       - name: Build Universal APK (Release)
         if: ${{ needs.prepare.outputs.build_android_universal == 'true' }}
         run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
@@ -368,13 +382,11 @@ jobs:
           mkdir -p dist-android-meta
           APKS=()
           if [ "${{ needs.prepare.outputs.build_android_arm64 }}" = "true" ]; then
-            mkdir -p dist-android-arm64
-            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
+            test -f "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
             APKS+=("dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk")
           fi
           if [ "${{ needs.prepare.outputs.build_android_armv7 }}" = "true" ]; then
-            mkdir -p dist-android-armv7
-            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
+            test -f "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
             APKS+=("dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk")
           fi
           if [ "${{ needs.prepare.outputs.build_android_universal }}" = "true" ]; then

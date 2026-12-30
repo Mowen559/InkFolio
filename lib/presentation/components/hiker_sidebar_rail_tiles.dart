@@ -3,6 +3,7 @@ import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/kernel/slot_shortcut_codec.dart';
+import '../kernel/home_slot_hosts.dart';
 import '../kernel/slot_icon_view.dart';
 import 'hiker_sidebar_secondary_pane.dart';
 import 'sidebar_visibility_policy.dart';
@@ -173,6 +174,7 @@ List<Widget> buildSidebarRailWidgets({
           selected: activeDynamicKey == slot.uniqueKey,
           compact: compact,
           iconOnly: iconOnly,
+          isExternal: isSidebarFullscreenSlot(slot),
           isTv: isTv,
           isDark: isDark,
           theme: theme,

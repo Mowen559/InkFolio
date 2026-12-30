@@ -5,6 +5,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
+import '../../core/dsl/dsl_state_ops_helper.dart';
 import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
 import '../../core/kernel/contribution_registry.dart';
@@ -45,6 +46,7 @@ class DeepPageRenderer extends StatefulWidget {
   final DeepNodeDefinition root;
   final Map<String, dynamic> state;
   final Map<String, dynamic> appState;
+  final Map<String, dynamic> pageComputed;
   final Map<String, dynamic> route;
   final Map<String, dynamic> form;
   final bool loading;
@@ -66,6 +68,7 @@ class DeepPageRenderer extends StatefulWidget {
     required this.root,
     required this.state,
     this.appState = const {},
+    this.pageComputed = const {},
     this.route = const {},
     this.form = const {},
     this.loading = false,
@@ -119,21 +122,26 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
   Map<String, dynamic> _scope(
           {Map<String, dynamic>? item,
           int? index,
-          Map<String, dynamic>? compProps}) =>
-      {
-        if (compProps == null) ...{
-          'state': widget.state,
-          'appState': widget.appState,
-          'route': widget.route,
-          if (!widget.pkg.isStrictContract) 'params': widget.route,
-          'form': widget.form,
-          'room': TogetherRoomService.instance.toSnapshotMap(),
-          'env': DslV3StyleTokens.buildEnvScope(context),
-        },
-        if (compProps != null) 'props': compProps,
-        if (item != null) 'item': item,
-        if (index != null) 'index': index,
-      };
+          Map<String, dynamic>? compProps}) {
+    final base = {
+      'state': widget.state,
+      'appState': widget.appState,
+      'route': widget.route,
+      if (!widget.pkg.isStrictContract) 'params': widget.route,
+      'form': widget.form,
+      'room': TogetherRoomService.instance.toSnapshotMap(),
+      'env': DslV3StyleTokens.buildEnvScope(context),
+    };
+    final computed = widget.pageComputed.isEmpty
+        ? const <String, dynamic>{}
+        : DslStateOpsHelper.evaluatePageComputed(widget.pageComputed, base);
+    return {
+      if (compProps == null) ...{...base, 'computed': computed},
+      if (compProps != null) 'props': compProps,
+      if (item != null) 'item': item,
+      if (index != null) 'index': index,
+    };
+  }
 
   Map<String, dynamic> _resolveProps(DeepNodeDefinition node,
       {Map<String, dynamic>? item,
@@ -154,6 +162,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     if (!raw.contains(r'${') &&
         (raw.startsWith('state.') ||
             raw.startsWith('appState.') ||
+            raw.startsWith('computed.') ||
             raw.startsWith('route.') ||
             (!widget.pkg.isStrictContract && raw.startsWith('params.')) ||
             raw.startsWith('props.') ||
@@ -225,6 +234,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     List<Map<String, dynamic>>? siblingItems,
     Map<String, dynamic>? compProps,
     List<DeepNodeDefinition>? slotChildren,
+    Map<String, List<DeepNodeDefinition>>? namedSlots,
     Map<String, List<Map<String, dynamic>>>? compEvents,
     int componentDepth = 0,
   }) {
@@ -278,10 +288,11 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
       outerScope: _scope(item: item, index: index),
       componentDepth: componentDepth,
       slotChildren: slotChildren,
+      namedSlots: namedSlots,
       compEvents: compEvents ?? node.events,
       evalFn: DslExpressionAndExtractors.evaluate,
       renderScoped: (nextNode,
-              {compProps, slotChildren, compEvents, componentDepth = 0}) =>
+              {compProps, slotChildren, namedSlots, compEvents, componentDepth = 0}) =>
           _buildBoxWidget(
         context,
         nextNode,
@@ -291,6 +302,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         siblingItems: siblingItems,
         compProps: compProps,
         slotChildren: slotChildren,
+        namedSlots: namedSlots,
         compEvents: compEvents,
         componentDepth: componentDepth,
       ),
@@ -326,6 +338,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
             siblingItems: siblingItems,
             compProps: compProps,
             slotChildren: slotChildren,
+            namedSlots: namedSlots,
             compEvents: compEvents,
             componentDepth: componentDepth);
 

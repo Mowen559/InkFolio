@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/window/window_service.dart';
+import '../kernel/kernel_slot_bar.dart';
 import '../theme/deep_ui_tokens.dart';
 import '../theme/liquid_glass_style.dart';
 import 'desktop_window_controls.dart';
+import 'managed_proxy_status_pill.dart';
 import 'title_bar_media_actions.dart';
 import 'tv_focusable_card.dart';
 

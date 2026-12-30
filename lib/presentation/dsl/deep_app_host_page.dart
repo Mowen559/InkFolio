@@ -10,6 +10,7 @@ import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../pages/player/docked_player_stage.dart';
@@ -331,6 +332,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
             root: pageDef.root,
             state: DslDetailResumeHelper.effectiveBuildState(_state, activeReq, _inlineEpisodeIndex),
             appState: _appStateNotifier.value,
+            pageComputed: pageDef.computed,
             route: widget.routeParams,
             form: _form,
             loading: _loading,

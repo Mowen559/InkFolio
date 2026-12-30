@@ -7,6 +7,7 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import '../engine/bridge/native_directory_picker.dart';
 import '../engine/catvod/catvod_ios_jsc_shim_script.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../market/import/hiker_archive_import_service.dart';
@@ -70,9 +71,13 @@ class LocalResourceImportService {
   }
 
   static Future<LocalResourceImportSummary?> pickAndImportDirectory({String? sandboxPyDirOverride}) async {
-    final dirPath = await FilePicker.getDirectoryPath(dialogTitle: '选择要递归导入的源文件夹');
-    if (dirPath == null || dirPath.trim().isEmpty) return null;
-    return importDirectory(dirPath, sandboxPyDirOverride: sandboxPyDirOverride);
+    final handle = await NativeDirectoryPicker.pickDirectory(dialogTitle: '选择要递归导入的源文件夹');
+    if (handle == null || handle.path.trim().isEmpty) return null;
+    try {
+      return await importDirectory(handle.path, sandboxPyDirOverride: sandboxPyDirOverride);
+    } finally {
+      await handle.release();
+    }
   }
 
   static Future<LocalResourceImportSummary?> pickAndImportZip({String? sandboxPyDirOverride}) async {

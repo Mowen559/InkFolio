@@ -112,6 +112,7 @@ class DanmakuView extends StatefulWidget {
     for (int i = low; i < sortedItems.length; i++) {
       final item = sortedItems[i];
       if (item.time > curSec) break;
+      if (!DanmakuPreferences.instance.isModeVisible(item.mode)) continue;
       final mode = DanmakuItem.normalizeMode(item.mode);
       if (minEntryTimeSec != null && mode != 4 && mode != 5 && item.time < minEntryTimeSec) {
         continue;
@@ -468,17 +469,10 @@ class _DanmakuCanvasPainter extends CustomPainter {
         continue;
       }
 
-      final mode = DanmakuItem.normalizeMode(item.mode);
-      if (mode == 4 || mode == 5) {
-        final x = ((size.width - pair.width) / 2.0).clamp(0.0, size.width);
-        pair.paint(canvas, Offset(x, y));
-      } else {
-        final progress = (curSec - item.time) / windowSec;
-        final totalTravel = size.width + pair.width;
-        final x = size.width - progress * totalTravel;
-        if (x > size.width || x + pair.width < 0) continue;
-        pair.paint(canvas, Offset(x, y));
-      }
+      final progress = (curSec - item.time) / windowSec;
+      final x = DanmakuPainterCache.computeDrawX(rawMode: item.mode, canvasWidth: size.width, textWidth: pair.width, progress: progress);
+      if (x > size.width || x + pair.width < 0) continue;
+      pair.paint(canvas, Offset(x, y));
     }
   }
 

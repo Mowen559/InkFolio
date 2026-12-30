@@ -273,7 +273,16 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             externalInstallNotice: _externalInstallNotice,
             onCancel: () => _cancelToken?.cancel('user_cancelled'),
             onOpenFile: _openDownloaded,
-            onRevealFolder: () => AppUpdateService.instance.revealInFolder(_downloadedPath!),
+            onRevealFolder: () async {
+              final path = _downloadedPath;
+              if (path == null) return;
+              final opened = await AppUpdateService.instance.revealInFolder(path);
+              if (!opened && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('未检测到可用文件管理器，安装包已保存至：$path')),
+                );
+              }
+            },
             onCopyLink: _downloadedAsset != null ? () => _copyAcceleratedLink(_downloadedAsset!) : null,
           ),
         ],

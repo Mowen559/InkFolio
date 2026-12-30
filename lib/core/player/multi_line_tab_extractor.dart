@@ -339,12 +339,12 @@ class MultiLineTabExtractor {
           initialPageParams: pageParams,
         );
       }
-      for (int i = 0; i < tabButtons.length && probed < 7; i++) {
+      for (int i = 0; i < tabButtons.length && probed < 5; i++) {
         if (i == activeIdx || isCancelled?.call() == true) {
           if (isCancelled?.call() == true) break;
           continue;
         }
-        final budgetMs = rawLines.length < 2 ? 7500 : 6000;
+        final budgetMs = rawLines.length < 2 ? 5500 : (rawLines.length >= 4 ? 2200 : 3500);
         if (watch.elapsedMilliseconds > budgetMs) break;
         final tab = tabButtons[i];
         final script = HikerActionParser.parseScriptAction(tab.url ?? '');
@@ -355,7 +355,7 @@ class MultiLineTabExtractor {
             ? 'var input = ${jsonEncode(script.baseUrl)}; '
             : '';
         await engine.executeCode('js:$basePrefix$rawJs', fromAction: true);
-        if (isCancelled?.call() == true || (watch.elapsedMilliseconds > 8000 && rawLines.length >= 2)) break;
+        if (isCancelled?.call() == true || (watch.elapsedMilliseconds > 5500 && rawLines.length >= 2)) break;
         final nextItems = await engine.executeCode(code);
         if (isCancelled?.call() == true) break;
         final nextPlayable = extractEpisodesFromTabPage(nextItems, extraTabNames: knownTabNames);
@@ -366,7 +366,7 @@ class MultiLineTabExtractor {
       }
     } catch (_) {
     } finally {
-      if (!ownsEngine && probed > 0 && activeIdx >= 0 && activeIdx < tabButtons.length && isCancelled?.call() != true) {
+      if (!ownsEngine && probed > 0 && touchedKeys.isNotEmpty && activeIdx >= 0 && activeIdx < tabButtons.length && isCancelled?.call() != true) {
         final restoreScript = HikerActionParser.parseScriptAction(tabButtons[activeIdx].url ?? '');
         if (restoreScript != null) {
           try {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -89,6 +90,9 @@ class MultiLineTabCache {
               putMemory(scopeKey, parsed);
               return parsed;
             }
+            if (varReaderOverride == null) {
+              unawaited(AppDatabase.instance.clearVar(scopeKey).catchError((_) {}));
+            }
           }
         } catch (_) {}
       }
@@ -136,6 +140,36 @@ class MultiLineTabCache {
     } catch (_) {
       return null;
     }
+  }
+
+  /// 批量清理 SQLite 中已超过 TTL 的 `__dc_tab_agg_v1_*` 过期快照，防止孤儿 KV 堆积
+  static Future<int> pruneExpiredSnapshots({
+    Future<Map<String, String>> Function(String prefix)? loadByPrefixOverride,
+    Future<void> Function(String key)? deleteKeyOverride,
+  }) async {
+    int removed = 0;
+    try {
+      final entries = loadByPrefixOverride != null
+          ? await loadByPrefixOverride(_keyPrefix)
+          : await AppDatabase.instance.getScopedVars(_keyPrefix);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final e in entries.entries) {
+        if (!e.key.startsWith(_keyPrefix)) continue;
+        bool expired = true;
+        try {
+          final decoded = jsonDecode(e.value);
+          if (decoded is Map && decoded['ts'] is num) {
+            final age = now - (decoded['ts'] as num).toInt();
+            expired = age < 0 || age > snapshotTtl.inMilliseconds;
+          }
+        } catch (_) {}
+        if (expired) {
+          await (deleteKeyOverride ?? AppDatabase.instance.clearVar)(e.key);
+          removed++;
+        }
+      }
+    } catch (_) {}
+    return removed;
   }
 
   static MultiLineTabPayload? _decodeTtlSnapshot(String raw) {

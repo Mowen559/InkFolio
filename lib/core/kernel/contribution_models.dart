@@ -363,6 +363,7 @@ class ContributionBundle {
             entryPage: pkg.entryPage,
             carrier: 'dsl',
             source: 'author',
+            presentation: d.$2 == 'sidebar.panel' ? 'page' : 'sidePanel',
             target: {'appId': pkg.id, 'entryPage': pkg.entryPage},
           ));
         }

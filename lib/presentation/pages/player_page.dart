@@ -18,7 +18,7 @@ import '../../core/device/tv_remote_key_mapper.dart';
 import '../../core/download/download_service.dart';
 import '../../core/dsl/dsl_episode_play_resolver.dart';
 import '../../core/history/history_display_formatter.dart';
-import '../../core/history/history_episode_snapshot.dart';
+import '../../core/history/history_episode_snapshot.dart'; import '../../core/history/canonical_media_identity.dart'; import '../../core/history/history_resume_storage_helper.dart';
 import '../../core/player/active_media_coordinator.dart';
 import '../../core/player/danmaku/danmaku_session_coordinator.dart';
 import '../../core/player/danmaku_plugin_provider.dart';

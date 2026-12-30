@@ -36,7 +36,7 @@ class DeveloperManualEntryCard extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '开发者手册（海阔规则 · DSL v1/v2/v3）',
+                '开发者手册（海阔规则 · DeepPage DSL）',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

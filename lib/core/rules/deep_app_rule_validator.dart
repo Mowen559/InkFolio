@@ -1,4 +1,5 @@
 import '../agent/generated_oss_widgets.g.dart';
+import '../dsl/dsl_unified_expr_engine.dart';
 import '../ui_assets/ui_asset_data.dart';
 import '../ui_assets/ui_asset_providers.dart';
 import 'dart:convert';
@@ -6,17 +7,17 @@ import '../../domain/dsl/deep_page_models.dart';
 import 'deep_app_dev_guide.dart';
 import 'hiker_rule_validator.dart';
 
-/// 墨海原生 DeepPage DSL v1 静态结构与跨端安全性校验器
+/// 墨海原生统一 DeepPage DSL 静态结构与跨端安全性校验器
 ///
 /// 对标 packages/deep-page-dsl/src/validator.js，覆盖协议版本、app 元信息、
-/// 管道算子、${...} 表达式作用域根、页面引用、复合组件循环依赖及移动端降级提醒。
+/// 管道算子、AST ${...} 表达式作用域根、页面引用、复合组件循环依赖及移动端降级提醒。
 class DeepAppRuleValidator {
   DeepAppRuleValidator._();
 
   static final RegExp _appIdRegex = RegExp(r'^[a-z0-9][a-z0-9._-]{1,63}$');
-  static final RegExp _exprTokenRegex = RegExp(r'\$\{([^}]*)\}');
-  static final RegExp _validPathRegex = RegExp(
-      r'^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+|\[\d+\])*(?:\s*\|\s*[a-zA-Z_][a-zA-Z0-9_]*)*$');
+  static const Set<String> _exprKeywords = {'true', 'false', 'null', r'$'};
+  static final RegExp _forbiddenExprSyntax = RegExp(
+      r'(?:;\s*\S|(?<![=!<>])=(?!=)|\b(?:new|function|eval|return|this|window|globalThis|process)\b)');
 
   static HikerRuleValidationResult validateRawJson(String rawJson) {
     try {
@@ -63,18 +64,13 @@ class DeepAppRuleValidator {
     }
 
     if (input['kind'] != 'DeepApp') {
-      errors.add(const HikerValidationIssue(
-        field: 'kind',
-        severity: 'error',
-        message: '顶层 kind 必须为 "DeepApp"',
-      ));
+      errors.add(const HikerValidationIssue(field: 'kind', severity: 'error', message: '顶层 kind 必须为 "DeepApp"'));
     }
     if (input['schemaVersion'] != '1.0') {
-      errors.add(const HikerValidationIssue(
-        field: 'schemaVersion',
-        severity: 'error',
-        message: 'schemaVersion 必须为 "1.0"',
-      ));
+      errors.add(const HikerValidationIssue(field: 'schemaVersion', severity: 'error', message: 'schemaVersion 必须为 "1.0"'));
+    }
+    if (input['dslContract'] != null && !const {'v1', 'v2', 'v3', 'v4'}.contains(input['dslContract'].toString())) {
+      errors.add(HikerValidationIssue(field: 'dslContract', severity: 'error', message: '不支持的 DSL 契约版本 "${input['dslContract']}"'));
     }
 
     _validateAppMeta(input['app'], errors);
@@ -82,30 +78,18 @@ class DeepAppRuleValidator {
     final extendsData = input['extendsData'];
     if (extendsData != null) {
       if (extendsData is! Map) {
-        errors.add(const HikerValidationIssue(
-          field: 'extendsData',
-          severity: 'error',
-          message: 'extendsData 必须为对象',
-        ));
+        errors.add(const HikerValidationIssue(field: 'extendsData', severity: 'error', message: 'extendsData 必须为对象'));
       } else {
         final tpl = extendsData['template']?.toString() ?? '';
         if (!DeepAppDevGuide.dataConnectorTemplates.contains(tpl)) {
-          errors.add(HikerValidationIssue(
-            field: 'extendsData.template',
-            severity: 'error',
-            message: '未知的数据连接器模板 "$tpl"',
-          ));
+          errors.add(HikerValidationIssue(field: 'extendsData.template', severity: 'error', message: '未知的数据连接器模板 "$tpl"'));
         }
       }
     }
 
     final rawPages = input['pages'];
     if (rawPages is! Map || rawPages.isEmpty) {
-      errors.add(const HikerValidationIssue(
-        field: 'pages',
-        severity: 'error',
-        message: 'pages 必须包含至少一个页面定义',
-      ));
+      errors.add(const HikerValidationIssue(field: 'pages', severity: 'error', message: 'pages 必须包含至少一个页面定义'));
     }
 
     final expanded = DeepAppPackage.fromJson(input);
@@ -167,6 +151,9 @@ class DeepAppRuleValidator {
             ? (pMap['targets'] as List).map((e) => e.toString()).toList()
             : const ['desktop', 'mobile'];
         final supportsMobile = targets.contains('mobile');
+        if (pMap['computed'] is Map) {
+          _checkExpressions(pMap['computed'], 'pages.$pKey.computed', errors);
+        }
         final root = pMap['root'];
         if (root is Map) {
           _validateNode(
@@ -198,68 +185,71 @@ class DeepAppRuleValidator {
 
   static void _validateAppMeta(dynamic app, List<HikerValidationIssue> errors) {
     if (app is! Map) {
-      errors.add(const HikerValidationIssue(
-        field: 'app',
-        severity: 'error',
-        message: '缺少 app 元信息对象',
-      ));
+      errors.add(const HikerValidationIssue(field: 'app', severity: 'error', message: '缺少 app 元信息对象'));
       return;
     }
-    final appId = app['id']?.toString() ?? '';
-    if (!_appIdRegex.hasMatch(appId)) {
-      errors.add(const HikerValidationIssue(
-        field: 'app.id',
-        severity: 'error',
-        message: 'app.id 必须为 2~64 位小写字母、数字、点、下划线或连字符',
-      ));
+    if (!_appIdRegex.hasMatch(app['id']?.toString() ?? '')) {
+      errors.add(const HikerValidationIssue(field: 'app.id', severity: 'error', message: 'app.id 必须为 2~64 位小写字母、数字、点、下划线或连字符'));
     }
-    final appName = app['name']?.toString().trim() ?? '';
-    if (appName.isEmpty) {
-      errors.add(const HikerValidationIssue(
-        field: 'app.name',
-        severity: 'error',
-        message: 'app.name 不能为空',
-      ));
+    if ((app['name']?.toString().trim() ?? '').isEmpty) {
+      errors.add(const HikerValidationIssue(field: 'app.name', severity: 'error', message: 'app.name 不能为空'));
     }
     final rawVer = app['version'];
     final ver = rawVer is int ? rawVer : int.tryParse(rawVer?.toString() ?? '');
     if (ver == null || ver < 1) {
-      errors.add(const HikerValidationIssue(
-        field: 'app.version',
-        severity: 'error',
-        message: 'app.version 必须为正整数（如 1, 2）',
-      ));
+      errors.add(const HikerValidationIssue(field: 'app.version', severity: 'error', message: 'app.version 必须为正整数（如 1, 2）'));
     }
+  }
+
+  static String _stripStringLiterals(String expr) {
+    final sb = StringBuffer();
+    String? quote;
+    for (var i = 0; i < expr.length; i++) {
+      final ch = expr[i];
+      if (quote != null) {
+        if (ch == r'\' && i + 1 < expr.length) { i++; continue; }
+        if (ch == quote) { quote = null; sb.write(' '); }
+        continue;
+      }
+      if (ch == "'" || ch == '"') { quote = ch; sb.write(' '); continue; }
+      sb.write(ch);
+    }
+    return sb.toString();
   }
 
   static void _checkExpressions(
       dynamic value, String path, List<HikerValidationIssue> errors) {
     if (value is String) {
-      if (value.contains(r'${') && !RegExp(r'\$\{[^}]+\}').hasMatch(value)) {
-        errors.add(HikerValidationIssue(
-          field: path,
-          severity: 'error',
-          message: '未闭合或语法非法的绑定表达式: "$value"',
-        ));
+      if (!value.contains(r'${')) return;
+      final spans = DslUnifiedExprEngine.findTemplateExpressions(value);
+      final tailOffset = spans.isNotEmpty ? spans.last.end : 0;
+      if (spans.isEmpty || value.substring(tailOffset).contains(r'${')) {
+        errors.add(HikerValidationIssue(field: path, severity: 'error', message: '未闭合或语法非法的绑定表达式: "$value"'));
         return;
       }
-      for (final m in _exprTokenRegex.allMatches(value)) {
-        final expr = (m.group(1) ?? '').trim();
-        if (expr.isEmpty || !_validPathRegex.hasMatch(expr)) {
-          errors.add(HikerValidationIssue(
-            field: path,
-            severity: 'error',
-            message: '非法表达式路径 "\${$expr}"',
-          ));
+      for (final span in spans) {
+        final parts = DslUnifiedExprEngine.splitTopLevelPipes(span.expr.trim());
+        final head = parts.isEmpty ? '' : parts.first.trim();
+        if (head.isEmpty || _forbiddenExprSyntax.hasMatch(_stripStringLiterals(head))) {
+          errors.add(HikerValidationIssue(field: path, severity: 'error', message: '非法表达式路径 "\${${span.expr}}"'));
           continue;
         }
-        final root = expr.split(RegExp(r'[.\[]')).first;
-        if (!DeepAppDevGuide.expressionRoots.contains(root)) {
-          errors.add(HikerValidationIssue(
-            field: path,
-            severity: 'error',
-            message: '未知表达式作用域根 "$root"（在 "\${$expr}" 中）',
-          ));
+        final stripped = _stripStringLiterals(head);
+        for (final m in RegExp(r'\.\s*([a-zA-Z_$][a-zA-Z0-9_$]*)').allMatches(stripped)) {
+          if (DslUnifiedExprEngine.isForbiddenProtoKey(m.group(1)!)) {
+            errors.add(HikerValidationIssue(field: path, severity: 'error', message: '表达式禁止访问原型属性 "\${${span.expr}}"'));
+          }
+        }
+        for (final m in RegExp(r'(?<![.\w$])([a-zA-Z_$][a-zA-Z0-9_$]*)(?![\w$])').allMatches(stripped)) {
+          final id = m.group(1)!;
+          if (_exprKeywords.contains(id)) continue;
+          if (DslUnifiedExprEngine.isForbiddenProtoKey(id)) {
+            errors.add(HikerValidationIssue(field: path, severity: 'error', message: '表达式禁止访问原型属性 "\${${span.expr}}"'));
+            continue;
+          }
+          if (!DeepAppDevGuide.expressionRoots.contains(id) && id != 'input' && id != 'error') {
+            errors.add(HikerValidationIssue(field: path, severity: 'error', message: '未知表达式作用域根 "$id"（在 "\${${span.expr}}" 中）'));
+          }
         }
       }
       return;
@@ -303,6 +293,8 @@ class DeepAppRuleValidator {
           message: '未知的开源直通组件类型 "$type"',
         ));
       }
+    } else if (type == 'Slot') {
+      // 复合组件命名插槽占位符
     } else if (!DeepAppDevGuide.allBuiltinComponents.contains(type)) {
       errors.add(HikerValidationIssue(
         field: '$path.type',

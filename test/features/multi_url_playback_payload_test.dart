@@ -139,5 +139,24 @@ void main() {
       expect(multiEntries[1].headers['User-Agent'], equals('UA2'));
       expect(multiEntries[1].headers['Referer'], equals('https://ref.example.com/'));
     });
+
+    test('6. 通用 <scheme>:// 前缀 + 单引号 JS 对象字面量（含转义引号与花括号）正确解析', () {
+      const customPayload =
+          "customPlay://{urls:['https://cdn.example.com/v.m3u8?a=1&b=2'],names:['it\\'s \"HD\"}'],headers:[{'User-Agent':'UA-Single','Referer':'https://ref.example.com/'}]}#isVideo=true#";
+
+      expect(HikerActionParser.parseScriptAction(customPayload), isNull);
+      expect(HikerActionParser.parseNavigation(customPayload).kind,
+          equals(HikerNavKind.video));
+
+      final entries = HikerActionParser.parsePlaybackPayload(customPayload);
+      expect(entries.length, equals(1));
+      expect(entries.single.label, equals('it\'s "HD"}'));
+      expect(entries.single.url, equals('https://cdn.example.com/v.m3u8?a=1&b=2'));
+      expect(entries.single.headers['User-Agent'], equals('UA-Single'));
+      expect(entries.single.headers['Referer'], equals('https://ref.example.com/'));
+
+      // 未闭合单引号应安全返回 null，不抛异常
+      expect(HikerActionParser.parsePlaybackPayload("customPlay://{urls:['https://broken}"), isEmpty);
+    });
   });
 }

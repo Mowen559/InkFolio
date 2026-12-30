@@ -169,8 +169,12 @@ class AppReleaseInfo {
     if (candidates.isEmpty) return null;
 
     if (target == ReleasePlatform.android && isTv) {
-      final tvAsset = candidates.where((a) => a.isTvAsset).firstOrNull;
-      if (tvAsset != null) return tvAsset;
+      final tvCandidates = candidates.where((a) => a.isTvAsset).toList();
+      if (tvCandidates.isNotEmpty) {
+        return _matchByArch(tvCandidates, preferredArch) ??
+            tvCandidates.where((a) => a.archHint == 'universal').firstOrNull ??
+            tvCandidates.first;
+      }
       final univ = candidates.where((a) => a.archHint == 'universal').firstOrNull;
       if (univ != null) return univ;
     }
@@ -179,15 +183,8 @@ class AppReleaseInfo {
         ? (candidates.where((a) => !a.isTvAsset).toList()..ifEmptyAddAll(candidates))
         : candidates;
 
-    if (preferredArch != null && preferredArch.isNotEmpty) {
-      final normArch = ReleaseAsset.extractArchHint(preferredArch) ?? preferredArch.toLowerCase();
-      for (final item in pool) {
-        final hint = item.archHint?.toLowerCase();
-        if (hint != null && (normArch == hint || normArch.contains(hint) || hint.contains(normArch))) {
-          return item;
-        }
-      }
-    }
+    final archMatch = _matchByArch(pool, preferredArch);
+    if (archMatch != null) return archMatch;
 
     if (target == ReleasePlatform.android) {
       final univ = pool.where((a) => a.archHint == 'universal').firstOrNull;
@@ -198,6 +195,18 @@ class AppReleaseInfo {
       return _firstByExtensions(pool, const ['.dmg', '.pkg', '.zip']) ?? pool.first;
     }
     return pool.first;
+  }
+
+  static ReleaseAsset? _matchByArch(List<ReleaseAsset> pool, String? preferredArch) {
+    if (preferredArch == null || preferredArch.isEmpty) return null;
+    final normArch = ReleaseAsset.extractArchHint(preferredArch) ?? preferredArch.toLowerCase();
+    for (final item in pool) {
+      final hint = item.archHint?.toLowerCase();
+      if (hint != null && (normArch == hint || normArch.contains(hint) || hint.contains(normArch))) {
+        return item;
+      }
+    }
+    return null;
   }
 
   static ReleaseAsset? _firstByExtensions(List<ReleaseAsset> pool, List<String> exts) {

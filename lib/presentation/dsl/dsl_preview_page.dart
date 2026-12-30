@@ -8,6 +8,7 @@ import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../core/dsl/dsl_web_embed_controller.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/toolkits/builtin_toolkit_registry.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../toolkits/dsl_source_card_actions.dart';
@@ -145,7 +146,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
           },
           onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
           onNavigate: (p, m) => _openSubPage(p, m),
-          onNavigateEx: (p, m, _, onRet) => _openSubPage(p, m, onReturn: onRet),
+          onNavigateEx: (p, m, mode, onRet) => _openSubPage(p, m, mode: mode, onReturn: onRet),
           onNavigateApp: _openExternalApp,
         );
       }).catchError((e, st) {
@@ -207,19 +208,18 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     }
   }
 
-  Future<void> _openSubPage(String targetPage, Map<String, dynamic> params, {List<Map<String, dynamic>>? onReturn}) async {
+  Future<void> _openSubPage(String targetPage, Map<String, dynamic> params, {String mode = 'push', List<Map<String, dynamic>>? onReturn}) async {
     if (!_pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    final res = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(
-          pkg: _pkg,
-          initialPage: targetPage,
-          routeParams: params,
-          customExecutor: _pipelineExecutor,
-          sharedAppState: _appStateNotifier,
-        ),
-      ),
+    if (mode != 'replace' && targetPage == _pageKey && params.isEmpty) { _bootInitial(bypassCache: true); return; }
+    final routeKey = SafeNavigator.deepAppRouteKey(_pkg.id, targetPage, params);
+    final route = MaterialPageRoute<dynamic>(
+      settings: const RouteSettings(name: '/deep_app'),
+      builder: (_) => DeepAppHostPage(pkg: _pkg, initialPage: targetPage, routeParams: params, customExecutor: _pipelineExecutor, sharedAppState: _appStateNotifier),
     );
+    final Future<dynamic> navFuture = mode == 'replace'
+        ? SafeNavigator.pushReplacementUnique(context, route, dedupeKey: routeKey)
+        : SafeNavigator.pushUnique(context, route, dedupeKey: routeKey);
+    final res = await navFuture;
     if (!mounted) return;
     final eventPayload = {'result': res is Map ? Map<String, dynamic>.from(res) : res};
     if (onReturn != null && onReturn.isNotEmpty) {
@@ -318,23 +318,23 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   }
 
   Future<bool> _openExternalApp(String appId, String targetPage, Map<String, dynamic> params) async {
-    final targetPkg = await DslAppRepository.resolveAppById(appId);
-    if (!mounted) return false;
-    if (targetPkg == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
+    final lockKey = 'nav:${SafeNavigator.deepAppRouteKey(appId, targetPage, params)}';
+    final opened = await SafeNavigator.runWithNavLock<bool>(lockKey, () async {
+      final targetPkg = await DslAppRepository.resolveAppById(appId);
+      if (!mounted) return false;
+      if (targetPkg == null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')));
+        return false;
+      }
+      final effectivePage = targetPkg.mobilePages.containsKey(targetPage) ? targetPage : targetPkg.entryPage;
+      await SafeNavigator.pushUnique(
+        context,
+        MaterialPageRoute(settings: const RouteSettings(name: '/deep_app'), builder: (_) => DeepAppHostPage(pkg: targetPkg, initialPage: effectivePage, routeParams: params)),
+        dedupeKey: SafeNavigator.deepAppRouteKey(targetPkg.id, effectivePage, params),
       );
-      return false;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(
-          pkg: targetPkg,
-          initialPage: targetPage,
-          routeParams: params,
-        ),
-      ),
-    );
+      return true;
+    });
+    if (opened != true) return false;
     _pipelineExecutor.evictPipelineCache(_pkg.id, 'loadNetdiskAccounts');
     _pipelineExecutor.evictPipelineCache('toolkit-netdisk-accounts');
     if (mounted && _pkg.pipelines.containsKey('loadNetdiskAccounts')) {

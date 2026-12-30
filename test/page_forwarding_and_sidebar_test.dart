@@ -144,30 +144,34 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: HikerAccordionSidebar(
-              rules: testRules,
-              currentRule: testRules.last,
-              onSelectRule: (r) => selectedRule = r,
-              onRefreshRules: () {},
-              onOpenImport: () {},
+            body: SizedBox(
+              width: 560,
+              height: 640,
+              child: HikerAccordionSidebar(
+                rules: testRules,
+                currentRule: testRules.last,
+                onSelectRule: (r) => selectedRule = r,
+                onRefreshRules: () {},
+                onOpenImport: () {},
+              ),
             ),
           ),
         ),
       );
+      await tester.pump();
 
-      // 验证类别过滤胶囊渲染
-      expect(find.text('全部'), findsOneWidget);
-      expect(find.text('视频'), findsOneWidget);
-      expect(find.text('工具'), findsOneWidget);
-      expect(find.text('音频'), findsWidgets); // 包含胶囊与分组标题
+      // 验证极简双栏第一栏核心功能入口与规则计数
+      expect(find.text('最近'), findsWidgets);
+      expect(find.text('应用'), findsOneWidget);
+      expect(find.text('6'), findsOneWidget);
+      expect(find.text('缓存'), findsOneWidget);
 
-      // 验证手风琴折叠分组
-      expect(find.text('#'), findsOneWidget);
-      expect(find.text('推荐'), findsOneWidget);
-      expect(find.text('影视'), findsOneWidget);
-      expect(find.text('未分组'), findsWidgets);
+      // 切换至「应用」页签，验证第二栏展示全部规则及单字头像/标题
+      await tester.tap(find.text('应用'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
-      // 验证规则单字头像与标题渲染
+      expect(find.text('全部'), findsWidgets);
       expect(find.text('聚合影站'), findsOneWidget);
       expect(find.text('鱼安影视'), findsOneWidget);
 
