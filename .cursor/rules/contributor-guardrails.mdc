@@ -1,0 +1,13 @@
+---
+description: Non-negotiable community & AI contributor guardrails for InkFolio (deepcloud-client)
+globs:
+alwaysApply: true
+---
+
+Follow `AGENTS.md` strictly on every edit:
+
+1. **500-Line Hard Cap**: Every new or modified source file under `lib/`, `android/`, `ios/`, `windows/`, `macos/`, `linux/` MUST stay `<= 500` lines (legacy files listed in `tool/file-size-baseline.json` may only shrink). Run `node tool/check_file_size.mjs` before finishing.
+2. **Neutrality (Zero Hardcoded Sites)**: NEVER add hardcoded third-party site domains, playback whitelists, ad-blocker domain lists, placeholder image URLs, or bundled business/scraper rules. Use `example.com` in tests.
+3. **Protected Files & Build Identity**: NEVER change `android/app/build.gradle` `applicationId`, bump `pubspec.yaml` semver before `+`, commit `.cxx/`/temp scripts, or hand-edit `assets/shims/*.bundle.js` / `*.g.dart` / `*.freezed.dart`.
+4. **Scoped Changes**: One branch / one PR per cohesive fix or feature, branched from latest `main`. Do NOT mix unrelated refactors, auth-gate changes, grid column changes, or new native player kernels into a bugfix PR.
+5. **Compatibility & Verification**: Do NOT remove upstream symbols without repo-wide search. Avoid newer Flutter-only APIs like `.withValues(alpha:)` when `.withOpacity()` works. Always run `node tool/check_file_size.mjs`, `flutter analyze`, and relevant `flutter test` suites.
