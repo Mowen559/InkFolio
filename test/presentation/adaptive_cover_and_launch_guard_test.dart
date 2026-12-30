@@ -54,6 +54,17 @@ void main() {
     expect(ctrl.value, closeTo(1.777, 0.01));
   });
 
+  test('CoverGroupAspectController 同组只允许首张探测，失败释放后可重试', () {
+    final ctrl = CoverGroupAspectController();
+    expect(ctrl.hasSamples, isFalse);
+    expect(ctrl.claimProbe(), isTrue);
+    expect(ctrl.claimProbe(), isFalse);
+    ctrl.releaseProbe();
+    expect(ctrl.claimProbe(), isTrue);
+    ctrl.reportRatio('https://a.test/1.jpg', 0.72);
+    expect(ctrl.hasSamples, isTrue);
+  });
+
   test('ColTypeResolver.resolveCoverGroupKeys groups contiguous poster grids across blank spacers', () {
     final items = [
       RuleItem(title: '热门剧集', url: 'hiker://empty', colType: ArticleColType.header),
@@ -72,6 +83,21 @@ void main() {
     expect(keys[4], isNull);
     expect(keys[5], isNotNull);
     expect(keys[5], isNot(keys[1]));
+  });
+
+  test('movie_2 gets no cover group key so each card adapts to its own image aspect ratio', () {
+    final items = [
+      RuleItem(title: '电影3 A', url: '1', img: 'https://a/1.jpg', colType: ArticleColType.movie3),
+      RuleItem(title: '电影2 A', url: '2', img: 'https://a/2.jpg', colType: ArticleColType.movie2),
+      RuleItem(title: '电影2 B', url: '3', img: 'https://a/3.jpg', colType: ArticleColType.movie2),
+      RuleItem(title: '电影3 B', url: '4', img: 'https://a/4.jpg', colType: ArticleColType.movie3),
+    ];
+    final keys = ColTypeResolver.resolveCoverGroupKeys(items);
+    expect(keys[0], isNotNull);
+    expect(keys[1], isNull);
+    expect(keys[2], isNull);
+    expect(keys[3], isNotNull);
+    expect(keys[3], isNot(keys[0]));
   });
 
   test('HikerHostBridgeShim & shims delegate to single-source HikerCoreShim without duplicating logic', () {

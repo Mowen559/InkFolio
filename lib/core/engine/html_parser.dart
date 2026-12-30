@@ -28,6 +28,7 @@ class HikerHtmlParser {
     r':(containsOwn|contains|matchesOwn|matches|eq|gt|lt|not)\(([^)]*)\)|:(first|last)(?![\w-])',
     caseSensitive: false,
   );
+  static final _hasPseudo = RegExp(r':has\(([^()]*)\)', caseSensitive: false);
   static const _scriptAttributes = {
     'href',
     'src',
@@ -243,10 +244,48 @@ class HikerHtmlParser {
   static List<dom.Element> _query(dom.Element root, String selector, bool first,
       {bool includeSelf = true}) {
     if (selector.isEmpty) return [];
+    if (_hasPseudo.hasMatch(selector)) {
+      return _queryWithHas(root, selector, first, includeSelf: includeSelf);
+    }
     if (_jsoupPseudo.hasMatch(selector)) {
       return _queryWithJsoupPseudos(root, selector, first, includeSelf: includeSelf);
     }
     return _queryCss(root, selector, first, includeSelf: includeSelf);
+  }
+
+  /// CSS `:has(...)`（如 `.thumbnail:has([data-spcode])`）：
+  /// Dart html 的 csslib 选择器不支持 :has，先按基础选择器取候选，再按后代/子元素匹配过滤。
+  static List<dom.Element> _queryWithHas(
+    dom.Element root,
+    String selector,
+    bool first, {
+    bool includeSelf = true,
+  }) {
+    final hasArgs = _hasPseudo
+        .allMatches(selector)
+        .map((m) => (m.group(1) ?? '').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final baseCss = selector.replaceAll(_hasPseudo, '').trim();
+    var candidates = _query(
+      root,
+      baseCss.isEmpty ? '*' : baseCss,
+      false,
+      includeSelf: includeSelf,
+    );
+    for (var arg in hasArgs) {
+      var normalized = arg;
+      while (normalized.startsWith('>') ||
+          normalized.startsWith('+') ||
+          normalized.startsWith('~')) {
+        normalized = normalized.substring(1).trim();
+      }
+      if (normalized.isEmpty) continue;
+      candidates = candidates
+          .where((e) => _query(e, normalized, false, includeSelf: false).isNotEmpty)
+          .toList();
+    }
+    return (first && candidates.length > 1) ? [candidates.first] : candidates;
   }
 
   static List<dom.Element> _queryWithJsoupPseudos(
@@ -329,21 +368,39 @@ class HikerHtmlParser {
   static String _ownText(dom.Element el) =>
       el.nodes.whereType<dom.Text>().map((t) => t.text).join();
 
+  static final _unquotedAttrSelector = RegExp(
+    r'''(\[[\w:-]+\s*[~|^$*]?=\s*)([^\]"'\s]+)(\s*\])''',
+  );
+  static final _plainCssIdent = RegExp(r'^[A-Za-z0-9_-]+$');
+
+  /// csslib 严格遵循 CSS 语法，`[property=og:image]` 这类未加引号且含冒号/斜杠的属性值会直接解析失败；
+  /// 海阔规则普遍使用这种宽松写法，这里先自动补引号再交给 csslib。
+  static String _normalizeAttributeSelectors(String selector) {
+    if (!selector.contains('[')) return selector;
+    return selector.replaceAllMapped(_unquotedAttrSelector, (match) {
+      final value = match.group(2)!;
+      if (_plainCssIdent.hasMatch(value)) return match.group(0)!;
+      final escaped = value.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+      return '${match.group(1)}"$escaped"${match.group(3)}';
+    });
+  }
+
   static List<dom.Element> _queryCss(dom.Element root, String selector, bool first,
       {bool includeSelf = true}) {
     if (selector.isEmpty) return [];
+    final normalized = _normalizeAttributeSelectors(selector);
     try {
       final matches = first
           ? [
-              if (root.querySelector(selector) case final dom.Element child)
+              if (root.querySelector(normalized) case final dom.Element child)
                 child
             ]
-          : root.querySelectorAll(selector);
+          : root.querySelectorAll(normalized);
       if (matches.isNotEmpty || !includeSelf) return matches;
 
       // A rule may pass a row fragment and then select its outer tag again.
       final fragment = dom.DocumentFragment()..append(root.clone(false));
-      return fragment.querySelector(selector) != null ? [root] : [];
+      return fragment.querySelector(normalized) != null ? [root] : [];
     } on Exception {
       return [];
     } on TypeError {

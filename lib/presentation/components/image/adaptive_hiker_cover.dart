@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../hiker_image.dart';
@@ -120,38 +122,95 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
     }
 
     _resolvedRatio = null;
-    final provider = CachedNetworkImageProvider(
-      url,
-      headers: (parsed.headers?.isNotEmpty ?? false) ? parsed.headers : null,
-      cacheKey: buildImageCacheKey(url, parsed.headers),
-    );
-    final stream = provider.resolve(ImageConfiguration.empty);
-    final listener = ImageStreamListener(
-      (ImageInfo info, bool _) {
-        final w = info.image.width.toDouble();
-        final h = info.image.height.toDouble();
+
+    // 同 groupKey 只探首张封面，其余卡片直接读组级当前比例（build 里由 ValueListenableBuilder 驱动）
+    CoverGroupAspectController? groupController;
+    final gKey = widget.groupKey;
+    if (gKey != null && !widget.isListLeftMode) {
+      groupController = CoverGroupAspectRegistry.obtain(
+        gKey,
+        defaultAspectRatio: widget.defaultAspectRatio,
+      );
+      if (!groupController.claimProbe()) {
+        _resolvedRatio = groupController.value;
+        return;
+      }
+    }
+
+    void probeViaProvider() {
+      if (!mounted) return;
+      final provider = CachedNetworkImageProvider(
+        url,
+        headers: (parsed.headers?.isNotEmpty ?? false) ? parsed.headers : null,
+        cacheKey: buildImageCacheKey(url, parsed.headers),
+      );
+      final stream = provider.resolve(ImageConfiguration.empty);
+      final listener = ImageStreamListener(
+        (ImageInfo info, bool _) {
+          final w = info.image.width.toDouble();
+          final h = info.image.height.toDouble();
+          if (w > 0 && h > 0) _applyResolvedRatio(url, w / h);
+          _detachListener();
+        },
+        onError: (_, __) {
+          groupController?.releaseProbe();
+          _detachListener();
+        },
+      );
+      _stream = stream;
+      _listener = listener;
+      stream.addListener(listener);
+    }
+
+    // 优先复用兜底拉取器已下载的字节，避免同一张封面「探宽高 + 渲染」各发一次请求
+    final cachedBytes =
+        HikerImageFallbackFetcher.instance.getCached(url, parsed.headers);
+    if (cachedBytes != null && cachedBytes.isNotEmpty) {
+      _probeRatioFromBytes(url, cachedBytes, groupController, probeViaProvider);
+      return;
+    }
+
+    probeViaProvider();
+  }
+
+  void _probeRatioFromBytes(
+    String url,
+    Uint8List bytes,
+    CoverGroupAspectController? groupController,
+    VoidCallback fallback,
+  ) {
+    unawaited(() async {
+      try {
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final w = frame.image.width.toDouble();
+        final h = frame.image.height.toDouble();
+        frame.image.dispose();
+        codec.dispose();
         if (w > 0 && h > 0) {
-          final ratio = w / h;
-          if (AdaptiveHikerCover._ratioCache.length >=
-              AdaptiveHikerCover._maxCacheEntries) {
-            AdaptiveHikerCover._ratioCache
-                .remove(AdaptiveHikerCover._ratioCache.keys.first);
-          }
-          AdaptiveHikerCover._ratioCache[url] = ratio;
-          _reportGroupRatio(url, ratio);
-          if (mounted && _resolvedRatio != ratio) {
-            scheduleMicrotask(() {
-              if (mounted) setState(() => _resolvedRatio = ratio);
-            });
-          }
+          if (mounted) _applyResolvedRatio(url, w / h);
+          return;
         }
-        _detachListener();
-      },
-      onError: (_, __) => _detachListener(),
-    );
-    _stream = stream;
-    _listener = listener;
-    stream.addListener(listener);
+      } catch (_) {}
+      groupController?.releaseProbe();
+      fallback();
+    }());
+  }
+
+  void _applyResolvedRatio(String url, double ratio) {
+    if (AdaptiveHikerCover._ratioCache.length >=
+            AdaptiveHikerCover._maxCacheEntries &&
+        !AdaptiveHikerCover._ratioCache.containsKey(url)) {
+      AdaptiveHikerCover._ratioCache
+          .remove(AdaptiveHikerCover._ratioCache.keys.first);
+    }
+    AdaptiveHikerCover._ratioCache[url] = ratio;
+    _reportGroupRatio(url, ratio);
+    if (mounted && _resolvedRatio != ratio) {
+      scheduleMicrotask(() {
+        if (mounted) setState(() => _resolvedRatio = ratio);
+      });
+    }
   }
 
   @override

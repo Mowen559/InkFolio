@@ -24,7 +24,8 @@ class HikerCryptoJavaCipherShim {
           this.getAffineX = function() { return this.x; };
           this.getAffineY = function() { return this.y; };
         },
-        ECPublicKeySpec: function(point, params) { this.point = point; this.params = params; }
+        ECPublicKeySpec: function(point, params) { this.point = point; this.params = params; },
+        ECParameterSpec: function() {}
       };
       global.java.security.spec = Object.assign(global.java.security.spec || {}, realSpec);
 
@@ -79,6 +80,33 @@ class HikerCryptoJavaCipherShim {
                 getEncoded: function() { return (spec && spec.getEncoded) ? spec.getEncoded() : []; }
               };
             }
+          };
+        }
+      };
+
+      // AlgorithmParameters: EC 走 JS 垫片，避免把 JS 对象 ECGenParameterSpec 传给原生 Java 代理
+      // 触发 "Pass a Java object reference or primitive arguments"（MINO/咕噜4K ECDH 握手依赖）。
+      var _origAlgorithmParameters = global.java.security.AlgorithmParameters;
+      global.java.security.AlgorithmParameters = {
+        getInstance: function(algo) {
+          var normAlgo = String(algo || '').toUpperCase();
+          if (normAlgo === 'EC') {
+            var _paramSpec = null;
+            return {
+              init: function(spec) { _paramSpec = spec; },
+              getParameterSpec: function(cls) {
+                return { algorithm: 'EC', curve: 'secp256r1', spec: _paramSpec };
+              },
+              getEncoded: function() { return new Int8Array(0); }
+            };
+          }
+          if (_origAlgorithmParameters && typeof _origAlgorithmParameters.getInstance === 'function') {
+            return _origAlgorithmParameters.getInstance(algo);
+          }
+          return {
+            init: function() {},
+            getParameterSpec: function() { return {}; },
+            getEncoded: function() { return new Int8Array(0); }
           };
         }
       };

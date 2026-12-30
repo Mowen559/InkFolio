@@ -234,9 +234,9 @@ class DslSourceCardActions {
                           context, '${pack!.title}（整个资源包）');
                       if (!confirmed) return;
                       final count =
-                          await DslResourcePackSyncService.deletePack(pack.id);
+                          await DslResourcePackSyncService.deletePack(pack!.id);
                       if (context.mounted) {
-                        _toast(context, '已整包删除「${pack.title}」（共 $count 条）');
+                        _toast(context, '已整包删除「${pack!.title}」（共 $count 条）');
                       }
                       refresh?.call();
                     },

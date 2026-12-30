@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_js/flutter_js.dart';
+import '../../network/hiker_virtual_protocol_resolver.dart';
 import '../hiker_js_shims.dart';
 import '../shims/host_bridge_shim.dart';
 import 'hiker_crypto_bridge.dart';
@@ -18,8 +19,31 @@ class HikerShimBridge {
   /// 向 QuickJS 运行时全量注入通用垫片库
   static Future<void> injectUniversalShims(
     JavascriptRuntime jsRuntime, {
-    ({String crypto, String shims, String template})? assets,
+    ({
+      String crypto,
+      String shims,
+      String template,
+      String cryptoJava
+    })? assets,
   }) async {
+    // 0. 先向虚拟协议解析器注册真实 crypto-java.js 源码，保证本 Isolate 内
+    //    `$.require('hiker://assets/crypto-java.js')` 同步通道能拿到完整实现而非 dummy。
+    var cryptoJavaCode = assets?.cryptoJava ?? '';
+    if (cryptoJavaCode.trim().isEmpty) {
+      try {
+        final cjf = File('assets/shims/crypto-java.js');
+        if (cjf.existsSync()) cryptoJavaCode = cjf.readAsStringSync();
+      } catch (_) {}
+    }
+    if (cryptoJavaCode.trim().isEmpty) {
+      try {
+        cryptoJavaCode = await rootBundle.loadString('assets/shims/crypto-java.js');
+      } catch (_) {}
+    }
+    if (cryptoJavaCode.trim().isNotEmpty) {
+      HikerVirtualProtocolResolver.registerCryptoJavaSource(cryptoJavaCode);
+    }
+
     // 0. QuickJS 引擎原生 BigInt 垫片守卫与全域 global 规范化
     final runtimePlatform = Platform.operatingSystem;
     final runtimeEngine = (Platform.isIOS || Platform.isMacOS) ? 'javascriptcore' : 'quickjs';
@@ -179,17 +203,19 @@ class HikerShimBridge {
             var parts = Number(head.parts || 0);
             var expected = Number(head.len || 0);
             var out = '';
-            for (var ci = 0; ci < parts; ci++) {
-              var piece = '';
-              try { piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci })); } catch (_) { piece = ''; }
-              if (piece !== undefined && piece !== null) out += String(piece);
+            // 长度校验失败（偶发截断 / 缺块）时按 token 整体重取一次再比长度
+            for (var attempt = 0; attempt < 2; attempt++) {
+              out = '';
+              for (var ci = 0; ci < parts; ci++) {
+                var piece = '';
+                try { piece = sendMessage('__native_fetch_chunk', JSON.stringify({ token: token, index: ci })); } catch (_) { piece = ''; }
+                if (piece !== undefined && piece !== null) out += String(piece);
+              }
+              if (out.length === expected) return out;
             }
-            if (out.length !== expected) {
-              var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
-              try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
-              throw new Error(diag);
-            }
-            return out;
+            var diag = 'fetch 分块重组失败 token=' + token + ' len=' + out.length + ' expected=' + expected + ' parts=' + parts;
+            try { sendMessage('__native_log', '[fetch] ' + diag); } catch (_) {}
+            throw new Error(diag);
           };
 
           global.request = global.fetch;

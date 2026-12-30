@@ -11,6 +11,7 @@ import '../sync/sync_models.dart';
 import 'cache_and_source_dao.dart';
 import 'database_isolate_guard.dart';
 import 'database_schema_migrator.dart';
+import 'rule_delete_cleanup_helper.dart';
 import 'delta_sync_dao.dart';
 import 'download_and_search_dao.dart';
 import 'favorite_history_dao.dart';
@@ -118,10 +119,8 @@ class AppDatabase {
   late final RuleDao _ruleDao = RuleDao(
     () => database,
     ensureTableColumns: DatabaseSchemaMigrator.ensureTableColumns,
-    putVar: putVar,
-    getVar: getVar,
-    getDeviceId: getDeviceId,
-    clearRuleCache: clearRuleCache,
+    putVar: putVar, getVar: getVar, getDeviceId: getDeviceId, clearRuleCache: clearRuleCache,
+    cleanupRuleScopedState: (t) => RuleDeleteCleanupHelper.cleanupScopedState(t, clearDbVars: (k) => runWithDb((_) => _variableDao.clearRuleScopedVars(k))),
     onUserDataChanged: _emitUrgentUserDataChanged,
   );
 

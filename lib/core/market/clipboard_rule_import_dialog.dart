@@ -123,8 +123,13 @@ class _ClipboardImportDialogState extends State<_ClipboardImportDialog> {
         targetGroup: _isInterfaceCommand ? null : _selectedGroup,
         useAutoGroupRecommendation: !_isInterfaceCommand && _selectedGroup == null,
         activateImported: false,
+        onImportConflict: (conflict) => RuleImportConflictDialog.show(context, conflict),
       );
       if (!mounted) return;
+      if (res.cancelled) {
+        setState(() => _isImporting = false);
+        return;
+      }
 
       if (res.success) {
         Navigator.of(context).pop(res);

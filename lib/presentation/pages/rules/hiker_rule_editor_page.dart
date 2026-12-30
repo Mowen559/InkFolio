@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/agent/agent_context_registry.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/market/rule_copy_service.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../core/market/rule_share_service.dart';
 import '../../../core/navigation/safe_navigator.dart';
@@ -20,6 +21,7 @@ import 'editor/rule_editor_draft_state.dart';
 import 'editor/rule_editor_json_tab.dart';
 import 'editor/rule_editor_pages_tab.dart';
 import 'editor/rule_editor_scripts_tab.dart';
+import 'rule_copy_dialog.dart';
 
 /// 仿海阔视界跨端规则编辑器主页面（支持新建/编辑、分栏脚本、子页面、JSON 源码与沙箱试跑）
 class HikerRuleEditorPage extends StatefulWidget {
@@ -261,6 +263,31 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     return rule;
   }
 
+  Future<void> _saveAsNewRule() async {
+    if (_saving) return;
+    final copyDraft = await RuleCopyDialog.validateAndBuildCopy(
+      context,
+      source: _draft.buildDraftRule(),
+      fallbackTitle: _draft.baseRule.title,
+    );
+    if (copyDraft == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final saved = widget.onSaveRule != null
+          ? await widget.onSaveRule!(copyDraft)
+          : await RuleCopyService.saveAsNewCopy(source: copyDraft, newTitle: copyDraft.title);
+      if (!mounted) return;
+      _draft.applyRule(saved);
+      _draft.markSavedSnapshot(saved);
+      setState(() { _dirty = false; _saving = false; });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已另存为新规则「${saved.title}」')));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('另存失败: $e')));
+    }
+  }
+
   Future<void> _showImportIntoEditorDialog() async {
     final inputCtrl = TextEditingController();
     final raw = await showDialog<String>(
@@ -377,12 +404,19 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
                   final cmd = RuleShareService.instance.buildStandardRuleCommand(_draft.buildDraftRule());
                   Clipboard.setData(ClipboardData(text: cmd));
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制标准规则口令')));
+                } else if (v == 'save_as_new') {
+                  _saveAsNewRule();
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'import', child: Text('从口令 / JSON 导入回填')),
-                PopupMenuItem(value: 'copy_json', child: Text('复制规则 JSON')),
-                PopupMenuItem(value: 'copy_cmd', child: Text('导出标准分享口令')),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'import', child: Text('从口令 / JSON 导入回填')),
+                const PopupMenuItem(value: 'copy_json', child: Text('复制规则 JSON')),
+                const PopupMenuItem(value: 'copy_cmd', child: Text('导出标准分享口令')),
+                if (_draft.isEditing)
+                  const PopupMenuItem(
+                    value: 'save_as_new',
+                    child: Text('另存为新规则（生成新 ID）'),
+                  ),
               ],
             ),
             Padding(

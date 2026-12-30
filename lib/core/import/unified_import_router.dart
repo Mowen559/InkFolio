@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../domain/models/rule.dart';
 import '../../presentation/pages/rules/hiker_file_import_helper.dart';
+import '../../presentation/pages/rules/rule_import_conflict_dialog.dart';
 import '../../presentation/pages/sync/appearance_skin_sections.dart';
 import '../database/app_database.dart';
 import '../market/import/hiker_python_source_import_helper.dart';
@@ -141,19 +142,25 @@ class UnifiedImportRouter {
           plan.rawText!.trim(),
           targetGroup: cleanGroup.isNotEmpty ? cleanGroup : null,
           useAutoGroupRecommendation: cleanGroup.isEmpty,
+          titleOverride: cleanTitle.isNotEmpty ? cleanTitle : null,
+          onImportConflict: (conflict) => context.mounted
+              ? RuleImportConflictDialog.show(context, conflict)
+              : Future<RuleImportConflictResolution?>.value(null),
         );
-        if (res.success && cleanTitle.isNotEmpty && res.rules.length == 1) {
-          final renamed = res.rules.first.copyWith(title: cleanTitle);
-          await AppDatabase.instance.insertOrUpdateRule(renamed);
+        if (res.cancelled) {
+          return UnifiedImportResult(
+            success: false,
+            kind: kind,
+            count: 0,
+            message: '已取消导入',
+          );
         }
         if (res.success) await onReloadRules?.call();
         return UnifiedImportResult(
           success: res.success,
           kind: kind,
           count: res.rules.length,
-          message: res.success && cleanTitle.isNotEmpty && res.rules.length == 1
-              ? '已导入「$cleanTitle」'
-              : res.message,
+          message: res.message,
         );
       }
       if (plan.filePaths.isNotEmpty) {

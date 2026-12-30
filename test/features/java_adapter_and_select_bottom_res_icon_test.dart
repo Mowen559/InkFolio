@@ -51,7 +51,7 @@ void main() {
       final shimsBundle = _resolveAsset('assets/shims/hiker-core-shim.bundle.js');
       await HikerShimBridge.injectUniversalShims(
         jsRuntime,
-        assets: (crypto: '', shims: shimsBundle, template: ''),
+        assets: (crypto: '', shims: shimsBundle, template: '', cryptoJava: ''),
       );
     });
 

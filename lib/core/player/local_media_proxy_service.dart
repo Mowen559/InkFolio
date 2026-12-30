@@ -45,10 +45,7 @@ class LocalMediaProxyService {
     final existing = direct ? _directClient : _proxyClient;
     if (existing != null) return existing;
     final client = HttpClient();
-    client.badCertificateCallback = (cert, host, port) => true;
-    client.connectionTimeout = const Duration(seconds: 6);
-    client.idleTimeout = const Duration(seconds: 30);
-    client.maxConnectionsPerHost = 16;
+    client.badCertificateCallback = (c, h, p) => true; client.connectionTimeout = const Duration(seconds: 6); client.idleTimeout = const Duration(seconds: 30); client.maxConnectionsPerHost = 16;
     if (direct) {
       client.findProxy = (_) => 'DIRECT';
       _directClient = client;
@@ -340,12 +337,11 @@ class LocalMediaProxyService {
         await request.response.close();
         return;
       }
-      if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie') &&
-          targetUri.host.isNotEmpty) {
-        final bridgedCookie = HybridCookieBridge.instance
-            .getMergedCookieForHost(targetUri.host);
-        if (bridgedCookie.isNotEmpty) {
-          requestHeaders['Cookie'] = bridgedCookie;
+      if (targetUri.host.isNotEmpty) {
+        final bridged = HybridCookieBridge.instance.getMergedCookieForHost(targetUri.host, ruleTitle: request.uri.queryParameters['rule']);
+        if (bridged.isNotEmpty) {
+          final ck = requestHeaders.keys.firstWhere((k) => k.toLowerCase() == 'cookie', orElse: () => 'Cookie');
+          requestHeaders[ck] = HybridCookieBridge.mergeCookies(requestHeaders[ck] ?? '', bridged);
         }
       }
       final looksLikeM3u8Target = targetUrl.toLowerCase().contains('.m3u8');
@@ -431,11 +427,14 @@ class LocalMediaProxyService {
 
       var openResult = await openWithFallback();
       var remoteRes = openResult.response;
-      // 命中 CDN Referer ACL 拦截（如 toutiaovod 报 403 denied by Referer ACL）时，剥离 Referer/Origin 轻重试一次
+      // 首跳始终使用规则原始 headers。仅当 x-tengine-error 明确为 Referer ACL 拦截
+      // （如 toutiaovod 报 403 denied by Referer ACL）时，才降级剥离 Referer/Origin 重试一次，
+      // 避免普通 403 / 泛 referer 报错把防盗链源的正确 header 摘掉。
       if (remoteRes.statusCode == HttpStatus.forbidden) {
         final cdnErr = (remoteRes.headers.value('x-tengine-error') ?? '').toLowerCase();
+        final isRefererAcl = cdnErr.contains('referer acl') || cdnErr.contains('denied by referer');
         final hasRefOrOrigin = requestHeaders.keys.any((k) => const {'referer', 'origin'}.contains(k.toLowerCase()));
-        if (hasRefOrOrigin && cdnErr.contains('referer')) {
+        if (hasRefOrOrigin && isRefererAcl) {
           unawaited(remoteRes.drain<void>().catchError((_) {}));
           requestHeaders.removeWhere((k, _) => const {'referer', 'origin'}.contains(k.toLowerCase()));
           debugPrint('[LocalMediaProxy] 命中 Referer ACL 403，剥离 Referer/Origin 重试 | url=$targetUrl');

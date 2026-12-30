@@ -85,8 +85,8 @@ class HikerIsolateRunner {
   void Function(HikerUiAction)? onUiAction;
   void Function()? onRefresh;
   void Function(bool)? onBack;
-  void Function(String, String)? onVarChanged;
-  void Function(String)? onVarRemoved;
+  void Function(String, String)? onVarChanged; void Function(String)? onVarRemoved; // 持久化 setItem/clearItem
+  void Function(String, String)? onMemoryVarChanged; void Function(String)? onMemoryVarRemoved; // 纯内存 putMyVar/clearMyVar
   void Function(String)? onPageTitleChanged;
   void Function(String)? onPagePicUrlChanged;
 
@@ -389,10 +389,10 @@ class HikerIsolateRunner {
         final (key, value) = payload as (String, String?);
         if (!ephemeralStorage) {
           _slot?.recordWorkerVariableMutation(key, value);
-          if (value == null) { HikerStorageBridge.clearVarMemoryCache(key, rule.title); } else { HikerStorageBridge.updateVarMemoryCache(key, value, rule.title); }
+          if (value == null) { HikerStorageBridge.clearVarMemoryCache(key, rule.title); _writes = IsolateAssetsAndStorage.clearVariableMemoryAndPersistent(key, rule.title); } else { HikerStorageBridge.updateVarMemoryCache(key, value, rule.title); }
           IsolateAssetsAndStorage.variableWriteRevision++;
         }
-        if (value != null) { onVarChanged?.call(key, value); } else { onVarRemoved?.call(key); }
+        if (value != null) { onMemoryVarChanged?.call(key, value); } else { onMemoryVarRemoved?.call(key); }
       case 'rule_config':
         final cfgMap = payload as Map<String, dynamic>;
         if (!ephemeralStorage) {
@@ -441,7 +441,7 @@ class HikerIsolateRunner {
     IsolateHostRpcHandler.unregisterSyncSession(slot.replies.path);
     _disposed = true;
     onInitialResult = null; onUiAction = null; onRefresh = null; onBack = null;
-    onVarChanged = null; onVarRemoved = null;
+    onVarChanged = null; onVarRemoved = null; onMemoryVarChanged = null; onMemoryVarRemoved = null;
     onPageTitleChanged = null; onPagePicUrlChanged = null;
     _markWorkerStopped();
     HikerIsolateWarmPool.instance.release(slot);

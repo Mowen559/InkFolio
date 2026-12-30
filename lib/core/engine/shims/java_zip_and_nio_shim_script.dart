@@ -64,6 +64,64 @@ class HikerJavaZipAndNioShimScript {
       global.java.util.zip.InflaterInputStream = function(s, inf) { return new _NativeInflaterStream(s, (inf && inf._nowrap) ? 'nowrap' : 'zlib'); };
       global.java.util.zip.GZIPInputStream = function(s) { return new _NativeInflaterStream(s, 'gzip'); };
 
+      // java.util.zip.GZIPOutputStream：收集 write() 字节，close()/finish() 时用原生 zlib 压缩写入底层流。
+      // 规则（如 One 影视 boxEnvelope）用它构造 POST 请求体；缺少该实现时会静默写出 0 字节。
+      function _gzipStreamPush(target, b, off, len) {
+        if (typeof b === 'number') { target._parts.push(new Int8Array([b & 0xff])); target._len += 1; return; }
+        if (!b || typeof b.length !== 'number') return;
+        var start = (typeof off === 'number') ? Math.max(0, off) : 0;
+        var count = (typeof len === 'number') ? Math.max(0, len) : (b.length - start);
+        var end = Math.min(b.length, start + count);
+        if (end <= start) return;
+        var slice = new Int8Array(end - start);
+        for (var i = 0; i < slice.length; i++) slice[i] = b[start + i] & 0xff;
+        target._parts.push(slice);
+        target._len += slice.length;
+      }
+      function _gzipStreamCollect(target) {
+        var out = new Int8Array(target._len), pos = 0;
+        for (var i = 0; i < target._parts.length; i++) {
+          out.set(target._parts[i], pos);
+          pos += target._parts[i].length;
+        }
+        return out;
+      }
+      global.java.util.zip.GZIPOutputStream = function(outStream) {
+        this._out = outStream;
+        this._parts = [];
+        this._len = 0;
+        this._finished = false;
+      };
+      global.java.util.zip.GZIPOutputStream.prototype.write = function(b, off, len) {
+        if (this._finished) return;
+        if (typeof b === 'number') {
+          var one = new Int8Array([b & 0xff]);
+          this._parts.push(one);
+          this._len += 1;
+          return;
+        }
+        // DeflaterOutputStream.write(byte[]) / write(byte[], off, len) 以及 write(int)
+        _gzipStreamPush(this, b, off, len);
+      };
+      global.java.util.zip.GZIPOutputStream.prototype.finish = function() {
+        if (this._finished) return;
+        this._finished = true;
+        var raw = _gzipStreamCollect(this);
+        var b64In = _zipBytesToB64(raw);
+        var b64Out = (typeof global.sendMessage === 'function')
+            ? global.sendMessage('__native_zlibDeflate', JSON.stringify({ data: b64In, mode: 'gzip' }))
+            : '';
+        var gz = _zipB64ToInt8(b64Out);
+        if (gz.length > 0 && this._out && typeof this._out.write === 'function') {
+          this._out.write(gz, 0, gz.length);
+        }
+      };
+      global.java.util.zip.GZIPOutputStream.prototype.close = function() {
+        this.finish();
+        try { if (this._out && typeof this._out.close === 'function') this._out.close(); } catch (_) {}
+      };
+      global.java.util.zip.GZIPOutputStream.prototype.flush = function() {};
+
       if (typeof global.readDir !== 'function') {
         global.readDir = function(dirPath) {
           if (typeof global.sendMessage !== 'function') return [];

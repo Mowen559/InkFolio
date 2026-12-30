@@ -1,11 +1,12 @@
 import 'binary_fetch_body_shim.dart';
+import 'cookie_fetch_url_helpers.dart';
 
 /// 海阔视界 JS 垫片：基础原型保护、CookieJar 会话管理与同步信封 fetch 核心拦截器
 class HikerCookieFetchShim {
   HikerCookieFetchShim._();
 
   static String build() {
-    return BinaryFetchBodyShim.jsHelper + r'''
+    return BinaryFetchBodyShim.jsHelper + CookieFetchUrlHelpers.jsHelper + r'''
       var window = (typeof global.window !== 'undefined') ? global.window : (global.window = global);
       // 0. 基础原型链防崩垫片与容错增强
       ['keys', 'entries', 'values'].forEach(function(m) {
@@ -40,48 +41,6 @@ class HikerCookieFetchShim {
       // 1. 全局 CookieJar 容器 (以域名 host 为主键隔离)
       global._cookieJar = global._cookieJar || {};
 
-      function _extractDomain(url) {
-        if (!url) return '';
-        try {
-          var str = String(url).trim();
-          var m = str.match(/^https?:\/\/([^\/:]+)/i);
-          if (m) return m[1].toLowerCase();
-          var m2 = str.match(/^([a-zA-Z0-9.\-]+)(?:\/|$)/);
-          return m2 ? m2[1].toLowerCase() : '';
-        } catch(e) {
-          return '';
-        }
-      }
-
-      function _mergeCookies(oldCk, newCk) {
-        var map = {};
-        function parseIntoMap(s) {
-          if (!s) return;
-          var parts = String(s).split(';');
-          for (var i = 0; i < parts.length; i++) {
-            var seg = parts[i].trim();
-            if (!seg) continue;
-            var eq = seg.indexOf('=');
-            if (eq > 0) {
-              var k = seg.substring(0, eq).trim();
-              var v = seg.substring(eq + 1).trim();
-              var kLower = k.toLowerCase();
-              if (k && kLower !== 'path' && kLower !== 'domain' && kLower !== 'expires' &&
-                  kLower !== 'max-age' && kLower !== 'samesite' && kLower !== 'secure' && kLower !== 'httponly') {
-                map[k] = v;
-              }
-            }
-          }
-        }
-        parseIntoMap(oldCk);
-        parseIntoMap(newCk);
-        var res = [];
-        for (var key in map) {
-          res.push(key + '=' + map[key]);
-        }
-        return res.join('; ');
-      }
-
       // 海阔官方标准 API: getCookie(url) — 双向融合本地内存与宿主 HybridCookieBridge（含 WebView HttpOnly Cookie）
       global.getCookie = function(url) {
         var u = String(url || '');
@@ -93,7 +52,8 @@ class HikerCookieFetchShim {
           if (typeof raw === 'string' && raw.length > 0) hostCk = raw;
         } catch (_) {}
         if (!hostCk) return localCk;
-        var merged = _mergeCookies(hostCk, localCk);
+        // 原生 CookieBridge 保存的是最新 Set-Cookie，必须覆盖 JS 本地旧值，避免旧会话反向覆盖新凭证
+        var merged = _mergeCookies(localCk, hostCk);
         if (domain && merged) global._cookieJar[domain] = merged;
         return merged;
       };
@@ -331,10 +291,15 @@ class HikerCookieFetchShim {
           return '';
         }
 
-        // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致时才复用 global.html
-        var isPlainGet = !options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
+        // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致、且未携带自定义请求头/选项时才复用 global.html。
+        // 规则显式传入 headers（如 PoW 站点 bgFetch 的 User-Agent 或 Cookie）时必须走真实网络请求，
+        // 否则会复用预取阶段用默认 UA 得到的 Challenge 页，导致 /__bg/verify 校验失败（403）。
+        var hasCustomFetchHeaders = !!(options && typeof options === 'object' && options.headers && typeof options.headers === 'object' && Object.keys(options.headers).length > 0);
+        var isPlainGet = !options || (typeof options === 'object' && !hasCustomFetchHeaders && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
         var hasPreloadedUrl = (typeof global.__preloadedUrl === 'string' && global.__preloadedUrl.length > 0);
-        var matchesPreloadedHtml = hasPreloadedUrl ? (url === global.__preloadedUrl) : (url === global.MY_URL);
+        var matchesPreloadedHtml = hasPreloadedUrl
+          ? (_stripHikerUrlModifiers(url) === _stripHikerUrlModifiers(global.__preloadedUrl))
+          : (_stripHikerUrlModifiers(url) === _stripHikerUrlModifiers(global.MY_URL));
         if (isPlainGet && matchesPreloadedHtml && global.html && String(global.html).length > 0) {
           return global.html;
         }
@@ -364,22 +329,54 @@ class HikerCookieFetchShim {
           redirect = options.redirect !== false;
           toHex = !!options.toHex;
         }
+        // 兼容旧规则把 JSON 字符串 body 发给要求 application/json 的接口（如含羞草），
+        // 却错误标注 Content-Type: application/x-www-form-urlencoded 的情况。
+        if (method !== 'GET' && method !== 'HEAD' && typeof body === 'string') {
+          var trimmedJsonBody = body.trim();
+          if (trimmedJsonBody.indexOf('{') === 0 || trimmedJsonBody.indexOf('[') === 0) {
+            var ctKey = null;
+            for (var hkJson in headers) {
+              if (hkJson.toLowerCase() === 'content-type') { ctKey = hkJson; break; }
+            }
+            if (ctKey && String(headers[ctKey] || '').toLowerCase().indexOf('application/x-www-form-urlencoded') >= 0) {
+              try {
+                JSON.parse(trimmedJsonBody);
+                headers[ctKey] = 'application/json;charset=utf-8';
+              } catch (_) {}
+            }
+          }
+        }
+
         var wantEnvelope = withHeaders || withStatusCode || onlyHeaders;
 
-        // 自动注入当前域名的 Session Cookie
+        // 自动注入当前域名的 Session Cookie：
+        // 规则显式传入的 Cookie 只作为本次请求的基础值，绝不能反向写回 CookieJar 覆盖
+        // playback/Set-Cookie 下发的新凭证；发送前用最新 CookieBridge 值合并，新值优先。
         var domain = _extractDomain(url);
-        var hasExplicitCookie = false;
+        var explicitCookieKey = null;
         for (var hk in headers) {
           if (hk.toLowerCase() === 'cookie') {
-            hasExplicitCookie = true;
-            if (domain && headers[hk]) {
-              global.setCookie(url, headers[hk]);
-            }
+            explicitCookieKey = hk;
             break;
           }
         }
-        if (!hasExplicitCookie && domain && global._cookieJar[domain]) {
-          headers['Cookie'] = global._cookieJar[domain];
+        if (explicitCookieKey) {
+          var liveCookie = '';
+          try { liveCookie = String(global.getCookie(url) || ''); } catch (_) {}
+          if (liveCookie) {
+            headers[explicitCookieKey] = _mergeCookies(headers[explicitCookieKey], liveCookie);
+            if (domain) global._cookieJar[domain] = _mergeCookies(global._cookieJar[domain] || '', liveCookie);
+          } else if (domain && headers[explicitCookieKey]) {
+            global._cookieJar[domain] = _mergeCookies(global._cookieJar[domain] || '', headers[explicitCookieKey]);
+          }
+        } else if (domain) {
+          var liveCookie = '';
+          try { liveCookie = String(global.getCookie(url) || ''); } catch (_) {}
+          if (liveCookie) {
+            headers['Cookie'] = liveCookie;
+          } else if (global._cookieJar[domain]) {
+            headers['Cookie'] = global._cookieJar[domain];
+          }
         }
 
         // 跨宿主同步调用
@@ -448,19 +445,24 @@ class HikerCookieFetchShim {
       global.getResCode = function() {
         var curRaw = (typeof global.MY_URL === 'string') ? global.MY_URL.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
         var resolved = _resolveRuleRelativeUrl(curRaw);
-        var isHttpTarget = /^https?:\/\/[^\/?#]+/i.test(resolved.split(';')[0].split('#')[0].trim());
+        var resolvedCore = _stripHikerUrlModifiers(resolved, true);
+        var isHttpTarget = /^https?:\/\/[^\/?#]+/i.test(resolvedCore);
         var preUrl = (typeof global.__preloadedUrl === 'string') ? global.__preloadedUrl.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
-        if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preUrl || resolved === preUrl)) {
+        var preCore = _stripHikerUrlModifiers(preUrl, true);
+        if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preCore || resolvedCore === preCore)) {
           return global.html;
         }
+        // 懒拉取使用剥离 ##修饰符 后的干净 URL（保留 ; 参数）；原始 MY_URL 常带 ##1 / ##fypage 占位
+        // 剥离 ## 修饰符与 ;get;UTF-8;{headers} 选项；否则 search_url 等带选项的地址会被当成普通 URL 发给源站
+        var fetchUrl = isHttpTarget ? _stripHikerUrlModifiers(resolved, true) : resolved;
         if (isHttpTarget && typeof global.request === 'function') {
           global.__lazyResCache = global.__lazyResCache || {};
-          if (global.__lazyResCache.hasOwnProperty(resolved)) {
-            return global.__lazyResCache[resolved];
+          if (global.__lazyResCache.hasOwnProperty(fetchUrl)) {
+            return global.__lazyResCache[fetchUrl];
           }
           try {
-            var fetched = global.request(resolved) || '';
-            global.__lazyResCache[resolved] = fetched;
+            var fetched = global.request(fetchUrl) || '';
+            global.__lazyResCache[fetchUrl] = fetched;
             return fetched;
           } catch (_) {}
         }

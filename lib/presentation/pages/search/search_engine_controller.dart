@@ -330,6 +330,104 @@ class SearchEngineController {
     }
   }
 
+  /// 拉取单规则搜索的下一页（单规则分页无限滚动）
+  Future<List<RuleItem>> fetchRulePage({
+    required HikerRule rule,
+    required String keyword,
+    required int page,
+  }) async {
+    if (page <= 1 || searchExecutorOverride != null) return const [];
+    if (rule.isDeepApp && rule.sourceJson != null) {
+      try {
+        final pkg = DeepAppPackage.fromJson(
+            jsonDecode(rule.sourceJson!) as Map<String, dynamic>);
+        final pipeName = pkg.pipelines.containsKey('search')
+            ? 'search'
+            : (pkg.pipelines.containsKey('searchInSource')
+                ? 'searchInSource'
+                : '');
+        if (pipeName.isEmpty) return const [];
+        final entryState =
+            pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
+        final out = await DslIsolateExecutor().execute(pkg, pipeName, {
+          'params': {'keyword': keyword, 'page': page},
+          'state': {...entryState, 'keyword': keyword, 'page': page},
+          'route': const {},
+        });
+        if (out.data is! List) return const [];
+        return (out.data as List).whereType<Map>().map((raw) {
+          final m = Map<String, dynamic>.from(raw);
+          return RuleItem(
+            title: '${m['title'] ?? m['name'] ?? ''}'.trim(),
+            img: '${m['cover'] ?? m['pic'] ?? ''}'.trim(),
+            desc: '${m['badge'] ?? m['subtitle'] ?? ''}'.trim(),
+            url: 'deepdsl://detail',
+            colType: ArticleColType.movie3Marquee,
+            extra: {'deepAppItem': m},
+          );
+        }).where((it) => it.title.isNotEmpty).toList();
+      } catch (_) {
+        return const [];
+      }
+    }
+    final engine = HikerIsolateRunner.acquire(
+      rule: rule,
+      timeout: const Duration(seconds: 20),
+      poolScope: 'search',
+    );
+    _activeSearches.add(engine);
+    try {
+      final hasSearchFind =
+          rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;
+      final searchUrl = resolveSearchUrl(
+        rawSearchUrl: rule.searchUrl ?? '',
+        fallbackUrl: rule.url,
+        keyword: keyword,
+        hasSearchFind: hasSearchFind,
+        page: page,
+      );
+      await engine.initSandbox(
+        currentUrl: searchUrl,
+        page: page,
+        keyword: keyword,
+        input: keyword,
+        myType: 'search',
+      );
+      String searchCode = rule.searchFind ?? '';
+      if (searchCode.isEmpty) {
+        searchCode =
+            "\$.require('search').searchOne(MY_RULE, MY_KEYWORD, $page)";
+      }
+      return await engine.executeCode(searchCode);
+    } catch (e) {
+      debugPrint(
+          '[SearchEngineController] load more "${rule.title}" page=$page error: $e');
+      return const [];
+    } finally {
+      _activeSearches.remove(engine);
+      engine.recycleOrDispose();
+    }
+  }
+
+  /// 追加单规则分页结果（按规则去重并同步 itemRuleMap）
+  void appendRuleResults(HikerRule rule, List<RuleItem> items) {
+    if (items.isEmpty) return;
+    final existing = ruleResultsMap[rule.id] ?? const <RuleItem>[];
+    final existingUrls = <String>{
+      for (final it in existing)
+        '${it.title}|${it.url ?? ''}|${it.img ?? ''}',
+    };
+    final fresh = <RuleItem>[];
+    for (final item in items) {
+      final key = '${item.title}|${item.url ?? ''}|${item.img ?? ''}';
+      if (!existingUrls.add(key)) continue;
+      itemRuleMap[item] = rule;
+      fresh.add(item);
+    }
+    if (fresh.isEmpty) return;
+    ruleResultsMap[rule.id] = <RuleItem>[...existing, ...fresh];
+  }
+
   void _mergeRuleResults(
     HikerRule rule,
     List<RuleItem> items,

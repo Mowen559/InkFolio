@@ -113,6 +113,15 @@ class RuleItemFilter {
     return false;
   }
 
+  /// 判断去除 HTML 标签与海阔装饰引号后是否还有可见文本。
+  /// 规则常生成 `““””<font color=...><big></big></font>` 这类仅含样式标签的空标题/空描述。
+  static String _visiblePlainText(String raw) {
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll(RegExp(r'[“”‘’"\u200B\uFEFF\s]'), '');
+  }
+
   /// 过滤展示列表
   static List<RuleItem> filterDisplayItems({
     required List<RuleItem> items,
@@ -135,8 +144,10 @@ class RuleItemFilter {
         return false;
       }
 
-      final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
-      final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
+      final titlePlain = _visiblePlainText(it.title);
+      final descPlain = it.desc == null ? '' : _visiblePlainText(it.desc!);
+      final hasTitle = titlePlain.isNotEmpty && titlePlain != 'null';
+      final hasDesc = descPlain.isNotEmpty;
       final hasImg = it.img != null &&
           it.img!.trim().isNotEmpty &&
           !it.img!.startsWith('hiker://images/null');

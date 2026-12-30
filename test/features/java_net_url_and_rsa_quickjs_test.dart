@@ -107,6 +107,7 @@ void main() {
         crypto: resolveAsset('assets/shims/crypto-js.js'),
         shims: resolveAsset('assets/shims/hiker-core-shim.bundle.js'),
         template: '',
+        cryptoJava: '',
       ),
     );
 

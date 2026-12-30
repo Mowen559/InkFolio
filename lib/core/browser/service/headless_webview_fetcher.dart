@@ -13,6 +13,7 @@ import '../../player/local_media_proxy_service.dart';
 import '../headless_media_sniffer.dart';
 import 'headless_media_url_sniffer.dart';
 import 'headless_webview_eval_helper.dart';
+import 'headless_webview_http_fallback.dart';
 
 /// 无头 WebView 渲染抓取器 (支持 executeWebRule / fetchCodeByWebView)
 class HeadlessWebViewFetcher {
@@ -434,7 +435,14 @@ class HeadlessWebViewFetcher {
       unawaited(view.run().catchError((Object error, StackTrace stack) {
         if (!completion.isCompleted) completion.completeError(error, stack);
       }));
-      return await completion.future;
+      final webResult = await completion.future;
+      // 部分站点（如 avtoday.io）在系统 WebView 中返回空 DOM，但普通 HTTP 请求可拿到
+      // 完整 SSR 源码；仅当规则没有 checkJs（纯取源码）且结果为空时回退一次。
+      if (!isWebRule && checkJs.trim().isEmpty && !isDataUri && options['httpFallback'] != false && isEffectivelyEmptyHtml(webResult.html)) {
+        final fallback = await HeadlessWebviewHttpFallback.fetch(target.url, headers, fallbackUa: effectiveUa);
+        if (fallback != null) return fallback;
+      }
+      return webResult;
     } finally {
       timeout.cancel();
       cancelProbeTimers();
@@ -447,41 +455,26 @@ class HeadlessWebViewFetcher {
     }
   }
 
+  static bool isEffectivelyEmptyHtml(String? html) => HeadlessWebviewHttpFallback.isEffectivelyEmptyHtml(html);
+
   /// Windows / Linux 的 `flutter_inappwebview` 未实现 ContentBlocker，访问 `ContentBlockerActionType.BLOCK` 会触发空值强转异常
   static bool get supportsContentBlockers =>
-      !kIsWeb &&
-      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.macOS);
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS);
 
   static List<ContentBlocker> buildContentBlockers(Map<String, dynamic> options) {
     if (!supportsContentBlockers) return const <ContentBlocker>[];
     final filters = options['blockRules'];
     return <ContentBlocker>[
       if (filters is List)
-        ...filters
-            .map((entry) => entry.toString())
-            .where((entry) => entry.isNotEmpty)
-            .map((entry) => ContentBlocker(
-                  trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(entry)),
-                  action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-                )),
+        ...filters.map((e) => e.toString()).where((e) => e.isNotEmpty).map((e) => ContentBlocker(
+              trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(e)),
+              action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+            )),
       if (options['blockStaticAssets'] == true)
-        ContentBlocker(
-          trigger: ContentBlockerTrigger(
-            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
-          ),
-          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-        ),
+        ContentBlocker(trigger: ContentBlockerTrigger(urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?|otf|mp4|m3u8|ts|webm|mov|mp3|aac|flac)(?:\?.*)?$'), action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK)),
       if (options['blockStaticAssets'] == true || options['blockAdTrackers'] == true)
-        ContentBlocker(
-          trigger: ContentBlockerTrigger(
-            urlFilter:
-                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*',
-          ),
-          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-        ),
+        ContentBlocker(trigger: ContentBlockerTrigger(urlFilter: r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*'), action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK)),
     ];
   }
 

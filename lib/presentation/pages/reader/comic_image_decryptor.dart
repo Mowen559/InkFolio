@@ -235,6 +235,9 @@ class ComicImageDecryptor {
   if (__r && typeof __r.array === 'function') {
     return '__b64__:' + __b64EncodeBytes(__r.array());
   }
+  if (__r && __r.bytes && typeof __r.bytes.length === 'number') {
+    return '__b64__:' + __b64EncodeBytes(__r.bytes);
+  }
   if ((typeof Buffer !== 'undefined' && Buffer.isBuffer(__r)) ||
       (typeof Uint8Array !== 'undefined' && __r instanceof Uint8Array) ||
       (typeof Int8Array !== 'undefined' && __r instanceof Int8Array) ||

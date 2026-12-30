@@ -23,8 +23,8 @@ class EngineNetworkBridge {
     final lower = text.toLowerCase();
 
     // 1. 明确的交互式人机验证/滑块/Turnstile 强特征（具备真实质询组件，最高优先级判定）
+    // 注意：'challenge-platform' 只是 Cloudflare 脚本路径片段，正常网页也会引用，不能单独作为盾页依据
     final hasInteractiveChallenge = lower.contains('cf-turnstile') ||
-        lower.contains('challenge-platform') ||
         lower.contains('challenges.cloudflare.com') ||
         lower.contains('cf-challenge-running') ||
         lower.contains('challenge-running') ||

@@ -7,6 +7,7 @@ import '../../network/http_file_downloader.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import 'filesystem_dir_scanner.dart';
 import 'filesystem_path_resolver.dart';
+import 'filesystem_zlib_bridge.dart';
 import 'js_code_sanitizer.dart';
 import 'quickjs_direct_ffi_binder.dart';
 import '../neutral_source_injection_bridge.dart';
@@ -376,31 +377,7 @@ class EngineFileSystemBridge {
       }
     });
 
-    jsRuntime.onMessage('__native_zlibInflate', (dynamic args) {
-      if (isDisposed()) return '';
-      try {
-        final map = JsCodeSanitizer.safeMap(args);
-        final rawB64 = map?['data']?.toString().trim() ?? '';
-        if (rawB64.isEmpty) return '';
-        final mode = map?['mode']?.toString().toLowerCase() ?? 'auto';
-        final rawBytes = base64Decode(rawB64);
-        List<int> decoded;
-        if (mode == 'gzip' || (mode == 'auto' && rawBytes.length >= 2 && rawBytes[0] == 0x1F && rawBytes[1] == 0x8B)) {
-          decoded = gzip.decode(rawBytes);
-        } else if (mode == 'nowrap') {
-          decoded = ZLibDecoder(raw: true).convert(rawBytes);
-        } else {
-          try {
-            decoded = zlib.decode(rawBytes);
-          } catch (_) {
-            decoded = ZLibDecoder(raw: true).convert(rawBytes);
-          }
-        }
-        return base64Encode(decoded);
-      } catch (_) {
-        return '';
-      }
-    });
+    FilesystemZlibBridge.registerChannels(jsRuntime, isDisposed: isDisposed);
 
     jsRuntime.onMessage('__native_copyFiles', (dynamic args) {
       if (isDisposed()) return false;

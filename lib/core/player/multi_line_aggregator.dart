@@ -37,6 +37,21 @@ class MultiLineAggregator {
   static String stripDecorations(String raw) => LineAggregatorHelpers.stripDecorations(raw);
   static int? parseChineseNumber(String str) => LineAggregatorHelpers.parseChineseNumber(str);
 
+  /// 海报/列表网格卡片列类型（非选集控件，不得参与自动起播探测）
+  static const Set<ArticleColType> _posterGridCardCols = {
+    ArticleColType.movie1, ArticleColType.movie2, ArticleColType.movie3, ArticleColType.movie3Marquee,
+    ArticleColType.movie1LeftPic, ArticleColType.movie1VerticalPic, ArticleColType.movie1VerticalPicBlur,
+    ArticleColType.pic1, ArticleColType.pic2, ArticleColType.pic3, ArticleColType.pic1Full,
+    ArticleColType.pic1Center, ArticleColType.pic1Card, ArticleColType.pic2Card, ArticleColType.pic3Square,
+    ArticleColType.cardPic1, ArticleColType.cardPic2, ArticleColType.cardPic3, ArticleColType.cardPic3Center,
+    ArticleColType.cardPic22, ArticleColType.cardPic22Left, ArticleColType.icon1Search, ArticleColType.icon1LeftPic,
+    ArticleColType.icon2, ArticleColType.icon2Round, ArticleColType.icon3RoundFill, ArticleColType.icon3Fill,
+    ArticleColType.icon3Small, ArticleColType.icon4, ArticleColType.icon4Card, ArticleColType.icon4Small,
+    ArticleColType.icon4Round, ArticleColType.icon4RoundSmall, ArticleColType.icon5, ArticleColType.icon5NoCrop,
+    ArticleColType.avatar, ArticleColType.bannerCarousel,
+  };
+  static bool _isPosterGridCardCol(ArticleColType col) => _posterGridCardCols.contains(col);
+
   /// 判定条目是否为合法的播放选集
   static bool isPlayableEpisode(RuleItem item) {
     final url = (item.url ?? '').trim();
@@ -68,7 +83,8 @@ class MultiLineAggregator {
       }
     }
 
-    // 1. 动态嗅探或媒体流
+    // 1. 动态嗅探或媒体流（海报/卡片列表条目不是选集，避免带 m3u8 载荷的列表卡片被误判为可自动起播剧集）
+    if (_isPosterGridCardCol(col)) return false;
     if (url.contains('@lazyRule=') || url.contains('lazyRule=') || url.contains('.m3u8') ||
         url.contains('.mp4') || url.contains('video://') || url.contains('hiker://video')) {
       return col != ArticleColType.pic1Card;

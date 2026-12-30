@@ -3,9 +3,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../../database/app_database.dart';
+import '../../network/hiker_virtual_protocol_resolver.dart';
 import '../sandbox/hiker_storage_bridge.dart';
 
-typedef HikerBundleAssets = ({String crypto, String shims, String template});
+typedef HikerBundleAssets = ({
+  String crypto,
+  String shims,
+  String template,
+  String cryptoJava,
+});
 
 /// Isolate 资源加载与串行化持久化队列管理器
 class IsolateAssetsAndStorage {
@@ -65,6 +71,37 @@ class IsolateAssetsAndStorage {
         if (scopedKey != null) {
           await AppDatabase.instance.putVar(scopedKey, value);
         }
+      }
+    });
+  }
+
+  /// 清理规则内存变量（clearMyVar）时同时清除历史版本误写入 SQLite 的同名键，
+  /// 防止下次 initSandbox 通过 loadAndPurgeScopedVariables 把旧搜索 url/page 复活。
+  static Future<void> clearVariableMemoryAndPersistent(
+    String key,
+    String? ruleTitle,
+  ) {
+    variableWriteRevision++;
+    final cleanKey = key.trim();
+    if (cleanKey.isEmpty) return Future.value();
+    final cleanTitle = ruleTitle?.trim() ?? '';
+    final keys = <String>{cleanKey};
+    if (cleanTitle.isNotEmpty) {
+      final prefix = '$cleanTitle@';
+      if (cleanKey.startsWith(prefix)) {
+        keys.add(cleanKey.substring(prefix.length));
+      } else if (!cleanKey.contains('@')) {
+        keys.add('$cleanTitle@$cleanKey');
+      }
+    }
+    HikerStorageBridge.removeMemoryKeys(keys);
+    if (cleanTitle.isNotEmpty) {
+      HikerStorageBridge.clearVarMemoryCache(cleanKey, cleanTitle);
+    }
+    return _trackStorageWrite(() async {
+      for (final k in keys) {
+        if (k.isEmpty) continue;
+        await AppDatabase.instance.clearVar(k);
       }
     });
   }
@@ -162,8 +199,17 @@ class IsolateAssetsAndStorage {
       read('assets/shims/crypto-js.js'),
       read('assets/shims/hiker-core-shim.bundle.js'),
       read('assets/rules/moban_q.json'),
+      read('assets/shims/crypto-java.js'),
     ]);
-    return (crypto: files[0], shims: files[1], template: files[2]);
+    if (files[3].trim().isNotEmpty) {
+      HikerVirtualProtocolResolver.registerCryptoJavaSource(files[3]);
+    }
+    return (
+      crypto: files[0],
+      shims: files[1],
+      template: files[2],
+      cryptoJava: files[3],
+    );
   }
 
   /// 读取并合并作用域变量快照，同步剔除历史大体积 __fetchCache_* 变量避免 init 序列化膨胀

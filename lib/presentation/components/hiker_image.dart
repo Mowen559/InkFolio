@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import '../../core/player/image_enhancement_service.dart';
+import '../../core/util/app_log_sink.dart';
 import '../pages/reader/comic_image_decryptor.dart';
 import '../theme/deep_ui_tokens.dart';
 import 'image/decrypted_hiker_image.dart';
@@ -25,6 +26,13 @@ class HikerImage extends StatelessWidget {
   final Widget? placeholder;
   final Widget? errorWidget;
   final String? fallbackReferer;
+
+  static final Set<String> _diagLogged = <String>{};
+
+  static void _diag(String key, String message) {
+    if (_diagLogged.length > 800) _diagLogged.clear();
+    if (_diagLogged.add(key)) AppLogSink.fire('[HikerImage]', message);
+  }
 
   const HikerImage({
     super.key,
@@ -159,6 +167,11 @@ class HikerImage extends StatelessWidget {
       errorWidget: (ctx, url, error) {
         // 静默清理可能被缓存的 HTML 盾页/无效响应，防止后续持续命中坏缓存
         HikerImageCacheManager.instance.removeFile(cacheKey);
+        _diag(
+          'primary:$cacheKey',
+          'primary-fail url=${parsed.url} headers=${initialHeaders?.keys.toList()} '
+              'err=${error.runtimeType}:${error.toString().split('\n').first}',
+        );
         return _FallbackFetchImage(
           url: url,
           headers: initialHeaders,
@@ -284,6 +297,18 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
       explicitNoReferer: widget.explicitNoReferer,
       fallbackReferer: widget.fallbackReferer,
     );
+    if (bytes == null || bytes.isEmpty) {
+      HikerImage._diag(
+        'fallback-fail:${widget.url}:${widget.headers?.keys.join(",")}',
+        'fallback-fail url=${widget.url} headers=${widget.headers?.keys.toList()} '
+            'explicitReferer=${widget.explicitReferer} explicitNoReferer=${widget.explicitNoReferer}',
+      );
+    } else {
+      HikerImage._diag(
+        'fallback-ok:${widget.url}:${widget.headers?.keys.join(",")}',
+        'fallback-ok url=${widget.url} bytes=${bytes.length} headers=${widget.headers?.keys.toList()}',
+      );
+    }
     if (!mounted) return;
     setState(() {
       _bytes = bytes;
@@ -303,7 +328,13 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
         height: widget.height,
         cacheWidth: cacheW,
         cacheHeight: cacheH,
-        errorBuilder: (_, __, ___) => widget.fallback,
+        errorBuilder: (_, err, __) {
+          HikerImage._diag(
+            'decode-fail:${widget.url}',
+            'decode-fail url=${widget.url} bytes=${_bytes!.length} err=${err.runtimeType}:$err',
+          );
+          return widget.fallback;
+        },
       );
     }
     if (_loading) {

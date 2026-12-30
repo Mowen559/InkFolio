@@ -128,14 +128,25 @@ class PngHlsUnwrapper {
   }
 
   /// 纯函数：按分片出现顺序把清单里的分片行替换成代理 URL，其余标签原样保留。
+  ///
+  /// C 假设（待设备 A/B 验证）：本地回环下发的媒体清单若缺少 `#EXT-X-ENDLIST`，
+  /// 播放器会当直播处理并在首个 TARGETDURATION 后等待清单刷新（本地文件不再变化）→ 停住。
+  /// 因此在缺 ENDLIST 的非 master 清单上补一行 `#EXT-X-ENDLIST` 并去掉 `#EXT-X-MEDIA-SEQUENCE`。
   static String rewritePlaylistLines({
     required String playlistText,
     required List<String> segmentReplacementUrls,
   }) {
+    final lines = const LineSplitter().convert(playlistText);
+    final hasEndlist = lines.any((l) => l.trim() == '#EXT-X-ENDLIST');
+    final hasStreamInf = lines.any((l) => l.trim().startsWith('#EXT-X-STREAM-INF'));
+    final forceVodEnd = !hasEndlist && !hasStreamInf;
     final out = StringBuffer();
     var i = 0;
-    for (final raw in const LineSplitter().convert(playlistText)) {
+    for (final raw in lines) {
       final line = raw.trim();
+      if (forceVodEnd && line.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
+        continue;
+      }
       if (line.isEmpty || line.startsWith('#')) {
         out.writeln(line);
         continue;
@@ -145,6 +156,9 @@ class PngHlsUnwrapper {
       } else {
         out.writeln(line);
       }
+    }
+    if (forceVodEnd && i > 0) {
+      out.writeln('#EXT-X-ENDLIST');
     }
     return out.toString();
   }

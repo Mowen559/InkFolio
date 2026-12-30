@@ -14,6 +14,7 @@ import 'js_engine/js_engine_code_executor.dart';
 import 'js_engine/js_engine_runtime_factory.dart';
 import 'js_engine/js_engine_sandbox_initializer.dart';
 import 'js_engine/js_engine_subpages.dart';
+import '../util/hiker_url_resolver.dart';
 import 'sandbox/hiker_dom_bridge.dart';
 import 'sandbox/hiker_storage_bridge.dart';
 
@@ -82,7 +83,12 @@ class HikerJsEngine {
   final Map<String, dynamic>? initialRuleConfig;
   final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
-  final ({String crypto, String shims, String template})? assets;
+  final ({
+    String crypto,
+    String shims,
+    String template,
+    String cryptoJava
+  })? assets;
   final String? ruleFilesDirectory;
   final bool Function()? isCancelled;
   Future<void>? _disposal;
@@ -159,12 +165,14 @@ class HikerJsEngine {
     _detectedCaptchaUrl = null;
     _detectedCaptchaHost = null;
     collectedUiActions.clear();
+    // 子页 `?page=fypage@rule=...` 里的 fypage 占位符按真实页码替换，避免 getParam('page') 读回字面量 "fypage"
+    final normalizedCurrentUrl = HikerUrlResolver.replaceFypagePlaceholder(currentUrl, page);
     final snapshot = await JsEngineSandboxInitializer.initialize(
       jsRuntime: jsRuntime,
       rule: rule,
       subpageRegistry: _subpageRegistry,
       currentPageParams: useWarmFastPath ? const <String, dynamic>{} : pageParams,
-      currentUrl: currentUrl,
+      currentUrl: normalizedCurrentUrl,
       page: page,
       keyword: keyword,
       input: input,

@@ -10,7 +10,6 @@ import '../../network/http_client.dart';
 import '../../util/hiker_url_resolver.dart';
 import '../bridge/engine_filesystem_bridge.dart';
 import '../bridge/js_code_sanitizer.dart';
-import '../bridge/shield_webview_fallback.dart';
 import '../builtin_meta_templates.dart';
 import '../hiker_http_executor.dart';
 import '../sandbox/hiker_module_loader.dart';
@@ -59,7 +58,12 @@ class JsEngineSandboxInitializer {
     required Map<String, dynamic>? initialRuleConfig,
     required Map<String, dynamic>? engineRuleConfig,
     required Future<void> Function(String key, String? value)? persistVariable,
-    required ({String crypto, String shims, String template})? assets,
+    required ({
+      String crypto,
+      String shims,
+      String template,
+      String cryptoJava
+    })? assets,
     required void Function(Map<String, String> preloadedVars) registerChannels,
     required Future<void> Function({bool force}) executePreRule,
     bool isWarmReuse = false,
@@ -326,7 +330,8 @@ class JsEngineSandboxInitializer {
     if (initialHtml != null && initialHtml.isNotEmpty) {
       preloadedHtml = initialHtml;
     } else if (prefetchUrl &&
-        (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://'))) {
+        (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://')) &&
+        !_shouldSkipSpeculativePrefetch(rule, fetchUrl)) {
       final headers = rule.ua != null && rule.ua!.isNotEmpty
           ? <String, String>{'User-Agent': rule.ua!}
           : null;
@@ -349,19 +354,29 @@ class JsEngineSandboxInitializer {
             return '';
           },
         );
-        if (preloadedHtml.isNotEmpty) {
-          preloadedHtml = await ShieldWebViewFallback.tryResolvePrefetch(
-            url: fetchUrl,
-            requestHeaders: headers,
-            rawHtml: preloadedHtml,
-            webViewFallback: webViewFallback,
-          );
-        }
+        // 预取阶段不做无头 WebView 兜底：预取只是优化，避免 base origin 403 触发整页 WebView 流量
       } catch (e) {
         debugPrint('[HikerJsEngine] 预取网页失败或脱网: $e');
       }
     }
     return (preloadedHtml: preloadedHtml, preloadedUrl: fetchUrl);
+  }
+
+  /// 动态 `hiker://empty##https://host/##fypage` 规则若基础 URL 只是站点根路径，
+  /// 且 find_rule/preRule 不直接依赖预置 html 变量，则跳过无意义的根路径预取（如 missav 根路径 403）。
+  static bool _shouldSkipSpeculativePrefetch(HikerRule rule, String fetchUrl) {
+    final rawRuleUrl = rule.url.trim();
+    if (!rawRuleUrl.toLowerCase().startsWith('hiker://empty##')) return false;
+    final uri = Uri.tryParse(fetchUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final path = uri.path.trim();
+    if ((path.isNotEmpty && path != '/') || uri.hasQuery) return false;
+    final code = '${rule.findRule ?? ''}\n${rule.preRule ?? ''}';
+    final usesPreloadedHtml =
+        RegExp(r'(?<![A-Za-z0-9_])html(?![A-Za-z0-9_])').hasMatch(code);
+    return !usesPreloadedHtml;
   }
 
   static Future<void> _injectPersistedRuleConfig({

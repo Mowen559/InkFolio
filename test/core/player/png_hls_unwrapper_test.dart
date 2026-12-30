@@ -65,6 +65,37 @@ void main() {
     expect(PngHlsUnwrapper.looksLikeDisguisedHls(''), isFalse);
   });
 
+  test('本地回环清单缺 ENDLIST 时补 ENDLIST 并去掉 MEDIA-SEQUENCE，已有 ENDLIST / master 清单不动', () {
+    const playlist = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n'
+        '#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:3.0,\na.png\n#EXTINF:3.0,\nb.png\n';
+    final out = PngHlsUnwrapper.rewritePlaylistLines(
+      playlistText: playlist,
+      segmentReplacementUrls: const [
+        'http://127.0.0.1:1/t/s0.ts',
+        'http://127.0.0.1:1/t/s1.ts',
+      ],
+    );
+    expect(out.contains('#EXT-X-MEDIA-SEQUENCE'), isFalse);
+    expect(out.trim().endsWith('#EXT-X-ENDLIST'), isTrue);
+    expect(out.contains('http://127.0.0.1:1/t/s0.ts'), isTrue);
+    expect(out.contains('http://127.0.0.1:1/t/s1.ts'), isTrue);
+    expect(out.contains('\na.png'), isFalse);
+
+    const vod = '#EXTM3U\n#EXTINF:3.0,\na.png\n#EXT-X-ENDLIST\n';
+    final out2 = PngHlsUnwrapper.rewritePlaylistLines(
+      playlistText: vod,
+      segmentReplacementUrls: const ['http://127.0.0.1:1/t/s0.ts'],
+    );
+    expect('#EXT-X-ENDLIST'.allMatches(out2).length, 1);
+
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://x.example/v.m3u8\n';
+    final out3 = PngHlsUnwrapper.rewritePlaylistLines(
+      playlistText: master,
+      segmentReplacementUrls: const [],
+    );
+    expect(out3.contains('#EXT-X-ENDLIST'), isFalse);
+  });
+
   test('并发拼装：保序落盘且并发度受限（修复 95 秒串行卡「正在解析线路」）', () async {
     final dir = Directory.systemTemp.createTempSync('png_hls_conc_');
     try {

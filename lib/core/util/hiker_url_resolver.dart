@@ -51,6 +51,65 @@ class HikerUrlResolver {
   /// [defaultCategory] 默认分类备选 (当 category 为空且 URL 含有 fyAll/fyclass 时兜底使用)
   /// [extraParams] 额外多维度筛选参数键值对
   /// [cleanRemainingMacros] 是否清空未匹配的占位宏 (默认为 true)
+  ///
+  /// 计算传给规则 JS 的 MY_URL / currentUrl（海阔语义）：
+  /// 只替换分页/分类/筛选宏，保留 `hiker://empty##https://host/##fypage` 中的 `##N` 页码段与
+  /// `https://host##fypage` 的修饰符结构，不折叠为首个 HTTP 地址。
+  /// 实际 HTTP 预取仍使用 [resolveHikerUrl]。
+  static String resolveHikerRuleUrl(
+    String rawUrl, {
+    int page = 1,
+    String? category,
+    String? allFilter,
+    String? defaultCategory,
+    Map<String, String>? extraParams,
+    bool cleanRemainingMacros = true,
+  }) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return rawUrl;
+    // 仅 hiker://empty##https://host/##fypage 这类三段式规则需要把完整海阔 URL 作为 MY_URL
+    // （例如 avtoday 通过 MY_URL.split('##')[2] 读取页码）；普通规则保持原有清洗后的 MY_URL。
+    if (!trimmed.toLowerCase().startsWith('hiker://empty##')) {
+      return resolveHikerUrl(
+        rawUrl,
+        page: page,
+        category: category,
+        allFilter: allFilter,
+        defaultCategory: defaultCategory,
+        extraParams: extraParams,
+        cleanRemainingMacros: cleanRemainingMacros,
+      );
+    }
+
+    String url = rawUrl;
+    final pageStr = page.toString();
+    final defaultCat = (defaultCategory ?? '').trim();
+    String cateStr = (category != null && category.trim().isNotEmpty) ? category.trim() : defaultCat;
+    final allStr = (allFilter != null && allFilter.trim().isNotEmpty) ? allFilter.trim() : cateStr;
+
+    // 1. 分页宏替换 (fypage)
+    url = url.replaceAll('fypage', pageStr);
+
+    // 2. 分类宏替换 (fyAll 使用联合筛选值，fyclass 严格使用纯净主分类)
+    url = url.replaceAll('fyAll', allStr);
+    url = url.replaceAll('fyclass', cateStr);
+
+    // 3. 注入外部多维度筛选参数
+    if (extraParams != null && extraParams.isNotEmpty) {
+      extraParams.forEach((key, val) {
+        url = url.replaceAll(key, val);
+      });
+    }
+
+    // 4. 清洗剩余未匹配的海阔筛选宏占位符，防止字面量传递给服务端引发空搜索
+    if (cleanRemainingMacros) {
+      for (final macro in standardHikerFilterMacros) {
+        url = url.replaceAll(macro, '');
+      }
+    }
+    return url;
+  }
+
   static String resolveHikerUrl(
     String rawUrl, {
     int page = 1,
@@ -113,6 +172,15 @@ class HikerUrlResolver {
     }
 
     return url;
+  }
+
+  /// 把作为参数值出现的 `fypage` 占位符替换为真实页码（如 `hiker://empty?page=fypage@rule=js:...`）
+  static String replaceFypagePlaceholder(String url, int page) {
+    if (url.isEmpty || !url.contains('fypage')) return url;
+    return url.replaceAllMapped(
+      RegExp(r'([?&=#])fypage(?=[&#@]|$)', caseSensitive: false),
+      (m) => '${m.group(1)}${page.toString()}',
+    );
   }
 
   /// 针对即将发送的底层 HTTP 请求做终极宏清洗，彻底杜绝残余占位符

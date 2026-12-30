@@ -169,7 +169,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
   static final Map<String, Uint8List> _decryptedCache = {};
   static final _inFlight = <String, Future<Uint8List?>>{};
   static const int _maxCacheEntries = 120;
-  static const int _maxConcurrentDecrypts = 2;
+  static const int _maxConcurrentDecrypts = 4;
   static const int _maxHeaderAttempts = 5;
   static const Duration _loadTimeout = Duration(seconds: 45);
   static int _activeDecrypts = 0;
@@ -279,7 +279,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
       _sharedClient?.close(force: true);
       final client = HttpClient();
       client.badCertificateCallback = (_, __, ___) => true;
-      client.connectionTimeout = const Duration(seconds: 8);
+      client.connectionTimeout = const Duration(seconds: 12);
       client.maxConnectionsPerHost = 6;
       _sharedClient = client;
       _sharedClientOverrides = current;
@@ -406,7 +406,7 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
     for (final h in candidates.take(_maxHeaderAttempts)) {
       try {
         final req =
-            await _getClient().getUrl(uri).timeout(const Duration(seconds: 8));
+            await _getClient().getUrl(uri).timeout(const Duration(seconds: 12));
         h.forEach((k, v) => req.headers.set(k, v));
         final resp = await req.close().timeout(const Duration(seconds: 10));
         if (resp.statusCode == 200) {

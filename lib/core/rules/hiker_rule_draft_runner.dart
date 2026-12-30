@@ -328,6 +328,8 @@ class HikerRuleDraftRunner {
     );
     engine.onVarChanged = (k, v) => sandboxVariables[k] = v;
     engine.onVarRemoved = (k) => sandboxVariables.remove(k);
+    engine.onMemoryVarChanged = (k, v) => sandboxVariables[k] = v;
+    engine.onMemoryVarRemoved = (k) => sandboxVariables.remove(k);
     try {
       await engine.initSandbox(
         currentUrl: currentUrl,

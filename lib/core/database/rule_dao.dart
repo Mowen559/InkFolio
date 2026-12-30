@@ -8,6 +8,7 @@ import 'database_schema_migrator.dart';
 import 'rule_batch_upsert_helper.dart';
 import 'rule_dao_memory_cache.dart';
 import 'rule_dao_resilient_loader.dart';
+import 'rule_delete_cleanup_helper.dart';
 import 'sync_tombstone_helper.dart';
 
 /// 视界小程序规则数据访问对象 (RuleDao)
@@ -19,6 +20,7 @@ class RuleDao {
   final Future<String?> Function(String key) _getVar;
   final Future<String> Function()? _getDeviceId;
   final Future<void> Function(String keyOrId)? _clearRuleCache;
+  final Future<void> Function(String ruleTitle)? _cleanupRuleScopedState;
   final VoidCallback? _onUserDataChanged;
 
   RuleDao(
@@ -28,13 +30,11 @@ class RuleDao {
     required Future<String?> Function(String key) getVar,
     Future<String> Function()? getDeviceId,
     Future<void> Function(String keyOrId)? clearRuleCache,
+    Future<void> Function(String ruleTitle)? cleanupRuleScopedState,
     VoidCallback? onUserDataChanged,
-  })  : _ensureTableColumns = ensureTableColumns,
-        _putVar = putVar,
-        _getVar = getVar,
-        _getDeviceId = getDeviceId,
-        _clearRuleCache = clearRuleCache,
-        _onUserDataChanged = onUserDataChanged;
+  })  : _ensureTableColumns = ensureTableColumns, _putVar = putVar, _getVar = getVar,
+        _getDeviceId = getDeviceId, _clearRuleCache = clearRuleCache,
+        _cleanupRuleScopedState = cleanupRuleScopedState, _onUserDataChanged = onUserDataChanged;
 
   static final Map<String, HikerRule> _titleRuleCache = {};
   static bool _allRulesLoaded = false;
@@ -335,11 +335,7 @@ class RuleDao {
     }
     if (count > 0) {
       await _insertRuleTombstone(db, actualId, title, devId);
-      final clearRuleCache = _clearRuleCache;
-      if (clearRuleCache != null) {
-        await clearRuleCache(actualId);
-        if (title.isNotEmpty) await clearRuleCache(title);
-      }
+      await RuleDeleteCleanupHelper.afterDeleteRows([{'id': actualId, 'title': title}], clearRuleCache: _clearRuleCache, cleanupRuleScopedState: _cleanupRuleScopedState);
       _onUserDataChanged?.call();
     }
     return count;
@@ -358,9 +354,10 @@ class RuleDao {
     final db = await _getDb();
 
     int count = 0;
+    var existing = <Map<String, Object?>>[];
     await db.transaction((txn) async {
       final placeholders = List.filled(idList.length, '?').join(',');
-      final existing = await txn.query(
+      existing = await txn.query(
         'hk_rules',
         columns: ['id', 'title'],
         where: 'id IN ($placeholders) OR title IN ($placeholders)',
@@ -386,6 +383,7 @@ class RuleDao {
     });
 
     if (count > 0) {
+      await RuleDeleteCleanupHelper.afterDeleteRows(existing, clearRuleCache: _clearRuleCache, cleanupRuleScopedState: _cleanupRuleScopedState);
       _onUserDataChanged?.call();
     }
     return count;

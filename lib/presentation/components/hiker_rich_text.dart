@@ -340,7 +340,8 @@ class HikerRichText extends StatelessWidget {
     }
 
     if (spans.isEmpty) {
-      return TextSpan(text: clean, style: baseStyle);
+      // 空 spans 不再回退显示源码（避免把富文本标签原样暴露给用户）
+      return const TextSpan();
     }
 
     return TextSpan(children: spans);

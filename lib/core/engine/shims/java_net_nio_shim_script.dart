@@ -70,8 +70,48 @@ class JavaNetNioShimScript {
         }
 
         function _isByteArrayLike(v) {
-          return Array.isArray(v) || (typeof Int8Array !== 'undefined' && v instanceof Int8Array) ||
-                 (typeof Uint8Array !== 'undefined' && v instanceof Uint8Array);
+          if (!v) return false;
+          if (Array.isArray(v)) return true;
+          if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(v)) return true;
+          var tag = Object.prototype.toString.call(v);
+          return tag === '[object Uint8Array]' || tag === '[object Int8Array]' ||
+                 tag === '[object Uint8ClampedArray]' || tag === '[object ArrayBuffer]';
+        }
+
+        // 按 charset 解码字节：ISO-8859-1 / UTF-16(LE/BE) 纯 JS；GBK/GB18030 等经原生解码通道（Dart fast_gbk）
+        function _bytesToCharset(bytes, charset) {
+          var cs = String(charset === undefined || charset === null ? '' : charset)
+              .trim().toLowerCase().replace(/^["']|["']$/g, '').replace(/_/g, '-');
+          if (!cs || cs === 'utf-8' || cs === 'utf8') return _bytesToUtf8(bytes);
+          if (cs === 'iso-8859-1' || cs === 'latin1' || cs === 'us-ascii' || cs === 'ascii') {
+            var s = '';
+            for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i] & 0xff);
+            return s;
+          }
+          if (cs === 'utf-16le' || cs === 'utf-16be' || cs === 'utf-16' || cs === 'unicode') {
+            var le = cs === 'utf-16le';
+            var start = 0;
+            if (cs === 'utf-16' || cs === 'unicode') {
+              // 与 Java 一致：UTF-16 默认大端，有 BOM 则按 BOM 判序并跳过 BOM
+              le = false;
+              if (bytes.length >= 2 && (bytes[0] & 0xff) === 0xfe && (bytes[1] & 0xff) === 0xff) { le = false; start = 2; }
+              else if (bytes.length >= 2 && (bytes[0] & 0xff) === 0xff && (bytes[1] & 0xff) === 0xfe) { le = true; start = 2; }
+            }
+            var out = '';
+            for (var j = start; j + 1 < bytes.length; j += 2) {
+              var b0 = bytes[j] & 0xff, b1 = bytes[j + 1] & 0xff;
+              out += String.fromCharCode(le ? (b0 | (b1 << 8)) : ((b0 << 8) | b1));
+            }
+            return out;
+          }
+          if (typeof global.sendMessage === 'function') {
+            try {
+              var b64 = _bytesToBase64(bytes);
+              var decoded = global.sendMessage('__native_decode_charset', JSON.stringify({ data: b64, charset: cs }));
+              if (typeof decoded === 'string' && (decoded.length > 0 || bytes.length === 0)) return decoded;
+            } catch (_) {}
+          }
+          return _bytesToUtf8(bytes);
         }
 
         function _bytesToBase64(bytes) {
@@ -171,9 +211,9 @@ class JavaNetNioShimScript {
           });
         }
 
-        function JavaString(arg, charsetOrOff, lenOrCs) {
+        function JavaString(arg, charsetOrOff, lenOrCs, charsetName) {
           if (!(this instanceof JavaString)) {
-            if (_isByteArrayLike(arg)) return _bytesToUtf8(arg);
+            if (_isByteArrayLike(arg)) return _bytesToCharset(arg, typeof charsetOrOff === 'string' ? charsetOrOff : 'UTF-8');
             return String(arg === undefined || arg === null ? '' : arg);
           }
           var str = '';
@@ -183,9 +223,10 @@ class JavaNetNioShimScript {
               var len = (typeof lenOrCs === 'number') ? Math.max(0, lenOrCs) : (arg.length - off);
               var slice = [];
               for (var i = 0; i < len && off + i < arg.length; i++) slice.push(arg[off + i]);
-              str = _bytesToUtf8(slice);
+              var cs = (typeof lenOrCs === 'string') ? lenOrCs : charsetName;
+              str = _bytesToCharset(slice, cs);
             } else {
-              str = _bytesToUtf8(arg);
+              str = _bytesToCharset(arg, charsetOrOff);
             }
           } else {
             str = String(arg === undefined || arg === null ? '' : arg);
