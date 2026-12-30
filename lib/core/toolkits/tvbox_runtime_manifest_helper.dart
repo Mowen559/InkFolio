@@ -339,7 +339,27 @@ class TvboxRuntimeManifestHelper {
       if (r['ok'] != true) return r;
       installed.add(cid);
     }
-    return {'ok': true, 'installed': installed, 'skipped': skipped, 'message': '已校验并安装: ${installed.join(", ")}'};
+    final lowerPlat = platform.toLowerCase();
+    final hasManagedJvm = isIos ||
+        lowerPlat == 'android' ||
+        comps.any((c) {
+          final plats = c['platforms'] is List ? (c['platforms'] as List).map((e) => '$e'.toLowerCase()).toList() : <String>[];
+          return plats.contains(lowerPlat) && '${c['id'] ?? ''}'.toLowerCase().startsWith('tvbox-jvm');
+        });
+    final warning = hasManagedJvm
+        ? ''
+        : (lowerPlat == 'macos'
+            ? '当前清单暂无 macOS 托管 JRE 包；若系统未安装 Java 17+，可执行 brew install openjdk@17 或导入离线包。'
+            : '当前清单暂无 Linux 托管 JRE 包；若系统未安装 Java 17+，请通过系统包管理器安装 OpenJDK 17 或导入离线包。');
+    return {
+      'ok': true,
+      'installed': installed,
+      'skipped': skipped,
+      if (warning.isNotEmpty) 'warning': warning,
+      'message': warning.isEmpty
+          ? '已校验并安装: ${installed.join(", ")}'
+          : '已校验并安装: ${installed.join(", ")}（$warning）',
+    };
   }
 
   static Future<String?> _installPcDepsJarIfDeclared({
