@@ -78,8 +78,17 @@ class JavaNetNioShimScript {
                  tag === '[object Uint8ClampedArray]' || tag === '[object ArrayBuffer]';
         }
 
+        function _normalizeBytes(v) {
+          if (!v) return [];
+          if (typeof ArrayBuffer !== 'undefined' && Object.prototype.toString.call(v) === '[object ArrayBuffer]') {
+            return new Uint8Array(v);
+          }
+          return v;
+        }
+
         // 按 charset 解码字节：ISO-8859-1 / UTF-16(LE/BE) 纯 JS；GBK/GB18030 等经原生解码通道（Dart fast_gbk）
         function _bytesToCharset(bytes, charset) {
+          bytes = _normalizeBytes(bytes);
           var cs = String(charset === undefined || charset === null ? '' : charset)
               .trim().toLowerCase().replace(/^["']|["']$/g, '').replace(/_/g, '-');
           if (!cs || cs === 'utf-8' || cs === 'utf8') return _bytesToUtf8(bytes);
@@ -115,6 +124,7 @@ class JavaNetNioShimScript {
         }
 
         function _bytesToBase64(bytes) {
+          bytes = _normalizeBytes(bytes);
           if (!bytes || !bytes.length) return '';
           var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
           var out = '', n = bytes.length, i = 0;
@@ -218,15 +228,16 @@ class JavaNetNioShimScript {
           }
           var str = '';
           if (_isByteArrayLike(arg)) {
+            var byteView = _normalizeBytes(arg);
             if (typeof charsetOrOff === 'number') {
               var off = Math.max(0, charsetOrOff);
-              var len = (typeof lenOrCs === 'number') ? Math.max(0, lenOrCs) : (arg.length - off);
+              var len = (typeof lenOrCs === 'number') ? Math.max(0, lenOrCs) : (byteView.length - off);
               var slice = [];
-              for (var i = 0; i < len && off + i < arg.length; i++) slice.push(arg[off + i]);
+              for (var i = 0; i < len && off + i < byteView.length; i++) slice.push(byteView[off + i]);
               var cs = (typeof lenOrCs === 'string') ? lenOrCs : charsetName;
               str = _bytesToCharset(slice, cs);
             } else {
-              str = _bytesToCharset(arg, charsetOrOff);
+              str = _bytesToCharset(byteView, charsetOrOff);
             }
           } else {
             str = String(arg === undefined || arg === null ? '' : arg);

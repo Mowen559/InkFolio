@@ -51,15 +51,28 @@ class ShieldWebViewFallback {
     _inFlightHosts.clear();
   }
 
+  static bool _hasStrongInteractiveChallenge(String body) {
+    final lower = body.toLowerCase();
+    return lower.contains('cf-turnstile') ||
+        lower.contains('challenges.cloudflare.com') ||
+        lower.contains('cf-challenge-running') ||
+        lower.contains('challenge-running') ||
+        lower.contains('<title>just a moment') ||
+        lower.contains('checking your browser before accessing') ||
+        lower.contains('verify you are human');
+  }
+
   /// 检查响应是否命中交互式盾或伪装 `404`/`403`/`503` CDN 拦截页
   static bool isShieldOrStealthErrorPage(String rawResponse) {
     final extracted = _extractInspectPayload(rawResponse);
     final body = extracted.body;
     if (body.trim().isEmpty) return false;
 
-    // 正常 2xx/3xx 文档不应触发无头 WebView 兜底（missav 等正常页也引用 Cloudflare challenge-platform 脚本）
+    // 2xx/3xx 正常文档避免因引用 challenge-platform 脚本误判，但仍保留强交互人机验证页识别
     final status = extracted.statusCode;
-    if (status != null && status >= 200 && status < 400) return false;
+    if (status != null && status >= 200 && status < 400) {
+      return _hasStrongInteractiveChallenge(body);
+    }
 
     if (EngineNetworkBridge.isCaptchaOrWafResponse(body)) {
       return true;

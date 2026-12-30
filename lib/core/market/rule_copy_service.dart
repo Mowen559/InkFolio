@@ -35,15 +35,20 @@ class RuleCopyService {
     return RuleImportService.rekeyRuleForNewTitle(source, title);
   }
 
+  /// 持久化已通过校验与重签 ID 的副本，避免重复校验与重复 rekey
+  static Future<HikerRule> savePreparedCopy(HikerRule preparedCopy) async {
+    await AppDatabase.instance.insertOrUpdateRule(preparedCopy);
+    HikerIsolateWarmPool.instance.invalidateRule(preparedCopy.title);
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    return preparedCopy;
+  }
+
   /// 构建并持久化副本；原规则行保持不变。
   static Future<HikerRule> saveAsNewCopy({
     required HikerRule source,
     required String newTitle,
   }) async {
     final copy = await buildCopy(source: source, newTitle: newTitle);
-    await AppDatabase.instance.insertOrUpdateRule(copy);
-    HikerIsolateWarmPool.instance.invalidateRule(copy.title);
-    RuleImportService.changeNotifier.notifyRuleChanged();
-    return copy;
+    return savePreparedCopy(copy);
   }
 }
