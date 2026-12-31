@@ -120,7 +120,6 @@ class AppFeedbackService {
         final client = HttpClient();
         // 自动读取并遵循操作系统/网络环境配置的系统代理 (支持 Clash / V2Ray / Windows 系统代理)
         client.findProxy = HttpClient.findProxyFromEnvironment;
-        client.badCertificateCallback = (cert, host, port) => true;
         return client;
       },
     );

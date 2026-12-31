@@ -18,6 +18,15 @@ class LxScriptCryptoBridge {
       return md5.convert(utf8.encode('${args ?? ''}')).toString();
     });
 
+    rt.onMessage('audioMd5B64', (dynamic args) {
+      try {
+        final raw = base64Decode('${args ?? ''}');
+        return md5.convert(raw).toString();
+      } catch (_) {
+        return '';
+      }
+    });
+
     rt.onMessage('audioRandomBytes', (dynamic args) {
       final n = (int.tryParse('${args ?? 16}') ?? 16).clamp(1, 1024);
       final bytes = Uint8List.fromList(List<int>.generate(n, (_) => _secureRandom.nextInt(256)));

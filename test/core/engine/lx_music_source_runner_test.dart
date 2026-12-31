@@ -230,4 +230,118 @@ void main() {
     expect(cached?['url'], 'https://audio.example/fallback-320k.mp3');
     expect(AudioScriptSourceRunner.lastResolvedSummary, contains('缓存'));
   });
+
+  test('单运行时复用并按 inited.sources[sourceTag] 精确裁剪音质，且支持多平台备用 ID 回退', () async {
+    AudioScriptSourceRunner.clearUrlCache();
+    const script = '''
+      const { EVENT_NAMES, on, send } = globalThis.lx;
+      globalThis.__initCount = (globalThis.__initCount || 0) + 1;
+      globalThis.__tried = [];
+      send(EVENT_NAMES.inited, {
+        sources: {
+          wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] },
+          kw: { name: 'kw', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] }
+        }
+      });
+      on(EVENT_NAMES.request, async ({ source, info }) => {
+        globalThis.__tried.push(source + ':' + info.type);
+        if (source === 'kw' && info.type === 'flac') {
+          return 'https://audio.example/kw-' + info.musicInfo.rid + '.flac';
+        }
+        return '';
+      });
+    ''';
+    const entry = ToolkitResourceEntry(
+      id: 'lx_single_rt_demo',
+      kind: 'audio_custom_script',
+      title: 'LX Single RT Demo',
+      scriptCode: script,
+    );
+    final out = await AudioScriptSourceRunner.resolveAudio(
+      entry,
+      {'sourceTag': 'wy', 'id': '66285', 'kwRid': '228908', 'quality': 'auto'},
+      Dio(),
+    );
+    expect(out, isNotNull);
+    expect(out!['url'], 'https://audio.example/kw-228908.flac');
+    expect(out['quality'], 'flac');
+    expect(AudioScriptSourceRunner.lastFailureKind, AudioScriptFailureKind.none);
+  });
+
+  test('泵站超过 8 个微任务拍数不误报超时，且二进制 md5 / bodyB64 正确透传', () async {
+    AudioScriptSourceRunner.clearUrlCache();
+    final mockDio = Dio();
+    final fake = _FakeAdapter();
+    mockDio.httpClientAdapter = fake;
+
+    const script = '''
+      const { EVENT_NAMES, on, request, utils } = globalThis.lx;
+      on(EVENT_NAMES.request, async () => {
+        for (let i = 0; i < 12; i++) {
+          await Promise.resolve();
+        }
+        const binMd5 = utils.crypto.md5(Buffer.from('hello', 'utf8'));
+        if (binMd5 !== '5d41402abc4b2a76b9719d911017c592') return '';
+        return await new Promise((resolve, reject) => {
+          request('https://mock.example/bin', {
+            method: 'POST',
+            headers: { 'content-type': 'application/octet-stream' },
+            body: new Uint8Array([1, 2, 3, 4]),
+          }, (err, resp, body) => {
+            if (err) return reject(err);
+            resolve(body.url);
+          });
+        });
+      });
+    ''';
+    const entry = ToolkitResourceEntry(
+      id: 'lx_microtask_bin_demo',
+      kind: 'audio_custom_script',
+      title: 'LX Microtask Binary Demo',
+      scriptCode: script,
+    );
+    final out = await AudioScriptSourceRunner.resolveAudio(
+      entry,
+      {'sourceTag': 'wy', 'id': '12345', 'quality': '320k'},
+      mockDio,
+    );
+    expect(out, isNotNull);
+    expect(out!['url'], 'https://cdn.example/stream.flac');
+    expect(fake.lastOptions?.data, [1, 2, 3, 4]);
+    expect(fake.lastOptions?.headers.keys.where((k) => k.toLowerCase() == 'content-type').length, 1);
+  });
+
+  test('不支持平台返回 unsupportedPlatform，空结果返回 trackMiss', () async {
+    AudioScriptSourceRunner.clearUrlCache();
+    const script = '''
+      const { EVENT_NAMES, on, send } = globalThis.lx;
+      send(EVENT_NAMES.inited, {
+        sources: {
+          kw: { name: 'kw', type: 'music', actions: ['musicUrl'], qualitys: ['320k'] }
+        }
+      });
+      on(EVENT_NAMES.request, async () => '');
+    ''';
+    const entry = ToolkitResourceEntry(
+      id: 'lx_miss_demo',
+      kind: 'audio_custom_script',
+      title: 'LX Miss Demo',
+      scriptCode: script,
+    );
+    final unsupported = await AudioScriptSourceRunner.resolveAudio(
+      entry,
+      {'sourceTag': 'tx', 'songmid': '001', 'quality': '320k'},
+      Dio(),
+    );
+    expect(unsupported, isNull);
+    expect(AudioScriptSourceRunner.lastFailureKind, AudioScriptFailureKind.unsupportedPlatform);
+
+    final miss = await AudioScriptSourceRunner.resolveAudio(
+      entry,
+      {'sourceTag': 'kw', 'kwRid': '999', 'quality': '320k'},
+      Dio(),
+    );
+    expect(miss, isNull);
+    expect(AudioScriptSourceRunner.lastFailureKind, AudioScriptFailureKind.trackMiss);
+  });
 }

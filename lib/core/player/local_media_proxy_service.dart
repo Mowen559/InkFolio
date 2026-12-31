@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../network/hybrid_cookie_bridge.dart';
+import '../network/tls_trust_policy.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'disc/disc_proxy_handler.dart';
@@ -16,6 +17,7 @@ import 'local_download_live_handler.dart';
 import 'local_ephemeral_html_handler.dart';
 import 'local_hiker_x5_sync_handler.dart';
 import 'local_media_proxy_fast_range_helper.dart';
+import 'local_media_proxy_guard.dart';
 import 'local_media_proxy_redirect_helper.dart';
 import 'local_media_proxy_relay_cache.dart';
 import 'local_media_proxy_router.dart';
@@ -45,7 +47,7 @@ class LocalMediaProxyService {
     final existing = direct ? _directClient : _proxyClient;
     if (existing != null) return existing;
     final client = HttpClient();
-    client.badCertificateCallback = (c, h, p) => true; client.connectionTimeout = const Duration(seconds: 6); client.idleTimeout = const Duration(seconds: 30); client.maxConnectionsPerHost = 16;
+    client.badCertificateCallback = (c, h, p) => TlsTrustPolicy.shouldAllowInsecureHost(h, allowThirdPartyRuleHost: true); client.connectionTimeout = const Duration(seconds: 6); client.idleTimeout = const Duration(seconds: 30); client.maxConnectionsPerHost = 16;
     if (direct) {
       client.findProxy = (_) => 'DIRECT';
       _directClient = client;
@@ -68,8 +70,8 @@ class LocalMediaProxyService {
     return effectiveUri!.toString();
   }
 
-  /// 启动本地流媒体代理服务器 (支持端口自适应与 Completer 单飞防重入)
-  Future<int> start({int preferredPort = 19896}) async {
+  /// 启动本地流媒体代理服务器（默认仅绑定 127.0.0.1，仅投屏模式按需监听局域网）
+  Future<int> start({int preferredPort = 19896, bool enableLanForCasting = false}) async {
     LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
     if (_server != null) return _port;
     final inFlight = _starting;
@@ -78,16 +80,13 @@ class LocalMediaProxyService {
     }
 
     final completer = _starting = Completer<int>();
+    final bindAddr = enableLanForCasting ? InternetAddress.anyIPv4 : InternetAddress.loopbackIPv4;
     try {
       await NetdiskAccountStore.ensureLoaded();
-      try {
-        _server = await HttpServer.bind(InternetAddress.anyIPv4, preferredPort);
-      } catch (_) {
-        _server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
-      }
+      try { _server = await HttpServer.bind(bindAddr, preferredPort); } catch (_) { _server = await HttpServer.bind(bindAddr, 0); }
       _port = _server!.port;
       _server!.listen(_handleRequest, onError: (e) => debugPrint('[LocalMediaProxy] 代理服务错误: $e'));
-      debugPrint('[LocalMediaProxy] 本地防盗链流媒体代理服务就绪: 0.0.0.0:$_port');
+      debugPrint('[LocalMediaProxy] 本地防盗链流媒体代理服务就绪: ${bindAddr.address}:$_port');
       if (!completer.isCompleted) completer.complete(_port);
       return _port;
     } catch (e, st) {
@@ -190,9 +189,7 @@ class LocalMediaProxyService {
     bool forLan = false,
     int? fastThreads,
   }) async {
-    if (!isRunning) {
-      await start();
-    }
+    if (!isRunning) await start(enableLanForCasting: forLan);
 
     final parsed = parseHikerUrl(rawUrl);
     final targetUrl = LocalMediaProxyFastRangeHelper.stripFastPlayTags(parsed.key);
@@ -216,6 +213,7 @@ class LocalMediaProxyService {
       ).toString();
     }
 
+    if (forLan) queryParams['cast_token'] = LocalMediaProxyGuard.issueCastToken();
     final uri = Uri(
       scheme: 'http',
       host: host,
@@ -252,6 +250,11 @@ class LocalMediaProxyService {
 
   /// 内部请求调度器
   Future<void> _handleRequest(HttpRequest request) async {
+    if (!LocalMediaProxyGuard.isAllowedRemoteRequest(request)) {
+      request.response.statusCode = HttpStatus.forbidden;
+      await request.response.close();
+      return;
+    }
     try {
       if (await LocalHikerX5SyncHandler.tryHandle(request)) return;
       if (await LocalEphemeralHtmlHandler.tryHandle(request)) return;

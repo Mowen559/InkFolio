@@ -342,20 +342,23 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
   required Future<void> cancelled,
 }) async {
   Future<List<HikerPlaybackEntry>> resolve(
-      HikerPlaybackEntry entry, int remaining) async {
+      HikerPlaybackEntry entry, int remaining, {Map<String, dynamic>? curParams}) async {
     if (remaining == 0) return const [];
     final raw = entry.rawUrl ?? entry.url;
-    if (DslEpisodePlayResolver.needsDslResolution(raw, pageParams: pageParams)) {
+    if (DslEpisodePlayResolver.needsDslResolution(raw, pageParams: curParams)) {
       final dslEntries = await DslEpisodePlayResolver.resolveEntries(
         entry,
-        pageParams: pageParams,
+        pageParams: curParams,
         cancelled: cancelled,
       );
       if (dslEntries.isEmpty) return const [];
+      final nextParams = curParams == null
+          ? const {'__dslAlreadyResolved': true}
+          : {...curParams, '__dslAlreadyResolved': true};
       final expanded = <HikerPlaybackEntry>[];
       for (final item in dslEntries) {
-        if (needsHikerVideoResolution(item.url, pageParams: pageParams)) {
-          expanded.addAll(await resolve(item, remaining - 1));
+        if (needsHikerVideoResolution(item.url, pageParams: nextParams)) {
+          expanded.addAll(await resolve(item, remaining - 1, curParams: nextParams));
         } else {
           expanded.add(item);
         }
@@ -367,7 +370,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
       var result = await resolveHikerMediaAction(raw,
           ruleTitle: ruleTitle,
           rule: rule,
-          pageParams: pageParams,
+          pageParams: curParams,
           detailUrl: detailUrl,
           position: position,
           cancelled: cancelled);
@@ -377,7 +380,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
           raw,
           ruleTitle: ruleTitle,
           rule: rule,
-          pageParams: pageParams,
+          pageParams: curParams,
           detailUrl: detailUrl,
           position: position,
           cancelled: cancelled,
@@ -401,7 +404,8 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               audioUrl: entry.audioUrl,
               subtitles: entry.subtitles,
             ),
-            remaining - 1);
+            remaining - 1,
+            curParams: curParams);
       }
       final variants = hikerVideoChoices(result);
       final resolved = <HikerPlaybackEntry>[];
@@ -415,7 +419,8 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               audioUrl: variant.audioUrl ?? entry.audioUrl,
               subtitles: variant.subtitles.isNotEmpty ? variant.subtitles : entry.subtitles,
             ),
-            remaining - 1));
+            remaining - 1,
+            curParams: curParams));
       }
       return resolved;
     }
@@ -462,5 +467,5 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
     ];
   }
 
-  return resolve(source, 4);
+  return resolve(source, 4, curParams: pageParams);
 }

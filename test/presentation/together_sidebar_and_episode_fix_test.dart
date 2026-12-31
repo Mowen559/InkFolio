@@ -85,12 +85,12 @@ void main() {
       );
       expect(CapabilityBaseRegistry.instance.isHiddenCapabilityRule(lightweightRule), isTrue);
 
-      // 即使仅在微内核注册了 sidebar.panel 插槽也可识别隐藏
+      // #1166 契约：仅声明 sidebar.panel 不再隐式判定为隐藏能力底座，需显式 capabilityBase 或 recordDeclaredKeys
       CapabilityBaseRegistry.instance.resetForTesting();
       ContributionRegistry.instance.registerDeepApp(
         DeepAppPackage.fromJson(Map<String, dynamic>.from(jsonDecode(togetherJson) as Map)),
       );
-      expect(CapabilityBaseRegistry.instance.isHiddenCapabilityRule(lightweightRule), isTrue);
+      expect(CapabilityBaseRegistry.instance.isHiddenCapabilityRule(lightweightRule), isFalse);
     });
   });
 

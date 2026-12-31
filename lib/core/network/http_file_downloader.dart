@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'tls_trust_policy.dart';
 
 /// 沙箱同步文件下载器（Isolate 主线程流式写盘 + 桌面端 curl 同步兜底）
 class HttpFileDownloader {
@@ -19,7 +20,8 @@ class HttpFileDownloader {
     final partFile = File('$targetPath.part.${DateTime.now().microsecondsSinceEpoch}');
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12)
-      ..badCertificateCallback = (_, __, ___) => true;
+      ..badCertificateCallback = (_, String host, __) =>
+          TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
     try {
       final uri = Uri.tryParse(url);
       if (uri == null || !['http', 'https'].contains(uri.scheme.toLowerCase())) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import '../database/app_database.dart';
+import '../network/tls_trust_policy.dart';
 import '../download/download_live_stream_state.dart';
 import '../download/download_service.dart';
 import 'local_media_proxy_redirect_helper.dart';
@@ -17,7 +18,8 @@ class LocalDownloadLiveHandler {
   static final HttpClient _upstreamClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 12)
     ..idleTimeout = const Duration(seconds: 30)
-    ..badCertificateCallback = (_, __, ___) => true;
+    ..badCertificateCallback = (_, String host, __) =>
+        TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
 
   static void evictOfflineDirCache(String taskId) {
     _offlineTaskDirCache.remove(taskId);

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'tls_trust_policy.dart';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import '../player/local_media_proxy_router.dart';
@@ -219,7 +220,8 @@ class ResilientHttpConnector {
     final client = HttpClient()
       ..connectionTimeout = connectTimeout
       ..autoUncompress = true
-      ..badCertificateCallback = (_, __, ___) => true;
+      ..badCertificateCallback = (_, String host, __) =>
+          TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
 
     if (forceDirect) {
       client.findProxy = (_) => 'DIRECT';

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import '../../../core/network/tls_trust_policy.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
@@ -278,7 +279,8 @@ class _DecryptedComicImageState extends State<_DecryptedComicImage> {
     if (_sharedClient == null || !identical(_sharedClientOverrides, current)) {
       _sharedClient?.close(force: true);
       final client = HttpClient();
-      client.badCertificateCallback = (_, __, ___) => true;
+      client.badCertificateCallback = (_, String host, __) =>
+          TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
       client.connectionTimeout = const Duration(seconds: 12);
       client.maxConnectionsPerHost = 6;
       _sharedClient = client;

@@ -2,8 +2,10 @@
 import 'dart:convert';
 final Map<String, dynamic> dslContractCatalog = jsonDecode(r'''{
   "versions": [
+    "v1",
     "v2",
-    "v3"
+    "v3",
+    "v4"
   ],
   "roles": [
     "searchable-source",

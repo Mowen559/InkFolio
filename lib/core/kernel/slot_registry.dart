@@ -39,6 +39,7 @@ class SlotAndExtensionRegistry {
 
   /// 尚未挂钩宿主 UI/管线的远期预留插槽（供工具链与开发者文档如实区分 `active` vs `planned`）
   static const Set<String> plannedSlots = {
+    'player.subtitleOverlay',
     'file.contextMenu',
     'media.pipeline.segment',
     'media.pipeline.manifest',

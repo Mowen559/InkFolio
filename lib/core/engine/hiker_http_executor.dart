@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../network/hiker_virtual_protocol_resolver.dart';
 import '../network/http_body_coercer.dart';
 import '../network/http_client.dart';
+import '../network/tls_trust_policy.dart';
 import '../network/http_redirect_executor.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/response_charset_decoder.dart';
@@ -38,7 +39,8 @@ class HikerHttpExecutor {
   static HttpClient _buildClient({required bool direct}) {
     final client = HttpClient();
     if (direct) client.findProxy = (_) => 'DIRECT';
-    client.badCertificateCallback = (_, __, ___) => true;
+    client.badCertificateCallback = (_, String host, __) =>
+        TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
     client.autoUncompress = true;
     client.idleTimeout = const Duration(seconds: 20);
     client.maxConnectionsPerHost = 16;

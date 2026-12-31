@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import '../../network/tls_trust_policy.dart';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
@@ -82,7 +83,8 @@ class CencRangeProxyService {
   static final HttpClient _prefetchClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30)
-    ..badCertificateCallback = (cert, host, port) => true;
+    ..badCertificateCallback = (cert, host, port) =>
+        TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
 
   static String decodeUrlParam(String raw) {
     final s = raw.trim();

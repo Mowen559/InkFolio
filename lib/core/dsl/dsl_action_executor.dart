@@ -420,7 +420,7 @@ class DslActionExecutor {
         final seriesTitle = titles.seriesTitle;
         final epTitle = titles.episodeTitle;
         final fullTitle = titles.fullTitle;
-        final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope);
+        final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(pkg: pkg, act: act, scope: scope, rawAct: rawAct);
         final isLiveChannelQueue = act['liveChannelQueue'] == true;
         final drawerEpisodes = isLiveChannelQueue
             ? DslPlayPayloadHelper.buildLiveChannelEpisodes(act['episodes'])
