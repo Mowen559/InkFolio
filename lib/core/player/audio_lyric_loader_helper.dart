@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import '../kernel/contribution_registry.dart';
 import 'lyric_plugin_provider.dart';
 import 'lyrics/lyric_match_engine.dart';
 import 'models/music_track.dart';
@@ -60,6 +61,12 @@ class AudioLyricLoaderHelper {
     final durationSec = currentDuration.inSeconds > 0
         ? currentDuration.inSeconds
         : ((track.duration?.inSeconds ?? 0) > 0 ? track.duration!.inSeconds : null);
+    final resolverLyric = await _tryAuthorizedAudioResolverLyric(track);
+    if (!isStillActive()) return;
+    if (resolverLyric != null && resolverLyric.lyric.isNotEmpty) {
+      onLoaded(resolverLyric.lyric, sourceLabel: resolverLyric.sourceLabel);
+      return;
+    }
     try {
       final outcome = await LyricMatchEngine.instance.autoMatch(
         title: track.title,
@@ -73,5 +80,45 @@ class AudioLyricLoaderHelper {
         onLoaded(outcome.lyric, sourceLabel: outcome.sourceLabel);
       }
     } catch (_) {}
+  }
+
+  /// 携带 DeepApp 解析上下文时，静默尝试已授权 `audio-resolver`（如洛雪源）的 `lyric` 动作
+  static Future<({String lyric, String sourceLabel})?> _tryAuthorizedAudioResolverLyric(
+    AudioTrack track,
+  ) async {
+    final pageParams = track.pageParams;
+    if (pageParams == null) return null;
+    final appId = '${pageParams['__dslAppId'] ?? ''}'.trim();
+    final rawParams = pageParams['__dslResolvePlayParams'];
+    if (appId.isEmpty || rawParams is! Map) return null;
+
+    final providers = ContributionRegistry.instance.providers.listByRole('audio-resolver', onlyEnabled: true);
+    if (providers.isEmpty) return null;
+
+    final invokeParams = <String, dynamic>{
+      ...Map<String, dynamic>.from(rawParams),
+      'action': 'lyric',
+      'callerAppId': appId,
+      if ('${rawParams['title'] ?? ''}'.trim().isEmpty) 'title': track.title,
+      if ('${rawParams['artist'] ?? ''}'.trim().isEmpty) 'artist': track.artist,
+    };
+
+    for (final p in providers) {
+      if (p.customInvoker == null) continue;
+      try {
+        final raw = await p.customInvoker!(invokeParams).timeout(const Duration(seconds: 3));
+        if (raw is Map) {
+          final lrc = '${raw['lyric'] ?? ''}'.trim();
+          if (lrc.isNotEmpty) {
+            final srcTitle = '${raw['sourceTitle'] ?? ''}'.trim();
+            return (
+              lyric: lrc,
+              sourceLabel: srcTitle.isNotEmpty ? '$srcTitle 歌词' : '音源歌词',
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 }

@@ -2,31 +2,40 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
-import '../toolkits/toolkit_models.dart';
 import '../kernel/negotiation_trace.dart';
+import '../toolkits/toolkit_models.dart';
+import 'audio_script_code_cache.dart';
+import 'audio_script_http_pump.dart';
 import 'lx_script_crypto_bridge.dart';
 import 'lx_script_prelude.dart';
+
+export 'audio_script_code_cache.dart' show AudioScriptFailureKind, AudioPlatformTarget;
 
 /// 隔离 JS 沙箱音频自定义脚本执行器（完整兼容 LX Music v2 协议，零内置商业脚本或域名）
 ///
 /// 采用同步 QuickJS 泵站队列模型（零 async onMessage FFI 悬空指针风险），
-/// 所有网络请求经由受控 `Dio` 通道并发执行并带总超时熔断。
+/// 单次解析复用单一运行时并按 `inited.sources[sourceTag]` 精确裁剪动作与音质降级链。
 class AudioScriptSourceRunner {
   AudioScriptSourceRunner._();
 
   static const Duration defaultTimeout = Duration(seconds: 6);
+  static const Duration urlCacheTtl = Duration(minutes: 15);
+  static const int _maxUrlCacheEntries = 128;
+  static const List<String> qualityFallbackChain = ['flac24bit', 'flac', '320k', '128k'];
 
   static String? lastDiagnostic;
   static String? lastResolvedSummary;
-
-  static const Duration urlCacheTtl = Duration(minutes: 15);
-  static const int _maxUrlCacheEntries = 128;
+  static AudioScriptFailureKind lastFailureKind = AudioScriptFailureKind.none;
   static final Map<String, ({Map<String, dynamic> data, int expiresAtMs})> _urlCache = {};
 
-  static void clearUrlCache() => _urlCache.clear();
+  static void clearUrlCache() {
+    _urlCache.clear();
+    AudioScriptCodeCache.clear();
+  }
 
-  /// 按源 ID 精确失效内存直链缓存（删源/停用/取消授权时级联调用）
+  /// 按源 ID 精确失效内存直链缓存与远程脚本缓存（删源/停用/取消授权时级联调用）
   static int invalidateBySourceId(String sourceId) {
+    AudioScriptCodeCache.invalidateBySourceId(sourceId);
     final prefix = '${sourceId.trim()}|';
     if (prefix == '|') return 0;
     final keys = _urlCache.keys.where((k) => k.startsWith(prefix)).toList();
@@ -59,82 +68,12 @@ class AudioScriptSourceRunner {
     if ('${params['kwRid'] ?? ''}'.trim().isNotEmpty) return 'kw';
     if ('${params['hash'] ?? ''}'.trim().isNotEmpty) return 'kg';
     if ('${params['songmid'] ?? ''}'.trim().isNotEmpty) return 'tx';
+    if ('${params['copyrightId'] ?? ''}'.trim().isNotEmpty) return 'mg';
     return 'wy';
   }
 
-  /// 执行 `inited` 能力握手，返回脚本上报的平台清单、动作与音质
-  static Future<Map<String, dynamic>> probeScript(
-    ToolkitResourceEntry entry,
-    Dio dio, {
-    Duration timeout = const Duration(seconds: 4),
-  }) async {
-    final code = await _loadScriptCode(entry, dio);
-    if (code.trim().isEmpty) {
-      return {'ok': false, 'note': '缺少脚本内容', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
-    }
-    final rt = getJavascriptRuntime();
-    try {
-      LxScriptCryptoBridge.register(rt);
-      rt.evaluate(buildLxScriptPrelude(
-        scriptName: entry.title,
-        scriptVersion: '1.0.0',
-        rawCode: code,
-        invokeHandler: false,
-      ));
-      final deadline = DateTime.now().add(timeout);
-      for (var i = 0; i < 6; i++) {
-        rt.executePendingJob();
-        final initedRaw = rt.evaluate('globalThis.__dcReadInited()').stringResult;
-        if (initedRaw.startsWith('{')) {
-          final inited = jsonDecode(initedRaw) as Map<String, dynamic>;
-          if (inited['called'] == true) {
-            final sources = inited['sources'] is Map ? Map<String, dynamic>.from(inited['sources'] as Map) : const <String, dynamic>{};
-            final platforms = sources.keys.toList();
-            final actions = <String>{};
-            final qualities = <String>{};
-            for (final v in sources.values.whereType<Map>()) {
-              if (v['actions'] is List) {
-                for (final a in v['actions'] as List) {
-                  final s = '$a'.trim();
-                  if (s.isNotEmpty) actions.add(s);
-                }
-              }
-              if (v['qualitys'] is List) {
-                for (final q in v['qualitys'] as List) {
-                  final s = '$q'.trim();
-                  if (s.isNotEmpty) qualities.add(s);
-                }
-              }
-            }
-            return {
-              'ok': true,
-              'platforms': platforms,
-              'actions': actions.toList(),
-              'qualities': qualities.toList(),
-              'sources': sources,
-              'note': platforms.isNotEmpty ? '就绪 · ${platforms.join(',')}' : '已初始化',
-            };
-          }
-        }
-        final stateRaw = rt.evaluate('globalThis.__dcReadState()').stringResult;
-        if (stateRaw.startsWith('{')) {
-          final st = jsonDecode(stateRaw) as Map<String, dynamic>;
-          if (st['error'] != null) {
-            return {'ok': false, 'note': '初始化异常: ${st['error']}', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
-          }
-        }
-        if (DateTime.now().isAfter(deadline)) break;
-        await Future<void>.delayed(const Duration(milliseconds: 12));
-      }
-      return {'ok': true, 'platforms': const <String>[], 'sources': const <String, dynamic>{}, 'note': '音频脚本就绪'};
-    } catch (e) {
-      return {'ok': false, 'note': '脚本加载失败: $e', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
-    } finally {
-      rt.dispose();
-    }
-  }
-
-  static const List<String> qualityFallbackChain = ['flac24bit', 'flac', '320k', '128k'];
+  static List<AudioPlatformTarget> buildCandidateTargets(Map<String, dynamic> params) =>
+      AudioScriptCodeCache.buildCandidateTargets(params, inferPrimaryTag: inferSourceTag);
 
   /// 根据目标音质（含 auto）与脚本声明的音质集合生成自动降级尝试序列
   static List<String> buildQualityChain(String requestedRaw, {List<String> supportedQualities = const []}) {
@@ -146,9 +85,153 @@ class AudioScriptSourceRunner {
         ? qualityFallbackChain.sublist(idx)
         : <String>[start, ...qualityFallbackChain.where((q) => q != start)];
     if (supportedQualities.isEmpty) return base;
-    final sup = supportedQualities.map((e) => normalizeQuality(e)).toSet();
+    final sup = supportedQualities.map(normalizeQuality).toSet();
     final filtered = base.where(sup.contains).toList();
     return filtered.isNotEmpty ? filtered : base;
+  }
+
+  static Future<Map<String, dynamic>?> _waitForInited(JavascriptRuntime rt, Duration maxWait) async {
+    final deadline = DateTime.now().add(maxWait);
+    for (var i = 0; i < 12; i++) {
+      rt.executePendingJob();
+      final initedRaw = rt.evaluate('globalThis.__dcReadInited()').stringResult;
+      if (initedRaw.startsWith('{')) {
+        final inited = jsonDecode(initedRaw) as Map<String, dynamic>;
+        if (inited['called'] == true) {
+          return inited['sources'] is Map
+              ? Map<String, dynamic>.from(inited['sources'] as Map)
+              : const <String, dynamic>{};
+        }
+      }
+      final stateRaw = rt.evaluate('globalThis.__dcReadState()').stringResult;
+      if (stateRaw.startsWith('{') && (jsonDecode(stateRaw) as Map)['error'] != null) return null;
+      if (DateTime.now().isAfter(deadline)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> _parseInitedSources(JavascriptRuntime rt) {
+    final raw = rt.evaluate('globalThis.__dcReadInited()').stringResult;
+    if (!raw.startsWith('{')) return const {};
+    final inited = jsonDecode(raw);
+    return (inited is Map && inited['called'] == true && inited['sources'] is Map)
+        ? Map<String, dynamic>.from(inited['sources'] as Map)
+        : const {};
+  }
+
+  static String? _readInitError(JavascriptRuntime rt) {
+    final stateRaw = rt.evaluate('globalThis.__dcReadState()').stringResult;
+    if (!stateRaw.startsWith('{')) return null;
+    final err = (jsonDecode(stateRaw) as Map<String, dynamic>)['error'];
+    return err?.toString();
+  }
+
+  /// 执行 `inited` 能力握手，返回脚本上报的平台清单、动作与音质
+  static Future<Map<String, dynamic>> probeScript(
+    ToolkitResourceEntry entry,
+    Dio dio, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    final code = await AudioScriptCodeCache.loadScriptCode(entry, dio);
+    if (code.trim().isEmpty) {
+      return {'ok': false, 'note': '缺少脚本内容', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
+    }
+    final rt = getJavascriptRuntime();
+    try {
+      LxScriptCryptoBridge.register(rt);
+      rt.evaluate(buildLxScriptPrelude(scriptName: entry.title, scriptVersion: '1.0.0', rawCode: code, invokeHandler: false));
+      final sources = await _waitForInited(rt, timeout);
+      if (sources != null) {
+        final platforms = sources.keys.toList();
+        final actions = <String>{};
+        final qualities = <String>{};
+        for (final v in sources.values.whereType<Map>()) {
+          if (v['actions'] is List) {
+            actions.addAll((v['actions'] as List).map((a) => '$a'.trim()).where((s) => s.isNotEmpty));
+          }
+          if (v['qualitys'] is List) {
+            qualities.addAll((v['qualitys'] as List).map((q) => '$q'.trim()).where((s) => s.isNotEmpty));
+          }
+        }
+        return {
+          'ok': true,
+          'platforms': platforms,
+          'actions': actions.toList(),
+          'qualities': qualities.toList(),
+          'sources': sources,
+          'note': platforms.isNotEmpty ? '就绪 · ${platforms.join(',')}' : '已初始化',
+        };
+      }
+      final initErr = _readInitError(rt);
+      if (initErr != null) {
+        return {'ok': false, 'note': '初始化异常: $initErr', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
+      }
+      return {'ok': true, 'platforms': const <String>[], 'sources': const <String, dynamic>{}, 'note': '音频脚本就绪'};
+    } catch (e) {
+      return {'ok': false, 'note': '脚本加载失败: $e', 'platforms': const <String>[], 'sources': const <String, dynamic>{}};
+    } finally {
+      rt.dispose();
+    }
+  }
+
+  static Map<String, dynamic> _buildPayload(
+    String action,
+    String sourceTag,
+    String songId,
+    String quality,
+    Map<String, dynamic> params,
+  ) {
+    final musicInfo = {
+      'songmid': songId,
+      'hash': songId,
+      'copyrightId': songId,
+      'rid': songId,
+      'id': songId,
+      'name': '${params['title'] ?? params['name'] ?? ''}'.trim(),
+      'singer': '${params['artist'] ?? params['singer'] ?? ''}'.trim(),
+      'albumName': '${params['album'] ?? ''}'.trim(),
+      'source': sourceTag,
+    };
+    return {
+      'source': sourceTag,
+      'action': action,
+      'info': action == 'musicUrl' ? {'type': quality, 'musicInfo': musicInfo} : {'musicInfo': musicInfo},
+    };
+  }
+
+  static Map<String, dynamic>? _lookupUrlCache(
+    ToolkitResourceEntry entry,
+    List<AudioPlatformTarget> targets,
+    String requestedQuality,
+    Stopwatch sw,
+  ) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final target in targets) {
+      final chain = buildQualityChain(requestedQuality, supportedQualities: entry.supportedQualities);
+      for (final q in chain) {
+        final key = _buildCacheKey(entry.id, target.sourceTag, target.songId, q);
+        final hit = _urlCache[key];
+        if (hit == null) continue;
+        if (hit.expiresAtMs > nowMs) {
+          sw.stop();
+          final trace = NegotiationTrace(
+            role: 'audio-resolver',
+            providerId: entry.id,
+            providerTitle: entry.title,
+            variantLabel: q,
+            fromCache: true,
+            latencyMs: sw.elapsedMilliseconds,
+          );
+          lastResolvedSummary = trace.summary;
+          lastDiagnostic = null;
+          lastFailureKind = AudioScriptFailureKind.none;
+          return {...Map<String, dynamic>.from(hit.data), 'trace': trace.toJson(), 'sourceSummary': trace.summary};
+        }
+        _urlCache.remove(key);
+      }
+    }
+    return null;
   }
 
   static Future<Map<String, dynamic>?> resolveAudio(
@@ -158,87 +241,97 @@ class AudioScriptSourceRunner {
     Duration timeout = defaultTimeout,
     bool bypassCache = false,
   }) async {
-    final sourceTag = inferSourceTag(params);
-    final songId = sourceTag == 'kw' && '${params['kwRid'] ?? ''}'.trim().isNotEmpty
-        ? '${params['kwRid']}'.trim()
-        : '${params['songId'] ?? params['id'] ?? params['kwRid'] ?? ''}'.trim();
-    final chain = buildQualityChain(
-      '${params['quality'] ?? 'auto'}',
-      supportedQualities: entry.supportedQualities,
-    );
+    final targets = buildCandidateTargets(params);
+    if (targets.isEmpty) {
+      lastFailureKind = AudioScriptFailureKind.trackMiss;
+      lastDiagnostic = '${entry.title}: 缺少歌曲标识';
+      return null;
+    }
+    final requestedQuality = '${params['quality'] ?? 'auto'}';
     final sw = Stopwatch()..start();
-    if (!bypassCache && songId.isNotEmpty) {
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      for (final q in chain) {
-        final key = _buildCacheKey(entry.id, sourceTag, songId, q);
-        final hit = _urlCache[key];
-        if (hit != null) {
-          if (hit.expiresAtMs > nowMs) {
+    if (!bypassCache) {
+      final cached = _lookupUrlCache(entry, targets, requestedQuality, sw);
+      if (cached != null) return cached;
+    }
+
+    final code = await AudioScriptCodeCache.loadScriptCode(entry, dio);
+    if (code.trim().isEmpty) {
+      lastFailureKind = AudioScriptFailureKind.sourceError;
+      lastDiagnostic = '${entry.title}: 缺少脚本内容或加载失败';
+      return null;
+    }
+
+    final rt = getJavascriptRuntime();
+    try {
+      LxScriptCryptoBridge.register(rt);
+      rt.evaluate(buildLxScriptPrelude(scriptName: entry.title, scriptVersion: '1.0.0', rawCode: code, invokeHandler: false));
+      final initedSources = await _waitForInited(rt, const Duration(milliseconds: 120)) ?? _parseInitedSources(rt);
+      final initErr = _readInitError(rt);
+      if (initErr != null) {
+        lastFailureKind = AudioScriptFailureKind.sourceError;
+        lastDiagnostic = '${entry.title}: 初始化异常 $initErr';
+        return null;
+      }
+
+      final deadline = DateTime.now().add(timeout);
+      var anySupported = false;
+      var hadSourceError = false;
+      var attempts = 0;
+
+      for (final target in targets) {
+        if (!AudioScriptCodeCache.supportsTargetInSources(initedSources, target.sourceTag, 'musicUrl')) continue;
+        anySupported = true;
+        final platformQualities = AudioScriptCodeCache.platformQualitiesOf(
+          initedSources, target.sourceTag, entry.supportedQualities,
+        );
+        for (final q in buildQualityChain(requestedQuality, supportedQualities: platformQualities)) {
+          if (deadline.difference(DateTime.now()) <= const Duration(milliseconds: 150)) {
+            hadSourceError = true;
+            break;
+          }
+          final res = await AudioScriptHttpPump.pumpSingleRequest(
+            rt: rt, dio: dio, entry: entry, action: 'musicUrl',
+            sourceTag: target.sourceTag, songId: target.songId, quality: q,
+            payload: _buildPayload('musicUrl', target.sourceTag, target.songId, q, params),
+            deadline: deadline,
+          );
+          if (res.diagnostic != null) lastDiagnostic = res.diagnostic;
+          if (res.output != null) {
             sw.stop();
+            final resolvedQ = '${res.output!['quality'] ?? q}';
             final trace = NegotiationTrace(
-              role: 'audio-resolver',
-              providerId: entry.id,
-              providerTitle: entry.title,
-              variantLabel: q,
-              fromCache: true,
-              latencyMs: sw.elapsedMilliseconds,
+              role: 'audio-resolver', providerId: entry.id, providerTitle: entry.title,
+              variantLabel: resolvedQ, fallbackUsed: attempts > 0, latencyMs: sw.elapsedMilliseconds,
+            );
+            if (_urlCache.length >= _maxUrlCacheEntries) _urlCache.remove(_urlCache.keys.first);
+            _urlCache[_buildCacheKey(entry.id, target.sourceTag, target.songId, resolvedQ)] = (
+              data: Map<String, dynamic>.from(res.output!),
+              expiresAtMs: DateTime.now().millisecondsSinceEpoch + urlCacheTtl.inMilliseconds,
             );
             lastResolvedSummary = trace.summary;
             lastDiagnostic = null;
-            return {
-              ...Map<String, dynamic>.from(hit.data),
-              'trace': trace.toJson(),
-              'sourceSummary': trace.summary,
-            };
+            lastFailureKind = AudioScriptFailureKind.none;
+            debugPrint('[AudioScriptSourceRunner] ${trace.summary} (${target.sourceTag}) -> host=${Uri.tryParse('${res.output!['url'] ?? ''}')?.host ?? ''}');
+            return {...res.output!, 'trace': trace.toJson(), 'sourceSummary': trace.summary};
           }
-          _urlCache.remove(key);
+          attempts++;
+          if (res.failureKind == AudioScriptFailureKind.sourceError) hadSourceError = true;
         }
       }
+
+      lastFailureKind = !anySupported
+          ? AudioScriptFailureKind.unsupportedPlatform
+          : (hadSourceError ? AudioScriptFailureKind.sourceError : AudioScriptFailureKind.trackMiss);
+      if (!anySupported) lastDiagnostic = '${entry.title}: 不支持当前歌曲平台';
+      return null;
+    } catch (e) {
+      lastFailureKind = AudioScriptFailureKind.sourceError;
+      lastDiagnostic = '${entry.title}: 沙箱异常 $e';
+      debugPrint('[AudioScriptSourceRunner] $lastDiagnostic');
+      return null;
+    } finally {
+      rt.dispose();
     }
-    final deadline = DateTime.now().add(timeout);
-    for (var i = 0; i < chain.length; i++) {
-      final q = chain[i];
-      final remaining = deadline.difference(DateTime.now());
-      if (remaining <= const Duration(milliseconds: 250)) break;
-      final out = await resolveAction(
-        entry,
-        'musicUrl',
-        {...params, 'quality': q},
-        dio,
-        timeout: remaining,
-      );
-      if (out != null && '${out['url'] ?? ''}'.isNotEmpty) {
-        sw.stop();
-        final resolvedQ = '${out['quality'] ?? q}';
-        final trace = NegotiationTrace(
-          role: 'audio-resolver',
-          providerId: entry.id,
-          providerTitle: entry.title,
-          variantLabel: resolvedQ,
-          fallbackUsed: i > 0,
-          latencyMs: sw.elapsedMilliseconds,
-        );
-        if (songId.isNotEmpty) {
-          final key = _buildCacheKey(entry.id, sourceTag, songId, resolvedQ);
-          if (_urlCache.length >= _maxUrlCacheEntries) {
-            _urlCache.remove(_urlCache.keys.first);
-          }
-          _urlCache[key] = (
-            data: Map<String, dynamic>.from(out),
-            expiresAtMs: DateTime.now().millisecondsSinceEpoch + urlCacheTtl.inMilliseconds,
-          );
-        }
-        lastResolvedSummary = trace.summary;
-        final resolvedHost = Uri.tryParse('${out['url'] ?? ''}')?.host ?? '';
-        debugPrint('[AudioScriptSourceRunner] ${trace.summary} -> host=$resolvedHost');
-        return {
-          ...out,
-          'trace': trace.toJson(),
-          'sourceSummary': trace.summary,
-        };
-      }
-    }
-    return null;
   }
 
   /// 分发 LX v2 标准动作：`musicUrl` / `lyric` / `pic`
@@ -249,197 +342,54 @@ class AudioScriptSourceRunner {
     Dio dio, {
     Duration timeout = defaultTimeout,
   }) async {
-    final code = await _loadScriptCode(entry, dio);
-    if (code.trim().isEmpty) return null;
-
+    final code = await AudioScriptCodeCache.loadScriptCode(entry, dio);
+    if (code.trim().isEmpty) {
+      lastFailureKind = AudioScriptFailureKind.sourceError;
+      lastDiagnostic = '${entry.title}: 缺少脚本内容或加载失败';
+      return null;
+    }
+    final targets = buildCandidateTargets(params);
+    if (targets.isEmpty) {
+      lastFailureKind = AudioScriptFailureKind.trackMiss;
+      return null;
+    }
+    final quality = normalizeQuality('${params['quality'] ?? '320k'}');
     final rt = getJavascriptRuntime();
     try {
       LxScriptCryptoBridge.register(rt);
-      final sourceTag = inferSourceTag(params);
-      final quality = normalizeQuality('${params['quality'] ?? '320k'}');
-      final rawSongId = '${params['songId'] ?? params['id'] ?? params['kwRid'] ?? ''}'.trim();
-      final songId = sourceTag == 'kw' && '${params['kwRid'] ?? ''}'.trim().isNotEmpty
-          ? '${params['kwRid']}'.trim()
-          : rawSongId;
-      final musicInfo = {
-        'songmid': songId,
-        'hash': songId,
-        'copyrightId': songId,
-        'rid': songId,
-        'id': songId,
-        'name': '${params['title'] ?? params['name'] ?? ''}'.trim(),
-        'singer': '${params['artist'] ?? params['singer'] ?? ''}'.trim(),
-        'albumName': '${params['album'] ?? ''}'.trim(),
-        'source': sourceTag,
-      };
-      final payloadJson = jsonEncode({
-        'source': sourceTag,
-        'action': action,
-        'info': action == 'musicUrl' ? {'type': quality, 'musicInfo': musicInfo} : {'musicInfo': musicInfo},
-      });
-
-      rt.evaluate(buildLxScriptPrelude(
-        scriptName: entry.title,
-        scriptVersion: '1.0.0',
-        rawCode: code,
-        payloadJson: payloadJson,
-        invokeHandler: true,
-      ));
-
+      rt.evaluate(buildLxScriptPrelude(scriptName: entry.title, scriptVersion: '1.0.0', rawCode: code, invokeHandler: false));
+      final initedSources = await _waitForInited(rt, const Duration(milliseconds: 120)) ?? _parseInitedSources(rt);
       final deadline = DateTime.now().add(timeout);
-      for (var hop = 0; hop < 8; hop++) {
-        rt.executePendingJob();
-        final reqsRaw = rt.evaluate('globalThis.__dcDrainHttp()').stringResult;
-        final pending = reqsRaw.startsWith('[') ? (jsonDecode(reqsRaw) as List).whereType<Map>().toList() : const <Map>[];
-        if (pending.isNotEmpty) {
-          final remaining = deadline.difference(DateTime.now());
-          if (remaining.isNegative) break;
-          final responses = await Future.wait(pending.map((r) => _performHttp(dio, r, remaining)));
-          for (final item in responses) {
-            rt.evaluate('globalThis.__dcDeliverHttp(${item.id}, ${jsonEncode(item.payload)})');
-          }
-          rt.executePendingJob();
-          continue;
+      var anySupported = false;
+      var hadSourceError = false;
+      for (final target in targets) {
+        if (!AudioScriptCodeCache.supportsTargetInSources(initedSources, target.sourceTag, action)) continue;
+        anySupported = true;
+        final res = await AudioScriptHttpPump.pumpSingleRequest(
+          rt: rt, dio: dio, entry: entry, action: action,
+          sourceTag: target.sourceTag, songId: target.songId, quality: quality,
+          payload: _buildPayload(action, target.sourceTag, target.songId, quality, params),
+          deadline: deadline,
+        );
+        if (res.diagnostic != null) lastDiagnostic = res.diagnostic;
+        if (res.output != null) {
+          lastFailureKind = AudioScriptFailureKind.none;
+          lastDiagnostic = null;
+          return res.output;
         }
-        final stateRaw = rt.evaluate('globalThis.__dcReadState()').stringResult;
-        if (stateRaw.startsWith('{')) {
-          final state = jsonDecode(stateRaw) as Map<String, dynamic>;
-          if (state['done'] == true) {
-            if (state['error'] != null) {
-              lastDiagnostic = '${entry.title}($sourceTag/$quality): ${state['error']}';
-              debugPrint('[AudioScriptSourceRunner] $lastDiagnostic');
-              return null;
-            }
-            final parsed = _parseActionOutput(action, state['result'], entry, quality);
-            if (parsed == null) {
-              lastDiagnostic = '${entry.title}($sourceTag/$quality): 返回空或无效直链';
-              debugPrint('[AudioScriptSourceRunner] $lastDiagnostic');
-            } else {
-              lastDiagnostic = null;
-            }
-            return parsed;
-          }
-        }
-        if (DateTime.now().isAfter(deadline)) break;
-        await Future<void>.delayed(const Duration(milliseconds: 12));
+        if (res.failureKind == AudioScriptFailureKind.sourceError) hadSourceError = true;
       }
-      lastDiagnostic = '${entry.title}($sourceTag/$quality): 执行超时';
-      debugPrint('[AudioScriptSourceRunner] $lastDiagnostic');
+      lastFailureKind = !anySupported
+          ? AudioScriptFailureKind.unsupportedPlatform
+          : (hadSourceError ? AudioScriptFailureKind.sourceError : AudioScriptFailureKind.trackMiss);
       return null;
     } catch (e) {
+      lastFailureKind = AudioScriptFailureKind.sourceError;
       lastDiagnostic = '${entry.title}: 沙箱异常 $e';
       debugPrint('[AudioScriptSourceRunner] $lastDiagnostic');
       return null;
     } finally {
       rt.dispose();
     }
-  }
-
-  static Future<({int id, Map<String, dynamic> payload})> _performHttp(
-    Dio dio,
-    Map req,
-    Duration timeout,
-  ) async {
-    final id = int.tryParse('${req['id'] ?? 0}') ?? 0;
-    final url = '${req['url'] ?? ''}'.trim();
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return (id: id, payload: {'error': 'INVALID_URL', 'statusCode': 0, 'body': ''});
-    }
-    final method = '${req['method'] ?? 'GET'}'.toUpperCase();
-    final headers = req['headers'] is Map ? Map<String, dynamic>.from(req['headers'] as Map) : <String, dynamic>{};
-    dynamic requestData = req['body'];
-    if (requestData == null && req['json'] != null && req['json'] != true && req['json'] != false) {
-      requestData = jsonEncode(req['json']);
-      headers.putIfAbsent('Content-Type', () => Headers.jsonContentType);
-    } else if (requestData is Map || requestData is List) {
-      requestData = jsonEncode(requestData);
-      headers.putIfAbsent('Content-Type', () => Headers.jsonContentType);
-    } else if (requestData == null && req['formData'] is Map) {
-      requestData = FormData.fromMap(Map<String, dynamic>.from(req['formData'] as Map));
-    } else if (requestData == null && req['form'] is Map) {
-      requestData = Map<String, dynamic>.from(req['form'] as Map);
-      headers.putIfAbsent('Content-Type', () => Headers.formUrlEncodedContentType);
-    }
-    final reqTimeoutMs = int.tryParse('${req['timeout'] ?? 0}') ?? 0;
-    final effectiveTimeout = (reqTimeoutMs > 0 && reqTimeoutMs < timeout.inMilliseconds)
-        ? Duration(milliseconds: reqTimeoutMs)
-        : timeout;
-    final wantsBytes = '${req['responseType'] ?? ''}'.toLowerCase() == 'buffer';
-    try {
-      final resp = await dio
-          .request<List<int>>(
-            url,
-            data: requestData,
-            options: Options(method: method, headers: headers, responseType: ResponseType.bytes, validateStatus: (_) => true),
-          )
-          .timeout(effectiveTimeout);
-      final rawBytes = resp.data ?? const <int>[];
-      final bodyText = utf8.decode(rawBytes, allowMalformed: true);
-      dynamic parsedBody = bodyText;
-      try {
-        if (bodyText.trimLeft().startsWith('{') || bodyText.trimLeft().startsWith('[')) {
-          parsedBody = jsonDecode(bodyText);
-        }
-      } catch (_) {}
-      final lowerHeaders = resp.headers.map.map((k, v) => MapEntry(k.toLowerCase(), v.join(', ')));
-      return (
-        id: id,
-        payload: {
-          'statusCode': resp.statusCode ?? 200,
-          'statusMessage': resp.statusMessage ?? '',
-          'headers': lowerHeaders,
-          'body': parsedBody,
-          'raw': bodyText,
-          'rawBody': bodyText,
-          if (wantsBytes) 'bytesB64': base64Encode(rawBytes),
-        }
-      );
-    } catch (e) {
-      return (id: id, payload: {'error': '$e', 'statusCode': 0, 'body': ''});
-    }
-  }
-
-  static Map<String, dynamic>? _parseActionOutput(
-    String action,
-    dynamic rawOut,
-    ToolkitResourceEntry entry,
-    String quality,
-  ) {
-    if (action == 'lyric') {
-      final map = rawOut is String ? {'lyric': rawOut} : (rawOut is Map ? Map<String, dynamic>.from(rawOut) : null);
-      if (map == null || '${map['lyric'] ?? ''}'.trim().isEmpty) return null;
-      return {
-        'lyric': '${map['lyric'] ?? ''}',
-        if (map['tlyric'] != null) 'tlyric': '${map['tlyric']}',
-        if (map['rlyric'] != null) 'rlyric': '${map['rlyric']}',
-        'sourceId': entry.id,
-        'sourceTitle': entry.title,
-      };
-    }
-    final map = rawOut is String ? {'url': rawOut} : (rawOut is Map ? Map<String, dynamic>.from(rawOut) : null);
-    if (map == null) return null;
-    final url = '${map['url'] ?? ''}'.trim();
-    if (!url.startsWith('http://') && !url.startsWith('https://')) return null;
-    return {
-      'url': url,
-      if (action == 'musicUrl') 'quality': '${map['quality'] ?? quality}',
-      'sourceId': entry.id,
-      'sourceTitle': entry.title,
-      if (map['headers'] is Map) 'headers': Map<String, dynamic>.from(map['headers'] as Map),
-    };
-  }
-
-  static Future<String> _loadScriptCode(ToolkitResourceEntry entry, Dio dio) async {
-    if (entry.scriptCode.trim().isNotEmpty) return entry.scriptCode;
-    final url = entry.baseUrl.trim();
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      try {
-        final resp = await dio
-            .get<String>(url, options: Options(responseType: ResponseType.plain, validateStatus: (_) => true))
-            .timeout(defaultTimeout);
-        if (resp.statusCode == 200 && (resp.data?.isNotEmpty ?? false)) return resp.data!;
-      } catch (_) {}
-    }
-    return '';
   }
 }

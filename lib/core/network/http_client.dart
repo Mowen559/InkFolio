@@ -15,6 +15,7 @@ import 'resilient_http_connector.dart';
 import 'response_charset_decoder.dart';
 import 'smart_http_executor.dart';
 import 'smart_proxy_policy.dart';
+import 'tls_trust_policy.dart';
 
 export 'smart_proxy_policy.dart' show HttpTextFetchResult, SmartProxyPolicy, SmartProxyTier;
 
@@ -88,7 +89,8 @@ class AppHttpClient {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
         client.findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
-        client.badCertificateCallback = (cert, host, port) => true;
+        client.badCertificateCallback = (cert, host, port) =>
+            TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
         return client;
       };
     }
@@ -111,7 +113,8 @@ class AppHttpClient {
       (direct.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
         client.findProxy = (uri) => 'DIRECT';
-        client.badCertificateCallback = (cert, host, port) => true;
+        client.badCertificateCallback = (cert, host, port) =>
+            TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
         return client;
       };
     }
@@ -405,7 +408,8 @@ class DeepCloudHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
     client.findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
-    client.badCertificateCallback = (X509Certificate cert, String host, int port) => true;
+    client.badCertificateCallback = (X509Certificate cert, String host, int port) =>
+        TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
     client.userAgent = AppHttpClient.defaultUa;
     client.connectionTimeout = const Duration(seconds: 10);
     return client;

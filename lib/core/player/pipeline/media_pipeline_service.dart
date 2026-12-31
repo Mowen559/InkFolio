@@ -39,13 +39,18 @@ class MediaPipelineService {
       ruleTitle: ruleTitle,
     );
     if (slotId == null || slotId.isEmpty) return null;
-    return MediaPipelineCompiler.instance.resolvePlan(
+    final plan = await MediaPipelineCompiler.instance.resolvePlan(
       slotId: slotId,
       targetUrl: targetUrl,
       contentType: contentType,
       headers: headers,
       ruleTitle: ruleTitle,
     );
+    if (plan != null && wasmRuntime == null && plan.ops.any((op) => op is WasmOp)) {
+      stderr.writeln('[MediaPipelineService] 变换计划含 WasmOp 但 wasmRuntime 未注册，已安全降级跳过管线: slot=$slotId');
+      return null;
+    }
+    return plan;
   }
 
   /// 依据算子是否支持随机访问，计算发往上游的 `Range` 头：

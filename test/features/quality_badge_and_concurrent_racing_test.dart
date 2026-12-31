@@ -169,6 +169,8 @@ fhd.m3u8
         rawPlayUrl: payload,
         qualityGraceWindowMs: 200,
         overallTimeoutMs: 1500,
+        maxConcurrentLines: 6,
+        staggerIntervalMs: 0,
       );
 
       expect(winner.lineName, '4K原画');
@@ -212,6 +214,8 @@ fhd.m3u8
         rawPlayUrl: payload,
         qualityGraceWindowMs: 200,
         overallTimeoutMs: 1500,
+        maxConcurrentLines: 6,
+        staggerIntervalMs: 0,
       );
       expect(winner.playUrl, 'https://cdn.example/1080p_fast.m3u8');
       expect(winner.candidateTracks.any((t) => t.url.contains('4k_slow_dead')), isFalse);

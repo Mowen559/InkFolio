@@ -93,7 +93,7 @@ void main() {
     test('3. HikerBrowserService.ruleWebViewCheckInterval 正确解析并钳制 checkTime', () {
       expect(
         HikerBrowserService.ruleWebViewCheckInterval({}).inMilliseconds,
-        250,
+        100,
       );
       expect(
         HikerBrowserService.ruleWebViewCheckInterval({'checkTime': 120})

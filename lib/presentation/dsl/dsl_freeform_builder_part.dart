@@ -224,6 +224,33 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
           text: '${props['text'] ?? ''}',
         );
 
+      case 'Pagination':
+        final curPage = (int.tryParse('${props['page'] ?? widget.state['page'] ?? 1}') ?? 1).clamp(1, 9999);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton(
+                onPressed: curPage <= 1 || node.onChange.isEmpty
+                    ? null
+                    : () => widget.onTriggerActions(node.onChange, item: item, index: index, event: {'page': curPage - 1}),
+                child: const Text('上一页'),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Text('第 $curPage 页', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+              ),
+              OutlinedButton(
+                onPressed: node.onChange.isEmpty
+                    ? null
+                    : () => widget.onTriggerActions(node.onChange, item: item, index: index, event: {'page': curPage + 1}),
+                child: const Text('下一页'),
+              ),
+            ],
+          ),
+        );
+
       case 'SourceCard':
         return DslSourceCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: widget.onTriggerActions);
 

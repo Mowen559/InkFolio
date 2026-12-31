@@ -273,8 +273,8 @@ class LocalMediaProxyRouter {
       }
     }
 
-    // 纯公网 IP 字面量（常见于 IPTV / 边缘 CDN 节点）优先直连且不与系统代理竞速，仅直连失败或拦截时回退代理
-    if (SmartProxyPolicy.isIpLiteralHost(host)) {
+    // 仅局域网/私有 IP 字面量强制直连；公网 IP 字面量仍参与双路竞速以兼顾海外慢节点加速
+    if (SmartProxyPolicy.isIpLiteralHost(host) && SmartProxyPolicy.isLocalOrPrivateHost(host)) {
       return _openIpLiteralDirectFirst(host: host, open: open, statusCodeOf: statusCodeOf, discardResponse: discardResponse, now: now);
     }
 

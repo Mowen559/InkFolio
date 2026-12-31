@@ -139,8 +139,11 @@ class HostSourceProviderMaterializer {
       if (entry.kind == 'audio_custom_script' && role == 'audio-resolver') {
         final rawAction = '${params['action'] ?? 'musicUrl'}'.trim();
         final action = (rawAction == 'lyric' || rawAction == 'pic') ? rawAction : 'musicUrl';
-        final sourceTag = AudioScriptSourceRunner.inferSourceTag(params);
-        if (!entry.supportsAudioRoute(sourceTag: sourceTag, action: action)) return null;
+        final targets = AudioScriptSourceRunner.buildCandidateTargets(params);
+        final canRoute = targets.isEmpty
+            ? entry.supportsAudioRoute(action: action)
+            : targets.any((t) => entry.supportsAudioRoute(sourceTag: t.sourceTag, action: action));
+        if (!canRoute) return null;
         if (SourceCircuitBreaker.instance.isOpen(entry.id)) return null;
         final out = action == 'musicUrl'
             ? await AudioScriptSourceRunner.resolveAudio(
@@ -158,7 +161,7 @@ class HostSourceProviderMaterializer {
               );
         if (out != null) {
           SourceCircuitBreaker.instance.recordSuccess(entry.id);
-        } else {
+        } else if (AudioScriptSourceRunner.lastFailureKind == AudioScriptFailureKind.sourceError) {
           SourceCircuitBreaker.instance.recordFailure(entry.id);
         }
         return out;

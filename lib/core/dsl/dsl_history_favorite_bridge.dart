@@ -296,6 +296,7 @@ class DslHistoryFavoriteBridge {
     required DeepAppPackage pkg,
     required Map<String, dynamic> act,
     required Map<String, dynamic> scope,
+    Map<String, dynamic>? rawAct,
   }) {
     final rawRoute = scope['route'] is Map ? Map<String, dynamic>.from(scope['route'] as Map) : const <String, dynamic>{};
     final state = scope['state'] is Map ? Map<String, dynamic>.from(scope['state'] as Map) : const <String, dynamic>{};
@@ -336,6 +337,8 @@ class DslHistoryFavoriteBridge {
       if (resolvePipe.isNotEmpty) '__dslResolvePlayPipeline': resolvePipe,
       if (act['params'] is Map && (act['params'] as Map).isNotEmpty)
         '__dslResolvePlayParams': Map<String, dynamic>.from(act['params'] as Map),
+      if (rawAct?['params'] is Map && (rawAct!['params'] as Map).isNotEmpty)
+        '__dslResolvePlayParamsTemplate': Map<String, dynamic>.from(rawAct['params'] as Map),
     };
     final sourceRef = jsonEncode({
       'engine': 'deep-dsl-v1',

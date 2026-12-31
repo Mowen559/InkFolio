@@ -337,12 +337,13 @@ class MultiLineRacingEngine {
           String candidateUrl = entry.url.trim();
           Map<String, String> candidateHeaders = Map<String, String>.from(entry.headers);
 
+          var stepParams = pageParams;
           for (int depth = 0; depth < 2; depth++) {
-            if (debugResolveOverride == null && !needsHikerVideoResolution(candidateUrl, pageParams: pageParams)) break;
+            if (debugResolveOverride == null && !needsHikerVideoResolution(candidateUrl, pageParams: stepParams)) break;
             if (debugResolveOverride == null &&
-                DslEpisodePlayResolver.needsDslResolution(candidateUrl, pageParams: pageParams)) {
+                DslEpisodePlayResolver.needsDslResolution(candidateUrl, pageParams: stepParams)) {
               final dslResolved = await DslEpisodePlayResolver.resolveSingleUrl(
-                candidateUrl, pageParams: pageParams, initialHeaders: candidateHeaders, cancelled: raceCancelled.future,
+                candidateUrl, pageParams: stepParams, initialHeaders: candidateHeaders, cancelled: raceCancelled.future,
               );
               if (dslResolved == null || completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) {
                 if (!cancelToken.isCancelled && !raceCancelled.isCompleted) markLineFailed();
@@ -350,7 +351,8 @@ class MultiLineRacingEngine {
               }
               candidateUrl = dslResolved.url;
               candidateHeaders.addAll(dslResolved.headers);
-              if (!needsHikerVideoResolution(candidateUrl, pageParams: pageParams)) break;
+              stepParams = stepParams == null ? const {'__dslAlreadyResolved': true} : {...stepParams, '__dslAlreadyResolved': true};
+              if (!needsHikerVideoResolution(candidateUrl, pageParams: stepParams)) break;
               continue;
             }
             final resolved = debugResolveOverride != null

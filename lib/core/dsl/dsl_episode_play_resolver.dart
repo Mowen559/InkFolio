@@ -104,7 +104,12 @@ class DslEpisodePlayResolver {
     final scheme = uri.scheme.toLowerCase();
     if (!_directSchemes.contains(scheme)) return true;
     if (scheme == 'http' || scheme == 'https') {
-      return _shareHosts.contains(uri.host.toLowerCase()) || NetdiskShareResolver.detectProvider(cleanUrl) != null;
+      if (_shareHosts.contains(uri.host.toLowerCase()) ||
+          NetdiskShareResolver.detectProvider(cleanUrl) != null) {
+        return true;
+      }
+      if (pageParams?['__dslAlreadyResolved'] == true) return false;
+      return !DslEpisodeParamsHelper.isLikelyDirectMediaHttpUrl(cleanUrl);
     }
     return false;
   }
@@ -176,20 +181,20 @@ class DslEpisodePlayResolver {
     final route = pageParams['__dslRoute'] is Map
         ? Map<String, dynamic>.from(pageParams['__dslRoute'] as Map)
         : <String, dynamic>{};
-    final params = pageParams['__dslResolvePlayParams'] is Map
-        ? Map<String, dynamic>.from(pageParams['__dslResolvePlayParams'] as Map)
-        : <String, dynamic>{};
     final flag = resolveFlagForUrl(rawUrl, pageParams);
-    final trackItem = pageParams['__dslTrackItem'] is Map
-        ? Map<String, dynamic>.from(pageParams['__dslTrackItem'] as Map)
-        : <String, dynamic>{'url': rawUrl, if (flag.isNotEmpty) 'flag': flag};
+    final resolvedInputs = DslEpisodeParamsHelper.buildResolvePlayInputs(
+      pageParams: pageParams,
+      rawUrl: rawUrl,
+      flag: flag,
+      route: route,
+    );
     final scope = <String, dynamic>{
-      'item': trackItem,
+      'item': resolvedInputs.item,
       if (pageParams['__dslState'] is Map) 'state': Map<String, dynamic>.from(pageParams['__dslState'] as Map),
       'route': route,
       'url': rawUrl,
       if (flag.isNotEmpty) 'flag': flag,
-      'params': params,
+      'params': resolvedInputs.params,
     };
     if (debugResolveOverride != null) {
       return debugResolveOverride!(

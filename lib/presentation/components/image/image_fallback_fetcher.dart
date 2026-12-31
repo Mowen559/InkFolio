@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:http/io_client.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/network/tls_trust_policy.dart';
 import '../../../core/util/app_log_sink.dart';
 import 'image_url_resolver.dart';
 
@@ -22,7 +23,8 @@ class HikerHttpFileService extends FileService {
 
   static http.Client _createDirectClient() {
     final inner = HttpClient();
-    inner.badCertificateCallback = (cert, host, port) => true;
+    inner.badCertificateCallback = (cert, host, port) =>
+        TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
     inner.connectionTimeout = const Duration(seconds: 8);
     inner.userAgent = AppHttpClient.defaultUa;
     // 列表首屏常并发加载 12+ 张海报；放宽单 Host 连接数并复用长连接，避免后几张排队数秒

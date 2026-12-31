@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import '../database/app_database.dart';
 import '../player/danmaku/dynamic_danmaku_plugin_coordinator.dart';
 import '../../domain/models/rule.dart';
 import 'dsl_resource_source_store.dart';
@@ -23,7 +22,6 @@ class DanmakuSourceBridge {
   static const String fallbackBId = 'builtin_danmaku_fallback_b';
   static const String defaultGroup = '内置默认弹幕';
   static const String ruleGroup = '规则弹幕插件';
-  static const String _seededKey = 'danmaku_defaults_seeded_v1';
 
   static bool _attached = false;
   static bool _syncing = false;
@@ -136,53 +134,10 @@ class DanmakuSourceBridge {
     }
   }
 
-  /// 仅首次执行一次性写入两条内置默认兜底弹幕通道，后续尊重用户停用/覆写/删除
+  /// 遵循零内置代码红线（AGENTS.md §0.4）：首次启动不再自动写入硬编码外部弹幕源，
+  /// 弹幕源由用户手动导入、规则包声明或社区市场安装注入。
   static Future<void> ensureDefaultFallbacksSeeded() async {
-    try {
-      if (!AppDatabase.isInitialized || !AppDatabase.instance.isDatabaseOpen) return;
-      final flag = (await AppDatabase.instance.getVar(_seededKey))?.trim() ?? '';
-      if (flag == '1') return;
-      final existing = await DslResourceSourceStore.loadAll(kindFilter: kindApi);
-      final existingIds = existing.map((e) => e.id).toSet();
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final toInsert = <ToolkitResourceEntry>[
-        if (!existingIds.contains(fallbackAId))
-          ToolkitResourceEntry(
-            id: fallbackAId,
-            kind: kindApi,
-            domain: UnifiedSourceDomain.video,
-            originType: UnifiedSourceDomain.originUserImported,
-            title: '默认弹幕通道 A',
-            baseUrl: 'https://api.danmaku.weeblify.app',
-            group: defaultGroup,
-            roles: const [roleDanmaku],
-            sortOrder: 900,
-            updatedAtMs: now,
-          ),
-        if (!existingIds.contains(fallbackBId))
-          ToolkitResourceEntry(
-            id: fallbackBId,
-            kind: kindApi,
-            domain: UnifiedSourceDomain.video,
-            originType: UnifiedSourceDomain.originUserImported,
-            title: '默认弹幕通道 B',
-            baseUrl: 'https://api.bilibili.com',
-            group: defaultGroup,
-            roles: const [roleDanmaku],
-            sortOrder: 910,
-            updatedAtMs: now,
-          ),
-      ];
-      _syncing = true;
-      try {
-        if (toInsert.isNotEmpty) await DslResourceSourceStore.upsertAll(toInsert);
-        await AppDatabase.instance.putVar(_seededKey, '1');
-      } finally {
-        _syncing = false;
-      }
-    } catch (e) {
-      debugPrint('[DanmakuSourceBridge] 初始化默认弹幕通道失败: $e');
-    }
+    return;
   }
 
   /// 将给定弹幕条目快照应用至内存态（纯逻辑入口，便于单测）

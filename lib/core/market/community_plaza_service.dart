@@ -38,6 +38,8 @@ class PlazaRuleCard {
   final bool staleWarning;
   final int staleDays;
   final String? lastContentUpdatedAt;
+  final String moderationStatus;
+  final String? moderationReason;
 
   const PlazaRuleCard({
     required this.id,
@@ -64,6 +66,8 @@ class PlazaRuleCard {
     required this.staleWarning,
     required this.staleDays,
     this.lastContentUpdatedAt,
+    this.moderationStatus = 'APPROVED',
+    this.moderationReason,
   });
 
   factory PlazaRuleCard.fromJson(Map<String, dynamic> j) {
@@ -96,6 +100,8 @@ class PlazaRuleCard {
       staleWarning: j['staleWarning'] == true,
       staleDays: _toInt(j['staleDays']),
       lastContentUpdatedAt: j['lastContentUpdatedAt']?.toString(),
+      moderationStatus: j['moderationStatus']?.toString() ?? 'APPROVED',
+      moderationReason: j['moderationReason']?.toString(),
     );
   }
 }
@@ -403,6 +409,21 @@ class CommunityPlazaService {
     try {
       final resp = await auth.executeAuthorizedRequest('DELETE', '$_plazaBase/$fileId');
       _unwrap(resp);
+    } on DioException catch (e) {
+      throw Exception(_extractMsg(e));
+    }
+  }
+
+  Future<String> reportPlazaShare(int fileId, {required String reasonCategory, String? reasonDetail}) async {
+    final auth = CloudAuthService.instance;
+    if (!auth.isLoggedIn) throw Exception('请先登录云通行证后再举报');
+    try {
+      final resp = await auth.executeAuthorizedRequest('POST', '$_plazaBase/$fileId/report', data: {
+        'reasonCategory': reasonCategory,
+        if (reasonDetail != null && reasonDetail.trim().isNotEmpty) 'reasonDetail': reasonDetail.trim(),
+      });
+      final data = _unwrap(resp);
+      return (data is Map ? data['message']?.toString() : null) ?? '举报已提交';
     } on DioException catch (e) {
       throw Exception(_extractMsg(e));
     }

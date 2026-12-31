@@ -247,6 +247,30 @@ class DslV2ActionHelper {
 
     final fromNode = walk(pageDef.root);
     if (fromNode != null) return fromNode;
+
+    DslPaginationSpec? walkPager(DeepNodeDefinition node) {
+      if (node.type == 'Pagination' && node.onChange.isNotEmpty) {
+        final inferred = DslActionExecutor.inferFeedFromActions(node.onChange, state: state);
+        if (inferred != null) {
+          return DslPaginationSpec(pipeline: inferred.pipeline, assignTo: inferred.assignTo);
+        }
+      }
+      if (node.type == 'ViewSwitch') {
+        final active = '${DslExpressionAndExtractors.evaluate(node.bind ?? node.props['value'] ?? '', {'state': state}) ?? ''}'.trim();
+        for (final c in node.children) {
+          if ('${c.props['viewKey'] ?? c.id}' == active) return walkPager(c);
+        }
+        return node.children.isNotEmpty ? walkPager(node.children.first) : null;
+      }
+      for (final c in node.children) {
+        final found = walkPager(c);
+        if (found != null) return found;
+      }
+      return null;
+    }
+
+    final fromPager = walkPager(pageDef.root);
+    if (fromPager != null) return fromPager;
     if (pkg.isV2Contract) return null;
     final legacy = DslActionExecutor.inferFeedFromActions(pageDef.onLoad, state: state);
     if (legacy == null) return null;

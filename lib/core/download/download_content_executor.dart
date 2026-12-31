@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
+import '../network/tls_trust_policy.dart';
 import '../../domain/models/rule.dart';
 import '../../presentation/pages/reader/comic_image_decryptor.dart';
 import '../../presentation/pages/reader/comic_image_view.dart';
@@ -106,7 +107,8 @@ class DownloadContentExecutor {
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
-      ..badCertificateCallback = (_, __, ___) => true;
+      ..badCertificateCallback = (_, String host, __) =>
+          TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
 
     IOSink? sink;
     try {

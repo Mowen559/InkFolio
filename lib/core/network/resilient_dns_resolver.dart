@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'tls_trust_policy.dart';
 
 /// 通用多源 DoH（DNS-over-HTTPS）防污染安全解析与优选健康 IP 缓存中枢
 ///
@@ -162,7 +163,8 @@ class ResilientDnsResolver {
   ) async {
     final client = HttpClient()
       ..connectionTimeout = timeout
-      ..badCertificateCallback = (_, __, ___) => true;
+      ..badCertificateCallback = (_, String host, __) =>
+          TlsTrustPolicy.shouldAllowInsecureHost(host, allowThirdPartyRuleHost: true);
     client.findProxy = (_) => 'DIRECT';
     try {
       final uri = Uri.parse('$endpoint?name=${Uri.encodeQueryComponent(host)}&type=A');

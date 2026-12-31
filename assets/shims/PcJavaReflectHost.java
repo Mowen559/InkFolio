@@ -60,7 +60,9 @@ public final class PcJavaReflectHost {
             }
             if (enhanced && "release".equals(op)) return objects.remove(((Number) req.get("handle")).intValue()) != null;
             String name = String.valueOf(req.get("name"));
+            boolean blockedClass = isBlockedDangerousClass(name);
             if ("probe".equals(op)) {
+                if (blockedClass) return false;
                 try {
                     Class.forName(name, false, loader);
                     return true;
@@ -69,6 +71,9 @@ public final class PcJavaReflectHost {
                 }
             }
             if ("load".equals(op)) {
+                if (blockedClass) {
+                    throw new SecurityException("Blocked dangerous Java class: " + name);
+                }
                 String path = req.get("path") == null ? "" : String.valueOf(req.get("path"));
                 if (!path.isEmpty() && !"null".equals(path) && path.toLowerCase().endsWith(".jar")) {
                     File jar = new File(path);
@@ -485,5 +490,16 @@ public final class PcJavaReflectHost {
             }
             return sb.append('"').toString();
         }
+    }
+
+    private static boolean isBlockedDangerousClass(String name) {
+        if (name == null || name.isEmpty()) return true;
+        return name.equals("java.lang.Runtime")
+                || name.equals("java.lang.ProcessBuilder")
+                || name.equals("java.lang.ClassLoader")
+                || name.startsWith("javax.script.")
+                || name.startsWith("java.lang.reflect.")
+                || name.startsWith("sun.misc.")
+                || name.startsWith("jdk.internal.");
     }
 }

@@ -142,13 +142,20 @@ String buildLxScriptPrelude({
           }
           var id = _nextReqId++;
           var opt = options || {};
+          var bodyVal = opt.body;
+          var bodyB64 = '';
+          if (bodyVal instanceof Uint8Array) {
+            bodyB64 = _toBase64(bodyVal);
+            bodyVal = undefined;
+          }
           _callbacks[id] = callback;
           _pendingReqs.push({
             id: id,
             url: String(url || ''),
             method: opt.method || 'GET',
             headers: opt.headers || {},
-            body: opt.body,
+            body: bodyVal,
+            bodyB64: bodyB64,
             form: opt.form,
             formData: opt.formData,
             json: opt.json,
@@ -160,7 +167,12 @@ String buildLxScriptPrelude({
         utils: {
           buffer: { from: _bufFrom, bufToString: _bufToString },
           crypto: {
-            md5: function(str) { return String(sendMessage('audioMd5', JSON.stringify(String(str == null ? '' : str))) || ''); },
+            md5: function(str) {
+              if (str instanceof Uint8Array) {
+                return String(sendMessage('audioMd5B64', JSON.stringify(_toBase64(str))) || '');
+              }
+              return String(sendMessage('audioMd5', JSON.stringify(String(str == null ? '' : str))) || '');
+            },
             randomBytes: function(n) {
               var b64 = String(sendMessage('audioRandomBytes', JSON.stringify(String(Number(n || 16)))) || '');
               return b64 ? _fromBase64(b64) : new Uint8Array(Number(n || 16));
@@ -260,6 +272,32 @@ String buildLxScriptPrelude({
 
       var module = { exports: {} };
       var exports = module.exports;
+
+      function _invoke(payloadObj) {
+        _state = { done: false, result: null, error: null };
+        _pendingReqs.length = 0;
+        _callbacks = {};
+        var handler = _handlers['request'] || (module.exports && (module.exports.resolveAudio || module.exports.musicUrl));
+        if (typeof handler !== 'function') {
+          _state.done = true;
+          return false;
+        }
+        try {
+          Promise.resolve(handler(payloadObj)).then(function(out) {
+            _state.done = true;
+            _state.result = out;
+          }).catch(function(err) {
+            _state.done = true;
+            _state.error = String(err);
+          });
+        } catch (syncErr) {
+          _state.done = true;
+          _state.error = String(syncErr);
+        }
+        return true;
+      }
+      global.__dcInvokeRequest = function(payload) { return _invoke(payload); };
+
       try {
         var fn = new Function('lx', 'module', 'exports', $safeCode);
         fn(lx, module, exports);
@@ -274,18 +312,7 @@ String buildLxScriptPrelude({
         return;
       }
 
-      var handler = _handlers['request'] || (module.exports && (module.exports.resolveAudio || module.exports.musicUrl));
-      if (typeof handler !== 'function') {
-        _state.done = true;
-        return;
-      }
-      Promise.resolve(handler($safePayload)).then(function(out) {
-        _state.done = true;
-        _state.result = out;
-      }).catch(function(err) {
-        _state.done = true;
-        _state.error = String(err);
-      });
+      _invoke($safePayload);
     })();
   ''';
 }

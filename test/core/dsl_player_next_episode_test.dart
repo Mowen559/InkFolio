@@ -269,4 +269,133 @@ void main() {
     expect(resolved.headers['Referer'], 'https://ref.example.com/vod_77');
     expect(resolved.headers['User-Agent'], 'YingKeTest/1.0');
   });
+
+  test('5. 切集动态重算 __dslResolvePlayParamsTemplate，绝不沿用首集冻死的 url/id/flag/episodeId', () async {
+    final pkg = _buildResolvePlayPkg();
+    final ctx = DslHistoryFavoriteBridge.buildPlaybackContext(
+      pkg: pkg,
+      rawAct: {
+        'type': 'playMedia',
+        'resolvePlayPipeline': 'resolvePlay',
+        'params': {
+          'sourceId': r'${route.sourceId}',
+          'id': r'${item.url}',
+          'url': r'${item.url}',
+          'flag': r'${item.flag}',
+          'episodeId': r'${item.url}',
+        },
+      },
+      act: {
+        'type': 'playMedia',
+        'title': '测试剧集',
+        'episodeTitle': '第1集',
+        'resolvePlayPipeline': 'resolvePlay',
+        'params': {
+          'sourceId': 'py_demo',
+          'id': 'ep1_tok',
+          'url': 'ep1_tok',
+          'flag': '蓝光A',
+          'episodeId': 'ep1_tok',
+        },
+      },
+      scope: {
+        'route': {'id': 'vod_99', 'sourceId': 'py_demo'},
+        'item': {'name': '第1集', 'url': 'ep1_tok', 'flag': '蓝光A'},
+        'state': {'detail': {'cover': 'https://img.example.com/c.jpg'}},
+      },
+    );
+
+    final drawer = DslActionExecutor.extractDrawerEpisodes({
+      'item': {'id': 'a1', 'name': '第1集', 'url': 'ep1_tok', 'flag': '蓝光A'},
+      'state': {
+        'detail': {
+          'playlists': [
+            {
+              'sourceName': '蓝光A',
+              'episodes': [
+                {'id': 'a1', 'name': '第1集', 'url': 'ep1_tok', 'flag': '蓝光A'},
+                {'id': 'a2', 'name': '第2集', 'url': 'ep2_tok', 'flag': '备用B'},
+              ],
+            }
+          ]
+        }
+      },
+    });
+    expect(drawer, isNotNull);
+    final ep2Params = DslEpisodePlayResolver.withEpisodeParams(ctx.detailExtra, drawer, 1);
+    Map<String, dynamic>? capturedScope;
+    DslEpisodePlayResolver.debugResolveOverride = ({
+      required String appId,
+      required String pipelineName,
+      required Map<String, dynamic> scope,
+      bool bypassCache = true,
+    }) async {
+      capturedScope = scope;
+      final p = scope['params'] as Map<String, dynamic>;
+      return {'url': 'https://stream.example.com/${p['flag']}/${p['url']}.m3u8'};
+    };
+
+    final resolved = await DslEpisodePlayResolver.resolveSingleUrl('ep2_tok', pageParams: ep2Params);
+    expect(resolved, isNotNull);
+    expect(resolved!.url, 'https://stream.example.com/备用B/ep2_tok.m3u8');
+    expect((capturedScope?['item'] as Map?)?['url'], 'ep2_tok');
+    expect((capturedScope?['item'] as Map?)?['flag'], '备用B');
+    expect((capturedScope?['params'] as Map?)?['url'], 'ep2_tok');
+    expect((capturedScope?['params'] as Map?)?['id'], 'ep2_tok');
+    expect((capturedScope?['params'] as Map?)?['flag'], '备用B');
+    expect((capturedScope?['params'] as Map?)?['episodeId'], 'ep2_tok');
+    expect((capturedScope?['params'] as Map?)?['sourceId'], 'py_demo');
+  });
+
+  test('6. 未解析 HTTP(S) 剧集页/API 地址在切集时必须触发 resolvePlay 且只执行一次不循环', () async {
+    const dslParams = {
+      '__dslAppId': 'yingke-vod',
+      '__dslResolvePlayPipeline': 'resolvePlay',
+      '__dslResolvePlayParams': {'url': 'https://site.example.com/play/1-1'},
+    };
+    expect(
+      DslEpisodePlayResolver.needsDslResolution('https://site.example.com/play/1-2', pageParams: dslParams),
+      isTrue,
+    );
+    expect(
+      DslEpisodePlayResolver.needsDslResolution('https://cdn.example.com/live/ep2.m3u8?sig=1', pageParams: dslParams),
+      isFalse,
+    );
+
+    var invokeCount = 0;
+    DslEpisodePlayResolver.debugResolveOverride = ({
+      required String appId,
+      required String pipelineName,
+      required Map<String, dynamic> scope,
+      bool bypassCache = true,
+    }) async {
+      invokeCount++;
+      expect((scope['params'] as Map?)?['url'], 'https://site.example.com/play/1-2');
+      // 模拟返回不带 .m3u8 后缀的动态代理流地址，验证不会递归死循环再次调用 resolvePlay
+      return {'url': 'https://cdn.example.com/stream?token=ep2_ok'};
+    };
+
+    final entries = await resolveHikerVideoSource(
+      const HikerPlaybackEntry(label: '主线', url: 'https://site.example.com/play/1-2'),
+      ruleTitle: '影客',
+      detailUrl: 'deepapp://yingke/detail',
+      pageParams: dslParams,
+      position: 1,
+      cancelled: Completer<void>().future,
+    );
+    expect(invokeCount, 1);
+    expect(entries.length, 1);
+    expect(entries.first.url, 'https://cdn.example.com/stream?token=ep2_ok');
+  });
+
+  test('7. 海阔详情页单集 itemExtra 在切集时合并进 pageParams', () {
+    final episodes = [
+      {'title': '第1集', 'url': 'u1', 'itemExtra': jsonEncode({'vid': '101'})},
+      {'title': '第2集', 'url': 'u2', 'itemExtra': jsonEncode({'vid': '202', 'token': 't2'})},
+    ];
+    final merged = DslEpisodePlayResolver.withEpisodeParams({'ruleKey': 'k'}, episodes, 1);
+    expect(merged?['ruleKey'], 'k');
+    expect(merged?['vid'], '202');
+    expect(merged?['token'], 't2');
+  });
 }

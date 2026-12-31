@@ -437,9 +437,11 @@ class DetailRuleLoader {
       final backups = c.sources.isNotEmpty
           ? c.sources.where((s) => s.url.trim() != c.primaryUrl.trim()).map((s) => s.toJson()).toList()
           : c.backupSources.where((b) => (b.url ?? '').trim() != c.primaryUrl.trim()).map((b) => {'name': b.title, 'url': b.url ?? ''}).toList();
+      final rawExtra = c.primaryItem.extra;
       eps.add({
         'title': c.displayTitle, 'url': c.toFusedPlaybackPayload(),
         'primaryUrl': c.primaryUrl, 'lineCount': c.lineCount.toString(), 'backupSources': jsonEncode(backups),
+        if (rawExtra.isNotEmpty) 'itemExtra': jsonEncode(rawExtra),
       });
     }
 
